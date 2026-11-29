@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reachState } from "../../../packages/ui/src/tabs/collector/ui.ts";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
 import { refreshContacts } from "../lib/contacts.ts";
-import { knownUsername, usernameOf, type DiscordNamesRun } from "../lib/discord-names.ts";
+import { importedUsername, knownUsername, usernameOf, type DiscordNamesRun } from "../lib/discord-names.ts";
 import { exportText, migrate, type CreatorRecord } from "../lib/types.ts";
 import { fakePersons, livePersons, lookupConn, type DiscordUser, type PersonsBridge, type SendInput } from "../persons-bridge.ts";
 import type { DetailView, RowView } from "../view.ts";
@@ -193,5 +193,75 @@ describe("Discord usernames: the run", () => {
     expect(await b.discordUser("s", A, async () => {})).toEqual({ id: A, username: "ana" });
     await expect(b.discordUser("s", A, async () => void (views[1]!.connected = false))).rejects.toThrow("isn't connected");
     expect(asked).toEqual(["s"]);
+  });
+});
+
+describe("Discord usernames: import", () => {
+  const post = (t: ReturnType<typeof make>, names: unknown) => collectorRoute(t.c, { method: "POST", path: ["v1", "collector", "discord-names", "import"], query: [], body: { names } } as never);
+  const file = (t: ReturnType<typeof make>) => JSON.parse(readFileSync(join(t.dir, "state.json"), "utf8")) as { creators: CreatorRecord[] };
+
+  it("saves at once for every lead with the ID, asks nobody, changes nothing else; again: no change", async () => {
+    const t = make([lead(1), lead(2, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: A, source: "SpokPay CRM" }] }), lead(3, { discord_names: { [id(3)]: "spectrier_" } }), lead(4), lead(5)], undefined, {
+      discordLookup: () => { throw new Error("asked"); },
+      discordKnown: () => { throw new Error("asked"); },
+    });
+    t.c.data.discordNames = { running: false, startedAt: "s", endedAt: "e", connection: "Stores Discord", lookups: 1, requests: 2, stopped: "HTTP 403, code 40333: internal network error", results: [{ id: A, leads: [], who: "@lead1", state: "failed", username: "", from: "", why: "HTTP 403" }] };
+    const history = JSON.stringify(t.c.data.discordNames);
+    const rest = () => JSON.stringify(t.c.data.creators.map(({ discord_names: _, ...c }) => c));
+    const [was, exported, rev] = [rest(), exportText(t.c.data), t.c.rev];
+    const names = { [A]: "ana.b", [id(3)]: "someone", [id(4)]: "Ana B#0420", [id(5)]: "deleted_user_1a2b", [id(9)]: "nobody", "12": "short" };
+    const r = (await post(t, names))!;
+    expect(r.status).toBe(200);
+    expect(r.body as unknown).toEqual({
+      saved: [{ id: A, username: "ana.b", who: "@lead1, @lead2" }, { id: id(4), username: "Ana B#0420", who: "@lead4" }],
+      unchanged: [],
+      skipped: expect.arrayContaining([{ id: id(5), why: "the account was deleted" }, { id: id(9), why: "no lead has this ID" }, { id: "12", why: "not a Discord user ID (17-20 digits)" }]),
+      conflicts: [{ id: id(3), username: "someone", saved: "spectrier_", who: "@lead3" }],
+    });
+    expect(file(t).creators.map((c) => c.discord_names)).toEqual([{ [A]: "ana.b" }, { [A]: "ana.b" }, { [id(3)]: "spectrier_" }, { [id(4)]: "Ana B#0420" }, undefined] as never);
+    // what the card, the filter box and Reach read; the window takes it on the new rev
+    expect(t.c.rev).toBeGreaterThan(rev);
+    expect(t.row(1).contacts.map((x) => [x.text, x.value, x.href])).toEqual([["ana.b", "ana.b", ""]]);
+    expect((t.c.detail("youtube:UC4") as DetailView).drafts.discord).toBe("Ana B#0420");
+    expect([rest(), exportText(t.c.data), JSON.stringify(t.c.discordNamesRun()), t.asked]).toEqual([was, exported, history, []]);
+    const [saved, rev2] = [readFileSync(join(t.dir, "state.json"), "utf8"), t.c.rev];
+    const again = (await post(t, names))!.body as unknown as { saved: unknown[]; unchanged: { id: string }[] };
+    expect([again.saved, again.unchanged.map((x) => x.id).sort()]).toEqual([[], [A, id(4)].sort()]);
+    expect([readFileSync(join(t.dir, "state.json"), "utf8"), t.c.rev]).toEqual([saved, rev2]);
+    expect(new Collector(t.dir, t.deps).data.creators[3]!.discord_names).toEqual({ [id(4)]: "Ana B#0420" });
+  });
+
+  it("one lead's different username keeps the ID's other leads as they are", async () => {
+    const t = make([lead(1), lead(1, { platform_id: "UCx", discord_names: { [A]: "old" } })]);
+    expect((await post(t, { [A]: "new" }))!.body as unknown).toMatchObject({ saved: [], conflicts: [{ id: A, saved: "old" }] });
+    expect(t.c.data.creators.map((c) => c.discord_names)).toEqual([undefined, { [A]: "old" }]);
+  });
+
+  it("takes only usernames as Discord has them", () => {
+    const name = (x: unknown) => importedUsername(x).name;
+    expect([name("ana.b"), name(" ana_1 "), name("Ana B#0420"), name("ana#0"), name("João#1234")]).toEqual(["ana.b", "ana_1", "Ana B#0420", "ana", "João#1234"]);
+    for (const bad of ["", "a", "Ana B", "Ana", "@ana", "x".repeat(33), "ana#12", "ana#0000#1", "Ana#0000", "a\nb#1234", "deleted_user_1", "Deleted User 1a#1234", A, 5, null, {}]) expect(importedUsername(bad)).toMatchObject({ name: "", why: expect.stringMatching(/./) });
+  });
+
+  it("refuses a bad body, and while a lookup run goes (409) without changing anything", async () => {
+    let go = (): void => {};
+    const wait = new Promise<void>((r) => (go = r));
+    const t = make([lead(1), lead(2)], undefined, { discordUser: async () => (await wait, null) });
+    for (const bad of [undefined, null, "x", [A]]) expect((await post(t, bad))!.status).toBe(400);
+    expect((await t.call("POST", "discord-names")).status).toBe(200);
+    expect((await post(t, { [A]: "ana.b" }))!.status).toBe(409);
+    expect(t.c.data.creators[0]!.discord_names).toBeUndefined();
+    go();
+    await t.c.named();
+    expect((await post(t, { [A]: "ana.b" }))!.status).toBe(200);
+  });
+
+  it("says so when it can't be saved, and takes it back", async () => {
+    const t = make([lead(1, { discord_names: { [B]: "bea" } })]);
+    const f = join(t.dir, "state.json");
+    rmSync(f, { force: true });
+    mkdirSync(join(f, "x"), { recursive: true }); // the rename onto it fails
+    expect((await post(t, { [A]: "ana.b" }))!.status).toBe(500);
+    expect(t.c.data.creators[0]!.discord_names).toEqual({ [B]: "bea" });
   });
 });

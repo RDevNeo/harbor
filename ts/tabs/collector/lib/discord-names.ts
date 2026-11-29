@@ -4,6 +4,7 @@
 import type { CreatorRecord } from "./types.ts";
 
 const SNOWFLAKE = /^\d{17,20}$/;
+export const isUserId = (v: string): boolean => SNOWFLAKE.test(v);
 
 /** Pause between two requests, and the IDs in a row Discord may not know before a run stops. */
 export const LOOKUP_PAUSE_MS = 5_000;
@@ -41,6 +42,28 @@ export function usernameOf(u: { username: string; discriminator?: string }): { n
 
 /** A username Persons has that can be shown unchecked: a current one ("ana.b"; a legacy one lacks its discriminator). */
 export const knownUsername = (name: string): string => (/^[a-z0-9_.]{2,32}$/.test(name) && !/^\d+$/.test(name) ? usernameOf({ username: name }).name : "");
+
+/** A username handed in (POST discord-names/import), checked as a lookup's is: a current one ("ana.b") or a legacy one
+ *  with its discriminator ("Ana B#0420"; "#0" is none). Nothing is corrected: one that doesn't fit says why. */
+export function importedUsername(raw: unknown): { name: string; why: string } {
+  if (typeof raw !== "string") return { name: "", why: "the username isn't text" };
+  const m = raw.trim().match(/^(.+)#(0|\d{4})$/);
+  const username = m ? m[1]! : raw.trim();
+  const got = usernameOf({ username, ...(m ? { discriminator: m[2]! } : {}) });
+  if (!got.name) return got;
+  const fits = got.name.includes("#") ? /^[^\s@#:`\p{C}](?:[^@#:`\p{C}]{0,30}[^\s@#:`\p{C}])#\d{4}$/u.test(got.name) : /^[a-z0-9_.]{2,32}$/.test(got.name);
+  return fits ? got : { name: "", why: "not a Discord username" };
+}
+
+/** What an import did with each ID handed in. */
+export interface DiscordNamesImport {
+  saved: { id: string; username: string; who: string }[];
+  /** Already had exactly that username. */
+  unchanged: { id: string; username: string; who: string }[];
+  skipped: { id: string; why: string }[];
+  /** Another username is already saved for it: kept. */
+  conflicts: { id: string; username: string; saved: string; who: string }[];
+}
 
 export interface DiscordNameResult {
   id: string;

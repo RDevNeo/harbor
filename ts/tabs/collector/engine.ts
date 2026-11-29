@@ -35,6 +35,8 @@
 //                                     never replaced by one found later); answers the view
 //   POST v1/collector/discord-names   the usernames of the Discord IDs leads have (lib/discord-names.ts), in the background,
 //                                     started only by this call (409: why it can't); GET: how the last run went
+//   POST v1/collector/discord-names/import {names: {"<id>": "<username>"}}: usernames found elsewhere, for IDs leads have
+//                                     (no network, nothing overwritten); answers {saved, unchanged, skipped, conflicts}
 //   GET  v1/collector/export?which=   {text, count}: the Available (or "approved") leads as JSONL for SpokPayCRM →
 //                                     Creators → Import
 //   GET  v1/collector/avatar?id=      a cached picture or thumbnail (the phone)
@@ -64,7 +66,7 @@ import type { TabEngine, TabEngineCtx } from "../api.ts";
 import { personsService } from "../persons/engine.ts";
 import { avatarKey } from "./avatar-key.ts";
 import { bioSourceOf, contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
-import { discordIds, knownUsername, LOOKUP_PAUSE_MS, lookupError, NOT_FOUND_MAX, shownDiscord, typedDiscord, usernameOf, type DiscordNameResult, type DiscordNamesRun } from "./lib/discord-names.ts";
+import { discordIds, importedUsername, isUserId, knownUsername, LOOKUP_PAUSE_MS, lookupError, NOT_FOUND_MAX, shownDiscord, typedDiscord, usernameOf, type DiscordNameResult, type DiscordNamesImport, type DiscordNamesRun } from "./lib/discord-names.ts";
 import { enrich, fromText, readLinkPages } from "./lib/enrich.ts";
 import { allKeys, linkedKeys, ownKeys, recordId } from "./lib/identity.ts";
 import { Instagram } from "./lib/instagram.ts";
@@ -248,7 +250,8 @@ export class Collector {
     }, 400);
   }
 
-  async flush(): Promise<void> {
+  /** Whether it's on disk. */
+  async flush(): Promise<boolean> {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -258,8 +261,10 @@ export class Collector {
     try {
       await writeFile(tmp, JSON.stringify(this.data), { mode: 0o600 });
       await rename(tmp, this.file);
+      return true;
     } catch (e) {
       this.o.log(`collector: couldn't save: ${errText(e)}`);
+      return false;
     }
   }
 
@@ -1194,6 +1199,54 @@ export class Collector {
     return null;
   }
 
+  /** Usernames found elsewhere, kept for the IDs leads have. Nothing is asked of anyone, a different username already
+   *  saved stays (a conflict), and the last run's record isn't touched: these aren't its results. */
+  async importDiscordNames(raw: unknown): Promise<{ status: number; error: string } | { done: DiscordNamesImport }> {
+    if (this.naming) return { status: 409, error: "Usernames are being looked up: import once that ends." };
+    if (this.disposing) return { status: 409, error: "Hub is closing." };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { status: 400, error: 'Give {"names": {"<user ID>": "<username>"}}.' };
+    const done: DiscordNamesImport = { saved: [], unchanged: [], skipped: [], conflicts: [] };
+    const wrote: { c: CreatorRecord; id: string }[] = [];
+    for (const [id, value] of Object.entries(raw)) {
+      if (!isUserId(id)) {
+        done.skipped.push({ id, why: "not a Discord user ID (17-20 digits)" });
+        continue;
+      }
+      const { name, why } = importedUsername(value);
+      if (!name) {
+        done.skipped.push({ id, why });
+        continue;
+      }
+      const leads = this.data.creators.filter((c) => discordIds(c).includes(id));
+      if (!leads.length) {
+        done.skipped.push({ id, why: "no lead has this ID" });
+        continue;
+      }
+      const who = leads.map((c) => c.handle || c.name).join(", ");
+      const others = [...new Set(leads.flatMap((c) => c.discord_names?.[id] ?? []))].filter((n) => n !== name);
+      if (others.length) {
+        done.conflicts.push({ id, username: name, saved: others.join(", "), who });
+        continue;
+      }
+      const missing = leads.filter((c) => !c.discord_names?.[id]);
+      for (const c of missing) {
+        c.discord_names = { ...c.discord_names, [id]: name };
+        wrote.push({ c, id });
+      }
+      (missing.length ? done.saved : done.unchanged).push({ id, username: name, who });
+    }
+    if (!wrote.length) return { done };
+    this.touch();
+    if (await this.flush()) return { done };
+    for (const { c, id } of wrote) {
+      const { [id]: _, ...rest } = c.discord_names ?? {};
+      if (Object.keys(rest).length) c.discord_names = rest;
+      else delete c.discord_names;
+    }
+    this.touch();
+    return { status: 500, error: "Couldn't save state.json: no username was imported." };
+  }
+
   private async findDiscordNames(run: DiscordNamesRun, conn: string): Promise<void> {
     const holders = (id: string): CreatorRecord[] => this.data.creators.filter((c) => discordIds(c).includes(id));
     const keep = async (r: DiscordNameResult, name: string, from: "persons" | "discord"): Promise<void> => {
@@ -1563,6 +1616,10 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     }
     case "GET discord-names":
       return ok({ run: c.discordNamesRun() } as never);
+    case "POST discord-names/import": {
+      const r = await c.importDiscordNames(bodyOf(call).names);
+      return "done" in r ? ok(r.done as never) : err(r.status, r.error);
+    }
     case "POST discord-names": {
       const why = c.startDiscordNames();
       if (why) return err(409, why);

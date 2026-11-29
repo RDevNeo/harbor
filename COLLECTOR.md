@@ -286,6 +286,14 @@ out a 429, reads the login again on a 401 and hides a refused profile read: here
 of the account, no answer), as do 5 not found in a row. An answer about another ID isn't taken. Each result is saved as
 it's found; a restart leaves the run "Interrupted".
 
+`POST v1/collector/discord-names/import` with `{"names": {"<user ID>": "<username>"}}` keeps usernames found elsewhere.
+No network, and only `discord_names` changes, for IDs a lead has in its Reach or contacts. A username is a current one
+("ana.b") or a legacy one with its discriminator ("Ana B#0420"), never "deleted_user…". It's saved before it answers
+`{saved, unchanged, skipped, conflicts}`: `unchanged` already had that username; `skipped` says why (a bad ID or
+username, no lead has the ID); a different username already saved is never overwritten (`conflicts`, with the saved
+one). 409 while a lookup run goes, 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GET
+discord-names` stays the last lookup run's record: imported names aren't in it.
+
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`); `settings.approveTo` and `note` are kept from the
