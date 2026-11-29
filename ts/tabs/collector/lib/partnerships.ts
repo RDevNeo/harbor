@@ -16,7 +16,7 @@ export const PARTNERSHIP_DAYS = 60;
 /** A check is due again after this many days; until then "none found" is still said, with its date. */
 export const CHECK_STALE_DAYS = 14;
 /** Raised when the rules change: leads checked with older rules are checked again (the background check). */
-export const PARTNERSHIP_RULES = 2;
+export const PARTNERSHIP_RULES = 3;
 export const UNKNOWN_STORE = "Unknown store";
 const EVIDENCE_MAX = 5;
 const DAY = 86_400_000;
@@ -205,7 +205,10 @@ const PROGRAMME = /(^|\.)(rocute\.com\.br|bloxcreator\.com)$/i;
 /** Where a short link goes isn't known (and isn't followed: it may be a referral). */
 const SHORT = /(^|\.)(bit\.ly|tinyurl\.com|cutt\.ly|encurtador\.com\.br|is\.gd|dis\.gd|dsc\.gg|t\.co|rb\.gy|shorturl\.at|abre\.ai|encr\.pw|l1nk\.dev)$/i;
 
-const REF_PARAM = /^(?:ref|refer|referral|ref_?code|ref_?id|aff|aff_?id|affiliate|afiliad[oa]|indicacao|indica|cupom|coupon|discount|promo|parceir[oa]|partner|via|youtuber|tiktoker|streamer|influencer|influenciador[a]?|creator|criador[a]?|partner_?id|invitation_?code|invite_?code|inviter)$/i;
+const REF_PARAM = /^(?:ref|refer|referral|ref_?code|ref_?id|aff|aff_?id|affiliate|afiliad[oa]|indicacao|indica|cupom|coupon|discount|promo|parceir[oa]|partner|via|youtuber|tiktoker|streamer|influencer|influenciador[a]?|creator|criador[a]?|partner_?id|invitation_?code|invite_?code|inviter|channel_?code)$/i;
+/** Any other parameter is a referral when its value has the creator's name ("?pid=zeca"), but not these: a search, a
+ *  profile page. */
+const NOT_REF_PARAM = /^(?:q|s|query|search|busca|keyword|user|user_?name|name|profile|handle|channel|lang|hl)$/i;
 /** An id nobody types: a referral, but no code to show. */
 const OPAQUE = /^[0-9a-f-]{20,}$/i;
 /** Short names too, only on a Robux store's domain. */
@@ -216,13 +219,14 @@ const SLD = /^(?:com|net|org|co|ind|art|blog|app|dev)$/;
 /** A domain's name: "noirronin.com.br" → "noirronin"; a shop builder's subdomain is the shop. */
 export function domainCore(host: string): string {
   const p = host.toLowerCase().replace(/^www\./, "").split(".");
-  if (/(^|\.)(myshopify\.com|lojavirtualnuvem\.com\.br|nuvemshop\.com\.br|mercadoshops\.com\.br|yampi\.com\.br|cartpanda\.com)$/.test(host) && p.length > 2) return foldKey(p[0]!);
+  if (/(^|\.)(myshopify\.com|lojavirtualnuvem\.com\.br|nuvemshop\.com\.br|mercadoshops\.com\.br|yampi\.com\.br|cartpanda\.com|go\.link|onelink\.me|app\.link|page\.link|netlify\.app|vercel\.app)$/.test(host) && p.length > 2) return foldKey(p[0]!);
   if (p.length > 2 && SLD.test(p[p.length - 2]!)) return foldKey(p[p.length - 3]!);
   return foldKey(p[p.length - 2] ?? p[0]!);
 }
 
-/** A referral in a link to a store: its code ("" when it has none), or null when it isn't one. */
-export function refOf(url: string): string | null {
+/** A referral in a link to a store: its code ("" when it has none), or null when it isn't one. `who`: the creator (a
+ *  value with their name in it is one, whatever the parameter). */
+export function refOf(url: string, who?: { name: string; handle: string | null }): string | null {
   let u: URL;
   try {
     u = new URL(withHash(url) ?? url);
@@ -233,7 +237,7 @@ export function refOf(url: string): string | null {
   if (!isStoreHost(u.toString())) return null;
   const robux = ROBUX_NAME.test(domainCore(host));
   const params = [...u.searchParams, ...new URLSearchParams(u.hash.split("?")[1] ?? "")];
-  const codes = params.filter(([k, v]) => (REF_PARAM.test(k) || (robux && REF_PARAM_SHORT.test(k))) && REF_VALUE.test(v)).map(([, v]) => v);
+  const codes = params.filter(([k, v]) => REF_VALUE.test(v) && (REF_PARAM.test(k) || (robux && REF_PARAM_SHORT.test(k)) || (!!who && !NOT_REF_PARAM.test(k) && /\p{L}/u.test(v) && ownShop(v, who)))).map(([, v]) => v);
   if (codes.length) return codes.find((v) => !OPAQUE.test(v)) ?? "";
   const m = u.pathname.match(/\/(?:r|ref|aff|afiliad[oa]|parceir[oa]|cupom|coupon)(?:\/([^/]{2,40}))?\/?$/i);
   return m ? (m[1] && REF_VALUE.test(m[1]) ? m[1] : "") : /\/promotion\/?$/i.test(u.pathname) ? "" : null;
@@ -264,6 +268,8 @@ const PROMO = /\b(?:robux|rbx|game\s?pass(?:es)?)\b[^\n]{0,30}(?:\bbarat\p{L}*|\
 const BUY = /\b(?:compre|comprem|garanta|buy)\b[^\n]{0,25}\b(?:robux|game\s?pass(?:es)?)\b/iu;
 const SHOP_WORD = /\b(?:lojas?|lojinhas?|store|shop|merch|camisetas|moletons|produtos)\b/iu;
 const PAID_TAG = /(?:^|\s)#(?:publi|publicidade|ad|ads|sponsored|parceriapaga|patrocinado)(?![\p{L}\p{N}_])/iu;
+/** A video's chapter that is an ad: "01:39 - 02:12 Publi". */
+const AD_CHAPTER = /^\W*(?:\d{1,2}:)?\d{1,2}:\d{2}\b[\d:\s–—-]*(?:publi|publicidade|an[uú]ncio|patrocinador)\s*$/iu;
 /** "Contato para parcerias", "aberto a propostas": wants partners, says nothing about having one. */
 const WANTS = /\b(?:contatos?|contact|comercia(?:l|is)|profissional|e-?mail|assessoria|propostas?|interessad[oa]s?|fechar|abert[oa]s?|aceito|aceitamos|busco|buscamos|procuro|procurando|quer(?:o|em)?\s+(?:ser|fazer|uma?)|chama|business|inquir\w+|para\s+parcerias?|for\s+partnerships?)\b/iu;
 const NEG = [
@@ -411,6 +417,10 @@ function scan(text: string, src: Src, corpus: string, who: { name: string; handl
     // "Ugphone 4hrs Teste (Código: zeca1)": the name ends at the offer
     const offer = s.match(/^(.*?)\(\s*c[oó]digo\b/iu);
     if (offer) return cleanName(offer[1]!.replace(/\s+\d.*$/u, ""));
+    // "AnomalyaBuxx (só os robux baratão):", its link under it
+    const before = s.match(/^([^(]+)\((?=[^)]*\brobux\b)/iu);
+    const n = before ? cleanName(before[1]!) : null;
+    if (n && storeLike(n)) return n;
     return null;
   };
 
@@ -421,10 +431,12 @@ function scan(text: string, src: Src, corpus: string, who: { name: string; handl
     for (const u of l.urls) {
       const at = hostOf(u)!;
       if (PROGRAMME.test(at) && new URL(u).pathname.length > 1) add(i, { name: nameFor(at, corpus), host: at, sure: false, why: "their page on a creators' site, no sign of a deal", store: false });
-      const ref = refOf(u);
+      const ref = refOf(u, who);
       if (ref === null) continue;
       const host = hostOf(u)!;
-      add(i, { name: nameFor(host, corpus), host, ...(ref ? { ref } : {}), sure: true, store: true });
+      // a line that's only the link: the one above it says what it is ("Baixe agora … -")
+      const above = !isLink && i > 0 && !lines[i - 1]!.match(/https?:/) && lines[i - 1]!.trim() && /^\S*$/.test(l.s.trim()) ? i - 1 : -1;
+      add(i, { name: nameFor(host, corpus), host, ...(ref ? { ref } : {}), sure: true, store: true }, above);
     }
     const url = store(i);
     const explicit = explicitName(l.s, !!l.code || !!url);
@@ -470,7 +482,7 @@ function scan(text: string, src: Src, corpus: string, who: { name: string; handl
       else if (name && (l.promo || storeLike(name))) add(i, { name, host: null, sure: true, store: true });
       else if (l.promo && !isLink && (src.where !== "video" || l.urls.some((u) => kindOf(u) === "discord" || SHORT.test(hostOf(u) ?? "")))) add(i, { name: null, host: null, sure: false, why: "cheap Robux, no store named", store: true });
     }
-    if (PAID_TAG.test(l.s)) {
+    if (PAID_TAG.test(l.s) || AD_CHAPTER.test(l.s)) {
       const at = [...l.s.matchAll(/@[\w.]*\w/g)].map((m) => m[0]);
       add(i, { name: at.length === 1 ? at[0]! : null, host: null, sure: false, why: "marked as an ad", store: false });
     }

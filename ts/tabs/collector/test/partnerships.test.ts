@@ -71,6 +71,26 @@ describe("what is a partnership", () => {
     expect(brief(check({ videos: [video(`🔥 Link CloudPhone: ${u}`)] }))).toEqual(["found", ["CloudPhone", "", "zeca01", true]]);
   });
 
+  it("a value with the creator's name is a referral whatever the parameter, but not a search or a profile", () => {
+    const who = { name: "Zeca Souza", handle: "@zecaplays" };
+    expect(refOf("https://lojax.com.br/?pid=zecaplays", who)).toBe("zecaplays");
+    expect(refOf("https://gamex.go.link/?adj_t=256af2su&adj_campaign=brzecaplays", who)).toBe("brzecaplays");
+    expect(refOf("https://cloudx.net/app/sign-in?channelCode=kolsu&utm_medium=kol", who)).toBe("kolsu");
+    for (const u of ["https://lolja.com.br/busca?q=zecaplays", "https://site.com/?user=zecaplays", "https://site.com/?pid=12345", "https://site.com/?pid=zecaplays&x=1".replace("pid", "name"), "https://www.youtube.com/watch?v=zecaplays"]) expect([u, refOf(u, who)]).toEqual([u, null]);
+    expect(refOf("https://lojax.com.br/?pid=zecaplays")).toBeNull();
+    const c = check({ videos: [video("Baixe agora GAMEX -\nhttps://gamex.go.link/?adj_campaign=brzecaplays")] });
+    expect(brief(c)).toEqual(["found", ["GAMEX", "", "brzecaplays", true]]);
+    expect(c.partners[0]!.evidence[0]!.text).toContain("/ Baixe agora GAMEX -");
+    // two brands on the same link service are two
+    expect(check({ videos: [video("https://aaa.go.link/?ref=z1\n\nhttps://bbb.go.link/?ref=z2")] }).partners).toHaveLength(2);
+  });
+
+  it("a Robux store named before its brackets, its link under it; an ad chapter is possible", () => {
+    expect(brief(check({ videos: [video("CometaBuxx (só os robux baratão):\nhttps://discord.gg/abc")] }))).toEqual(["found", ["CometaBuxx", "", "", true]]);
+    expect(brief(check({ videos: [video("00:00 - 01:39 Recado\n01:39 - 02:12 Publi\n02:12 - 02:44 Método")] }))).toEqual(["possible", ["Unknown brand", "", "", false]]);
+    expect(check({ videos: [video("01:39 Publiquei um mapa novo")] }).result).toBe("none");
+  });
+
   it("a bare código counts only with their name in it, beside a link out", () => {
     expect(brief(check({ videos: [video("▸  Cloudphone 4hrs Teste (Código: zeca1): https://bit.ly/4abc")] }))).toEqual(["found", ["Cloudphone", "zeca1", "", true]]);
     for (const t of ["Código: UPDATE5 https://bit.ly/4abc", "Código: zeca1", "Código: 10KLIKES https://www.roblox.com/games/1", "Epic Games: use o código ZECA https://bit.ly/4abc"]) expect([t, check({ videos: [video(t)] }).result]).toEqual([t, "none"]);
