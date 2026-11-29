@@ -227,12 +227,13 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
 `tried_at` / `tried_rules` / `tried_error`. A card has a mark only for Found (tinted, "Partner: Rox Store") and Possible
 (outlined, "Possible partner: …"); the filter box matches partners' names.
 
-- **Partner** (found): a coupon code; a referral link to a store's site; cheap Robux (or a Robux store's name) with a
+- **Partner** (found): a coupon code (a bare "código" only with the creator's name in it beside a link out); a referral
+  link to a store's or app's site (`ref=`, `invitation_code=`…, after a `#` too, or a `/promotion` page); cheap Robux (or a Robux store's name) with a
   store's name, site or labelled Discord; "patrocinado por X"; "parceria com X" when X is a store or comes with a code
   or a store's link. The name is one written there, else the domain, else "Unknown store": never made up.
 - **Possible partner**: may be their own shop (its name or address has theirs), a store's link with no sign of a deal,
-  "parceria com X" that may be another creator, their own page on a creators' site (bloxcreator.com, rocute.com.br: a
-  company they send people to, but no sign of a deal), #publi / #ad that names nobody, cheap Robux that names nobody.
+  "parceria com X" that may be another creator, cheap Robux at a Discord that isn't named, their own page on a creators' site (bloxcreator.com, rocute.com.br: a
+  company they send people to, but no sign of a deal), an official influencer's or ambassador's role, #publi / #ad that names nobody, cheap Robux that names nobody.
 - **None found**: the bio, the links, every link-in-bio page and the videos were all read, with no sign. Never "no
   partnership" (private deals can't be seen; only the user can set "No partner"). **Not fully checked**: nothing found
   but something couldn't be read. **Not checked**: no read worked. A partial check never replaces one that knew more, and a "none" over

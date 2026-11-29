@@ -61,6 +61,52 @@ describe("what is a partnership", () => {
     expect(brief(check({ videos: [video("🔥 CUPOM 5% OFF: ZECA5\n🔗 https://solronin.com.br/?ref=Zeca")] }))).toEqual(["found", ["solronin.com.br", "ZECA5", "Zeca", true]]);
   });
 
+  it("referrals after the #, an id with no code to show, and a promotion page (a link page's links lose their #)", () => {
+    const u = "https://www.cloudphone.com/toc-page/promotion/#/r?partner_id=0d184caf-f12a-92b1-4bb5-bc0f0b11eead&invitation_code=zeca01";
+    expect(refOf(u)).toBe("zeca01");
+    expect(refOf("https://cloudphone.com/x/#/r?partner_id=0d184caf-f12a-92b1-4bb5-bc0f0b11eead")).toBe("");
+    expect(refOf("https://cloudphone.com/toc-page/promotion")).toBe("");
+    expect(refOf("https://www.roblox.com/communities/1/Zeca#!/store")).toBeNull();
+    expect(refOf("https://zecasite.com/about#team")).toBeNull();
+    expect(brief(check({ videos: [video(`🔥 Link CloudPhone: ${u}`)] }))).toEqual(["found", ["CloudPhone", "", "zeca01", true]]);
+  });
+
+  it("a bare código counts only with their name in it, beside a link out", () => {
+    expect(brief(check({ videos: [video("▸  Cloudphone 4hrs Teste (Código: zeca1): https://bit.ly/4abc")] }))).toEqual(["found", ["Cloudphone", "zeca1", "", true]]);
+    for (const t of ["Código: UPDATE5 https://bit.ly/4abc", "Código: zeca1", "Código: 10KLIKES https://www.roblox.com/games/1", "Epic Games: use o código ZECA https://bit.ly/4abc"]) expect([t, check({ videos: [video(t)] }).result]).toEqual([t, "none"]);
+  });
+
+  it("the store after a blank line when the coupon points down; the line that names it is quoted", () => {
+    const c = check({ videos: [video('COMPRE GAMEPASS USANDO O CUPOM "Zeca" PARA GANHAR DESCONTO ⬇️\n\n🟣 Lua Store: https://discord.gg/abc')] });
+    expect(brief(c)).toEqual(["found", ["Lua Store", "Zeca", "", true]]);
+    expect(c.partners[0]!.evidence[0]!.text).toContain("/ 🟣 Lua Store: https://discord.gg/abc");
+    const m = check({ videos: [video("Link do site da SolBucks: https://www.solbucks.com.br\nCupom: ZECA")] });
+    expect(brief(m)).toEqual(["found", ["SolBucks", "ZECA", "", true]]);
+    expect(m.partners[0]!.evidence[0]!.text).toBe("Cupom: ZECA / Link do site da SolBucks: https://www.solbucks.com.br");
+    // a coupon that doesn't point down isn't the next paragraph's
+    expect(brief(check({ videos: [video("Meu cupom: ZECA5\n\n🟣 Lua Store: https://discord.gg/abc")] }))[1]).toEqual(["Unknown store", "ZECA5", "", true]);
+  });
+
+  it("an official influencer's role is possible; Roblox's own isn't a brand", () => {
+    expect(brief(bio("⭐Influencer oficial do Pet City! Roblox⭐"))).toEqual(["possible", ["Pet City", "", "", false]]);
+    expect(check({ videos: [video("Sou influencer oficial verificada pelo @PlayPetCity")] }).partners[0]).toMatchObject({ name: "@PlayPetCity", why: "an official influencer, no sign it's paid" });
+    expect(bio("Embaixadora da Nave Games").result).toBe("possible");
+    for (const t of ["Criador oficial do Roblox", "Bem-vindos ao meu canal oficial"]) expect([t, bio(t).result]).toEqual([t, "none"]);
+  });
+
+  it("cheap Robux at a Discord nobody names is possible, in a video too", () => {
+    expect(brief(check({ videos: [video("Robux acessível só aqui: https://discord.com/invite/abc")] }))).toEqual(["possible", ["Unknown store", "", "", false]]);
+    expect(check({ videos: [video("nesse jogo dá pra ganhar robux barato")] }).result).toBe("none");
+  });
+
+  it("a short name and its domain in the same video are one partner; apart, or only alike, they aren't", () => {
+    const v = "Compre robux na Cometa, barato!\nCUPOM: ZECA\nLink: https://cometabuxx.com/r/zeca";
+    const one = check({ links: [{ label: "ROBUX BARATO", url: "https://cometabuxx.com/r/zeca" }], videos: [video(v)] });
+    expect(one.partners).toHaveLength(1);
+    expect(one.partners[0]).toMatchObject({ name: "Cometa", coupon: "ZECA", ref: "zeca" });
+    expect(check({ videos: [video("COMPRE ROBUX BARATO NA LUNAR", 2, 1), video("cupom ZECA5 na Lunartec Store", 3, 2)] }).partners).toHaveLength(2);
+  });
+
   it("possible: their own shop, a store with no sign of a deal, another creator, an ad that names nobody", () => {
     expect(check({ links: [{ label: "LOJA ZECA", url: "zecasouza.com.br" }] }).partners[0]).toMatchObject({ sure: false, why: "may be their own shop" });
     expect(check({ links: [{ label: "CAMISETAS", url: "https://www.merchhost.com.br/creators/zecaplays/" }, { label: "Merch", url: "https://shopx.com/zecaplays" }] }).result).toBe("possible");

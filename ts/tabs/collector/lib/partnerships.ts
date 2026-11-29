@@ -5,7 +5,7 @@
 //   sure (Found):  a coupon code; a referral link to a store; "Robux barato" (or a Robux store's name) with a store's
 //                  name or link; "patrocinado por X"; "parceria com X" when X is a store or comes with a code or link
 //   weak (Possible): their own shop, a store link with nothing that shows a deal, "parceria com X" when X may be another
-//                  creator, their page on a creators' site (bloxcreator, rocute), a paid-ad hashtag that names nobody, cheap Robux that names nobody
+//                  creator, their page on a creators' site (bloxcreator, rocute), an official influencer's role, a paid-ad hashtag that names nobody, cheap Robux that names nobody
 //   never:         "contato para parcerias", "não divulgo loja…", star / creator codes, game codes, Roblox's own links,
 //                  marketplaces' and course sites' affiliate links, donations, agencies' emails
 import { hostOf, isLinkInBio, kindLabel, kindOf, normalizeUrl, type LinkKind } from "./links.ts";
@@ -16,7 +16,7 @@ export const PARTNERSHIP_DAYS = 60;
 /** A check is due again after this many days; until then "none found" is still said, with its date. */
 export const CHECK_STALE_DAYS = 14;
 /** Raised when the rules change: leads checked with older rules are checked again (the background check). */
-export const PARTNERSHIP_RULES = 1;
+export const PARTNERSHIP_RULES = 2;
 export const UNKNOWN_STORE = "Unknown store";
 const EVIDENCE_MAX = 5;
 const DAY = 86_400_000;
@@ -121,11 +121,18 @@ const CODE_STOP = words(
 const URL_IN = /(?:https?:\/\/[^\s<>"'`)\]]+|(?<![\p{L}\p{N}@._/-])(?:[a-z0-9-]+\.)+(?:com\.br|com|gg|net|store|shop|cc|site|io|app|xyz|me|org|ee|br)(?:\/[^\s<>"'`)\]]*)?(?![\p{L}\p{N}@]))/giu;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 
+/** A link as Collector keeps it, plus its "#…" when that carries parameters ("ugphone.com/…/#/r?invitation_code=x"). */
+function withHash(raw: string): string | null {
+  const u = normalizeUrl(raw);
+  const hash = raw.match(/#[^\s#]*\?[^\s#]*=[\w-]*/)?.[0];
+  return u && hash ? u + hash : u;
+}
+
 /** The URLs written in a line, bare domains too ("roxstore.cc/?ref=x"); never an email's domain. */
 export function urlsIn(line: string): string[] {
   const out: string[] = [];
   for (const m of line.replace(new RegExp(EMAIL.source, "g"), " ").matchAll(URL_IN)) {
-    const u = normalizeUrl(m[0]);
+    const u = withHash(m[0]);
     if (u && !out.includes(u)) out.push(u);
   }
   return out;
@@ -198,7 +205,9 @@ const PROGRAMME = /(^|\.)(rocute\.com\.br|bloxcreator\.com)$/i;
 /** Where a short link goes isn't known (and isn't followed: it may be a referral). */
 const SHORT = /(^|\.)(bit\.ly|tinyurl\.com|cutt\.ly|encurtador\.com\.br|is\.gd|dis\.gd|dsc\.gg|t\.co|rb\.gy|shorturl\.at|abre\.ai|encr\.pw|l1nk\.dev)$/i;
 
-const REF_PARAM = /^(?:ref|refer|referral|ref_?code|ref_?id|aff|aff_?id|affiliate|afiliad[oa]|indicacao|indica|cupom|coupon|discount|promo|parceir[oa]|partner|via|youtuber|tiktoker|streamer|influencer|influenciador[a]?|creator|criador[a]?)$/i;
+const REF_PARAM = /^(?:ref|refer|referral|ref_?code|ref_?id|aff|aff_?id|affiliate|afiliad[oa]|indicacao|indica|cupom|coupon|discount|promo|parceir[oa]|partner|via|youtuber|tiktoker|streamer|influencer|influenciador[a]?|creator|criador[a]?|partner_?id|invitation_?code|invite_?code|inviter)$/i;
+/** An id nobody types: a referral, but no code to show. */
+const OPAQUE = /^[0-9a-f-]{20,}$/i;
 /** Short names too, only on a Robux store's domain. */
 const REF_PARAM_SHORT = /^(?:r|f|a|c|u|code|invite)$/i;
 const REF_VALUE = /^[\p{L}\p{N}_.-]{2,40}$/u;
@@ -216,16 +225,18 @@ export function domainCore(host: string): string {
 export function refOf(url: string): string | null {
   let u: URL;
   try {
-    u = new URL(normalizeUrl(url) ?? url);
+    u = new URL(withHash(url) ?? url);
   } catch {
     return null;
   }
   const host = hostOf(u.toString()) ?? "";
   if (!isStoreHost(u.toString())) return null;
   const robux = ROBUX_NAME.test(domainCore(host));
-  for (const [k, v] of u.searchParams) if ((REF_PARAM.test(k) || (robux && REF_PARAM_SHORT.test(k))) && REF_VALUE.test(v)) return v;
+  const params = [...u.searchParams, ...new URLSearchParams(u.hash.split("?")[1] ?? "")];
+  const codes = params.filter(([k, v]) => (REF_PARAM.test(k) || (robux && REF_PARAM_SHORT.test(k))) && REF_VALUE.test(v)).map(([, v]) => v);
+  if (codes.length) return codes.find((v) => !OPAQUE.test(v)) ?? "";
   const m = u.pathname.match(/\/(?:r|ref|aff|afiliad[oa]|parceir[oa]|cupom|coupon)(?:\/([^/]{2,40}))?\/?$/i);
-  return m ? (m[1] && REF_VALUE.test(m[1]) ? m[1] : "") : null;
+  return m ? (m[1] && REF_VALUE.test(m[1]) ? m[1] : "") : /\/promotion\/?$/i.test(u.pathname) ? "" : null;
 }
 
 /** A site that could be a store's: not a social network, a link page, a short link, a marketplace or a known platform. */
@@ -249,7 +260,7 @@ const PLAIN_CODE = /\bc[oó]digo\b/iu;
 const OFF = /desconto|\d+\s*%|\boff\b/iu;
 /** A platform's creator programme, not a store's deal. */
 const CREATOR_CODE = /\bstar\s?-?codes?\b|\bcreator\s?codes?\b|c[oó]digo\s+d[eo]\s+(?:criador|apoio|apoiador)|support[\s-]a[\s-]creator|\bepic\s+games\b|loja\s+de\s+itens/iu;
-const PROMO = /\b(?:robux|rbx|game\s?pass(?:es)?)\b[^\n]{0,30}(?:\bbarat\p{L}*|\bdescontos?\b|\bmais em conta\b|\bcheap\b)|\b(?:barat\p{L}+|cheap)\b[^\n]{0,15}\brobux\b|\bloj(?:a|inha)\s+d[eo]s?\s+robux\b/iu;
+const PROMO = /\b(?:robux|rbx|game\s?pass(?:es)?)\b[^\n]{0,30}(?:\bbarat\p{L}*|\bdescontos?\b|\bmais em conta\b|\bacess[ií]ve(?:l|is)\b|\bcheap\b)|\b(?:barat\p{L}+|cheap)\b[^\n]{0,15}\brobux\b|\bloj(?:a|inha)\s+d[eo]s?\s+robux\b/iu;
 const BUY = /\b(?:compre|comprem|garanta|buy)\b[^\n]{0,25}\b(?:robux|game\s?pass(?:es)?)\b/iu;
 const SHOP_WORD = /\b(?:lojas?|lojinhas?|store|shop|merch|camisetas|moletons|produtos)\b/iu;
 const PAID_TAG = /(?:^|\s)#(?:publi|publicidade|ad|ads|sponsored|parceriapaga|patrocinado)(?![\p{L}\p{N}_])/iu;
@@ -330,12 +341,16 @@ const quote = (line: string): string => {
 const DEFAULT_LABELS = new Set((["youtube", "instagram", "tiktok", "twitter", "twitch", "kick", "discord", "facebook", "kwai", "whatsapp", "telegram", "threads", "roblox", "linkinbio", "email", "website"] as LinkKind[]).map((k) => kindLabel(k)));
 
 /** What an explicit "parceria com X" / "patrocinado por X" names, and whether it's surely a deal. */
-function explicitName(line: string, backed: boolean): { name: string; sure: boolean } | null {
+function explicitName(line: string, backed: boolean): { name: string; sure: boolean; why?: string } | null {
   if (EMAIL.test(line) || WANTS.test(line)) return null;
   const s = line.normalize("NFKC");
   const by = s.match(/\b(?:patrocinad[oa]s?\s+(?:por|pel[ao]s?)|sponsored\s+by|patrocinador(?:a|es)?(?:\s+oficial)?\s*[:–-])\s*(.+)/iu);
   const n1 = by ? takeName(by[1]!) : null;
   if (n1) return { name: n1, sure: true };
+  // "Influencer oficial do Adopt Me!": a role with a brand or a game; nothing says it's paid.
+  const role = s.match(/\b(?:(?:influencer|influenciador[a]?|criador[a]?)\s+oficial|embaixador[a]?|ambassador)\s+(?:oficial\s+)?(?:verificad[oa]\s+)?(?:d[aeo]s?|pel[ao]s?|of|for)\s+(.+)/iu);
+  const n0 = role ? takeName(role[1]!) : null;
+  if (n0) return { name: n0, sure: backed, why: "an official influencer, no sign it's paid" };
   const rules: RegExp[] = [
     /\bparceria\s+(?:paga\s+)?com\s+(?:(?:[ao]s?|loja)\s+)*(.+)/iu,
     /\bparceir[oa]s?\s+(?:oficia(?:l|is)\s+)?d[aeo]s?\s+(.+)/iu,
@@ -354,7 +369,7 @@ function explicitName(line: string, backed: boolean): { name: string; sure: bool
 
 /** One text's signals. `label` lines (a link's label and its URL) stand alone; a bio's and a video's lines read the
  *  links and names up to two lines away (not over a blank line). */
-function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] {
+function scan(text: string, src: Src, corpus: string, who: { name: string; handle: string | null }, isLink = false): Signal[] {
   const out: Signal[] = [];
   const lines = text.split(/\r\n|\r|\n/);
   const info = lines.map((raw) => {
@@ -362,7 +377,9 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
     const off = negated(s);
     const urls = off ? [] : urlsIn(s);
     const isCode = !off && !CREATOR_CODE.test(s) && (COUPON.test(s) || (OFF.test(s) && PLAIN_CODE.test(s) && urls.some((u) => refOf(u) !== null)));
-    return { raw, s, off, urls, code: isCode ? couponCode(s) : null, coupon: !off && !CREATOR_CODE.test(s) && COUPON.test(s), promo: !off && !CREATOR_CODE.test(s) && PROMO.test(s), buy: !off && !CREATOR_CODE.test(s) && BUY.test(s) };
+    // A bare "Código: zeca1" is mostly a game's: it's theirs when it has their name in it, beside a link out.
+    const plain = !off && !isCode && !CREATOR_CODE.test(s) && urls.some((u) => isStoreHost(u) || SHORT.test(hostOf(u) ?? "")) ? (s.match(/\bc[oó]digo\s*[:：=]\s*["'“”]?([\p{L}\p{N}_]{3,20})/iu)?.[1] ?? null) : null;
+    return { raw, s, off, urls, code: isCode ? couponCode(s) : plain && ownShop(plain, who) ? plain : null, coupon: !off && !CREATOR_CODE.test(s) && COUPON.test(s), promo: !off && !CREATOR_CODE.test(s) && PROMO.test(s), buy: !off && !CREATOR_CODE.test(s) && BUY.test(s) };
   });
   const store = (i: number): string | null => info[i]?.urls.find(isStoreHost) ?? null;
   /** The lines near `i`, nearest first (after before before), up to a blank line. */
@@ -370,11 +387,17 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
     const down: number[] = [];
     const up: number[] = [];
     for (let k = 1; k <= 2 && lines[i + k]?.trim(); k++) down.push(i + k);
+    // "… cupom X ⬇️", a blank line, then the store
+    if (!down.length && /(?:[⬇👇⤵↓]\ufe0f?|[:：])\s*$/u.test(lines[i]!.trim())) {
+      const next = lines.findIndex((x, k) => k > i && x.trim());
+      if (next > 0 && next <= i + 3) down.push(next);
+    }
     for (let k = 1; k <= 2 && lines[i - k]?.trim(); k++) up.push(i - k);
     return [down[0], up[0], down[1], up[1]].filter((x): x is number => x !== undefined);
   };
-  const add = (i: number, x: Omit<Signal, "ev">): void => {
-    out.push({ ...x, ev: { ...src, text: quote(lines[i]!) } });
+  /** `from`: the line beside it that names the partner, quoted too. */
+  const add = (i: number, x: Omit<Signal, "ev">, from = -1): void => {
+    out.push({ ...x, ev: { ...src, text: quote(lines[i]!) + (from >= 0 ? ` / ${quote(lines[from]!)}` : "") } });
   };
   /** A name a promo or coupon line gives: "… na Scar Shop", "Noir Ronin (Cupom …". */
   const nameIn = (s: string): string | null => {
@@ -385,6 +408,9 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
     const at = s.match(COUPON);
     const pre = at ? s.slice(0, at.index!) : "";
     if (/[([|:–—-]\s*$/u.test(pre)) return cleanName(pre.replace(/[([|:–—\s-]+$/u, ""));
+    // "Ugphone 4hrs Teste (Código: zeca1)": the name ends at the offer
+    const offer = s.match(/^(.*?)\(\s*c[oó]digo\b/iu);
+    if (offer) return cleanName(offer[1]!.replace(/\s+\d.*$/u, ""));
     return null;
   };
 
@@ -402,11 +428,12 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
     }
     const url = store(i);
     const explicit = explicitName(l.s, !!l.code || !!url);
-    if (explicit) add(i, { name: explicit.name, host: null, ...(l.code ? { coupon: l.code } : {}), sure: explicit.sure, ...(explicit.sure ? {} : { why: "may be another creator" }), store: explicit.sure });
+    if (explicit) add(i, { name: explicit.name, host: null, ...(l.code ? { coupon: l.code } : {}), sure: explicit.sure, ...(explicit.sure ? {} : { why: explicit.why ?? "may be another creator" }), store: explicit.sure });
     if (l.coupon || l.code) {
       if (market) return;
       let name = explicit?.name ?? (isLink ? cleanName(l.s.slice(0, l.s.match(COUPON)?.index ?? 0)) : null) ?? nameIn(l.s);
       let host = url ? hostOf(url) : null;
+      let from = -1;
       if (!name && !host && !isLink)
         for (const k of near(i)) {
           const n = info[k]!;
@@ -416,12 +443,20 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
           const u = store(k);
           if (u && !(n.coupon && n.code !== l.code)) host = hostOf(u);
           else if (n.promo || n.buy) name = nameIn(n.s);
-          if (name || host) break;
+          else if (n.urls.some((x) => kindOf(x) === "discord")) {
+            // "🟣 Saturn Store: discord.gg/x"
+            const label = cleanName(n.s);
+            if (label && storeLike(label)) name = label;
+          }
+          if (name || host) {
+            from = k;
+            break;
+          }
         }
       if (!name && host) name = nameFor(host, corpus);
       // A coupon with no code and no store says too little in a video; in a bio it may be one.
-      if (l.code) add(i, { name, host, coupon: l.code, sure: true, store: true });
-      else if (name || host) add(i, { name, host, sure: true, store: true });
+      if (l.code) add(i, { name, host, coupon: l.code, sure: true, store: true }, from);
+      else if (name || host) add(i, { name, host, sure: true, store: true }, from);
       else if (src.where !== "video") add(i, { name: null, host: null, sure: false, why: "a coupon, no code or store", store: true });
       return;
     }
@@ -431,9 +466,9 @@ function scan(text: string, src: Src, corpus: string, isLink = false): Signal[] 
       let host = url ? hostOf(url) : null;
       const next = !isLink && !host && lines[i + 1]?.trim() && !info[i + 1]!.off && !info[i + 1]!.coupon ? store(i + 1) : null;
       if (next) host = hostOf(next);
-      if (host) add(i, { name: nameFor(host, corpus), host, sure: true, store: true });
+      if (host) add(i, { name: nameFor(host, corpus), host, sure: true, store: true }, next ? i + 1 : -1);
       else if (name && (l.promo || storeLike(name))) add(i, { name, host: null, sure: true, store: true });
-      else if (l.promo && src.where !== "video" && !isLink) add(i, { name: null, host: null, sure: false, why: "cheap Robux, no store named", store: true });
+      else if (l.promo && !isLink && (src.where !== "video" || l.urls.some((u) => kindOf(u) === "discord" || SHORT.test(hostOf(u) ?? "")))) add(i, { name: null, host: null, sure: false, why: "cheap Robux, no store named", store: true });
     }
     if (PAID_TAG.test(l.s)) {
       const at = [...l.s.matchAll(/@[\w.]*\w/g)].map((m) => m[0]);
@@ -450,7 +485,7 @@ function scanLink(l: CreatorLink, src: Src, corpus: string, who: { name: string;
   const label = l.label && !DEFAULT_LABELS.has(l.label) && !urlsIn(l.label).length ? l.label.normalize("NFKC") : "";
   if (negated(label) || CREATOR_CODE.test(label)) return [];
   const line = `${label} ${l.url}`.trim();
-  const out = scan(line, src, corpus, true);
+  const out = scan(line, src, corpus, who, true);
   if (out.length || MARKET_WORD.test(label)) return out;
   const host = hostOf(url)!;
   const ev: PartnerEvidence = { ...src, text: quote(line) };
@@ -514,6 +549,18 @@ function merge(signals: Signal[], who: { name: string; handle: string | null }, 
     if (keys.length) join(s, keys);
     else unnamed.push(s);
   }
+  // "Eclipse" and eclipsebuxx.com in the same video are one: a name the other starts with, found together.
+  for (let i = 0; i < groups.length; i++)
+    for (let j = groups.length - 1; j > i; j--) {
+      const a = groups[i]!;
+      const b = groups[j]!;
+      const alike = [...a.keys].some((x) => [...b.keys].some((y) => x !== y && Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x))));
+      const together = a.sigs.some((x) => x.ev.where === "video" && b.sigs.some((y) => y.ev.url === x.ev.url));
+      if (!alike || !together || !a.sigs.some((x) => x.sure) || !b.sigs.some((x) => x.sure)) continue;
+      a.sigs.push(...b.sigs);
+      for (const k of b.keys) a.keys.add(k);
+      groups.splice(j, 1);
+    }
   const couponOf = (g: Group): string[] => g.sigs.flatMap((s) => [s.coupon, s.ref]).filter((x): x is string => !!x).map(foldKey);
   const bare: Signal[] = [];
   for (const s of unnamed) {
@@ -570,8 +617,8 @@ export function checkPartnership(t: LiveText, now = Date.now()): PartnershipChec
   const links = t.links.filter((l) => l.source !== "same person" && l.source !== "SpokPay CRM");
   const corpus = [bio, ...links.map((l) => l.label ?? ""), ...videos.flatMap((v) => [v.title, v.text])].join("\n");
   const signals: Signal[] = [];
-  if (bio) signals.push(...scan(bio, { where: "bio", source: t.bioSource }, corpus));
-  const inBio = new Set(urlsIn(bio));
+  if (bio) signals.push(...scan(bio, { where: "bio", source: t.bioSource }, corpus, t));
+  const inBio = new Set(urlsIn(bio).map((u) => normalizeUrl(u) ?? u));
   for (const l of links) {
     const page = l.source && t.pages.includes(l.source) ? l.source : null;
     // the bio's own links were read with the words around them
@@ -580,7 +627,7 @@ export function checkPartnership(t: LiveText, now = Date.now()): PartnershipChec
   }
   for (const v of videos) {
     const src: Src = { where: "video", source: v.title || "a video", url: v.url, ...(v.published_at ? { date: v.published_at } : {}) };
-    signals.push(...scan(v.title && !v.text.startsWith(v.title) ? `${v.title}\n\n${v.text}` : v.text, src, corpus));
+    signals.push(...scan(v.title && !v.text.startsWith(v.title) ? `${v.title}\n\n${v.text}` : v.text, src, corpus, t));
   }
   const partners = merge(signals, t, links);
   const missed = [...(t.bioRead ? [] : ["bio"]), ...(t.linksRead ? [] : ["links"]), ...t.missedPages, ...(t.videos ? [] : ["videos"])];
