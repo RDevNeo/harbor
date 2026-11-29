@@ -1,7 +1,9 @@
 // Pure helpers for the WhatsApp connection (ported from Person Hub's shell/whatsapp-core.cjs, itself
 // after Hub's mcp/src/whatsappstore.ts): jids, unwrapping, what a message says and carries, the chat
 // shape the Persons tab shows, ticks, presence, the profile photo cache, pacing and upload checks.
-import type { Attachment, Message, MessageStatus, OutgoingFile } from "../model/types.ts";
+import { waEmbed } from "../linkpreview.ts";
+import { cleanName } from "../model/richtext.ts";
+import type { Attachment, MentionRef, Message, MessageStatus, OutgoingFile } from "../model/types.ts";
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : {});
@@ -105,7 +107,9 @@ export interface Parsed {
   kind: string;
   text: string;
   media?: Media;
-  quoted?: { id: string; text: string };
+  quoted?: { id: string; text: string; mentioned?: string[] };
+  /** The jids its text mentions (as "@" and the part before their "@"). */
+  mentioned?: string[];
 }
 
 /** A file's extension for a mimetype's subtype when they differ (video/quicktime is a .mov). */
@@ -119,11 +123,14 @@ export function parseContent(message: unknown): Parsed | undefined {
   const m = obj(c[type]);
   const ctx = obj(m.contextInfo);
   const q = str(ctx.stanzaId);
-  const quoted = q !== undefined ? { id: q, text: parseContent(ctx.quotedMessage)?.text ?? "" } : undefined;
+  const inner = q !== undefined ? parseContent(ctx.quotedMessage) : undefined;
+  const quoted = q !== undefined ? { id: q, text: inner?.text ?? "", ...(inner?.mentioned ? { mentioned: inner.mentioned } : {}) } : undefined;
+  const mentioned = arr(ctx.mentionedJid).filter((x): x is string => typeof x === "string" && x.includes("@"));
   const out = (kind: string, text: string, med?: Media): Parsed => {
     const p: Parsed = { kind, text };
     if (med) p.media = med;
     if (quoted) p.quoted = quoted;
+    if (mentioned.length) p.mentioned = mentioned.slice(0, 100);
     return p;
   };
   switch (type) {
@@ -203,11 +210,25 @@ export function parseMediaUrl(url: string): { msgId: string; name: string; type:
   return { msgId, name: u.searchParams.get("name") || "file", type: u.searchParams.get("type") || "" };
 }
 
+/** Who a mentioned jid is: their name, and whether it's the account itself. */
+export type WaWho = (jid: string) => { name?: string; me?: boolean } | undefined;
+
+/** The mentions of a text, by what follows each one's @ (undefined when none). A number without a name reads "+…". */
+export function waMentions(jids: readonly string[] | undefined, who?: WaWho): MentionRef[] | undefined {
+  const out = (jids ?? []).map((raw): MentionRef => {
+    const jid = normJid(raw);
+    const id = jid.slice(0, jid.indexOf("@"));
+    const w = who?.(jid);
+    return { kind: "phone", id, name: cleanName(w?.name ?? "") || (isPhone(jid) ? `+${id}` : "unknown-user"), ...(w?.me ? { me: true as const } : {}) };
+  });
+  return out.length ? out : undefined;
+}
+
 /**
  * A Baileys message (as the engine hands it over, bytes as {$b}) → the chat shape the app uses.
  * `chat` is the direct chat's phone jid (lids resolved by the caller). Media gets a chwa:// URL.
  */
-export function slimWa(rawv: unknown, chat: string, connId: string): Message | undefined {
+export function slimWa(rawv: unknown, chat: string, connId: string, who?: WaWho): Message | undefined {
   const raw = obj(rawv);
   const k = obj(raw.key);
   const id = str(k.id);
@@ -241,7 +262,16 @@ export function slimWa(rawv: unknown, chat: string, connId: string): Message | u
     if (wf) a.waveform = wf;
     out.attachments = [a];
   }
-  if (p.quoted) out.reply = { id: p.quoted.id, content: p.quoted.text };
+  if (p.quoted) {
+    out.reply = { id: p.quoted.id, content: p.quoted.text };
+    const named = waMentions(p.quoted.mentioned, who);
+    if (named) out.reply.mentions = named;
+  }
+  const mentions = waMentions(p.mentioned, who);
+  if (mentions) out.mentions = mentions;
+  // the link preview the sender's WhatsApp put in
+  const preview = waEmbed(obj(unwrap(raw.message).extendedTextMessage));
+  if (preview) out.embeds = [preview];
   return out;
 }
 

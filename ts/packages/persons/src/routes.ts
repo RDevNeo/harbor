@@ -13,9 +13,12 @@ import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
 import { groupOf, isSpokpayGroup } from "./model/spokpay-group.ts";
 import { cleanUsername, isDiscordId, isEmail, joinScope, normalizeData, personLabel, searchText } from "./model/data.ts";
+import { embedCard, embedFile } from "./model/embeds.ts";
+import { messageText, plainText, richText, withMentions, type Mentionable } from "./model/richtext.ts";
+import { previewLink, type LinkPreviews } from "./linkpreview.ts";
 import { headerStatus } from "./model/presence.ts";
 import { seenOf } from "./model/readState.ts";
-import type { AppData, ChannelKind, Message, OutgoingFile, Person, SectionId, Store } from "./model/types.ts";
+import type { AppData, ChannelKind, EmbedMedia, Message, OutgoingFile, Person, SectionId, Store } from "./model/types.ts";
 import { Avatars, pictureUrls, storeImageFile, whatsappNumber } from "./avatars.ts";
 import { normalizeSocials } from "./socials.ts";
 import type { ConnView, PersonsService, RowInfo } from "./service.ts";
@@ -98,7 +101,7 @@ export class PersonsRoutes {
   /** WhatsApp photos by number: file or null (asked once per run per number). */
   private waPhotos = new Map<string, string | null>();
 
-  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string } = {}) {
+  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
     this.avatars = new Avatars(s.dir, () => s.touch());
   }
 
@@ -122,6 +125,7 @@ export class PersonsRoutes {
       if (rest[0] === "chat" && rest[1]) {
         if (m === "GET" && rest.length === 2) return await this.chat(rest[1], c);
         if (m === "POST" && rest[2] === "send") return await this.send(rest[1], obj(c.body));
+        if (m === "POST" && rest[2] === "previews") return this.askPreviews(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "read") return this.read(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "ai-seen") return this.aiSeen(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "unread") return this.unread(rest[1], obj(c.body));
@@ -171,6 +175,7 @@ export class PersonsRoutes {
       if (rest[0] === "audio") return await this.audioRoute(m, rest[1] ?? "", obj(c.body));
       if (m === "GET" && rest[0] === "img") return await this.img(rest, c);
       if (m === "GET" && rest[0] === "file") return await this.file(c);
+      if (m === "GET" && rest[0] === "embed-file") return await this.embedFile(c);
       if (m === "GET" && rest[0] === "poster") return await this.poster(c);
     } catch (e) {
       return err(500, e instanceof Error ? e.message : String(e));
@@ -261,6 +266,14 @@ export class PersonsRoutes {
     } else if (rest[1] === "url") {
       const u = q(c, "u") ?? "";
       if (/^https:\/\//.test(u)) f = this.avatars.file(u) ?? (await this.avatars.fetch(u));
+    } else if (rest[1] === "embed") {
+      // a preview's picture (an address a stranger wrote): safeget.ts's rules
+      f = (await this.extra.previews?.picture(q(c, "u") ?? "")) ?? null;
+    } else if (rest[1] === "msg") {
+      // the small picture that came in a WhatsApp message's link preview
+      const m = this.s.view(q(c, "account") ?? "")?.convos[q(c, "peer") ?? ""]?.messages.find((x) => x.id === q(c, "id"));
+      const data = m?.embeds?.find((e) => e.thumbnail?.data)?.thumbnail?.data;
+      f = (data && (await this.extra.previews?.inline(data))) || null;
     } else if (rest[1] === "store" && rest[2]) {
       const st = d.stores.find((x) => x.id === decodeURIComponent(rest[2]!));
       if (st) f = storeImageFile(this.s.dir, st);
@@ -280,6 +293,57 @@ export class PersonsRoutes {
     if (size > 20 << 20) return err(413, "too large for the phone");
     const out = Avatars.read(f);
     return out ? ok({ ...out, name, size }) : err(404, "gone");
+  }
+
+  /** `GET embed-file?u=&video=`: a direct picture, GIF or video link of a message, downloaded once (safeget.ts's rules);
+   *  answers as `file` does. */
+  private async embedFile(c: Call): Promise<Reply> {
+    const f = (await this.extra.previews?.media(q(c, "u") ?? "", q(c, "video") === "1", q(c, "gif") === "1")) ?? null;
+    if (!f) return err(404, "it couldn't be downloaded");
+    const size = statSync(f).size;
+    if (q(c, "path") === "1") return ok({ path: f, size });
+    if (size > 20 << 20) return err(413, "too large for the phone");
+    const out = Avatars.read(f);
+    return out ? ok({ ...out, size }) : err(404, "gone");
+  }
+
+  /**
+   * `POST chat/{person}/previews { section?, account?, ids }`: these messages are on screen and say `preview: true`;
+   * their links' previews are fetched (linkpreview.ts) and the chat changes when one comes. Only messages of the
+   * chat's, and the link is picked here: nothing else can be asked for.
+   */
+  private askPreviews(personId: string, b: Record<string, unknown>): Reply {
+    const p = this.s.person(decodeURIComponent(personId));
+    const previews = this.extra.previews;
+    if (!p || !previews) return ok({ ok: false });
+    const { choices } = this.chatConn(p, sectionOf(str(b.section)), str(b.account));
+    const ids = new Set((Array.isArray(b.ids) ? b.ids : []).filter((x): x is string => typeof x === "string").slice(0, 60));
+    for (const { m, chat } of this.timeline(choices)) {
+      if (!ids.has(m.id) || !previewLink(m, chat.conn.kind)) continue;
+      const ask = (): void => {
+        // Discord's own embed may have come meanwhile, or the message been deleted
+        const now = this.s.view(chat.conn.id)?.convos[chat.peer]?.messages.find((x) => x.id === m.id);
+        const link = now ? previewLink(now, chat.conn.kind) : null;
+        if (link) void previews.ask(link);
+      };
+      // Discord makes its embeds a few seconds after the message
+      const wait = chat.conn.kind === "discord" ? Date.parse(m.timestamp) + 20_000 - Date.now() : 0;
+      if (wait > 0) setTimeout(ask, Math.min(wait, 20_000)).unref?.();
+      else ask();
+    }
+    return ok({ ok: true });
+  }
+
+  /** Who a Discord chat's messages can mention: the person and the account itself. */
+  private mentionables(p: Person, ch: ChatRef<ConnView>): Mentionable[] {
+    if (ch.conn.kind !== "discord") return [];
+    const own = p.discordId === ch.peer;
+    const as = own ? undefined : p.identities?.find((i) => i.kind === "discord" && i.value === ch.peer);
+    const username = (own ? p.discordUsername : as?.username) ?? "";
+    const out: Mentionable[] = [{ id: ch.peer, name: (own ? p.displayName : as?.displayName) || username || personLabel(p), username }];
+    const me = ch.conn.state.me;
+    if (me?.id) out.push({ id: me.id, name: me.globalName || me.username, username: me.username });
+    return out;
   }
 
   /**
@@ -641,7 +705,7 @@ export class PersonsRoutes {
 
   private msgJson(m: Message, ch: ChatRef<ConnView>, mine: Map<string, Message>, choices: ChatRef<ConnView>[]): Json {
     const conn = ch.conn;
-    const files = (m.attachments ?? []).map((a, i) => {
+    const files: Record<string, Json>[] = (m.attachments ?? []).map((a, i) => {
       const kind = attachmentKind(a, m.voice);
       const key = audioKey(conn.id, m.id, i);
       const meta = kind === "audio" ? this.extra.audio?.meta(key) : undefined;
@@ -665,10 +729,50 @@ export class PersonsRoutes {
     });
     const r = m.reply;
     const quoted = r ? mine.get(r.id) : undefined;
+    // embeds as the service sent them, else the preview Hub made of the link; direct pictures, GIFs and videos are
+    // drawn and opened as attachments are, the rest as cards
+    const link = this.extra.previews ? previewLink(m, conn.kind) : null;
+    const made = link ? this.extra.previews?.known(link) : undefined;
+    const embeds = m.embeds ?? (made ? [made] : []);
+    const src = (x: EmbedMedia): string => (x.data ? `/v1/persons/img/msg?account=${encodeURIComponent(conn.id)}&peer=${encodeURIComponent(ch.peer)}&id=${encodeURIComponent(m.id)}` : `/v1/persons/img/embed?u=${encodeURIComponent(x.proxy ?? x.url)}`);
+    const cards: Json[] = [];
+    let direct = 0;
+    for (const e of embeds) {
+      const f = embedFile(e);
+      if (!f) {
+        cards.push(json(embedCard(e, src, (t) => plainText({ content: t, ...(m.mentions ? { mentions: m.mentions } : {}) }))));
+        continue;
+      }
+      direct++;
+      files.push({
+        name: f.name,
+        url: `/v1/persons/embed-file?u=${encodeURIComponent(f.src)}${f.video ? "&video=1" : ""}${f.gif ? "&gif=1" : ""}`,
+        raw: f.src,
+        type: null,
+        size: null,
+        width: f.width,
+        height: f.height,
+        kind: f.video ? "video" : "image",
+        image: !f.video,
+        video: f.video,
+        ...(f.video ? { poster: f.poster ? `/v1/persons/img/embed?u=${encodeURIComponent(f.poster)}` : "" } : {}),
+        duration: null,
+        embed: true,
+        gif: f.gif,
+      });
+    }
+    const shown = richText(m.content, m.mentions);
     return {
       id: m.id,
       fromMe: m.fromMe,
-      text: m.content,
+      // names, not tokens (custom emoji stay: the bubble draws them); `marks`: where the mentions are in it
+      text: conn.kind === "discord" || m.mentions ? shown.text : m.content,
+      marks: conn.kind === "discord" || m.mentions ? json(shown.marks) : [],
+      // nothing but the link of the picture or GIF under it
+      hideText: direct === 1 && embeds.length === 1 && /^https?:\/\/\S+$/.test(m.content.trim()),
+      cards,
+      // a link without a preview yet: one is made once the message is on screen (POST …/previews)
+      preview: !!link && made === undefined,
       at: m.timestamp,
       edited: !!m.edited,
       subject: m.subject ?? null,
@@ -677,7 +781,7 @@ export class PersonsRoutes {
       voice: !!m.voice,
       embed: !!m.embed,
       forwarded: !!m.forwarded,
-      reply: r ? { id: r.id, text: quoted?.content ?? r.content ?? (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
+      reply: r ? { id: r.id, text: quoted ? messageText(quoted) : r.content !== undefined ? plainText(r) : (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
       files,
       channel: this.channelJson(ch, choices),
       ai: false,
@@ -754,13 +858,15 @@ export class PersonsRoutes {
     };
     const typing = typingOf(picked) ?? choices.map(typingOf).find(Boolean);
     const status = headerStatus(conn.kind, this.s.presenceOf(picked.peer), cur.lastSeen[picked.peer], typing);
-    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => ({ key: o.key, text: o.text, status: o.status, error: o.error ?? null, open: o.open ?? null, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) })));
+    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => ({ key: o.key, text: ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))).text : o.text, status: o.status, error: o.error ?? null, open: o.open ?? null, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) })));
     return ok({
       person: { ...personJson, status: status ? { text: status.text, tone: TONE[status.tone] ?? "muted" } : null },
       // `id` is the chat's key ("<connection>:<who>"): what `account` takes back; `conn` the connection
       account: { id: chatKey(picked), conn: conn.id, kind: conn.kind, section: conn.section, label: this.connLabel(cur), to: this.chatLabel(picked, choices), connected: cur.connected },
       accounts: choices.map((x) => ({ id: chatKey(x), conn: x.conn.id, kind: x.conn.kind, label: this.connLabel(x.conn), to: this.chatLabel(x, choices), connected: x.conn.connected })),
       peer: picked.peer,
+      // Discord: who the composer's @ offers (`send` turns "@Name" into the mention)
+      mentionables: json(this.mentionables(p, picked)),
       // Discord: where this account stands with them (the header's Add friend); null on the other channels
       relation: conn.kind === "discord" && cur.connected ? (cur.relations?.[picked.peer] ?? "none") : null,
       typing: typing ?? null,
@@ -788,7 +894,7 @@ export class PersonsRoutes {
   private async send(personId: string, b: Record<string, unknown>): Promise<Reply> {
     const r = this.resolve(personId, b);
     if (!r) return err(404, "no channel to send through");
-    const text = str(b.text) ?? "";
+    const text = withMentions(str(b.text) ?? "", this.mentionables(r.p, { conn: r.conn, peer: r.peer }));
     const files: OutgoingFile[] = (Array.isArray(b.files) ? b.files : []).map((x) => {
       const f = obj(x);
       // a video (or any large file) comes ahead through /v1/upload: {name, type, upload: id}

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SECTION_LABEL } from "./model/accounts.ts";
 import { personLabel } from "./model/data.ts";
+import { messageText } from "./model/richtext.ts";
 import type { AppData, ChannelKind, Message, Person, SectionId } from "./model/types.ts";
 import { writeAtomic } from "./store.ts";
 import { formatDuration } from "./model/conversation.ts";
@@ -62,7 +63,7 @@ export function aiContext(o: { person: Person; section: SectionId; data: Pick<Ap
   const line = (m: Message): string => {
     const files = attachmentsLine(m, o.transcriptOf);
     const subj = m.subject ? ` (subject: ${m.subject})` : "";
-    const text = m.content.replace(/\n+/g, " ⏎ ");
+    const text = messageText(m).replace(/\n+/g, " ⏎ ");
     return `[${m.timestamp.slice(0, 16).replace("T", " ")}] ${m.fromMe ? (o.me ? `Me (${o.me})` : "Me") : name}${subj}: ${text}${text && files ? " " : ""}${files}`;
   };
   return [

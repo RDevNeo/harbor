@@ -3,6 +3,7 @@
 
 import { plainEmoji } from "./emoji.ts";
 import { attachTypeOf } from "./attachkind.ts";
+import type { MarkJson, MentionableJson } from "./marks.ts";
 
 export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
 
@@ -372,10 +373,13 @@ export function listRows(s: StateJson, q: string, open: UiState["open"]): Row[] 
 // ---------- chat ----------
 
 /** An attachment; audio ones carry their key (play, transcribe), bars 0..1, whether it was played and its transcript. */
-export interface FileJson { name: string; url: string; raw: string; type: string | null; size: number | null; width: number | null; height: number | null; kind: string; image: boolean; video?: boolean; poster?: string; duration: number | null; audio?: string; bars?: number[] | null; played?: boolean; transcript?: string | null; transcribing?: boolean; transcriptFailed?: boolean }
+export interface FileJson { name: string; url: string; raw: string; type: string | null; size: number | null; width: number | null; height: number | null; kind: string; image: boolean; video?: boolean; poster?: string; duration: number | null; audio?: string; bars?: number[] | null; played?: boolean; transcript?: string | null; transcribing?: boolean; transcriptFailed?: boolean; embed?: boolean; gif?: boolean }
+/** A link preview or an embed under a message (the engine's model/embeds.ts Card): its pictures are routes. */
+export interface CardPicJson { src: string; w: number | null; h: number | null }
+export interface CardJson { url: string | null; site: string; author: string; authorUrl: string | null; title: string; text: string; color: string | null; fields: { name: string; value: string; inline: boolean }[]; footer: string; thumb: CardPicJson | null; media: (CardPicJson & { play: boolean }) | null }
 /** The chat a message is in (a person's page shows every chat of theirs in one timeline). */
 export interface ChannelJson { key: string; kind: string; label: string }
-export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; channel?: ChannelJson }
+export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; channel?: ChannelJson; marks?: MarkJson[]; cards?: CardJson[]; hideText?: boolean; preview?: boolean }
 export interface OutJson { key: string; text: string; status: string; error: string | null; open?: string | null; at: string; subject: string | null; files: { name: string; type: string; size: number }[]; channel?: ChannelJson }
 /** An answer's pieces (the engine's persons aiparts.ts): markdown, and the messages it drafted for the person (```reply). */
 export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string };
@@ -408,6 +412,8 @@ export interface ChatJson {
   peer: string | null;
   /** Discord: friend | sent | incoming | blocked | none; null on the other channels (or signed out). */
   relation?: string | null;
+  /** Discord: who the composer's @ offers. */
+  mentionables?: MentionableJson[];
   typing: string | null;
   more: boolean;
   unreadFrom: string | null;
@@ -455,6 +461,12 @@ export interface ImgTile {
   poster?: string;
   dur?: string;
   size?: number | null;
+  /** A GIF (a looping video): "GIF" in the corner. */
+  gif?: boolean;
+  /** From a link, not an attachment: gone when it can't be had. */
+  embed?: boolean;
+  /** Its place among the message's pictures and videos (what a click opens). */
+  at?: number;
   /** A picture the image decoder can't read (HEIC, BMP…): drawn from an ffmpeg still of it. */
   still?: boolean;
 }
@@ -481,6 +493,31 @@ export function restFiles(m: Pick<MsgJson, "files" | "voice">): FileJson[] {
   return m.files.filter((f) => !f.image && !f.video && f !== sound);
 }
 
+/** A card as its bubble draws it: the large picture's size is known before it loads, so nothing moves when it does. */
+export interface CardRow {
+  card: CardJson;
+  /** "" none (or it couldn't be had). */
+  thumb: string;
+  media: string;
+  mediaW: number;
+  mediaH: number;
+}
+
+/** The widest a card's large picture is (persons.slint CARD-W less its bar and padding). */
+export const CARD_MEDIA = 290;
+
+/** The cards without the pictures that couldn't be had (`gone`: routes), and without a card left with nothing. */
+export function cardRows(cards: readonly CardJson[], gone: ReadonlySet<string> = new Set()): CardRow[] {
+  return cards
+    .map((card): CardRow => {
+      const m = card.media && !gone.has(card.media.src) ? card.media : null;
+      // a picture of unknown size is drawn 16:9; a wide one fills the card
+      const [w, h] = !m ? [0, 0] : m.w && m.h ? fitImage(m.w, m.h, CARD_MEDIA, 300) : [CARD_MEDIA, Math.round((CARD_MEDIA * 9) / 16)];
+      return { card, thumb: card.thumb && !gone.has(card.thumb.src) ? card.thumb.src : "", media: m ? m.src : "", mediaW: w, mediaH: h };
+    })
+    .filter((r) => r.media || r.thumb || r.card.title || r.card.text || r.card.author || r.card.footer || r.card.fields.length > 0 || r.card.site);
+}
+
 /** One chat row (PMsg); `images`: every picture of the message, tiled in a box of `imgW` × `imgH`. */
 export interface MsgRow {
   kind: "msg" | "day" | "unread" | "subject" | "ai" | "out" | "proposal" | "proposing";
@@ -496,6 +533,11 @@ export interface MsgRow {
   imgW: number;
   imgH: number;
   files: FileRow[];
+  /** Where the mentions are in `text`. */
+  marks: readonly MarkJson[];
+  cards: readonly CardRow[];
+  /** Its link has no preview yet: asked for once it's drawn. */
+  needPreview: boolean;
   first: boolean;
   failed: boolean;
   /** Failed on Discord's captcha: the click's menu opens it in Discord's app. */
@@ -557,9 +599,10 @@ export function fitImage(w: number | null, h: number | null, maxW = 280, maxH = 
 
 /** A message's pictures in its bubble: one keeps its ratio (`fitImage`); more go two by two in cropped cells (an
  * odd last one takes the whole width). Returns the tiles and the box they fill. */
-export function imageTiles(imgs: readonly { url: string; name?: string; type?: string | null; width: number | null; height: number | null; video?: boolean; poster?: string; duration?: number | null; size?: number | null }[], maxW = 280, cellH = 180, gap = 6): { tiles: ImgTile[]; w: number; h: number } {
+export function imageTiles(imgs: readonly { url: string; name?: string; type?: string | null; width: number | null; height: number | null; video?: boolean; poster?: string; duration?: number | null; size?: number | null; gif?: boolean; embed?: boolean }[], maxW = 280, cellH = 180, gap = 6): { tiles: ImgTile[]; w: number; h: number } {
   if (!imgs.length) return { tiles: [], w: 0, h: 0 };
-  const extra = (f: (typeof imgs)[number]): Partial<ImgTile> => (f.video ? { video: true, poster: f.poster ?? "", dur: f.duration ? duration(f.duration) : "", size: f.size ?? null } : needsStill(f.name ?? "", f.type) ? { still: true } : {});
+  const extra = (f: (typeof imgs)[number]): Partial<ImgTile> => ({ ...(f.embed ? { embed: true } : {}), ...(f.gif ? { gif: true } : {}), ...kind(f) });
+  const kind = (f: (typeof imgs)[number]): Partial<ImgTile> => (f.video ? { video: true, poster: f.poster ?? "", dur: f.duration ? duration(f.duration) : "", size: f.size ?? null } : needsStill(f.name ?? "", f.type) ? { still: true } : {});
   if (imgs.length === 1) {
     const f = imgs[0]!;
     // a video of unknown size is drawn 16:9 (WhatsApp's and Discord's usually say theirs)
@@ -577,7 +620,7 @@ export function imageTiles(imgs: readonly { url: string; name?: string; type?: s
 }
 
 /** An empty chat row of a kind (the fields every PMsg carries). */
-export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], first: true, failed: false, inDiscord: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
+export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], marks: [], cards: [], needPreview: false, first: true, failed: false, inDiscord: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
 
 /** A turn with the Person AI as its bubble: the user's note ("out", to the AI) or the AI's answer in parts. */
 export function aiRow(a: AiJson): MsgRow {
@@ -641,7 +684,8 @@ export function shownFor(rows: readonly { id: string }[], id: string, shown: num
   return Math.max(shown, Math.min(rows.length, rows.length - i + 8));
 }
 
-export function chatRows(c: ChatJson, now = Date.now()): MsgRow[] {
+/** `gone`: routes of links' pictures that couldn't be had (hidden). */
+export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string> = new Set()): MsgRow[] {
   type Item = { at: string; row: MsgRow };
   const items: Item[] = [];
   const blank = blankRow;
@@ -651,7 +695,8 @@ export function chatRows(c: ChatJson, now = Date.now()): MsgRow[] {
   for (const m of c.messages) {
     const r = blank("msg", m.id);
     r.mine = m.fromMe;
-    r.text = m.text || (m.embed ? "(embed)" : "");
+    r.cards = cardRows(m.cards ?? [], gone);
+    r.needPreview = !!m.preview;
     r.time = hhmm(m.at);
     r.meta = [m.edited ? "edited" : "", m.fromMe && m.status ? TICKS[m.status] ?? "" : ""].filter(Boolean).join(" · ");
     if (m.reply) {
@@ -659,9 +704,14 @@ export function chatRows(c: ChatJson, now = Date.now()): MsgRow[] {
       r.replyId = m.reply.id;
     } else if (m.forwarded) r.reply = "Forwarded";
     // every picture and video shown in the bubble (none of them again as a file below it)
-    const imgs = m.files.filter((f) => f.image || f.video);
+    const pics = m.files.filter((f) => f.image || f.video);
+    const imgs = pics.filter((f) => !f.embed || !gone.has(f.url));
     const box = imageTiles(imgs);
-    r.images = box.tiles;
+    // a picture's own link says nothing more, unless the picture couldn't be had
+    const hide = !!m.hideText && imgs.some((f) => f.embed);
+    r.text = hide ? "" : m.text || (m.embed && !imgs.length && !r.cards.length ? "(embed)" : "");
+    r.marks = hide ? [] : (m.marks ?? []);
+    r.images = box.tiles.map((t, i) => (imgs.length === pics.length ? t : { ...t, at: pics.indexOf(imgs[i]!) }));
     r.imgW = box.w;
     r.imgH = box.h;
     const sound = m.files.find((f) => !f.image && !f.video && (f.kind === "audio" || m.voice));

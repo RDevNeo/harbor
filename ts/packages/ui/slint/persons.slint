@@ -52,7 +52,38 @@ export struct PImg {
     video: bool,
     dur: string,
     loading: bool,
+    // what a click opens (its place among the message's pictures and videos)
+    at: int,
 }
+
+// A word of a mention in a message's text (UTF-8 offsets; `next`: the mention's next word), `me`: the account itself.
+export struct PPill { from: int, to: int, next: int, me: bool }
+
+// A link's preview or a bot's embed under a message (view.ts cardRows). `media`: the large picture at its drawn size
+// (known before it's here), `play`: it stands for a video, which opens in the browser.
+export struct PCardField { name: string, value: string }
+export struct PCard {
+    site: string,
+    author: string,
+    author-url: string,
+    title: string,
+    url: string,
+    text: string,
+    footer: string,
+    accent: color,
+    has-accent: bool,
+    fields: [PCardField],
+    thumb: image,
+    has-thumb: bool,
+    media: image,
+    has-media: bool,
+    media-w: length,
+    media-h: length,
+    play: bool,
+}
+
+// Someone the composer's @ offers.
+export struct PMention { id: string, name: string, username: string, hi: bool }
 
 // An emoji drawn as a picture or a glyph: a Discord custom emoji inside a message's text (its gap's UTF-8 offsets
 // `from`..`to` in the drawn text, emoji.ts inlineLayout), or one of a big emoji-only message's (`text`: a Unicode one).
@@ -133,6 +164,11 @@ export struct PMsg {
     // The web addresses in `text` (links.ts): their words, clickable over it, and the text drawn with them as links.
     links: [MdLink],
     styled: styled-text,
+    // `styled` is what's drawn (it has addresses or mentions); the mentions' pills, and whether one is the account's.
+    rich: bool,
+    pills: [PPill],
+    mentions-me: bool,
+    cards: [PCard],
 }
 
 // Someone to link with (the Link with… picker), or someone linked (the panel's LINKED).
@@ -246,6 +282,8 @@ export global PersonsBus {
     in-out property <int> draft-anchor;
     in property <int> cursor-to;
     in property <int> cursor-rev;
+    // the composer's @ list (Discord): who fits what's typed, over the composer
+    in property <[PMention]> mention-rows;
     // the emoji picker over the composer's smiley button (its corner at emoji-x, emoji-y, window coordinates)
     in-out property <bool> emoji-open;
     in property <length> emoji-x;
@@ -395,6 +433,10 @@ export global PersonsBus {
     callback open-image(string, int);
     callback cancel-reply();
     callback attach();
+    callback open-card(string, int); // a card's large picture: the lightbox, or a video's page
+    callback mention-check(); // the draft or its cursor changed: is an @ being written there?
+    callback mention-nav(string); // "up" | "down" | "pick" | "escape"
+    callback mention-pick(string);
     callback emoji-toggle(length, length); // the smiley button: opens (at its corner) or closes the picker
     callback emoji-tab(int);
     callback emoji-search(string);
@@ -1314,6 +1356,255 @@ component EmojiLayer {
     }
 }
 
+// The mentions' pills, under the drawn text: each word found where it's drawn, as EmojiLayer finds a gap.
+component PillLayer {
+    in property <string> plain;
+    in property <[PPill]> pills;
+    in property <length> size;
+    property <length> line: one.preferred-height;
+    property <Point> at;
+    function where(offset: int) -> Point {
+        probe.set-selection-offsets(offset, offset);
+        return root.at;
+    }
+    function tint(me: bool) -> color {
+        return me ? Theme.amber-700.with-alpha(Theme.dark ? 0.28 : 0.35) : Theme.blue-700.with-alpha(Theme.dark ? 0.24 : 0.14);
+    }
+    one := Text {
+        visible: false;
+        text: "X";
+        font-size: root.size;
+        font-family: "Geist";
+    }
+    probe := TextInput {
+        visible: false;
+        enabled: false;
+        read-only: true;
+        width: root.width;
+        height: root.height;
+        text: root.plain;
+        font-size: root.size;
+        font-family: "Geist";
+        wrap: word-wrap;
+        cursor-position-changed(p) => {
+            root.at = p;
+        }
+    }
+    for p in root.pills: spot := Rectangle {
+        property <Point> a;
+        property <Point> b;
+        property <bool> placed;
+        property <length> w-now: root.width;
+        property <length> size-now: root.size;
+        property <string> text-now: root.plain;
+        property <int> from-now: p.from;
+        property <int> next-now: p.next;
+        property <bool> same: self.b.y == self.a.y;
+        function place() {
+            self.a = root.where(p.from);
+            let end = root.where(p.to);
+            let next = root.where(p.next);
+            self.b = next.y == end.y ? next : end;
+            // Before the window can lay text out, every offset is at 0,0: try again shortly.
+            self.placed = root.width > 0 && (self.b.x != self.a.x || self.b.y != self.a.y);
+        }
+        init => {
+            self.place();
+        }
+        changed w-now => {
+            self.place();
+        }
+        changed size-now => {
+            self.place();
+        }
+        changed text-now => {
+            self.place();
+        }
+        changed from-now => {
+            self.place();
+        }
+        changed next-now => {
+            self.place();
+        }
+        Timer {
+            interval: 100ms;
+            running: !spot.placed && root.width > 0;
+            triggered => {
+                spot.place();
+            }
+        }
+        if spot.placed: Rectangle {
+            x: spot.a.x - 2px;
+            y: spot.a.y;
+            width: (spot.same ? spot.b.x : root.width) - spot.a.x + 4px;
+            height: root.line;
+            border-radius: 3px;
+            background: root.tint(p.me);
+        }
+        if spot.placed && !spot.same && spot.b.x > 0: Rectangle {
+            x: 0;
+            y: spot.b.y;
+            width: spot.b.x + 2px;
+            height: root.line;
+            border-radius: 3px;
+            background: root.tint(p.me);
+        }
+    }
+}
+
+// A link in a card: one colour, underlined while hovered, its address as the tip.
+component CardLink inherits Rectangle {
+    in property <string> text;
+    in property <string> url;
+    in property <length> size: 13px;
+    in property <int> weight: 600;
+    in property <color> ink: Theme.blue-900;
+    height: t.preferred-height;
+    t := Text {
+        width: parent.width;
+        text: root.text;
+        font-size: root.size;
+        font-weight: root.weight;
+        color: root.url != "" ? root.ink : Theme.fg;
+        wrap: word-wrap;
+    }
+    if root.url != "": TipArea {
+        tip: root.url;
+        clicked => {
+            PersonsBus.open-url(root.url);
+        }
+    }
+}
+
+// A link's preview or a bot's embed (PCard), as Discord's: its site, author, title, text and fields beside a small
+// picture, then the large one (its place kept before it loads), the footer; the accent colour on the left.
+component EmbedCard {
+    in property <PCard> c;
+    callback open();
+    height: frame.height;
+    frame := Rectangle {
+        height: body.preferred-height;
+        border-radius: 8px;
+        clip: true;
+        background: Theme.fg.with-alpha(0.05);
+        Rectangle {
+            x: 0;
+            width: 4px;
+            background: root.c.has-accent ? root.c.accent : Theme.gray-500;
+        }
+        body := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            if root.c.site != "" || root.c.author != "" || root.c.title != "" || root.c.text != "" || root.c.has-thumb: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 4px;
+                    if root.c.site != "": Text {
+                        text: root.c.site;
+                        font-size: 11px;
+                        color: Theme.subtle;
+                        overflow: elide;
+                    }
+                    if root.c.author != "": CardLink {
+                        text: root.c.author;
+                        url: root.c.author-url;
+                        size: 12px;
+                        ink: Theme.fg;
+                    }
+                    if root.c.title != "": CardLink {
+                        text: root.c.title;
+                        url: root.c.url;
+                    }
+                    if root.c.text != "": Text {
+                        text: root.c.text;
+                        font-size: 12.5px;
+                        color: Theme.fg.with-alpha(0.85);
+                        wrap: word-wrap;
+                    }
+                }
+                if root.c.has-thumb: VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 4px;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.c.thumb;
+                            image-fit: contain;
+                        }
+                    }
+                }
+            }
+            for f in root.c.fields: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: f.name;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: f.value;
+                    font-size: 12.5px;
+                    color: Theme.fg.with-alpha(0.85);
+                    wrap: word-wrap;
+                }
+            }
+            if root.c.has-media: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: root.c.media-w;
+                    height: root.c.media-h;
+                    border-radius: 6px;
+                    clip: true;
+                    background: Theme.fg.with-alpha(0.06);
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.c.media;
+                        image-fit: cover;
+                    }
+                    if root.c.play: Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 24px;
+                        background: black.with-alpha((media-ta.has-hover ? 210 : 150) / 255);
+                        Glyph {
+                            x: 2px;
+                            width: parent.width;
+                            height: parent.height;
+                            icon: Icons.play;
+                            size: 22px;
+                            color: white;
+                        }
+                    }
+                    media-ta := TipArea {
+                        tip: root.c.play ? "Watch in the browser" : "";
+                        clicked => {
+                            root.open();
+                        }
+                    }
+                }
+            }
+            if root.c.footer != "": Text {
+                text: root.c.footer;
+                font-size: 11px;
+                color: Theme.subtle;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // A file below a bubble's text (PFile): a card with its type's icon and extension (a spinner while a click downloads
 // it), its name and "PDF · 2 pages · 65 KB"; a PDF shows the top of its first page over that (a picture or video sent
 // as a file, its still). A click opens it: Hub's lightbox for pictures and videos, the system's app for the rest.
@@ -1440,7 +1731,7 @@ component Bubble {
     property <length> text-w: min(root.max-w - 2 * pad-x, root.jumbo ? m.jumbo.length * 52px - 4px : body.preferred-width);
     // "TO THE AI · 00:00" fits.
     property <length> label-w: thread ? 124px : 0px;
-    property <length> w: ai ? root.max-w : max(max(root.m.has-image ? root.m.img-w : 0px, label-w), max(text-w, root.m.has-audio ? 280px : root.m.failed && root.m.meta != "" ? 260px : root.m.has-files ? 260px : root.m.has-reply ? 220px : 60px)) + 2 * pad-x;
+    property <length> w: ai ? root.max-w : max(max(root.m.has-image ? root.m.img-w : 0px, label-w), max(text-w, root.m.cards.length > 0 ? 322px : root.m.has-audio ? 280px : root.m.failed && root.m.meta != "" ? 260px : root.m.has-files ? 260px : root.m.has-reply ? 220px : 60px)) + 2 * pad-x;
     height: lay.preferred-height;
     lay := HorizontalLayout {
         width: root.width;
@@ -1450,8 +1741,8 @@ component Bubble {
             width: min(root.max-w, root.w);
             border-radius: Ds.radius-xl;
             background: root.bg;
-            border-width: root.m.failed ? 1px : root.thread ? 1px : 0px;
-            border-color: root.m.failed ? Theme.red-800 : root.ai-ink.with-alpha(Theme.dark ? 0.22 : 0.18);
+            border-width: root.m.failed || root.thread || root.m.mentions-me ? 1px : 0px;
+            border-color: root.m.failed ? Theme.red-800 : root.m.mentions-me ? Theme.amber-700.with-alpha(0.55) : root.ai-ink.with-alpha(Theme.dark ? 0.22 : 0.18);
             col := VerticalLayout {
                 padding-top: root.thread ? Ds.sp5 : 8px;
                 padding-bottom: root.thread ? Ds.sp6 : 8px;
@@ -1593,7 +1884,7 @@ component Bubble {
                         tile-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                PersonsBus.open-image(root.m.id, i);
+                                PersonsBus.open-image(root.m.id, p.at);
                             }
                         }
                     }
@@ -1635,16 +1926,24 @@ component Bubble {
                 Rectangle {
                     visible: !root.ai && root.m.text != "" && !root.jumbo;
                     height: self.visible ? body.preferred-height : 0px;
-                    // the text's size; drawn by Linked instead when it has addresses (in the link colour, clickable)
+                    if root.m.pills.length > 0 && !root.ai: PillLayer {
+                        width: parent.width;
+                        height: parent.height;
+                        plain: root.m.text;
+                        pills: root.m.pills;
+                        size: Ds.t-body;
+                    }
+                    // the text's size; drawn by Linked instead when it has addresses (clickable) or mentions, both in
+                    // the link colour
                     body := Text {
                         width: parent.width;
                         height: parent.height;
                         text: root.ai ? "" : root.m.text;
                         font-size: Ds.t-body;
-                        color: root.m.links.length > 0 ? transparent : Theme.fg;
+                        color: root.m.rich ? transparent : Theme.fg;
                         wrap: word-wrap;
                     }
-                    if root.m.links.length > 0 && !root.ai: Linked {
+                    if root.m.rich && !root.ai: Linked {
                         width: parent.width;
                         height: parent.height;
                         cell: { text: root.m.styled, plain: root.m.text, links: root.m.links, weight: 1 };
@@ -1659,6 +1958,12 @@ component Bubble {
                         plain: root.m.text;
                         emojis: root.m.emojis;
                         size: Ds.t-body;
+                    }
+                }
+                for c[i] in root.m.cards: EmbedCard {
+                    c: c;
+                    open => {
+                        PersonsBus.open-card(root.m.id, i);
                     }
                 }
                 // Folded: its first two lines (a click opens it) and its first draft on one line.
@@ -2359,6 +2664,11 @@ component Composer inherits Rectangle {
                         cursor-rev: PersonsBus.cursor-rev;
                         changed cursor => {
                             PersonsBus.draft-cursor = self.cursor;
+                            PersonsBus.mention-check();
+                        }
+                        nav-on: PersonsBus.mention-rows.length > 0;
+                        nav(k) => {
+                            PersonsBus.mention-nav(k);
                         }
                         changed anchor => {
                             PersonsBus.draft-anchor = self.anchor;
@@ -2368,11 +2678,17 @@ component Composer inherits Rectangle {
                         }
                         edited => {
                             PersonsBus.typing();
+                            PersonsBus.draft-cursor = self.cursor;
+                            PersonsBus.mention-check();
                         }
                         paste => {
                             PersonsBus.paste();
                         }
                         escape => {
+                            if PersonsBus.mention-rows.length > 0 {
+                                PersonsBus.mention-nav("escape");
+                                return true;
+                            }
                             if !root.ai && PersonsBus.reply-name != "" {
                                 PersonsBus.cancel-reply();
                                 return true;
@@ -2472,6 +2788,49 @@ component Composer inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// The composer's @ list (Discord), over the composer: who fits what's typed after the @. Up / Down, Enter or Tab (or
+// a click) puts them in; Esc closes it.
+component MentionList inherits PopoverFrame {
+    width: 280px;
+    height: rows.preferred-height;
+    rows := VerticalLayout {
+        padding: 4px;
+        for p in PersonsBus.mention-rows: Rectangle {
+            height: 36px;
+            border-radius: Ds.radius-md;
+            background: p.hi || row-ta.has-hover ? Theme.gray-200 : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                Text {
+                    text: "@" + p.name;
+                    font-size: Ds.t-sm;
+                    font-weight: 500;
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: p.username != p.name ? p.username : "";
+                    font-size: Ds.t-xs;
+                    color: Theme.subtle;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            row-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    PersonsBus.mention-pick(p.id);
                 }
             }
         }
@@ -2851,6 +3210,10 @@ component ChatPane inherits Rectangle {
             changed height => {
                 root.composer-h = self.height;
             }
+        }
+        if PersonsBus.mention-rows.length > 0: MentionList {
+            x: 24px;
+            y: composer.y - self.height;
         }
     }
     changed width => {

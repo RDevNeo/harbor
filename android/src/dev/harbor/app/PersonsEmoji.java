@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
 final class PersonsEmoji {
     private PersonsEmoji() { }
 
-    static final Pattern CUSTOM = Pattern.compile("<(a?):([\\w~]{1,32}):(\\d{15,21})>");
+    /** (Code first: in it they stay as typed, with no groups.) */
+    static final Pattern CUSTOM = Pattern.compile("```[\\s\\S]*?```|``[\\s\\S]+?``|`[^`]+`|<(a?):([\\w~]{1,32}):(\\d{15,21})>");
 
     /** One custom emoji in a text: where it is (UTF-16 indexes), its name, id and whether it's animated. */
     static final class Custom {
@@ -34,7 +35,7 @@ final class PersonsEmoji {
         List<Custom> out = new ArrayList<>();
         if (text == null || text.indexOf('<') < 0) return out;
         Matcher m = CUSTOM.matcher(text);
-        while (m.find()) out.add(new Custom(m.start(), m.end(), m.group(2), m.group(3), !m.group(1).isEmpty()));
+        while (m.find()) if (m.group(3) != null) out.add(new Custom(m.start(), m.end(), m.group(2), m.group(3), !m.group(1).isEmpty()));
         return out;
     }
 
@@ -55,7 +56,13 @@ final class PersonsEmoji {
     /** One-line text (reply quotes): each custom emoji as `:name:`. */
     static String plain(String text) {
         if (text == null || text.indexOf('<') < 0) return text == null ? "" : text;
-        return CUSTOM.matcher(text).replaceAll(":$2:");
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        for (Custom c : customs(text)) {
+            out.append(text, last, c.start).append(':').append(c.name).append(':');
+            last = c.end;
+        }
+        return out.append(text.substring(last)).toString();
     }
 
     /** How many emoji a message of nothing but 1-`max` emoji (custom or Unicode, spaces between) holds; 0 when it has
@@ -65,11 +72,10 @@ final class PersonsEmoji {
         int n = 0;
         StringBuilder rest = new StringBuilder();
         int last = 0;
-        Matcher m = CUSTOM.matcher(text);
-        while (m.find()) {
+        for (Custom c : customs(text)) {
             n++;
-            rest.append(text, last, m.start()).append(' ');
-            last = m.end();
+            rest.append(text, last, c.start).append(' ');
+            last = c.end;
         }
         rest.append(text.substring(last));
         String s = rest.toString();

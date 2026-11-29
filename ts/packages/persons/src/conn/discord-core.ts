@@ -1,6 +1,8 @@
 // Pure helpers for the Discord connection (port of Person Hub's shell/discord-core.cjs, plus the
 // upload/attachment rules of its shell/files.cjs): no network, so the unit tests load it.
-import type { Attachment, ChannelUser, Message, OutgoingFile, PresenceStatus, Relation, ReplyRef } from "../model/types.ts";
+import { embedTexts, slimEmbeds } from "../model/embeds.ts";
+import { cleanName, mentionTokens } from "../model/richtext.ts";
+import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, PresenceStatus, Relation, ReplyRef } from "../model/types.ts";
 
 const CDN = "https://cdn.discordapp.com";
 
@@ -39,6 +41,8 @@ export interface RawMessage {
   edited_timestamp?: string | null;
   attachments?: RawAttachment[];
   embeds?: unknown[];
+  /** The people mentioned (in a server, with their member there). */
+  mentions?: (RawUser & { member?: { nick?: string | null } | null })[];
   flags?: number;
   type?: number;
   message_reference?: { message_id?: string; channel_id?: string };
@@ -112,8 +116,83 @@ export function defaultAvatarUrl(id: string | undefined, discriminator?: string)
 /** The user with its picture URL. */
 export const withAvatar = (u: SlimUser, size = 128): ChannelUser => ({ ...u, avatarUrl: avatarUrl(u, size) });
 
+/** The name of a user, channel or role as the connection knows it (undefined: it doesn't). */
+export type NameOf = (kind: "user" | "channel" | "role", id: string) => string | null | undefined;
+
+/**
+ * The names a text's mention tokens stand for: the message's own `mentions`, then what the connection knows, then
+ * what was kept before (`prev`: a name stays once it was known). Undefined when there are none.
+ */
+export function mentionsOf(text: string, o: { raw?: RawMessage["mentions"]; prev?: readonly MentionRef[]; nameOf?: NameOf; meId?: string | null }): MentionRef[] | undefined {
+  const out: MentionRef[] = [];
+  for (const { kind, id } of mentionTokens(text)) {
+    const u = kind === "user" ? o.raw?.find((x) => String(x?.id) === id) : undefined;
+    const was = o.prev?.find((x) => x.kind === kind && x.id === id);
+    const name = cleanName(u?.member?.nick || u?.global_name || u?.globalName || u?.username || o.nameOf?.(kind, id) || was?.name || "");
+    const mine = kind === "user" && (o.meId ? id === o.meId : !!was?.me);
+    if (name || mine) out.push({ kind, id, name: name || "you", ...(mine ? { me: true as const } : {}) });
+  }
+  return out.length ? out : undefined;
+}
+
+/** The message with its mentions' names looked up again (and its quote's): itself when nothing changed. */
+export function renamed(m: Message, meId: string | null | undefined, nameOf?: NameOf, raw?: RawMessage["mentions"]): Message {
+  const of = (text: string, prev: readonly MentionRef[] | undefined): MentionRef[] | undefined => mentionsOf(text, { raw, prev: prev ?? [], meId: meId ?? null, ...(nameOf ? { nameOf } : {}) });
+  const put = <T extends { mentions?: MentionRef[] }>(x: T, list: MentionRef[] | undefined): T => {
+    if (JSON.stringify(x.mentions) === JSON.stringify(list)) return x;
+    const { mentions: _old, ...rest } = x;
+    return (list ? { ...rest, mentions: list } : rest) as T;
+  };
+  let out = put(m, of(`${m.content}\n${embedTexts(m.embeds)}`, m.mentions));
+  if (m.reply) {
+    const reply = put(m.reply, of(m.reply.content ?? "", m.reply.mentions));
+    if (reply !== m.reply) out = { ...out, reply };
+  }
+  return out;
+}
+
+/** Message flags: its embeds were removed (SUPPRESS_EMBEDS). */
+const NO_EMBEDS = 4;
+
+/** The message with these embeds (none when they were removed). */
+function withEmbeds(m: Message, raw: unknown, off: boolean): Message {
+  const { embeds: _e, embedsOff: _o, embed: _b, ...rest } = m;
+  if (off) return { ...rest, embedsOff: true };
+  const embeds = slimEmbeds(raw);
+  // (one with nothing to draw still says there's something: "(embed)")
+  return { ...rest, ...(!rest.content && Array.isArray(raw) && raw.length ? { embed: true } : {}), ...(embeds.length ? { embeds } : {}) };
+}
+
+/**
+ * A MESSAGE_UPDATE on the message kept. It's often partial (a link's embeds coming in carry nothing else): only what
+ * it says changes.
+ */
+export function updateMessage(prev: Message, m: RawMessage, meId: string | null | undefined, nameOf?: NameOf): Message {
+  const snap = m.message_snapshots?.[0]?.message ?? null;
+  let next: Message = { ...prev };
+  // a forward's own content and embeds are empty: what's shown is its snapshot's
+  if (m.content !== undefined && m.content !== null && (m.content || !prev.forwarded)) next.content = String(m.content);
+  if (m.edited_timestamp) next.edited = true;
+  const off = m.flags !== undefined ? ((m.flags ?? 0) & NO_EMBEDS) !== 0 : !!prev.embedsOff;
+  const embeds = Array.isArray(m.embeds) && (m.embeds.length || !prev.forwarded) ? m.embeds : Array.isArray(snap?.embeds) ? snap.embeds : null;
+  if (off || embeds) next = withEmbeds(next, embeds, off);
+  else {
+    delete next.embedsOff;
+    if (next.embeds && !next.content) next.embed = true;
+    else delete next.embed;
+  }
+  return renamed(next, meId, nameOf, m.mentions ?? snap?.mentions);
+}
+
+/** A copy of a message that came without the embeds Discord made meanwhile (the answer to a send arrives after the
+ *  gateway's MESSAGE_UPDATE at times) keeps them. */
+export function keepEmbeds(prev: Message | undefined, next: Message): Message {
+  if (!prev?.embeds || next.embeds || next.embedsOff || prev.content !== next.content) return next;
+  return { ...next, embeds: prev.embeds, ...(prev.embed ? { embed: true } : {}) };
+}
+
 /** Discord message -> what the conversation view needs. */
-export function slimMessage(m: RawMessage, meId: string | null | undefined): Message {
+export function slimMessage(m: RawMessage, meId: string | null | undefined, nameOf?: NameOf): Message {
   const out: Message = {
     id: String(m.id),
     channelId: String(m.channel_id),
@@ -139,21 +218,24 @@ export function slimMessage(m: RawMessage, meId: string | null | undefined): Mes
   if (m.edited_timestamp) out.edited = true;
   if (files.length) out.attachments = files;
   if ((m.flags ?? 0) & 8192) out.voice = true;
-  if ((m.embeds?.length || snap?.embeds?.length) && !out.content) out.embed = true;
+  const full = withEmbeds(out, m.embeds?.length ? m.embeds : snap?.embeds, (((m.flags ?? 0) | (snap?.flags ?? 0)) & NO_EMBEDS) !== 0);
   const refId = m.message_reference?.message_id;
-  if (refId && (m.type === 19 || m.referenced_message)) out.reply = slimReply(refId, m.referenced_message, meId);
-  return out;
+  if (refId && (m.type === 19 || m.referenced_message)) full.reply = slimReply(refId, m.referenced_message, meId, nameOf);
+  return renamed(full, meId, nameOf, [...(m.mentions ?? []), ...(snap?.mentions ?? [])]);
 }
 
 /** The message a reply quotes (Discord sends it as referenced_message; null when it was deleted). */
-export function slimReply(id: string, ref: RawMessage | null | undefined, meId: string | null | undefined): ReplyRef {
+export function slimReply(id: string, ref: RawMessage | null | undefined, meId: string | null | undefined, nameOf?: NameOf): ReplyRef {
   if (!ref) return { id: String(id), deleted: true };
   const out: ReplyRef = {
     id: String(id),
     authorId: String(ref.author?.id ?? ""),
     fromMe: !!meId && ref.author?.id === meId,
-    content: String(ref.content ?? "").slice(0, 300),
+    // (never half a token at the cut)
+    content: cutText(String(ref.content ?? ""), 300),
   };
+  const mentions = mentionsOf(out.content ?? "", { raw: ref.mentions, meId: meId ?? null, ...(nameOf ? { nameOf } : {}) });
+  if (mentions) out.mentions = mentions;
   const first = ref.attachments?.[0];
   if (ref.attachments?.length && first) {
     out.attachments = ref.attachments.length;
@@ -162,6 +244,9 @@ export function slimReply(id: string, ref: RawMessage | null | undefined, meId: 
   if ((ref.flags ?? 0) & 8192) out.voice = true;
   return out;
 }
+
+/** The first `max` characters, without a token (`<@id>`, an emoji…) cut in two. */
+export const cutText = (s: string, max: number): string => (s.length > max ? s.slice(0, max).replace(/<[^<>\s]{0,60}$/, "") : s);
 
 /** What the conversation needs to show a file: inline image, audio player or a file chip. */
 export function slimAttachment(a: RawAttachment): Attachment {

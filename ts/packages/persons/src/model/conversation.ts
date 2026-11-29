@@ -1,5 +1,6 @@
 import type { Conversation, Attachment, Message } from './types.ts'
 import { mergeStatus } from './msgStatus.ts'
+import { messageText } from './richtext.ts'
 
 /** Numeric order of Discord snowflakes (string compare breaks on different lengths). */
 export function cmpSnowflake(a: string, b: string): number {
@@ -25,12 +26,13 @@ export const lastMessage = (conv: Conversation | undefined): Message | null => c
 
 /** Text for a list preview: the content, or what it carries. */
 export function preview(m: Message): string {
-  if (m.content.trim()) return m.content
+  const text = m.content.trim() ? messageText(m) : ''
+  if (text) return text
   if (m.voice) return '🎤 Voice message'
   if (m.attachments?.length === 1 && attachmentKind(m.attachments[0]!) === 'image') return '🖼 Image'
   if (m.attachments?.length === 1 && attachmentKind(m.attachments[0]!) === 'video') return '🎥 Video'
   if (m.attachments?.length) return m.attachments.length === 1 ? `📎 ${m.attachments[0]!.name}` : `📎 ${m.attachments.length} files`
-  return m.embed ? 'Embed' : ''
+  return messageText(m) || (m.embed ? 'Embed' : '')
 }
 
 const rtf = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto', style: 'short' })

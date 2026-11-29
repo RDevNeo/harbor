@@ -184,12 +184,22 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
     return wa.isPhone(jid) ? jid : "";
   }
 
+  /** Someone a message mentions: the account, the address book, their own name, the people in Persons. */
+  function who(jidv: string): { name?: string; me?: boolean } | undefined {
+    const jid = wa.isLid(jidv) ? (lids.get(jidv) ?? "") : jidv;
+    const digits = wa.digitsOf(jid);
+    if (!digits) return undefined;
+    if (me && digits === me.phone) return { name: me.name || `+${digits}`, me: true };
+    const c = contacts.get(digits);
+    return { name: c?.name || ctx.personName?.("whatsapp", digits) || c?.notify || c?.verifiedName || `+${digits}` };
+  }
+
   function take(rawv: unknown, live: boolean): void {
     const raw = obj(rawv);
     const jid = chatJid(raw);
     if (!jid) return;
     const digits = wa.digitsOf(jid);
-    const m = wa.slimWa(raw, jid, id);
+    const m = wa.slimWa(raw, jid, id, who);
     if (!m) return;
     if (m.attachments || live) raws.set(m.id, raw); // media keys for downloads, recent ones for quoted replies
     const list = chats.get(digits) ?? [];
@@ -742,8 +752,14 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
       if (page.raws.length) {
         const byId = new Map(have.map((m) => [m.id, m]));
         for (const raw of page.raws) {
-          const m = wa.slimWa(raw, jid, id);
-          if (!m || byId.has(m.id)) continue;
+          const m = wa.slimWa(raw, jid, id, who);
+          if (!m) continue;
+          const had = byId.get(m.id);
+          if (had) {
+            // kept before its link preview and mentions were: they come from here
+            if ((m.embeds && !had.embeds) || (m.mentions && !had.mentions)) byId.set(m.id, { ...had, ...(m.embeds ? { embeds: m.embeds } : {}), ...(m.mentions ? { mentions: m.mentions } : {}) });
+            continue;
+          }
           byId.set(m.id, m);
           if (m.attachments || m.reply) raws.set(m.id, raw);
         }
@@ -783,7 +799,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
           // audio can't carry a caption: the text goes as its own message
           if (body.trim() && (firstUp.voice || firstUp.type.startsWith("audio/"))) last = (await sendOne(jid, { text: body })) ?? last;
         } else last = await sendOne(jid, { text: body }, quoted);
-        const m = last ? wa.slimWa(last, jid, id) : undefined;
+        const m = last ? wa.slimWa(last, jid, id, who) : undefined;
         if (m) m.status = chats.get(d)?.find((x) => x.id === m.id)?.status ?? "sent";
         return m ? { ok: true, message: m } : { ok: true };
       } catch (e) {

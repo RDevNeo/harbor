@@ -387,6 +387,11 @@ export class PersonsService {
       emit: (ev) => this.onEvent(m.id, ev),
       log: (...a) => this.log(`${m.kind}[${m.id}]`, ...a),
       openExternal: (url) => this.o.openExternal?.(url),
+      personName: (kind, value) => {
+        const p = this.data?.people.find((x) => allPeers(x, kind).includes(value));
+        // their own name there when known, else what the user calls them
+        return p && (kind === "discord" && p.discordId === value ? p.displayName || personLabel(p) : personLabel(p));
+      },
     });
     this.conns.set(m.id, conn);
     this.patch(m.id, (s) => ({ ...s, state: conn.state() }));
@@ -741,8 +746,10 @@ export class PersonsService {
     // change, and a reload asks for history again)
     this.patch(connId, (s) => {
       const cur = s.convos[peer];
-      const known = new Set((cur?.messages ?? []).map((m) => m.id));
-      const fresh = conv.messages.some((m) => !known.has(m.id)) || (!!conv.channelId && conv.channelId !== (cur?.channelId ?? null));
+      const known = new Map((cur?.messages ?? []).map((m) => [m.id, m]));
+      // (a message kept before its embeds and mentions were gains them once)
+      const gained = (a: Message, b: Message): boolean => (!!b.embeds && !a.embeds) || (!!b.mentions && !a.mentions);
+      const fresh = conv.messages.some((m) => !known.has(m.id) || gained(known.get(m.id)!, m)) || (!!conv.channelId && conv.channelId !== (cur?.channelId ?? null));
       return fresh ? { ...s, convos: { ...s.convos, [peer]: mergeMessages(cur, conv.messages, conv.channelId) } } : s;
     });
     return conv.messages.length;

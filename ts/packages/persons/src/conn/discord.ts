@@ -490,6 +490,27 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     });
   }
 
+  /** Names for mentions: the account, a friend's nickname, anyone this session has seen, the people in Persons. */
+  const nameOf: core.NameOf = (kind, x) => {
+    if (kind === "channel") return world.channel(x)?.name;
+    if (kind === "role") return world.roles.get(x);
+    const u = x === me?.id ? me : (users.get(x) ?? world.users.get(x));
+    return world.relationships.get(x)?.nickname || u?.globalName || u?.username || ctx.personName?.("discord", x);
+  };
+  const slim = (m: core.RawMessage): Message => core.slimMessage(m, me?.id, nameOf);
+
+  /** Messages kept from before (the cache's too) get the mentions' names known now; what changed, by person. */
+  function nameMentions(): Map<string, Message[]> {
+    const out = new Map<string, Message[]>();
+    for (const peer of tracked) {
+      const list = convos.get(peer)?.messages ?? [];
+      const changed = list.map((m) => [m, core.renamed(m, me?.id, nameOf)] as const).filter(([a, b]) => a !== b).map(([, b]) => b);
+      if (changed.length && convos.merge(peer, changed)) out.set(peer, changed);
+    }
+    if (out.size) saveCache();
+    return out;
+  }
+
   const withoutUnread = (m: Message): Message => {
     const { unread: _drop, ...rest } = m;
     return rest;
@@ -538,6 +559,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
         schedulePresenceProbe(10_000);
         flushUsers();
         pushState();
+        for (const [peer, messages] of nameMentions()) ctx.emit({ type: "messages", peerId: peer, messages });
         void catchUp();
         break;
       }
@@ -563,14 +585,14 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
         if (t === "MESSAGE_UPDATE") {
           const prev = convos.get(peer)?.messages.find((x) => x.id === m.id);
           if (!prev) return;
-          const next: Message = { ...prev, ...(m.content !== undefined ? { content: String(m.content) } : {}), ...(m.edited_timestamp ? { edited: true } : {}) };
+          const next = core.updateMessage(prev, m, me?.id, nameOf);
           if (convos.merge(peer, [next])) {
             ctx.emit({ type: "messages", peerId: peer, messages: [next] });
             saveCache();
           }
           return;
         }
-        const msg = flagUnread(core.slimMessage(m, me?.id));
+        const msg = flagUnread(slim(m));
         channelLast.set(msg.channelId, msg.id);
         if (convos.merge(peer, [msg])) {
           ctx.emit({ type: "messages", peerId: peer, messages: [msg] });
@@ -822,7 +844,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     const list = await api<core.RawMessage[]>("GET", `/channels/${cid}/messages?${q}`);
     const msgs = (Array.isArray(list) ? list : []).map((m) => {
       if (m.author) rememberUser(m.author);
-      return flagUnread(core.slimMessage(m, me?.id));
+      return flagUnread(slim(m));
     });
     flushUsers();
     if (convos.merge(peer, msgs)) {
@@ -1074,6 +1096,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     async track(peers) {
       tracked.clear();
       for (const x of Array.isArray(peers) ? peers : []) if (core.isSnowflake(String(x))) tracked.add(String(x));
+      nameMentions();
       const out: Record<string, Conversation> = {};
       for (const x of tracked) {
         const c = convos.get(x);
@@ -1222,11 +1245,11 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
         if (replyTo && core.isSnowflake(String(replyTo))) body.message_reference = { channel_id: cid, message_id: String(replyTo) };
         if (ups.length) Object.assign(body, { channel_id: cid, type: 0, sticker_ids: [], attachments: await upload(cid, ups) });
         const m = await api<core.RawMessage>("POST", `/channels/${cid}/messages`, body, { tries: 2 });
-        const slim = core.slimMessage(m, me?.id);
-        channelLast.set(cid, slim.id);
-        if (convos.merge(peer, [slim])) saveCache();
-        ctx.emit({ type: "messages", peerId: peer, messages: [slim] });
-        return { ok: true, message: slim };
+        const sent = core.keepEmbeds(convos.get(peer)?.messages.find((x) => x.id === String(m.id)), slim(m));
+        channelLast.set(cid, sent.id);
+        if (convos.merge(peer, [sent])) saveCache();
+        ctx.emit({ type: "messages", peerId: peer, messages: [sent] });
+        return { ok: true, message: sent };
       } catch (e) {
         // a captcha is never answered here (nor retried): the person sends it from Discord's own app, which shows it
         if (e instanceof ApiError && e.captcha) return { ok: false, error: core.CAPTCHA_SEND, open: cid ? `/channels/@me/${cid}` : `/users/${peer}` };

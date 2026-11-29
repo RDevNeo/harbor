@@ -97,6 +97,8 @@ export interface World {
   /** DMs and group DMs. */
   readonly privates: Map<string, WChannel>;
   readonly users: Map<string, SlimUser>;
+  /** Roles' names by id, over every server. */
+  readonly roles: Map<string, string>;
   readonly relationships: Map<string, { type: number; nickname: string | null }>;
   readonly readStates: Map<string, WReadState>;
   readonly guildSettings: Map<string, WGuildSettings>;
@@ -125,6 +127,12 @@ export function createWorld(): World {
   const guilds = new Map<string, WGuild>();
   const privates = new Map<string, WChannel>();
   const users = new Map<string, SlimUser>();
+  const roles = new Map<string, string>();
+  const role = (v: unknown): void => {
+    const id = s(obj(v).id);
+    const name = s(obj(v).name);
+    if (id && name) roles.set(id, name);
+  };
   const relationships = new Map<string, { type: number; nickname: string | null }>();
   const readStates = new Map<string, WReadState>();
   const guildSettings = new Map<string, WGuildSettings>();
@@ -148,6 +156,7 @@ export function createWorld(): World {
   function putGuild(g: Raw): void {
     const id = s(g.id);
     if (!id || g.unavailable === true) return;
+    for (const r of arr(g.roles)) role(r);
     const p = obj(g.properties);
     const old = guilds.get(id);
     const name = s(p.name) ?? s(g.name) ?? old?.name ?? "";
@@ -205,7 +214,7 @@ export function createWorld(): World {
   }
 
   function clear(): void {
-    for (const m of [guilds, privates, users, relationships, readStates, guildSettings, members, activities, typing, threads]) m.clear();
+    for (const m of [guilds, privates, users, roles, relationships, readStates, guildSettings, members, activities, typing, threads]) m.clear();
     w.settingsProto = null;
     w.ready = false;
   }
@@ -214,6 +223,7 @@ export function createWorld(): World {
     guilds,
     privates,
     users,
+    roles,
     relationships,
     readStates,
     guildSettings,
@@ -239,6 +249,10 @@ export function createWorld(): World {
     apply(t, data, meId) {
       const d = obj(data);
       switch (t) {
+        case "GUILD_ROLE_CREATE":
+        case "GUILD_ROLE_UPDATE":
+          role(d.role);
+          break;
         case "READY": {
           clear();
           w.ready = true;

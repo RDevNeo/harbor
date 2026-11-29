@@ -566,6 +566,8 @@ class Player {
     switch (c.kind) {
       case "load":
         this.state.stopped = false;
+        // a GIF that came as a video (Tenor, Giphy: Persons names them so) plays over and over
+        mpv.setProperty("loop-file", /\.gif\.(mp4|webm)$/i.test(this.loadPath) ? "inf" : "no");
         mpv.command("loadfile", this.loadPath);
         break;
       case "pause":

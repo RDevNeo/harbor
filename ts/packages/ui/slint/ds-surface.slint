@@ -335,6 +335,9 @@ export component ComposeField {
     callback submit();
     callback edited(string);
     callback escape() -> bool;
+    /** A list is open over the field (who to mention): Up, Down, Enter and Tab go to it as `nav`. */
+    in property <bool> nav-on;
+    callback nav(string);
     /** Ctrl+V or Shift+Insert, before the text pastes (it still does): the caller may take a picture off the clipboard. */
     callback paste();
     public function focus-field() {
@@ -350,6 +353,16 @@ export component ComposeField {
     }
     FocusScope {
         capture-key-pressed(e) => {
+            if root.nav-on && !e.modifiers.shift && !e.modifiers.control && !e.modifiers.alt {
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    root.nav(e.text == Key.UpArrow ? "up" : "down");
+                    return accept;
+                }
+                if e.text == Key.Return || e.text == Key.Tab {
+                    root.nav("pick");
+                    return accept;
+                }
+            }
             if TextKeys.decide(e, "compose") == "submit" {
                 root.submit();
                 return accept;

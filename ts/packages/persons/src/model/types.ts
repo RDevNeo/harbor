@@ -156,6 +156,47 @@ export interface ReplyRef {
   attachment?: Attachment;
   voice?: boolean;
   deleted?: boolean;
+  mentions?: MentionRef[];
+}
+
+/**
+ * Who or what a message's mention token names, kept with the message so it still reads after a restart: Discord's
+ * `<@id>`, `<#id>`, `<@&id>`, or WhatsApp's `@number` (kind "phone"; the id is what follows the @).
+ */
+export interface MentionRef {
+  kind: "user" | "channel" | "role" | "phone";
+  id: string;
+  name: string;
+  /** The account itself. */
+  me?: true;
+}
+
+export interface EmbedMedia {
+  url: string;
+  /** The service's own copy (Discord's image proxy): what's downloaded, so the site isn't. */
+  proxy?: string;
+  width?: number;
+  height?: number;
+  /** A small JPEG that came inside the message (WhatsApp), base64. */
+  data?: string;
+}
+
+/** A link's preview or a bot's embed (model/embeds.ts): plain, length-limited text and http(s) links only. */
+export interface Embed {
+  type: "link" | "article" | "image" | "gifv" | "video" | "rich";
+  url?: string;
+  title?: string;
+  description?: string;
+  /** 0xRRGGBB */
+  color?: number;
+  provider?: string;
+  author?: string;
+  authorUrl?: string;
+  footer?: string;
+  fields?: { name: string; value: string; inline?: true }[];
+  thumbnail?: EmbedMedia;
+  image?: EmbedMedia;
+  video?: EmbedMedia;
 }
 
 export type MessageStatus = "pending" | "sent" | "delivered" | "read" | "error";
@@ -171,6 +212,10 @@ export interface Message {
   edited?: boolean;
   attachments?: Attachment[];
   embed?: boolean;
+  embeds?: Embed[];
+  /** Discord: its embeds were removed by someone (no preview of its links either). */
+  embedsOff?: true;
+  mentions?: MentionRef[];
   /** Discord: forwarded from another chat (content and files are the forwarded message's). */
   forwarded?: boolean;
   voice?: boolean;

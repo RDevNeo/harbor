@@ -79,7 +79,13 @@ has it, the API's header leaves it out), except for requests Hub opened (the pro
   unreadFrom: "<message id>"|null,
   messages: [{ id, fromMe, text, at, edited, subject|null, status|null, voice,
                reply: { text, fromMe }|null,
-               files: [{ name, url: "/v1/persons/file?...", type, size, width, height, image: bool, video: bool, poster?: "/v1/persons/poster?...", duration }],
+               files: [{ name, url: "/v1/persons/file?...", type, size, width, height, image: bool, video: bool, poster?: "/v1/persons/poster?...", duration,
+                         embed?: true, gif?: true }],   // `embed`: a link's picture, GIF or video (url: embed-file), hidden when it can't be had
+               marks: [{ from, to, kind: "user"|"channel"|"role"|"all"|"time", me? }],   // mentions and times in `text` (UTF-16); `me`: the account
+               cards: [{ url|null, site, author, authorUrl|null, title, text, color: "#hex"|null, fields: [{ name, value, inline }], footer,
+                         thumb: { src, w, h }|null, media: { src, w, h, play }|null }],   // model/embeds.ts; `play`: a video that opens at `url`
+               hideText: bool,   // `text` is only the link of the one picture or GIF in `files`
+               preview: bool,    // its link has no preview yet: POST …/previews once it's on screen
                ai: false }] ,
   ai: [{ id, role: "user"|"assistant", text, at, streaming?,
          parts?, forwarded? }],   // the Person AI chat for this person+section; an answer's `parts` (aiparts.ts):
@@ -92,6 +98,10 @@ has it, the API's header leaves it out), except for requests Hub opened (the pro
                 images: <picked count>, state: { kind: waiting|opening|opened|failed, ref?, reason? } }],
   proposing: [{ personId, messageId, at, chat, error }] }   // site requests SpokPay's agent is still drafting
 ```
+`text` has names where Discord's tokens (`<@id>`, `<#id>`, `<@&id>`, `<t:…>`) and WhatsApp's @number were (model/richtext.ts;
+the names are kept with the message, so they read the same after a restart); custom emoji stay as `<:name:id>`.
+`mentionables: [{ id, name, username }]` (Discord): who the composer's @ offers; `send` turns "@Name" or "@username" of
+one of them into the mention.
 `?account=ID` picks another of `accounts`. `?before=MSGID` returns an older page (same shape, `messages` only older).
 
 ## POST /v1/persons/chat/{personId}/send  { section, account?, text, replyTo?, subject?, files?: [{ name, type, data: base64 } | { name, type, upload: id }] }
@@ -106,6 +116,12 @@ Discord chats carry `relation` (friend | sent | incoming | blocked | none, from 
 Discord's Add friend (PUT /users/@me/relationships/{id}, as the client's profile button). A captcha is never shown or
 retried in Hub: it answers `ok: false`, "Discord wants a captcha: finish adding them in the Discord app." and
 `open: "/users/<id>"`, which the PC and the phone open in Discord's app (discord.com without it).
+## POST /v1/persons/chat/{personId}/previews  { section, account?, ids: [message id] } → `{ ok }`
+These messages are on screen: the links of those with `preview: true` are fetched (linkpreview.ts: Discord and WhatsApp
+only, never mail or links that look single-use; safeget.ts: public addresses only, checked at each redirect, limited,
+no cookies) and the chat changes when a preview comes. What was found, or that there's nothing, is kept.
+## GET /v1/persons/img/embed?u=URL · GET /v1/persons/img/msg?account=&peer=&id= (the picture inside a WhatsApp preview) · GET /v1/persons/embed-file?u=URL&video=1&gif=1
+A card's picture; a link's direct picture or video, answering as `file` does (both under safeget.ts's rules).
 ## POST /v1/persons/chat/{personId}/read  { section, account? }  → `{ ok }`
 ## POST /v1/persons/chat/{personId}/typing { section, account?, on } → `{ ok }`
 ## POST /v1/persons/chat/{personId}/ai  { section, account?, text, forward?: <message id>, paths?: [file on this PC] } → `{ ok, chat: <hub chat id> }`

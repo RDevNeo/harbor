@@ -27,7 +27,19 @@ public class PersonsEmojiTest {
             same(PersonsEmoji.customs(t).size(), 0, "not an emoji: " + t);
             same(PersonsEmoji.plain(t), t, "kept: " + t);
         }
+        same(PersonsEmoji.customs("`" + cat + "`").size(), 0, "code stays as typed");
+        same(PersonsEmoji.plain("`" + cat + "` " + cat), "`" + cat + "` :CatSou:", "plain, with code");
         same(PersonsEmoji.plain(null), "", "null");
+
+        same(PersonsMention.at("oi @an", 6), 3, "an @ being written");
+        same(PersonsMention.at("@", 1), 0, "just the @");
+        same(PersonsMention.at("a@b", 3), -1, "an email");
+        same(PersonsMention.at("@Ana oi", 7), -1, "past it");
+        same(PersonsMention.at("@ana", 9), -1, "no such place");
+        same(PersonsMention.fits("Ana Paula", "ana.p", "PAU"), true, "a word of the name");
+        same(PersonsMention.fits("Ana Paula", "ana.p", "x"), false, "nobody");
+        same(PersonsMention.shifted(PersonsEmoji.customs(cat + " @a"), 30), 9, "a place after an emoji shown as :name:");
+        same(PersonsMention.shifted(PersonsEmoji.customs("@a " + cat), 2), 2, "a place before it");
 
         same(PersonsEmoji.jumbo(cat, 3), 1, "a custom emoji alone");
         same(PersonsEmoji.jumbo("😂", 3), 1, "one emoji");

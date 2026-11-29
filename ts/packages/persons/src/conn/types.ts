@@ -19,6 +19,8 @@ export interface ConnContext extends ConnMeta {
   emit: (ev: ConnEvent) => void;
   /** One line to persons.log. Never pass tokens, headers or message bodies. */
   log: (...a: unknown[]) => void;
+  /** The name Persons has for someone's identifier (a mention of them reads as it). */
+  personName?: (kind: ChannelKind, value: string) => string | undefined;
   /** Opens a URL in the user's browser (Google sign-in). */
   openExternal: (url: string) => void;
 }

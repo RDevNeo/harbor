@@ -13,6 +13,7 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.AbsoluteSizeSpan;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.DynamicDrawableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ImageSpan;
@@ -223,6 +224,13 @@ final class PersonsChat {
         blocked = Ui.text(a, "", 13, Ui.G700);
         blocked.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(8));
         body.addView(blocked, Ui.fill());
+        // Discord: who an @ being written may be (a tap puts them in; the PC sends it as the mention)
+        mentionScroll = new HorizontalScrollView(a);
+        mentionScroll.setHorizontalScrollBarEnabled(false);
+        mentionRow = Ui.row(a);
+        mentionScroll.addView(mentionRow);
+        mentionScroll.setVisibility(View.GONE);
+        body.addView(mentionScroll, Ui.margins(Ui.fill(), 0, 0, 0, 6));
         edit = new EditText(a);
         edit.setBackground(null);
         edit.setTextColor(Ui.FG);
@@ -238,6 +246,7 @@ final class PersonsChat {
             @Override public void afterTextChanged(Editable s) {
                 if (s.toString().trim().length() > 0) typing();
                 sendState();
+                mentions();
                 Ui.main.removeCallbacks(keepDraft);
                 Ui.main.postDelayed(keepDraft, 500);
                 Swap.dirty();
@@ -458,6 +467,7 @@ final class PersonsChat {
         header();
         render();
         composer();
+        askPreviews();
         first = false;
         JSONObject q = p.person(pid);
         if (!holdUnread && (wasFirst || PersonsUi.info(q, section).optInt("unread") > 0 || !PersonsUi.s(r, "unreadFrom").isEmpty())) markRead();
@@ -1098,7 +1108,11 @@ final class PersonsChat {
             } else wrap.addView(mt, Ui.margins(Ui.wrap(), 6, 0, 6, 2));
         }
         LinearLayout b = Ui.col(a);
-        b.setBackground(me ? Ui.round(Ui.G100, 0, 18) : Ui.round(Ui.CARD, Ui.LINE, 18));
+        // a message that mentions this account has an amber edge (Discord's highlight)
+        List<JSONObject> marks = PersonsHome.objs(PersonsUi.arr(m, "marks"));
+        boolean toMe = false;
+        for (JSONObject k : marks) if (k.optBoolean("me")) toMe = true;
+        b.setBackground(toMe ? Ui.round(me ? Ui.G100 : Ui.CARD, Ui.AMBER, 18) : me ? Ui.round(Ui.G100, 0, 18) : Ui.round(Ui.CARD, Ui.LINE, 18));
         b.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
         int inner = maxW() - Ui.dp(24);
         JSONObject reply = PersonsUi.obj(m, "reply");
@@ -1127,13 +1141,17 @@ final class PersonsChat {
         }
         String text = PersonsUi.s(m, "text");
         List<JSONObject> fs = PersonsHome.objs(PersonsUi.arr(m, "files"));
-        if (!text.isEmpty() || m.optBoolean("edited") || fs.isEmpty()) {
+        List<JSONObject> cards = PersonsHome.objs(PersonsUi.arr(m, "cards"));
+        // the link of the picture under it says nothing more: hidden, unless the picture can't be had
+        TextView[] hidden = new TextView[1];
+        boolean bare = fs.isEmpty() && cards.isEmpty();
+        if (!text.isEmpty() || m.optBoolean("edited") || bare) {
             // Discord's custom emoji show as :name: until their pictures are here; 1-3 emoji alone are drawn big
             List<PersonsEmoji.Custom> emo = PersonsEmoji.customs(text);
             boolean big = PersonsEmoji.jumbo(text, 3) > 0;
             List<int[]> spots = new ArrayList<>();
             SpannableStringBuilder sb = new SpannableStringBuilder();
-            if (text.isEmpty() && fs.isEmpty()) sb.append("Empty message");
+            if (text.isEmpty() && bare) sb.append("Empty message");
             else {
                 int last = 0;
                 for (PersonsEmoji.Custom c : emo) {
@@ -1145,7 +1163,14 @@ final class PersonsChat {
                 }
                 sb.append(text.substring(last));
             }
-            if (text.isEmpty() && fs.isEmpty()) sb.setSpan(new ForegroundColorSpan(Ui.G600), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            for (JSONObject k : marks) {
+                int s0 = PersonsMention.shifted(emo, k.optInt("from")), s1 = PersonsMention.shifted(emo, k.optInt("to"));
+                if (s0 < 0 || s1 <= s0 || s1 > sb.length()) continue;
+                int ink = k.optBoolean("me") ? Ui.AMBER : Ui.BLUE;
+                sb.setSpan(new BackgroundColorSpan((ink & 0xffffff) | 0x33000000), s0, s1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(k.optBoolean("me") ? Ui.FG : Ui.BLUE), s0, s1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (text.isEmpty() && bare) sb.setSpan(new ForegroundColorSpan(Ui.G600), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (m.optBoolean("edited")) {
                 int s = sb.length();
                 sb.append(" (edited)");
@@ -1160,11 +1185,15 @@ final class PersonsChat {
             tv.setOnLongClickListener(v -> { menu(m); return true; });
             // plain text gets its own width (its widest line, at most the bubble's): a long message right under a
             // one-letter one of mine once came out one letter wide on a phone (Android 13)
+            if (m.optBoolean("hideText") && !m.optBoolean("edited")) {
+                hidden[0] = tv;
+                tv.setVisibility(View.GONE);
+            }
             if (sb.length() > 0) b.addView(tv, emo.isEmpty() ? textWidth(tv, sb, inner) : Ui.wrap());
         }
         for (JSONObject f : fs) {
             boolean audio = "audio".equals(PersonsUi.s(f, "kind")) || (m.optBoolean("voice") && !f.optBoolean("image"));
-            View fv = f.optBoolean("image") ? imageView(f, inner, gallery)
+            View fv = f.optBoolean("image") ? imageView(f, inner, gallery, () -> { if (hidden[0] != null) hidden[0].setVisibility(View.VISIBLE); })
                     : f.optBoolean("video") ? videoView(f, inner)
                     : audio ? PersonsAudio.view(a, p.hub, f, me, fileAccount(f), inner, () -> load(false))
                     : fileRow(f, m.optBoolean("voice"), inner);
@@ -1174,6 +1203,7 @@ final class PersonsChat {
             LinearLayout.LayoutParams lp = own != null && own.width > 0 && own.height > 0 ? new LinearLayout.LayoutParams(own.width, own.height) : Ui.wrap();
             b.addView(fv, Ui.margins(lp, 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         }
+        for (JSONObject c : cards) b.addView(PersonsCard.view(a, p.hub, c, inner, v -> { menu(m); return true; }), Ui.margins(Ui.wrap(), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         String status = PersonsUi.s(m, "status");
         if (me && !status.isEmpty()) b.addView(ticks(status), Ui.margins(endWrap(), 0, 2, 0, 0));
         b.setOnLongClickListener(v -> { menu(m); return true; });
@@ -1244,7 +1274,7 @@ final class PersonsChat {
         return t;
     }
 
-    private View imageView(JSONObject f, int inner, List<String[]> gallery) {
+    private View imageView(JSONObject f, int inner, List<String[]> gallery, Runnable gone) {
         int w = Math.min(inner, Ui.dp(240));
         int fw = f.optInt("width"), fh = f.optInt("height");
         int h = fw > 0 && fh > 0 ? Math.max(Ui.dp(80), Math.min(Ui.dp(320), w * fh / fw)) : Ui.dp(180);
@@ -1255,7 +1285,14 @@ final class PersonsChat {
         String url = PersonsUi.s(f, "url"), name = PersonsUi.s(f, "name");
         iv.setContentDescription(name);
         iv.setLayoutParams(new LinearLayout.LayoutParams(w, h));
-        PersonsUi.image(a, p.hub, url, iv, Math.max(w, h), () -> iv.setImageDrawable(null));
+        PersonsUi.image(a, p.hub, url, iv, Math.max(w, h), () -> {
+            iv.setImageDrawable(null);
+            // a link's picture that can't be had isn't shown (an attachment keeps its place)
+            if (f.optBoolean("embed")) {
+                iv.setVisibility(View.GONE);
+                gone.run();
+            }
+        });
         iv.setOnClickListener(v -> {
             int at = 0;
             for (int i = 0; i < gallery.size(); i++) if (gallery.get(i)[0].equals(url)) at = i;
@@ -1298,7 +1335,7 @@ final class PersonsChat {
         disc.addView(spin, new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
         box.addView(disc, new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.CENTER));
         double dur = f.optDouble("duration", 0);
-        String meta = dur > 0 ? PersonsUi.duration(dur) : PersonsUi.bytes(size);
+        String meta = f.optBoolean("gif") ? "GIF" : dur > 0 ? PersonsUi.duration(dur) : PersonsUi.bytes(size);
         if (!meta.isEmpty()) {
             TextView badge = Ui.text(a, meta, 11.5f, 0xfff0f0f0);
             badge.setBackground(Ui.round(0x99000000, 0, 6));
@@ -1452,7 +1489,7 @@ final class PersonsChat {
         }));
         if (data != null && data.optBoolean("siteRequests") && !drafting) items.add(Ds.item(Ui.I_FILE_PLUS, "Open Site Request", () -> siteRequest(id)));
         items.add(Ds.sep());
-        if (!text.isEmpty()) items.add(Ds.item(Ui.I_COPY, "Copy text", () -> Ui.copy(a, text)));
+        if (!text.isEmpty()) items.add(Ds.item(Ui.I_COPY, "Copy text", () -> Ui.copy(a, PersonsEmoji.plain(text))));
         items.add(Ds.sep());
         if (!mine) items.add(Ds.item(Ui.I_MAIL_WARNING, "Mark as unread", () -> markUnread(id)));
         Ds.menu(a, items);
@@ -1683,6 +1720,7 @@ final class PersonsChat {
         String note = blockedNote();
         boolean blockedNow = !toAi && note != null;
         // who it goes to
+        mentions();
         headMark.removeAllViews();
         if (toAi) {
             TextView mark = Ui.icon(a, Ui.I_SPARKLES, 11, Ui.BG);
@@ -1711,7 +1749,7 @@ final class PersonsChat {
             replyBox.setVisibility(View.VISIBLE);
         } else replyBox.setVisibility(View.GONE);
         if (toAi && forwarded != null) {
-            String ft = PersonsUi.s(forwarded, "text");
+            String ft = PersonsEmoji.plain(PersonsUi.s(forwarded, "text"));
             fwdText.setText(quote("Forwarding", forwarded.optBoolean("fromMe") ? "You" : n, ft.isEmpty() ? "Message" : ft));
             fwdBox.setVisibility(View.VISIBLE);
         } else fwdBox.setVisibility(View.GONE);
@@ -1845,6 +1883,65 @@ final class PersonsChat {
             files.add((JSONObject) r[0]);
             thumbs.add((Bitmap) r[1]);
             composer();
+        });
+    }
+
+    private HorizontalScrollView mentionScroll;
+    private LinearLayout mentionRow;
+
+    /** The people who fit the @ being written at the cursor, over the field (Discord chats; none: the row is away). */
+    private void mentions() {
+        if (mentionRow == null || edit == null) return;
+        mentionRow.removeAllViews();
+        String text = edit.getText().toString();
+        int cursor = edit.getSelectionStart();
+        List<JSONObject> people = toAi ? new ArrayList<>() : PersonsHome.objs(PersonsUi.arr(data, "mentionables"));
+        int at = people.isEmpty() ? -1 : PersonsMention.at(text, cursor);
+        if (at >= 0) {
+            String q = text.substring(at + 1, cursor);
+            for (JSONObject o : people) {
+                String name = PersonsUi.s(o, "name"), user = PersonsUi.s(o, "username");
+                if (!PersonsMention.fits(name, user, q)) continue;
+                boolean taken = false;
+                for (JSONObject x : people) if (x != o && (name.equals(PersonsUi.s(x, "name")) || name.equals(PersonsUi.s(x, "username")))) taken = true;
+                String label = name.isEmpty() || (taken && !user.isEmpty()) ? user : name;
+                if (label.isEmpty()) continue;
+                TextView chip = Ui.subtitle(Ui.bold(a, "@" + label, 14, Ui.BLUE));
+                chip.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+                chip.setBackground(Ui.press(Ui.BG, Ui.LINE, 16));
+                chip.setContentDescription("Mention " + label);
+                chip.setOnClickListener(v -> {
+                    Editable e = edit.getText();
+                    int end = Math.min(edit.getSelectionStart(), e.length());
+                    if (end < at || PersonsMention.at(e.toString(), end) != at) return;
+                    String in = "@" + label + " ";
+                    e.replace(at, end, in);
+                    edit.setSelection(Math.min(e.length(), at + in.length()));
+                });
+                mentionRow.addView(chip, Ui.margins(Ui.wrap(), 0, 0, 6, 0));
+            }
+        }
+        mentionScroll.setVisibility(mentionRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /** Messages whose link preview was asked for while this chat is open. */
+    private final java.util.Set<String> previewsAsked = new java.util.HashSet<>();
+
+    /** Has the PC make the link previews the newest messages don't have yet; the chat changes when one comes. */
+    private void askPreviews() {
+        JSONArray ids = new JSONArray();
+        for (int i = Math.max(0, msgs.size() - 40); i < msgs.size(); i++) {
+            String id = PersonsUi.s(msgs.get(i), "id");
+            if (msgs.get(i).optBoolean("preview") && previewsAsked.add(id)) ids.put(id);
+        }
+        if (ids.length() == 0 || p.hub == null) return;
+        JSONObject b = PersonsUi.put(new JSONObject(), "section", section);
+        String ac = acctId();
+        if (ac != null) PersonsUi.put(b, "account", ac);
+        PersonsUi.put(b, "ids", ids);
+        String path = base() + "/previews";
+        Ui.pool.execute(() -> {
+            try { p.hub.call("POST", path, b, 15_000); } catch (Exception ignored) { }
         });
     }
 

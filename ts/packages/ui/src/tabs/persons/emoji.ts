@@ -12,13 +12,14 @@ export interface CustomEmoji {
 export type EmojiToken = { kind: "text"; text: string } | ({ kind: "custom" } & CustomEmoji);
 
 /** Discord's custom emoji markup: names are 2-32 of [A-Za-z0-9_] (old ones may hold ~), ids are snowflakes. */
-const CUSTOM = /<(a?):([\w~]{1,32}):(\d{15,21})>/g;
+const CUSTOM = /```[\s\S]*?```|``[\s\S]+?``|`[^`]+`|<(a?):([\w~]{1,32}):(\d{15,21})>/g; // (code first: in it they stay as typed)
 
 /** The text split into plain runs and custom emoji. */
 export function parseCustom(text: string): EmojiToken[] {
   const out: EmojiToken[] = [];
   let last = 0;
   for (const m of text.matchAll(CUSTOM)) {
+    if (!m[3]) continue;
     const at = m.index ?? 0;
     if (at > last) out.push({ kind: "text", text: text.slice(last, at) });
     out.push({ kind: "custom", name: m[2]!, id: m[3]!, animated: m[1] === "a" });
@@ -28,7 +29,7 @@ export function parseCustom(text: string): EmojiToken[] {
   return out;
 }
 
-export const hasCustom = (text: string): boolean => text.includes("<") && new RegExp(CUSTOM.source).test(text);
+export const hasCustom = (text: string): boolean => text.includes("<") && parseCustom(text).some((t) => t.kind === "custom");
 
 /** The emoji's picture on Discord's CDN (an animated one as its GIF: the PC draws its first frame). */
 export function customEmojiUrl(e: Pick<CustomEmoji, "id" | "animated">, size = 48): string {
@@ -37,7 +38,7 @@ export function customEmojiUrl(e: Pick<CustomEmoji, "id" | "animated">, size = 4
 
 /** One-line text (reply quotes, previews): each custom emoji as `:name:`. */
 export function plainEmoji(text: string): string {
-  return text.includes("<") ? text.replace(CUSTOM, (_, _a: string, name: string) => `:${name}:`) : text;
+  return text.includes("<") ? text.replace(CUSTOM, (all: string, _a?: string, name?: string) => (name ? `:${name}:` : all)) : text;
 }
 
 const PICTO = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]️?⃣)/u;

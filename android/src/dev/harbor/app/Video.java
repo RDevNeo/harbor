@@ -285,6 +285,9 @@ final class Video {
             failed(g, "this phone can't play it");
             return true;
         });
+        // a GIF that came as a video (the PC names them so) plays over and over
+        Images.Src src = now;
+        if (src != null && src.url != null && src.url.contains(".gif.")) p.setLooping(true);
         player = p;
         stream = st;
         try {

@@ -14,6 +14,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   not connected it stays one muted colour; Send message's Gmail shows Gmail's logo, an email contact keeps the mail
   glyph. On the PC, the chevron of a Persons chat's account pill sits inside it with even gaps (so do Collector's Sort
   and platform buttons' chevrons, a site request's file pills and the waiting captcha's Solve button).
+- **Persons: mentions and link previews (PC and phone).** A Discord message's `<@id>`, `<#id>`, `<@&id>`, `<t:…>` and
+  the like read as names and dates, the mentions as pills (amber, with an amber edge on the bubble, when they name the
+  account itself); WhatsApp's @number too. Names come from the message, then from who the account knows, and are kept
+  with it, so they survive a restart; messages kept from before get theirs when the account connects. Quotes,
+  notifications, copies, forwards and the AI's context say the names as well; tokens in code stay as typed. Writing @ in
+  a Discord chat offers its two people (arrows, Enter or Tab, Esc; chips over the field on the phone) and "@Name" goes
+  out as the mention. Discord's embeds are kept, merged from its partial updates and drawn as cards: site, author,
+  title, text, accent colour, fields, a small or large picture, footer. Direct pictures, GIFs and videos show as
+  attachments do (a GIF loops in the viewer), YouTube's card opens the browser; embeds someone removed stay removed.
+  WhatsApp's own preview shows when the message has one. For a Discord or WhatsApp link without one Hub reads the
+  page's tags itself, only for messages on screen, never in Gmail or Instagram nor for links that look single-use:
+  public addresses only (checked at every redirect, and the connection goes to the checked address), no cookies, limits
+  on size and time, results kept (also "there's none").
 - **Collector: whether a lead already promotes a store (PC and phone).** Each lead is checked for a current
   partnership: coupon codes, referral links, Robux stores and "parceria com…" in the live bio, the links (link-in-bio
   pages too) and the videos of the last 60 days. A card shows "Partner: Rox Store" when one is found, or an outlined

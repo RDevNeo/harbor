@@ -3,6 +3,7 @@
 // attachments with their URLs and, when fetched, their files on this PC, the full text), then the user's question (a
 // default one when empty). The AI thread reads the block back so the note shows as a quote and the question. Pure.
 import { attachmentKind, formatBytes, formatDuration } from "./model/conversation.ts";
+import { messageText } from "./model/richtext.ts";
 import type { Message } from "./model/types.ts";
 
 export const FORWARD_DEFAULT_QUESTION = "What should I reply to this?";
@@ -32,7 +33,7 @@ export function forwardAttachmentInfo(m: Pick<Message, "attachments" | "voice">)
 }
 
 /** The <forwarded-message> block alone (forwardedNote's, and Forward to Projects'). `section`: the Persons section it came from. */
-export function forwardedBlock(o: { message: Pick<Message, "content" | "timestamp" | "attachments" | "voice">; from: string; section?: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
+export function forwardedBlock(o: { message: Pick<Message, "content" | "timestamp" | "attachments" | "voice" | "mentions" | "embeds">; from: string; section?: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
   const m = o.message;
   const at = (m.timestamp ?? "").slice(0, 16).replace("T", " ");
   const info = forwardAttachmentInfo(m);
@@ -46,7 +47,7 @@ export function forwardedBlock(o: { message: Pick<Message, "content" | "timestam
     ...(o.files ?? []).map((f) => `Attachment file on this PC: ${f}`),
     ...(o.transcripts ?? []).map((t) => `Transcript of the audio: ${t.replace(/\s+/g, " ").trim()}`),
     "Text:",
-    (m.content ?? "").trim() || "(no text)",
+    messageText(m).trim() || "(no text)",
     FWD_CLOSE,
   ]
     .filter(Boolean)
@@ -54,7 +55,7 @@ export function forwardedBlock(o: { message: Pick<Message, "content" | "timestam
 }
 
 /** The note to the AI with a forwarded message. `files`: its attachments fetched to this PC (paths the agent can read). */
-export function forwardedNote(o: { message: Pick<Message, "content" | "timestamp" | "attachments" | "voice">; from: string; question: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
+export function forwardedNote(o: { message: Pick<Message, "content" | "timestamp" | "attachments" | "voice" | "mentions" | "embeds">; from: string; question: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
   const q = o.question.trim() || FORWARD_DEFAULT_QUESTION;
   return `${LEAD}\n${forwardedBlock(o)}\n\n${q}`;
 }
@@ -63,7 +64,7 @@ export function forwardedNote(o: { message: Pick<Message, "content" | "timestamp
  * Forward to Projects: the first message of a new chat in a project, the user's prompt first, then the forwarded
  * message (who, the Persons section, when, attachments, the full text) as forwardedNote's block.
  */
-export function projectNote(o: { prompt: string; message: Pick<Message, "content" | "timestamp" | "attachments" | "voice">; from: string; section: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
+export function projectNote(o: { prompt: string; message: Pick<Message, "content" | "timestamp" | "attachments" | "voice" | "mentions" | "embeds">; from: string; section: string; files?: readonly string[]; transcripts?: readonly string[] }): string {
   return `${o.prompt.trim()}\n\nThe message this is about, forwarded from Persons (${o.section}):\n${forwardedBlock(o)}`;
 }
 

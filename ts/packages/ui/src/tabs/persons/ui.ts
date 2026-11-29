@@ -15,11 +15,12 @@ import { releaseBlocks } from "../../markdown.ts";
 import { aiSlintParts, type PPartData } from "./aiparts.ts";
 import { attachMeta, attachType, attachTypeOf } from "./attachkind.ts";
 import { messageLinks } from "./links.ts";
+import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
-import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, CHAT_PAGE, chatRows, shownFor, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
+import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, shownFor, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
 interface Pixels {
   width: number;
@@ -341,6 +342,11 @@ class PersonsTab {
     on("account_menu", ((x: number, y: number) => this.accountMenu(x, y)) as Cb);
     on("msg_menu", ((id: string, x: number, y: number) => this.msgMenu(id, x, y)) as Cb);
     on("open_file", ((id: string, i: number) => void this.openFile(id, i)) as Cb);
+    on("open_card", ((id: string, i: number) => void this.openCard(id, i)) as Cb);
+    b.mention_rows = [];
+    on("mention_check", () => this.mentionCheck());
+    on("mention_pick", ((id: string) => this.mentionPick(id)) as Cb);
+    on("mention_nav", ((k: string) => this.mentionNav(k)) as Cb);
     on("open_image", ((id: string, i: number) => void this.openImage(id, i)) as Cb);
     on("attach", () => void (this.sr && !this.aiMode ? this.srAttach() : this.attach()));
     // the composer's emoji picker: the smiley button, a tab, the search, a pick (into the draft at its cursor)
@@ -751,7 +757,7 @@ class PersonsTab {
     b.c_friend = friendButton(c.relation ?? null, this.friending === pp.id);
     b.c_gmail = c.account?.kind === "gmail";
     b.c_connected = !!c.account?.connected;
-    const all = chatRows(c);
+    const all = chatRows(c, Date.now(), this.gone);
     // more above: older rows not drawn yet, or older pages the engine has
     b.c_more = c.more || all.length > this.shownRows;
     b.c_loading = false;
@@ -778,6 +784,7 @@ class PersonsTab {
     const rows = aiFolds(all.slice(-this.shownRows), this.aiFold);
     this.foldedNow = new Set(rows.filter((r) => r.folded).map((r) => r.id));
     this.keepParts(rows);
+    this.askPreviews(c, rows);
     const js = rows.map((r) => this.msgJs(r));
     // pictures (`images[].image`) compare by identity: never serialised (see sameRow)
     syncRows(this.msgModel, js, sameRow);
@@ -916,6 +923,7 @@ class PersonsTab {
     const k = this.composerKey();
     if (!k || ai === this.aiMode) return;
     this.drafts.set(`${k}:${this.aiMode ? "ai" : "person"}`, String(this.bus.draft ?? ""));
+    this.mentionClose();
     this.aiMode = ai;
     this.toAi.set(k, ai);
     this.bus.draft = this.drafts.get(`${k}:${ai ? "ai" : "person"}`) ?? "";
@@ -1016,21 +1024,22 @@ class PersonsTab {
   }
 
   private msgJs(r: MsgRow): Record<string, unknown> {
-    const images = r.images.map((t) => {
+    const images = r.images.map((t, i) => {
       if (t.video) {
         const poster = this.posterPath(t);
         const px = poster ? this.pics.get(poster, 640) : null;
-        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.dur ?? "", loading: this.videoLoading.has(t.url) };
+        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.gif ? "GIF" : (t.dur ?? ""), loading: this.videoLoading.has(t.url), at: t.at ?? i };
       }
-      const known = this.localPath(t.url);
+      const known = t.embed ? this.embedPath(t.url) : this.localPath(t.url);
       // HEIC, BMP and the like: an ffmpeg still of it (the decoder can't read them)
       const src = known && t.still ? this.bubblePreviews.get(known, attachType("x.heic")).still : known;
       const px = src ? this.pics.get(src, 640) : null;
-      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false };
+      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i };
     });
     const files = this.filesJs(r);
     const em = this.emojiJs(r);
-    const ln = this.linksOf(r.kind === "ai" ? "" : em.text);
+    const spans = em.jumbo.length || !r.marks.length ? [] : drawnSpans(r.text, r.marks);
+    const ln = this.linksOf(r.kind === "ai" ? "" : em.text, spans);
     return {
       kind: r.kind,
       id: r.id,
@@ -1079,27 +1088,165 @@ class PersonsTab {
       a_hidden: !!r.audio && !this.shownTranscripts.has(r.audio.key),
       links: ln.links,
       styled: ln.styled,
+      rich: ln.links.length > 0 || ln.pills.length > 0,
+      pills: ln.pills,
+      mentions_me: spans.some((x) => x.me),
+      cards: this.cardsJs(r),
     };
   }
 
-  /** Messages' web addresses as their bubbles draw them, by text (a redraw doesn't parse them again). */
-  private links = new Map<string, { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText }>();
-  private static readonly NO_LINKS = { links: [], styled: slint.StyledText.fromPlainText("") };
+  /** Links' pictures (file and picture routes) that couldn't be had: hidden. */
+  private gone = new Set<string>();
 
-  private linksOf(text: string): { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText } {
-    if (!/https?:\/\//i.test(text)) return PersonsTab.NO_LINKS;
-    const had = this.links.get(text);
+  /** A link's picture on disk: asked for once; gone from its message when it can't be had. */
+  private embedPath(route: string): string | null {
+    const known = this.attachPaths.get(route);
+    if (known !== undefined) return known;
+    this.attachPaths.set(route, null);
+    void this.fetchPath(route).then((p) => {
+      this.attachPaths.set(route, p);
+      if (!p) {
+        if (this.gone.size > 500) this.gone.clear();
+        this.gone.add(route);
+      }
+      this.render();
+    });
+    return null;
+  }
+
+  private cardsJs(r: MsgRow): Record<string, unknown>[] {
+    return r.cards.map(({ card: c, thumb, media, mediaW, mediaH }) => {
+      const small = thumb ? this.pics.get(this.embedPath(thumb), 160) : null;
+      const big = media ? this.pics.get(this.embedPath(media), 640) : null;
+      return {
+        site: c.site,
+        author: c.author,
+        author_url: c.authorUrl ?? "",
+        title: c.title,
+        url: c.url ?? "",
+        text: c.text,
+        footer: c.footer,
+        accent: c.color ?? "#71717a",
+        has_accent: !!c.color,
+        fields: c.fields.map((f) => ({ name: f.name, value: f.value })),
+        thumb: small ?? NO_PX,
+        has_thumb: thumb !== "",
+        media: big ?? NO_PX,
+        has_media: media !== "",
+        media_w: mediaW,
+        media_h: mediaH,
+        play: !!c.media?.play,
+      };
+    });
+  }
+
+  /** A card's large picture clicked: a video's page in the browser, else the picture in Hub's lightbox. */
+  private async openCard(id: string, i: number): Promise<void> {
+    const m = this.chat?.messages.find((x) => x.id === id);
+    const card = m ? cardRows(m.cards ?? [], this.gone)[i]?.card : undefined;
+    if (!card?.media) return;
+    if (card.media.play) {
+      if (card.url) this.ctx.openExternal(card.url);
+      return;
+    }
+    // the lightbox goes by a file's extension: the picture as a file of its own
+    const u = new URL(card.media.src, "http://hub").searchParams.get("u");
+    const path = u ? await this.fetchPath(`/v1/persons/embed-file?u=${encodeURIComponent(u)}`) : null;
+    if (path && this.ctx.openImage) this.ctx.openImage(path, [path]);
+    else if (card.url) this.ctx.openExternal(card.url);
+  }
+
+  /** Messages whose link preview was asked for (once each while this window runs). */
+  private asked = new Set<string>();
+
+  /** The drawn messages whose link has no preview yet: the engine makes it, and the chat changes when one comes. */
+  private askPreviews(c: ChatJson, rows: readonly MsgRow[]): void {
+    const open = this.ui.open;
+    if (!open || c.person.id !== open.id || !this.ctx.shown()) return;
+    const ids = rows.filter((r) => r.needPreview && !this.asked.has(r.id)).map((r) => r.id);
+    if (!ids.length) return;
+    if (this.asked.size > 5000) this.asked.clear();
+    for (const x of ids) this.asked.add(x);
+    void this.api("POST", `chat/${encodeURIComponent(open.id)}/previews`, { section: open.section, account: c.account?.id, ids }).catch(() => {});
+  }
+
+  // ---------- the composer's @ (Discord) ----------
+
+  private mention: { at: number; list: MentionableJson[]; hi: number } | null = null;
+  /** The @ Esc closed the list on (its place in the draft): it stays closed while that one is written. */
+  private mentionShut = -1;
+
+  private mentionDraw(): void {
+    const m = this.mention;
+    this.bus.mention_rows = (m?.list ?? []).map((p, i) => ({ id: p.id, name: p.name || p.username, username: p.username, hi: i === m?.hi }));
+  }
+
+  private mentionClose(): void {
+    if (!this.mention) return;
+    this.mention = null;
+    this.mentionDraw();
+  }
+
+  /** Is an @ being written at the cursor, to someone in this chat? Its list opens, changes or closes. */
+  private mentionCheck(): void {
+    const people = this.sr || this.aiMode || !this.ui.open ? [] : (this.chat?.mentionables ?? []);
+    const q = people.length ? mentionQuery(String(this.bus.draft ?? ""), Number(this.bus.draft_cursor) || 0) : null;
+    if (!q) this.mentionShut = -1;
+    const list = q && q.at !== this.mentionShut ? findMentionable(people, q.q) : [];
+    if (!q || !list.length) return this.mentionClose();
+    const was = this.mention;
+    const kept = was?.at === q.at ? list.findIndex((p) => p.id === was.list[was.hi]?.id) : 0;
+    this.mention = { at: q.at, list, hi: Math.max(0, kept) };
+    this.mentionDraw();
+  }
+
+  private mentionNav(k: string): void {
+    const m = this.mention;
+    if (!m) return;
+    if (k === "escape") {
+      this.mentionShut = m.at;
+      return this.mentionClose();
+    }
+    if (k === "pick") return this.mentionPick(m.list[m.hi]?.id ?? "");
+    m.hi = (m.hi + (k === "up" ? -1 : 1) + m.list.length) % m.list.length;
+    this.mentionDraw();
+  }
+
+  /** Someone picked: "@Name " takes the place of what was typed (the engine sends it as the mention). */
+  private mentionPick(id: string): void {
+    const m = this.mention;
+    const p = m?.list.find((x) => x.id === id);
+    if (!m || !p) return;
+    const b = this.bus;
+    const r = insertAt(String(b.draft ?? ""), m.at, Number(b.draft_cursor) || 0, mentionInsert(p, this.chat?.mentionables ?? []));
+    this.mentionClose();
+    b.draft = r.text;
+    b.draft_cursor = r.cursor;
+    b.draft_anchor = r.cursor;
+    b.cursor_to = r.cursor;
+    b.cursor_rev = (Number(b.cursor_rev) || 0) + 1;
+    this.draftsChanged();
+  }
+
+  /** Messages' web addresses and mentions as their bubbles draw them, by text (a redraw doesn't parse them again). */
+  private links = new Map<string, { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[] }>();
+  private static readonly NO_LINKS = { links: [], styled: slint.StyledText.fromPlainText(""), pills: [] as PillWord[] };
+
+  private linksOf(text: string, spans: ReturnType<typeof drawnSpans> = []): { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[] } {
+    if (!text || (!spans.length && !/https?:\/\//i.test(text))) return PersonsTab.NO_LINKS;
+    const key = spans.length ? `${JSON.stringify(spans)}\n${text}` : text;
+    const had = this.links.get(key);
     if (had) return had;
-    const m = messageLinks(text);
+    const m = messageLinks(text, spans);
     let styled: slint.StyledText;
     try {
       styled = slint.StyledText.fromMarkdown(m.markdown);
     } catch {
       styled = slint.StyledText.fromPlainText(text);
     }
-    const out = m.links.length > 0 ? { links: m.links, styled } : PersonsTab.NO_LINKS;
+    const out = m.markdown ? { links: m.links, styled, pills: pillWords(text, spans) } : PersonsTab.NO_LINKS;
     if (this.links.size >= 500) this.links.clear();
-    this.links.set(text, out);
+    this.links.set(key, out);
     return out;
   }
 
@@ -1261,6 +1408,7 @@ class PersonsTab {
     this.keepPlace();
     this.stopAudio();
     this.leaveSr();
+    this.mentionClose();
     this.ui.open = { id, section, store };
     this.holdUnread = "";
     this.ui.allActive = false;
@@ -1518,6 +1666,7 @@ class PersonsTab {
   private async send(): Promise<void> {
     const open = this.ui.open;
     const text = String(this.bus.draft ?? "").replace(/\s+$/, "");
+    this.mentionClose();
     if (!open) return;
     if (this.aiMode) {
       // to the AI: the question, the forwarded message (empty question: the default one) and the files' paths
@@ -2605,11 +2754,11 @@ class PersonsTab {
           author: m.fromMe ? "You" : c.person.name,
           at: m.at,
           section: SECTION_LABEL[open.section] ?? open.section,
-          text: m.text || this.filesLine(m.files.map((f) => f.name), m.voice),
+          text: plainEmoji(m.text) || this.filesLine(m.files.map((f) => f.name), m.voice),
           send: (project, prompt) => this.api("POST", `chat/${encodeURIComponent(open.id)}/to-project`, { section: open.section, account: c.account?.id, messageId: m.id, project, prompt }),
         }),
       "site-request": () => void this.siteRequest(m.id),
-      copy: () => this.copy(m.text),
+      copy: () => this.copy(plainEmoji(m.text)),
       "open-file": () => void this.openFile(m.id),
       unread: () => this.markUnread(m.id),
     };

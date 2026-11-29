@@ -4,6 +4,7 @@
 // SpokPay. Without a SpokPay project (or when the agent fails) the message itself becomes the proposal.
 import { readFileSync } from "node:fs";
 import { personLabel } from "./model/data.ts";
+import { messageText } from "./model/richtext.ts";
 import type { AppData, Message, Person } from "./model/types.ts";
 import type { ImageBytes, Proposal, ProposalFields } from "./spokpay-core.ts";
 import { chatImages, discordUsernames, draftPrompt, knownStores, localDraft, offersSiteRequests, parseDraft, pickSpokpayProject, pickStore, resolveStore, spError, takeOver, turnReply } from "./spokpay-view.ts";
@@ -122,11 +123,11 @@ export class SiteRequests {
         person: label,
         handle: o.handle,
         stores,
-        message: { from: fromOf(m), text: m.content || "(no text)", at: stamp(m.timestamp), images: images.filter((i) => i.picked).map((i) => i.name) },
+        message: { from: fromOf(m), text: messageText(m) || "(no text)", at: stamp(m.timestamp), images: images.filter((i) => i.picked).map((i) => i.name) },
         recent: o.recent
           .filter((x) => x.id !== m.id)
           .slice(-20)
-          .map((x) => ({ from: fromOf(x), text: x.content || (x.attachments?.length ? `(${x.attachments.length} attachment(s))` : ""), at: stamp(x.timestamp) })),
+          .map((x) => ({ from: fromOf(x), text: messageText(x) || (x.attachments?.length ? `(${x.attachments.length} attachment(s))` : ""), at: stamp(x.timestamp) })),
       });
       // the project's id as the state gave it: a number here (a string is read as the project's folder: "no such project")
       const r = await this.call("POST", "v1/chats", {}, { text, project_id: /^\d+$/.test(project.id) ? Number(project.id) : project.id, title: `Site request · ${label}` });

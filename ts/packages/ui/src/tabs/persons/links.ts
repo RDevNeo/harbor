@@ -52,9 +52,12 @@ export function linkedMarkdown(text: string, links: readonly Link[]): string {
   return out + lit(bytes.subarray(at).toString());
 }
 
-/** A message's text as its bubble draws it: its link words (none without an address) and the markdown with them. */
-export function messageLinks(text: string): { links: MdLinkData[]; markdown: string } {
-  const links = urlLinks(text);
-  if (links.length === 0) return { links: [], markdown: "" };
-  return { links: linkWords({ plain: text, links }), markdown: linkedMarkdown(text, links) };
+/** A message's text as its bubble draws it: its link words (none without an address) and the markdown with them; its
+ *  mentions (`spans`, byte offsets) are in the link colour too, but not links. */
+export function messageLinks(text: string, spans: readonly { from: number; to: number }[] = []): { links: MdLinkData[]; markdown: string } {
+  // an address inside a mention (someone's name) isn't a link
+  const links = urlLinks(text).filter((l) => !spans.some((s) => l.from < s.to && s.from < l.to));
+  if (links.length === 0 && spans.length === 0) return { links: [], markdown: "" };
+  const all = [...links, ...spans.map((s) => ({ from: s.from, to: s.to, url: "mention:" }))].sort((a, b) => a.from - b.from);
+  return { links: linkWords({ plain: text, links }), markdown: linkedMarkdown(text, all) };
 }
