@@ -20,7 +20,11 @@ export struct ClRow {
     contact: ClContact, has-contact: bool, more: [ClContact], more-n: int,
     /** "9.2M followers" (YouTube subscribers count as followers); "" unknown. */
     followers: string,
+    /** "Partner: Rox Store" ("found"), "Possible partner: …" ("possible"), "" none. */
+    partner: string, partner-tone: string,
 }
+/** Where a partnership was found: "Rox Store · coupon X · video, 21 Nov 2026: title", the words, and the video or link page ("" none). */
+export struct ClEvidence { head: string, text: string, url: string }
 export struct ClStat { icon: string, value: string, label: string }
 /** One of the podium's videos (render order 2-1-3: the newest, featured, in the middle). */
 export struct ClDVid { url: string, title: string, meta: string, thumb: image, has-thumb: bool, short: bool, featured: bool, empty: bool }
@@ -149,6 +153,16 @@ export global CollectorBus {
     in property <[ClReach]> d-reaches;
     in property <string> d-reach-hint;
     in-out property <string> d-reach-text;
+    /** Whether they promote a store or a brand: "found", "possible", "none", "partial" or "unchecked", its line
+     *  ("Partner: Rox Store (coupon X)"), where and when, what the user set ("" automatic, "yes", "none"). */
+    in property <string> d-part-state;
+    in property <string> d-part-line;
+    in property <string> d-part-sub;
+    in property <string> d-part-manual;
+    in property <[ClEvidence]> d-part-evidence;
+    in-out property <string> d-part-name;
+    /** Its popover over the detail (the evidence, and setting it by hand). */
+    in property <bool> part-open;
     in property <string> d-reach-error;
     in property <bool> d-reach-saved;
     in property <bool> d-reach-can-save;
@@ -220,6 +234,10 @@ export global CollectorBus {
     callback save-template();
     callback detail-show(string);
     callback detail-close();
+    callback part-show();
+    callback part-close();
+    /** "auto", "yes" (with the name typed) or "none". */
+    callback part-set(string);
     callback reach-pick(string);
     callback reach-edited(string);
     callback reach-save();
@@ -598,6 +616,29 @@ component LeadCard inherits Rectangle {
                     color: Theme.gray-800;
                     overflow: elide;
                     vertical-alignment: center;
+                }
+                // They promote a store: tinted when found, only outlined when possible.
+                if root.r.partner != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        property <bool> found: root.r.partner-tone == "found";
+                        width: min(220px, pt.preferred-width + 12px);
+                        height: 16px;
+                        border-radius: 4px;
+                        background: self.found ? Theme.blue-900.with-alpha(0.12) : transparent;
+                        border-width: self.found ? 0px : 1px;
+                        border-color: Theme.border;
+                        pt := Text {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            height: parent.height;
+                            text: root.r.partner;
+                            font-size: 10.5px;
+                            color: parent.found ? Theme.blue-900 : Theme.gray-900;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
@@ -1947,8 +1988,8 @@ component DetailDialog inherits Rectangle {
         text: "Ag";
         font-size: 12.5px;
     }
-    // Edit or Send message closed over the detail: the keys come back to the review bar.
-    property <bool> covered: CollectorBus.edit-open || CollectorBus.send-open;
+    // Edit, Send message or the partnership's popover closed over the detail: the keys come back to the review bar.
+    property <bool> covered: CollectorBus.edit-open || CollectorBus.send-open || CollectorBus.part-open;
     changed covered => {
         if !self.covered {
             keys.focus();
@@ -1964,7 +2005,9 @@ component DetailDialog inherits Rectangle {
         }
         key-pressed(e) => {
             if e.text == Key.Escape {
-                if root.bio-open {
+                if CollectorBus.part-open {
+                    CollectorBus.part-close();
+                } else if root.bio-open {
                     root.bio-open = false;
                 } else if !self.has-focus {
                     self.focus();
@@ -1974,7 +2017,7 @@ component DetailDialog inherits Rectangle {
                 return accept;
             }
             // Only while no text field has the focus (the scope itself has it), and never with a modifier.
-            if !self.has-focus || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+            if !self.has-focus || CollectorBus.part-open || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
                 return reject;
             }
             // ← and →: the previous and next lead, in every list (under review or not).
@@ -2285,6 +2328,64 @@ component DetailDialog inherits Rectangle {
                         }
                     }
                 }
+                // Whether they promote a store or a brand, on one line under the bio: a click shows where it was found
+                // and sets it by hand.
+                Rectangle {
+                    height: 20px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Glyph {
+                                icon: Icons.tag;
+                                size: 12px;
+                                color: Theme.fg.with-alpha(0.35);
+                            }
+                        }
+                        Text {
+                            text: "PARTNERSHIP";
+                            font-size: 10.5px;
+                            font-weight: 600;
+                            letter-spacing: 0.5px;
+                            color: Theme.fg.with-alpha(0.35);
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            property <bool> checking: CollectorBus.d-filling && CollectorBus.d-part-state == "unchecked";
+                            text: self.checking ? "Checking…" : CollectorBus.d-part-line;
+                            font-size: 12.5px;
+                            color: CollectorBus.d-part-state == "found" ? Theme.blue-900 : CollectorBus.d-part-state == "possible" ? Theme.fg.with-alpha(0.8) : Theme.fg.with-alpha(0.5);
+                            overflow: elide;
+                            horizontal-stretch: 0;
+                            max-width: min(self.preferred-width, 300px);
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: CollectorBus.d-part-sub;
+                            font-size: 11.5px;
+                            color: Theme.fg.with-alpha(0.35);
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Glyph {
+                                icon: Icons.pencil;
+                                size: 12px;
+                                color: part-ta.has-hover ? Theme.fg : Theme.fg.with-alpha(0.35);
+                            }
+                        }
+                    }
+                    part-ta := TipArea {
+                        mouse-cursor: pointer;
+                        tip: "Where it was found, and setting it by hand";
+                        clicked => {
+                            CollectorBus.part-show();
+                        }
+                    }
+                }
                 DSection {
                     icon: Icons.mail;
                     title: "REACH";
@@ -2491,6 +2592,135 @@ component DetailDialog inherits Rectangle {
                         font-size: 12.5px;
                         color: Theme.fg.with-alpha(0.8);
                         wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+    // The partnership, over the dialog as the bio: set by hand on top, then where it was found (scrolls when long).
+    // It has the keys while it's open (Esc closes it, the review's do nothing), so typing a name never reviews the lead.
+    if CollectorBus.part-open: FocusScope {
+        width: root.width;
+        height: root.height;
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                CollectorBus.part-close();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            clicked => {
+                CollectorBus.part-close();
+            }
+        }
+        PopoverFrame {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.box-w - 48px;
+            height: min(pv.preferred-height + 2px, root.height * 0.7);
+            TouchArea { }
+            Scroll {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-height: pv.preferred-height;
+                pv := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: root.box-w - 50px;
+                    padding: 16px;
+                    spacing: 10px;
+                    Text {
+                        text: CollectorBus.d-part-line;
+                        font-size: Ds.t-body;
+                        font-weight: 500;
+                        color: Theme.fg;
+                        wrap: word-wrap;
+                    }
+                    if CollectorBus.d-part-sub != "": Text {
+                        text: CollectorBus.d-part-sub;
+                        font-size: 12px;
+                        color: Theme.subtle;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Chip {
+                            sm: true;
+                            text: "Automatic";
+                            on: CollectorBus.d-part-manual == "";
+                            tip: "What the checks find";
+                            clicked => {
+                                CollectorBus.part-set("auto");
+                            }
+                        }
+                        Chip {
+                            sm: true;
+                            text: "Has a partner";
+                            on: CollectorBus.d-part-manual == "yes";
+                            tip: "Set by you, with the name below if you know it: no check changes it";
+                            clicked => {
+                                CollectorBus.part-set("yes");
+                            }
+                        }
+                        Chip {
+                            sm: true;
+                            text: "No partner";
+                            on: CollectorBus.d-part-manual == "none";
+                            tip: "Set by you: no check changes it";
+                            clicked => {
+                                CollectorBus.part-set("none");
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Input {
+                            horizontal-stretch: 1;
+                            text <=> CollectorBus.d-part-name;
+                            hint: "Store or brand (optional)";
+                            accepted => {
+                                CollectorBus.part-set("yes");
+                            }
+                        }
+                        Btn {
+                            text: "Save";
+                            size: sm;
+                            variant: primary;
+                            enabled: CollectorBus.d-part-name != "";
+                            clicked => {
+                                CollectorBus.part-set("yes");
+                            }
+                        }
+                    }
+                    for e in CollectorBus.d-part-evidence: VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: e.head;
+                            font-size: 11.5px;
+                            color: e.url != "" && eta.has-hover ? Theme.fg : Theme.subtle;
+                            wrap: word-wrap;
+                            eta := TipArea {
+                                enabled: e.url != "";
+                                mouse-cursor: e.url != "" ? pointer : default;
+                                tip: "Open " + e.url;
+                                clicked => {
+                                    CollectorBus.open(e.url);
+                                }
+                            }
+                        }
+                        Text {
+                            text: e.text;
+                            font-size: 12.5px;
+                            color: Theme.fg.with-alpha(0.8);
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }

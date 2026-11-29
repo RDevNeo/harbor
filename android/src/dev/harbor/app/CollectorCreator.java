@@ -694,7 +694,7 @@ final class CollectorCreator {
         private boolean reachPicked;
         private final java.util.Map<String, String> drafts = new java.util.HashMap<>();
         private EditText field, noteField;
-        private boolean filling;
+        private boolean filling, evidence;
         /** The note as typed (null: as saved), kept through redraws and a live restart (Collector.liveScreen). */
         String typedNote;
 
@@ -977,9 +977,61 @@ final class CollectorCreator {
                 t.setOnClickListener(v -> { t.setMaxLines(Integer.MAX_VALUE); t.setEllipsize(null); });
                 bc.addView(t, Ui.fill());
             }
+            drawPartnership();
             drawReach();
             // The review bar only while the lead is under review (not an Approved or Sent one).
             foot.setVisibility(approved || d.optBoolean("sent") ? View.GONE : View.VISIBLE);
+        }
+
+        /** Whether they promote a store or a brand (the PC's line under the bio): the result, where and when; a tap shows
+         *  where it was found (a video or a link page opens), Edit sets it by hand. */
+        private void drawPartnership() {
+            final JSONObject p = d.optJSONObject("partnership");
+            if (p == null) return; // a PC on an older version
+            LinearLayout c = card(Ui.I_LINK, "Partnership", "Edit", v -> editPartnership(p));
+            String state = p.optString("state");
+            boolean checking = filling && "unchecked".equals(state);
+            c.addView(Ui.text(a, checking ? "Checking…" : p.optString("line"), 14, "found".equals(state) ? Ui.BLUE : "possible".equals(state) ? Ui.G900 : Ui.G700), Ui.fill());
+            String sub = p.optString("sub");
+            if (!sub.isEmpty()) c.addView(Ui.text(a, sub, 12, Ui.G600), Ui.margins(Ui.fill(), 0, 2, 0, 0));
+            final JSONArray ev = p.optJSONArray("evidence");
+            if (ev == null || ev.length() == 0) return;
+            final LinearLayout box = Ui.col(a);
+            for (int i = 0; i < ev.length(); i++) {
+                JSONObject e = ev.optJSONObject(i);
+                if (e == null) continue;
+                final String u = e.optString("url");
+                LinearLayout r = Ui.col(a);
+                r.setPadding(0, Ui.dp(8), 0, 0);
+                r.addView(Ui.text(a, e.optString("head"), 12, Ui.G600), Ui.fill());
+                r.addView(Ui.text(a, e.optString("text"), 13, Ui.G900), Ui.fill());
+                if (!u.isEmpty()) r.setOnClickListener(v -> Ui.openUrl(a, u));
+                box.addView(r, Ui.fill());
+            }
+            box.setVisibility(evidence ? View.VISIBLE : View.GONE);
+            c.addView(box, Ui.fill());
+            c.setOnClickListener(v -> {
+                evidence = !evidence;
+                box.setVisibility(evidence ? View.VISIBLE : View.GONE);
+            });
+        }
+
+        /** Set by hand (no check changes it), with the name when it's known, or back to automatic. */
+        private void editPartnership(JSONObject p) {
+            LinearLayout box = Ui.col(a);
+            box.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), Ui.dp(8));
+            final EditText name = field(box, "Store or brand (optional)", p.optString("manualName"), false);
+            Ui.dialog(a).setTitle("Partnership").setView(box)
+                    .setPositiveButton("Has a partner", (x, w) -> setPartnership("yes", name.getText().toString()))
+                    .setNegativeButton("No partner", (x, w) -> setPartnership("none", ""))
+                    .setNeutralButton("Automatic", (x, w) -> setPartnership("auto", "")).show();
+        }
+
+        private void setPartnership(String value, String name) {
+            if (h == null) return;
+            JSONObject b = new JSONObject();
+            try { b.put("id", id).put("value", value).put("name", name); } catch (Exception ignored) { }
+            Ui.bg(a, () -> h.call("POST", "/v1/collector/partnership", b), r -> { Ui.toast(a, "Saved"); take(r, false); });
         }
 
         /** Approve and add them to Persons › Creators (no message sent): the PC's "Approve to: Persons". */

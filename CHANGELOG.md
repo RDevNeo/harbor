@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Collector: whether a lead already promotes a store (PC and phone).** Each lead is checked for a current
+  partnership: coupon codes, referral links, Robux stores and "parceria com…" in the live bio, the links (link-in-bio
+  pages too) and the videos of the last 60 days. A card shows "Partner: Rox Store" when one is found, or an outlined
+  "Possible partner: …"; the detail has one line under the bio (the partner, its coupon, where and when), and a click
+  shows the evidence and sets it by hand (Has a partner, No partner, Automatic), which no check changes. Nothing seen
+  reads "None found", and only when everything could be read. The filter box finds partners by name. New leads are
+  checked in the run, others when their detail opens, and the older Available, Sent and Approved ones once in the
+  background. Kept apart from the note and out of Copy JSONL. Looking for an email no longer opens referral links.
 - **Persons: SpokPay has Clients and Leads (PC and phone).** SpokPay's people sit under two folds drawn as Stores'
   stores are (a letter square, the count, open until folded): Clients, then Leads. Everyone already in SpokPay became a
   Client once (data.json version 8; the version 7 file is kept as `data.before-v8.json` in the Persons folder), and

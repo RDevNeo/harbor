@@ -9,6 +9,7 @@
 // own `waf-aiso` script): solved here, the cookies kept for the session.
 import { createHash } from "node:crypto";
 import { normalizeUrl } from "./links.ts";
+import type { VideoText } from "./partnerships.ts";
 import type { RecentVideo } from "./types.ts";
 import type { Fetch } from "./youtube.ts";
 
@@ -39,6 +40,10 @@ export interface Profile {
   /** Up to 3 newest; [] when unknown. */
   recent: RecentVideo[];
   private: boolean;
+  /** The newest videos' captions (all the read gave, not only `recent`), for partnerships.ts; absent = not read. */
+  texts?: VideoText[];
+  /** False when the bio link wasn't in what was read (TikTok's embed page). */
+  linksRead?: boolean;
   /** "exact" | "rounded": Instagram's anonymous reads (and TikTok's old `stats`) give rounded counts. */
   precision: "exact" | "rounded";
 }
@@ -163,6 +168,8 @@ export interface TtEmbed {
   error: boolean;
   /** Newest first, up to 3. */
   recent: RecentVideo[];
+  /** Every video it lists, with its caption. */
+  texts: VideoText[];
   /** ms, the newest public video; null when none. */
   newest: number | null;
   /** Rounded. */
@@ -201,6 +208,7 @@ export function ttParseEmbed(html: string, handle: string): TtEmbed | null {
   }
   videos.sort((a, b) => b.t - a.t);
   const recent = videos.slice(0, TT_RECENT_LIMIT).map(({ t: _t, ...v }) => v);
+  const texts = videos.map((v): VideoText => ({ url: v.url, title: "", text: v.title ?? "", published_at: v.published_at }));
   const newest = videos[0]?.t ?? null;
   const uid = str(user.uniqueId);
   const profile: Profile | null = uid
@@ -215,10 +223,13 @@ export function ttParseEmbed(html: string, handle: string): TtEmbed | null {
         last_post_at: newest ? new Date(newest).toISOString() : null,
         recent,
         private: user.privateAccount === true,
+        // no video list at all (a layout change) isn't "no videos"
+        ...(Array.isArray(page.videoList) ? { texts } : {}),
+        linksRead: false,
         precision: "rounded",
       }
     : null;
-  return { error: page.isError === true, recent, newest, followers: num(user.followerCount), profile };
+  return { error: page.isError === true, recent, texts, newest, followers: num(user.followerCount), profile };
 }
 
 /** The search box's suggestions: accounts (`sug_type` "account" / "certified_account") and the other phrases. */
@@ -550,6 +561,8 @@ export class TikTok {
       const e = await this.embed(p.handle);
       if (e && !e.error) {
         p.recent = e.recent;
+        // (nothing listed on an account with videos: not read)
+        if (e.texts.length || p.posts === 0) p.texts = e.texts;
         p.last_post_at = e.newest ? new Date(e.newest).toISOString() : null;
       }
     } catch {

@@ -6,7 +6,8 @@
 // the rest are kept only when their video was made in Brazil (its page's `locationCreated`; a video that doesn't say
 // passes only when TikTok itself tags it Portuguese).
 import { handleKey } from "./identity.ts";
-import { daysSince, formatUploadAge, type Stats } from "./sweep.ts";
+import { daysSince, formatUploadAge, type SeenText, type Stats } from "./sweep.ts";
+import type { VideoText } from "./partnerships.ts";
 import type { CreatorLink, CreatorRecord, RecentVideo } from "./types.ts";
 
 export interface Profile {
@@ -26,6 +27,10 @@ export interface Profile {
   last_post_at: string | null;
   recent: RecentVideo[];
   private: boolean;
+  /** The newest videos' captions, for partnerships.ts; absent = not read. */
+  texts?: VideoText[];
+  /** False when the profile's links weren't in what was read (TikTok's embed page). */
+  linksRead?: boolean;
   precision: "exact" | "rounded";
 }
 
@@ -65,7 +70,7 @@ export interface SocialSweepCtx {
   target: number;
   gapDays: number;
   isKnown(keys: string[]): boolean;
-  enrich(rec: CreatorRecord, bioSource: string): Promise<CreatorRecord>;
+  enrich(rec: CreatorRecord, bioSource: string, seen: SeenText): Promise<CreatorRecord>;
   add(rec: CreatorRecord): string | null;
   count(): number;
   stopped(): boolean;
@@ -81,7 +86,7 @@ export const BLOCKED_LIMIT = 5;
 
 const LABEL = { tiktok: "TikTok", instagram: "Instagram" } as const;
 /** A refusal (not a missing page): enough of these in a row and the sweep stops. */
-const isBlocked = (msg: string): boolean => /blocked|refused|429|401|403|captcha|verify|challenge/i.test(msg);
+export const isBlocked = (msg: string): boolean => /blocked|refused|429|401|403|captcha|verify|challenge/i.test(msg);
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** A profile as Collector's record (the userscript's fields: followers in subscriber_count, likes in view_count). */
@@ -108,6 +113,13 @@ export function profileRecord(p: Profile, query: string, at: string, foundVideo?
     ...(p.email ? { email: p.email, email_source: `${LABEL[p.platform]} contact` } : {}),
     ...(foundVideo ? { found_video: foundVideo } : {}),
   };
+}
+
+/** What a profile read says about its words: the captions (Instagram's newest posts' come as their titles) and whether
+ *  its links were read. */
+export function seenOf(p: Profile): SeenText {
+  const captions = p.texts ?? (p.platform === "instagram" && p.recent.length ? p.recent.map((v): VideoText => ({ url: v.url, title: "", text: v.title ?? "", published_at: v.published_at })) : null);
+  return { texts: captions, linksRead: p.linksRead !== false };
 }
 
 export async function sweepSocial(c: SocialSweepCtx): Promise<Stats> {
@@ -218,7 +230,7 @@ export async function sweepSocial(c: SocialSweepCtx): Promise<Stats> {
         if (where === "BR") rec.country = "Brazil";
         if (!rec.last_upload_at && newest) rec.last_upload_at = new Date(newest).toISOString();
         if (!rec.avatar_url && h.avatarUrl) rec.avatar_url = h.avatarUrl;
-        rec = await c.enrich(rec, `${label} bio`);
+        rec = await c.enrich(rec, `${label} bio`, seenOf(p));
         const why = c.add(rec);
         if (why) {
           stats.known++;

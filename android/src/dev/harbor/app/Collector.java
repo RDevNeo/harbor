@@ -643,6 +643,8 @@ public class Collector extends Base {
             StringBuilder cs = new StringBuilder();
             JSONArray cl = o.optJSONArray("contacts");
             for (int j = 0; cl != null && j < cl.length(); j++) cs.append(' ').append(cl.optJSONObject(j).optString("value"));
+            JSONArray pl = o.optJSONArray("partners");
+            for (int j = 0; pl != null && j < pl.length(); j++) cs.append(' ').append(pl.optString(j));
             String hay = (o.optString("name") + " " + o.optString("handle") + " " + o.optString("email") + " " + o.optString("platform") + " " + o.optString("short") + cs).toLowerCase(Locale.ROOT);
             if (f.isEmpty() || hay.contains(f)) rows.add(o);
         }
@@ -1260,7 +1262,7 @@ public class Collector extends Base {
     private final class LeadRow {
         final LinearLayout view, card;
         final android.widget.FrameLayout avBox, reachBox;
-        final TextView ini, name, badge, link, email, send, act;
+        final TextView ini, name, badge, link, email, partner, send, act;
         /** Their way of contact: the best one's mark and text, the others' marks, + to type another. */
         final LinearLayout contact;
         final ImageView av;
@@ -1309,6 +1311,11 @@ public class Collector extends Base {
             contact = Ui.row(c);
             contact.setGravity(Gravity.CENTER_VERTICAL);
             text.addView(contact, Ui.margins(Ui.fill(), 0, 2, 0, 0));
+            // they promote a store: "Partner: Rox Store" (tinted) or "Possible partner: …" (outlined)
+            partner = Ui.subtitle(Ui.text(c, "", 11.5f, Ui.BLUE));
+            partner.setIncludeFontPadding(false);
+            partner.setPadding(Ui.dp(7), Ui.dp(3), Ui.dp(7), Ui.dp(3));
+            text.addView(partner, Ui.margins(Ui.wrap(), 0, 4, 0, 0));
             top.addView(text, Ui.weight());
             card.addView(top, Ui.fill());
             thumbs = Ui.row(c);
@@ -1417,6 +1424,12 @@ public class Collector extends Base {
             email.setVisibility(sentLine || apprLine ? View.VISIBLE : View.GONE);
             if (sentLine) email.setText("Sent · " + sl);
             else if (apprLine) email.setText(ato.isEmpty() ? al : "Approved · " + al);
+            String pn = r.optString("partner", "");
+            boolean found = "found".equals(r.optString("partnerTone"));
+            partner.setVisibility(pn.isEmpty() ? View.GONE : View.VISIBLE);
+            partner.setText(pn);
+            partner.setTextColor(found ? Ui.BLUE : Ui.G900);
+            partner.setBackground(found ? Ui.round((Ui.BLUE & 0x00ffffff) | 0x24000000, 0, 6) : Ui.round(0, Ui.LINE, 6));
             JSONArray vids = r.optJSONArray("videos");
             boolean any = vids != null && vids.length() > 0;
             thumbs.setVisibility(any ? View.VISIBLE : View.GONE);

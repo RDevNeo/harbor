@@ -80,6 +80,10 @@ describe("collector window", () => {
     const creators = [row("c", { restricted: true, email: "c@x.com" }), row("b", { platform: "TikTok" }), row("a", { email: "hello@ana.com" })];
     const v = view({ creators, run: run({ ids: ["a", "b", "c"] }) });
     expect(leadsOf(v, "collector", "").rows.map((r) => r.id)).toEqual(["b", "a"]);
+    // the filter box finds a partner's name too
+    const withPartner = { ...v, creators: v.creators.map((c) => (c.id === "a" ? { ...c, partners: ["Sol Store", "XBuux"] } : c)) };
+    expect(leadsOf(withPartner, "available", "xbuux").rows.map((r) => r.id)).toEqual(["a"]);
+    expect(leadsOf(v, "available", "xbuux").rows).toEqual([]);
     expect(leadsOf(v, "collector", "").head).toBe("FOUND FOR “DRESS TO IMPRESS”");
     expect(leadsOf(v, "available", "").rows.map((r) => r.id)).toEqual(["b", "a"]);
     expect(leadsOf(v, "available", "tiktok").rows.map((r) => r.id)).toEqual(["b"]);

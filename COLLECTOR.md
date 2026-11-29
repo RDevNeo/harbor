@@ -87,6 +87,10 @@ the same content as a full-screen sheet:
   ends in "… more", and a click shows it all, as written, in a popover over the dialog; the phone four lines, a tap
   shows it all); Reach. The search term and the links stay in the record
   (and the export), not on screen.
+- **Partnership** (one line under the bio; the phone: a card): the result, the partner with its coupon or referral code,
+  where and when. A click opens the evidence over the dialog (a video or link page opens from there) and the edit
+  control: Automatic, Has a partner (with a name, optional) or No partner. While it's open the review keys and ← → do
+  nothing; Esc closes it. See "Partnerships".
 - **Reach**: one way to contact them (Email, Discord user ID, WhatsApp, Instagram handle; the CRM's checks), Save /
   Clear. Only ever typed: an email or WhatsApp Reach is also the address Send message uses, typed (never replaced by one
   found later). No help line under it: a value that doesn't fit says why (red) only once typed. Under it one **Send
@@ -111,8 +115,8 @@ tags, Open channel and Edit, the stat tiles, Most recent, Bio and Reach (with it
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 
-Older leads fill in what they miss (bio, counts, links, the newest videos' views and dates) when their detail opens: one
-read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
+Older leads fill in what they miss (bio, counts, links, the newest videos' views and dates) when their detail opens, and
+their partnership is checked when that's due: one read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
 There is still no update loop.
 
 When a run ends (done, stopped, an error, or no new leads) Hub notifies, as for its other events: "Collector: done — 7
@@ -214,9 +218,53 @@ completed (nothing typed replaced, Restricted stays Restricted); one whose id or
 Every key goes into the never-twice ledger. Their newest videos (the CRM keeps those behind a sign-in) and anything else
 missing are then read one lead at a time through the usual fill (1.2 s apart; Instagram 2.5 s).
 
+## Partnerships
+
+Whether a creator promotes a store or a brand now, and which (`lib/partnerships.ts`: explicit rules, no AI, nothing
+fetched there). Kept in the lead's own `partnership` field (never in `note`, never exported): `auto` (the last check
+worth keeping: partners, coupon / ref, evidence, when, what was read and what couldn't be), `manual` (what the user
+set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins, no check touches it, "set by you") and
+`tried_at` / `tried_rules` / `tried_error`. A card has a mark only for Found (tinted, "Partner: Rox Store") and Possible
+(outlined, "Possible partner: …"); the filter box matches partners' names.
+
+- **Partner** (found): a coupon code; a referral link to a store's site; cheap Robux (or a Robux store's name) with a
+  store's name, site or labelled Discord; "patrocinado por X"; "parceria com X" when X is a store or comes with a code
+  or a store's link. The name is one written there, else the domain, else "Unknown store": never made up.
+- **Possible partner**: may be their own shop (its name or address has theirs), a store's link with no sign of a deal,
+  "parceria com X" that may be another creator, their own page on a creators' site (bloxcreator.com, rocute.com.br: a
+  company they send people to, but no sign of a deal), #publi / #ad that names nobody, cheap Robux that names nobody.
+- **None found**: the bio, the links, every link-in-bio page and the videos were all read, with no sign. Never "no
+  partnership" (private deals can't be seen; only the user can set "No partner"). **Not fully checked**: nothing found
+  but something couldn't be read. **Not checked**: no read worked. A partial check never replaces one that knew more, and a "none" over
+  14 days old (or from older rules) reads "Not checked · not since …" until it's checked again.
+- **Never evidence**: "contato para parcerias" and agencies' emails, denials ("NÃO divulgo…": that line is left out),
+  star / creator codes, game codes, Roblox's own links, marketplaces' and course sites' links and coupons, donations,
+  link tools.
+- **Current**: in the live bio or links when checked, or in a video of the last **60 days** (`PARTNERSHIP_DAYS`). Video
+  evidence stops counting when it gets older than that, also in a check already kept.
+- **What's read**: the live profile, not the stored one (typed bios and links aren't used; a check changes nothing but
+  the partnership). YouTube: the channel's feed (its 15 newest videos with whole descriptions) and About. TikTok: the
+  profile and embed pages (about 10 captions); from the embed page alone the bio link isn't read. Instagram: only what
+  a run or a fill reads anyway (3 captions). Then up to 3 link-in-bio pages. Never a store's site, a short link or a
+  Discord invite; enrich's search for an email skips referral links too.
+- **Paid-promotion flags aren't used**: YouTube's `paidContentOverlay` was on none of the 7 watch pages read (3 whose
+  description has a partner, 3 from a channel known for disclosing ads), TikTok's `isAd` was only ever false (2 videos),
+  and both would cost a page per video.
+- **When**: a run's new leads (nothing more is read); a lead whose detail opens, when unchecked, not fully checked or
+  older than 14 days (at most one try a day); and once, in the background from a minute after Hub starts, the
+  Available, Sent and Approved leads (never Restricted or Instagram): YouTube's first, then TikTok's, one lead at a
+  time, 4 s apart, waiting for a run, an import or an opening detail. A restart goes on where it was (`tried_rules` on
+  each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
+  for 24 h, kept through restarts: neither the background check nor an opening detail reads anything there for a check
+  (what a detail always filled and the user's runs go on). After 3 rests the background check gives it up; details
+  still check once its rest is over. A refusal met outside Hub is told with
+  `POST v1/collector/partnership-rest {platform, until, why}` (24 h ahead at most). A link-page
+  host that refuses isn't asked again by the checks until Hub restarts. `PARTNERSHIP_RULES` goes up when the rules
+  change: those leads are then checked again.
+
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
-`whatsapp_manual`, `edited`, `filled_at`, `imported_from`); `settings.approveTo` and `note` are kept from the
+`whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
 

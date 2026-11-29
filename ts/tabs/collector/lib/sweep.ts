@@ -5,6 +5,7 @@
 // videos) before its About data is read; drops never count toward the target.
 import { YT_SORT, YT_TYPE, YT_UPLOADED, ytFind, ytUploadersFromSearch, type ChannelHit, type SearchFilter, type YouTube } from "./youtube.ts";
 import { handleKey } from "./identity.ts";
+import type { VideoText } from "./partnerships.ts";
 import type { CreatorRecord, RecentVideo } from "./types.ts";
 
 export interface Pass {
@@ -44,6 +45,13 @@ export interface Stats {
   known: number;
 }
 
+/** The words a read of a creator gave besides their record: the videos' (null: couldn't be read), and whether their
+ *  links were read. The partnership check reads them; they aren't kept. */
+export interface SeenText {
+  texts: VideoText[] | null;
+  linksRead: boolean;
+}
+
 export interface SweepCtx {
   yt: Pick<YouTube, "search" | "continuation" | "feed" | "about">;
   query: string;
@@ -54,7 +62,7 @@ export interface SweepCtx {
   /** Already collected, on any platform, or already in Persons (identity keys: lib/identity.ts). */
   isKnown(keys: string[]): boolean;
   /** Links and email filled in (link-in-bio pages, their site), before it's kept. */
-  enrich(rec: CreatorRecord, bioSource: string): Promise<CreatorRecord>;
+  enrich(rec: CreatorRecord, bioSource: string, seen: SeenText): Promise<CreatorRecord>;
   /** How many creators are collected now (the target is measured against it). */
   count(): number;
   /** Keeps it; or why not (the same person is already collected, by a link of theirs). */
@@ -146,10 +154,13 @@ async function harvest(c: SweepCtx, entries: ChannelHit[], capturedAt: string, s
     c.log(`Checking ${label}…`);
     let age: number | null = null;
     let recent: RecentVideo[] = [];
+    let texts: VideoText[] | null = null;
     if (c.gapDays <= 0) {
       // No gate, but the card still shows the newest videos.
       try {
-        recent = (await c.yt.feed(entry.channelId)).videos;
+        const f = await c.yt.feed(entry.channelId);
+        recent = f.videos;
+        texts = f.texts ?? null;
       } catch {
         // the lead stands without them
       }
@@ -159,6 +170,7 @@ async function harvest(c: SweepCtx, entries: ChannelHit[], capturedAt: string, s
         const f = await c.yt.feed(entry.channelId);
         newest = f.newest;
         recent = f.videos;
+        texts = f.texts ?? null;
       } catch (e) {
         stats.dropped++;
         c.log(`DROP ${label}: could not check uploads (${errText(e)}).`, "drop");
@@ -204,7 +216,7 @@ async function harvest(c: SweepCtx, entries: ChannelHit[], capturedAt: string, s
         updated_at: capturedAt,
         ...(entry.videoUrl ? { found_video: entry.videoUrl } : {}),
       };
-      rec = await c.enrich(rec, "YouTube About");
+      rec = await c.enrich(rec, "YouTube About", { texts, linksRead: true });
       const why = c.add(rec);
       if (why) {
         stats.known++;

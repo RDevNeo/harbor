@@ -105,7 +105,7 @@ Per tab:
   Tag, handle, the short profile link, their way of contact (the best one's 12px brand mark in its colour and
   its value, the others' 11px marks on 18px hover squares, "+N", a "+" square; or "Add contact" in gray-700; either turns
   into the four channel squares (28px, Reach's style), an Input with Save / Cancel), the 3 newest videos as 64×48 thumbnails (a click opens one, the title is its tip), Restrict / Unrestrict and
-  Send (ghost-muted sm Btns); a lead with a Reach shows its icon after the handle (24px, the brand's mark on its tint).
+  Send (ghost-muted sm Btns); a lead with a partnership has a 16px mark after the handle (radius 4, 10.5px: found in blue-900 on its 12% tint, possible gray-900 in a hairline; nothing otherwise; the phone: under the contact line); a lead with a Reach shows its icon after the handle (24px, the brand's mark on its tint).
   A click elsewhere on a card opens the lead's detail: the SpokPay CRM's creator profile dialog on Hub's tokens (720
   wide, radius 12, a scrolling body, a fixed footer with Open channel / Edit; tiles and rows on `fg` at 3.5%, caps heads
   at 35%), Edit a DialogFrame (512); on the phone a full-screen profile (CollectorCreator.Detail): the top bar (back,

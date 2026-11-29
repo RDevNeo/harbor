@@ -11,7 +11,8 @@
 //   GET  v1/collector                 the view (view.ts)
 //   GET  v1/collector/creator?id=     one lead's detail (view.ts creatorDetail: stats, newest videos, bio, Reach, links)
 //   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
-//                                     views and dates) from the platform: only on opening it, at most once a day
+//                                     views and dates) from the platform and checking its partnership when that's
+//                                     due: only on opening it, at most once a day
 //   POST v1/collector/reach           {id, kind, value}: the one way to contact them ("" clears it); never auto-found
 //   POST v1/collector/import-crm      {status?: "Has Contact"}: the SpokPay CRM's creators in that status (read-only, lib/crm.ts)
 //                                     into Available, once each (idempotent), then their missing data read one at a time
@@ -24,6 +25,10 @@
 //                                     "neobux" to Persons › Neobux, no message sent; the last "to" is remembered as
 //                                     settings.approveTo), or Unapprove
 //   POST v1/collector/note {id, note} the detail's Quick note (private: never exported)
+//   POST v1/collector/partnership     {id, value: "yes" | "none" | "auto", name?}: set by hand (no check touches it), or
+//                                     back to the checks (lib/partnerships.ts); answers the detail
+//   POST v1/collector/partnership-rest {platform: "youtube" | "tiktok", until, why?}: it refused a read made outside Hub:
+//                                     no partnership checks there until then (24 h ahead at most); runs go on
 //   POST v1/collector/remove {id}     forget the row (still never collected again)
 //   POST v1/collector/email           {id, email}: typed by hand ("" lets a found one take its place again)
 //   POST v1/collector/contact         {id, kind: email|whatsapp|discord|instagram, value}: a card's Add contact (typed,
@@ -56,15 +61,16 @@ import { sniff } from "../../packages/persons/src/avatars.ts";
 import type { TabEngine, TabEngineCtx } from "../api.ts";
 import { personsService } from "../persons/engine.ts";
 import { avatarKey } from "./avatar-key.ts";
-import { contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
-import { enrich } from "./lib/enrich.ts";
+import { bioSourceOf, contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
+import { enrich, fromText, readLinkPages } from "./lib/enrich.ts";
 import { allKeys, linkedKeys, ownKeys, recordId } from "./lib/identity.ts";
 import { Instagram } from "./lib/instagram.ts";
 import { kindOf, mergeLinks, normalizeUrl, whatsappOf } from "./lib/links.ts";
+import { CHECK_STALE_DAYS, checkPartnership, keepCheck, PARTNERSHIP_RULES, setManual, type PartnershipCheck } from "./lib/partnerships.ts";
 import { crmCreators, crmRecord } from "./lib/crm.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
-import { sweepSocial, type SocialClient } from "./lib/social.ts";
-import { sweepYouTube, type Stats } from "./lib/sweep.ts";
+import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.ts";
+import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
 import { BLANK_TEMPLATE, fillTemplate, loadTemplates, templatePlace, templatesToSave, type Template } from "./lib/templates.ts";
 import { TikTok, TT_NOTE } from "./lib/tiktok.ts";
 import { APPROVE_PLACE, APPROVE_TO, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo } from "./lib/types.ts";
@@ -90,6 +96,22 @@ const TYPE_TO: Record<SendKind, string> = {
 import { buildView, creatorDetail, type SessionInfo, type SourceInfo } from "./view.ts";
 
 const LOG_KEEP = 400;
+const DAY = 86_400_000;
+/** The background check of older leads: its start after Hub's, the pause between two leads, the failed reads in a row
+ *  (and the refusals, a day apart) after which a platform is left alone. */
+const CHECK_START_MS = 60_000;
+const CHECK_PAUSE_MS = 4_000;
+const BAD_READS_MAX = 3;
+const REST_MAX = 3;
+
+/** Whether a lead's partnership is to be checked when its detail opens: never (fully) checked or an old check, not set
+ *  by hand, and not tried in the last day. */
+export function checkDue(c: CreatorRecord, now = Date.now()): boolean {
+  const p = c.partnership;
+  if (p?.manual) return false;
+  if (p?.tried_at && p.tried_rules === PARTNERSHIP_RULES && now - Date.parse(p.tried_at) < DAY) return false;
+  return !p?.auto || p.auto.rules < PARTNERSHIP_RULES || p.auto.missed.length > 0 || now - Date.parse(p.auto.at) > CHECK_STALE_DAYS * DAY;
+}
 const AVATAR_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -312,27 +334,50 @@ export class Collector {
     return !c.description || (c.subscriber_count === null && c.video_count === null) || !v?.length || v.some((x) => !x.published_at || x.view_count === null || x.view_count === undefined || !x.title);
   }
 
+  /** Leads being read now (a fill, a partnership check): never two reads of one at once. */
   private filling = new Set<string>();
 
   /**
-   * Fills what a lead misses (bio, counts, links, the newest videos with their views and dates) with one read of its
-   * profile: only when the detail opens, at most once a day per lead, never during a run on that platform (Instagram's
-   * pace). Typed things stay: the email, the Reach, a typed WhatsApp, and every field changed in Edit. True when it read.
+   * When the detail opens: fills what a lead misses (bio, counts, links, the newest videos with their views and dates)
+   * and checks its partnership when that's due, with one read of its profile. At most once a day per lead, never during
+   * a run on that platform (Instagram's pace). Typed things stay: the email, the Reach, a typed WhatsApp, every field
+   * changed in Edit, the partnership set by hand. True when it read.
    */
   async fill(id: string): Promise<boolean> {
     const c = this.find(id);
-    if (!c || this.o.offline || !Collector.missing(c) || this.filling.has(id)) return false;
-    if (c.filled_at && Date.now() - Date.parse(c.filled_at) < 86_400_000) return false;
+    if (!c || this.o.offline || this.filling.has(id)) return false;
     if (this.running && this.data.run?.platform === c.platform) return false;
     if (c.platform === "instagram" && !this.sessions.instagram) return false;
-    this.filling.add(id);
-    try {
-      let fresh: Partial<CreatorRecord> & { recent_videos?: RecentVideo[] };
-      if (c.platform === "youtube") {
-        const yt = this.youtube();
-        const f = await yt.feed(c.platform_id).catch(() => null);
-        const d = await yt.about(c.platform_id);
-        fresh = {
+    const fill = Collector.missing(c) && !(c.filled_at && Date.now() - Date.parse(c.filled_at) < DAY);
+    // No check (its link pages neither) while the platform is left alone; a fill of what's missing stays as it was.
+    // Instagram is only ever read to fill what's missing (the check then reads what that gave): no request for a check.
+    const check = checkDue(c) && !this.resting(c.platform) && (fill || c.platform !== "instagram");
+    if (!fill && !check) return false;
+    const r = await this.readLead(id, { fill, check });
+    return r === "ok" || r === "held";
+  }
+
+  /** One read of a lead's profile: what fill fills (null: the profile couldn't be read, `error` says why) and the words
+   *  the partnership check reads. Throws when nothing could be read, or the platform refused (nothing more is asked). */
+  private async readProfile(c: CreatorRecord): Promise<{ fresh: Partial<CreatorRecord> | null; seen: SeenText; error: string }> {
+    if (c.platform === "youtube") {
+      const yt = this.youtube();
+      let f: Awaited<ReturnType<typeof yt.feed>> | null = null;
+      try {
+        f = await yt.feed(c.platform_id);
+      } catch (e) {
+        if (isBlocked(errText(e))) throw e;
+      }
+      const texts = f?.texts ?? null;
+      let d: Awaited<ReturnType<typeof yt.about>>;
+      try {
+        d = await yt.about(c.platform_id);
+      } catch (e) {
+        if (!texts || isBlocked(errText(e))) throw e;
+        return { fresh: null, seen: { texts, linksRead: false }, error: errText(e) };
+      }
+      return {
+        fresh: {
           name: d.name || c.name,
           handle: d.handle || c.handle,
           avatar_url: d.avatarUrl || c.avatar_url,
@@ -342,50 +387,221 @@ export class Collector {
           description: d.description || null,
           links: d.links,
           ...(f?.videos.length ? { recent_videos: f.videos } : {}),
-        };
-      } else if (c.platform === "tiktok" || c.platform === "instagram") {
-        const client = c.platform === "tiktok" ? this.tiktok() : this.instagram();
-        const p = await client.profile((c.handle ?? "").replace(/^@/, "") || c.platform_id);
-        fresh = {
-          name: p.name || c.name,
-          handle: p.handle || c.handle,
-          avatar_url: p.avatar_url || c.avatar_url,
-          subscriber_count: p.followers,
-          video_count: p.posts,
-          view_count: p.platform === "tiktok" ? p.likes : null,
-          description: p.bio,
-          links: p.links.map((l) => ({ label: l.label, url: l.url })),
-          ...(p.recent.length ? { recent_videos: p.recent } : {}),
-        };
-      } else return false;
-      const cur = this.find(id);
-      if (!cur) return false;
-      const typed = new Set(cur.edited ?? []);
-      if (!typed.has("name") && !cur.name && fresh.name) cur.name = fresh.name;
-      if (!typed.has("handle") && !cur.handle && fresh.handle) cur.handle = fresh.handle;
-      if (!typed.has("description") && !cur.description && fresh.description) cur.description = fresh.description;
-      if (!typed.has("links") && fresh.links?.length) cur.links = mergeLinks(cur.links, fresh.links);
-      if (!cur.avatar_url && fresh.avatar_url) cur.avatar_url = fresh.avatar_url;
-      for (const k of ["subscriber_count", "video_count", "view_count"] as const) if (fresh[k] !== null && fresh[k] !== undefined) cur[k] = fresh[k];
-      if (fresh.recent_videos?.length) {
-        cur.recent_videos = fresh.recent_videos;
-        cur.last_upload_at = fresh.recent_videos[0]?.published_at ?? cur.last_upload_at ?? null;
-        for (const v of fresh.recent_videos) this.avatarPath(v.thumbnail_url);
+        },
+        seen: { texts, linksRead: true },
+        error: "",
+      };
+    }
+    const client = c.platform === "tiktok" ? this.tiktok() : this.instagram();
+    const p = await client.profile((c.handle ?? "").replace(/^@/, "") || c.platform_id);
+    return {
+      fresh: {
+        name: p.name || c.name,
+        handle: p.handle || c.handle,
+        avatar_url: p.avatar_url || c.avatar_url,
+        subscriber_count: p.followers,
+        video_count: p.posts,
+        view_count: p.platform === "tiktok" ? p.likes : null,
+        description: p.bio,
+        links: p.links.map((l) => ({ label: l.label, url: l.url })),
+        ...(p.recent.length ? { recent_videos: p.recent } : {}),
+      },
+      seen: seenOf(p),
+      error: "",
+    };
+  }
+
+  /**
+   * Reads a lead's profile (and, for the check, its link-in-bio pages; never a store's site) and keeps what was asked:
+   * `fill` what's missing, `check` the partnership, from the live words only. "held": TikTok kept the bio link back;
+   * "stopped": cut short, nothing kept.
+   */
+  private async readLead(id: string, o: { fill: boolean; check: boolean; stopped?: () => boolean }): Promise<"ok" | "held" | "gone" | "failed" | "blocked" | "stopped"> {
+    const c = this.find(id);
+    if (!c || this.filling.has(id) || !PLATFORMS.includes(c.platform as CreatorPlatform)) return "stopped";
+    const stopped = (): boolean => this.disposing || (o.stopped?.() ?? false);
+    this.filling.add(id);
+    try {
+      let got: Awaited<ReturnType<Collector["readProfile"]>> | null = null;
+      let error = "";
+      try {
+        got = await this.readProfile(c);
+        error = got.error;
+      } catch (e) {
+        error = errText(e);
       }
-      this.avatarPath(cur.avatar_url);
-      refreshContacts(cur, { keepOld: true });
-      cur.filled_at = new Date().toISOString();
+      if (stopped()) return "stopped";
+      if (o.fill) this.keepFill(id, got?.fresh ?? null, error);
+      const blocked = !got && isBlocked(error);
+      if (blocked && c.platform !== "instagram") this.restPlatform(c.platform as CreatorPlatform, error);
+      if (o.check) {
+        let check: PartnershipCheck | null = null;
+        if (got) {
+          const bioSource = bioSourceOf(c.platform);
+          const bio = got.fresh ? (got.fresh.description ?? null) : null;
+          const sleep = async (ms: number): Promise<void> => {
+            for (let left = ms; left > 0 && !stopped(); left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
+          };
+          const own = mergeLinks(got.fresh?.links ?? [], fromText(bio, bioSource).links);
+          const pages = await readLinkPages({ fetch: this.o.fetch ?? fetch, sleep, stopped, refused: this.refusedHosts }, own);
+          if (stopped()) return "stopped";
+          check = checkPartnership({ name: c.name, handle: c.handle, bio, bioRead: !!got.fresh, bioSource, links: pages.links, linksRead: !!got.fresh && got.seen.linksRead, pages: pages.pages, missedPages: pages.missedPages, videos: got.seen.texts });
+        }
+        const cur = this.find(id);
+        if (cur) cur.partnership = keepCheck(cur.partnership, check, error);
+      }
       this.touch();
-      return true;
-    } catch (e) {
-      const cur = this.find(id);
-      if (cur) cur.filled_at = new Date().toISOString();
-      this.o.log(`collector: couldn't fill ${id}: ${errText(e)}`);
-      this.save();
-      return false;
+      if (got) return got.fresh && got.seen.linksRead ? "ok" : got.fresh ? "held" : "failed";
+      return blocked ? "blocked" : /not found|HTTP 404|HTTP 410/i.test(error) ? "gone" : "failed";
     } finally {
       this.filling.delete(id);
     }
+  }
+
+  /** What a read gave, into what the lead misses (null: it couldn't be read; not tried again today). */
+  private keepFill(id: string, fresh: Partial<CreatorRecord> | null, error: string): void {
+    const cur = this.find(id);
+    if (!cur) return;
+    cur.filled_at = new Date().toISOString();
+    if (!fresh) {
+      this.o.log(`collector: couldn't fill ${id}: ${error}`);
+      return;
+    }
+    const typed = new Set(cur.edited ?? []);
+    if (!typed.has("name") && !cur.name && fresh.name) cur.name = fresh.name;
+    if (!typed.has("handle") && !cur.handle && fresh.handle) cur.handle = fresh.handle;
+    if (!typed.has("description") && !cur.description && fresh.description) cur.description = fresh.description;
+    if (!typed.has("links") && fresh.links?.length) cur.links = mergeLinks(cur.links, fresh.links);
+    if (!cur.avatar_url && fresh.avatar_url) cur.avatar_url = fresh.avatar_url;
+    for (const k of ["subscriber_count", "video_count", "view_count"] as const) if (fresh[k] !== null && fresh[k] !== undefined) cur[k] = fresh[k];
+    if (fresh.recent_videos?.length) {
+      cur.recent_videos = fresh.recent_videos;
+      cur.last_upload_at = fresh.recent_videos[0]?.published_at ?? cur.last_upload_at ?? null;
+      for (const v of fresh.recent_videos) this.avatarPath(v.thumbnail_url);
+    }
+    this.avatarPath(cur.avatar_url);
+    refreshContacts(cur, { keepOld: true });
+  }
+
+  // ---------- partnerships ----------
+
+  /** Link-in-bio hosts that refused a page (429, 403) since Hub started: not asked again by the checks. */
+  private readonly refusedHosts = new Set<string>();
+  private sweepOn = false;
+  private sweeping: Promise<void> | null = null;
+
+  /** The platform refused a check lately: it's left alone for a day. */
+  private resting(platform: string): boolean {
+    const r = this.data.partnershipSweep?.rest?.[platform as CreatorPlatform];
+    return !!r && Date.parse(r.until) > Date.now();
+  }
+
+  /** The platform refused a read made elsewhere (told by hand, POST partnership-rest): no checks there until `until`,
+   *  24 hours ahead at most. A rest already on stays as it is; runs aren't touched. */
+  restFrom(b: Record<string, unknown>): string | null {
+    if (b.platform !== "youtube" && b.platform !== "tiktok") return "YouTube or TikTok.";
+    const until = Date.parse(String(b.until ?? ""));
+    if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + DAY) return "A time in the next 24 hours.";
+    this.restPlatform(b.platform, String(b.why ?? "").slice(0, 120) || "it refused a read", until);
+    return null;
+  }
+
+  private restPlatform(platform: CreatorPlatform, why: string, until = Date.now() + DAY): void {
+    if (this.resting(platform)) return;
+    const sw = (this.data.partnershipSweep ??= { doneRules: 0 });
+    const times = (sw.rest?.[platform]?.times ?? 0) + 1;
+    sw.rest = { ...(sw.rest ?? {}), [platform]: { until: new Date(until).toISOString(), times, why } };
+    this.logLine(`Partnership check: ${PLATFORM_LABEL[platform]} left alone for up to a day (${why}).`);
+  }
+
+  /** The next lead the background check reads: YouTube's before TikTok's (the quicker to refuse), each Available, then
+   *  Sent, then Approved; never Restricted nor Instagram (no extra request there), nor one set by hand, nor on a platform that refused (three times: not any more). */
+  private nextToCheck(anyPlatform = false): CreatorRecord | null {
+    const order = ["available", "sent", "approved"];
+    const todo = this.data.creators.filter((c) => {
+      if ((c.platform !== "youtube" && c.platform !== "tiktok") || !order.includes(listOf(c)) || c.partnership?.manual) return false;
+      if ((c.partnership?.tried_rules ?? 0) >= PARTNERSHIP_RULES || this.filling.has(recordId(c))) return false;
+      if ((this.data.partnershipSweep?.rest?.[c.platform]?.times ?? 0) >= REST_MAX) return false;
+      return anyPlatform || !this.resting(c.platform);
+    });
+    const at = (c: CreatorRecord): number => (c.platform === "youtube" ? 0 : order.length) + order.indexOf(listOf(c));
+    return todo.sort((a, b) => at(a) - at(b))[0] ?? null;
+  }
+
+  /** Turns the background check on (the engine does, a minute after it starts): the leads kept before there was one,
+   *  once. A restart or a run only pauses it (a lead cut short is read again); which leads are done is on each lead. */
+  checkOlderLeads(): Promise<void> {
+    this.sweepOn = true;
+    return this.sweepPartnerships();
+  }
+
+  private sweepPartnerships(): Promise<void> {
+    if (!this.sweepOn || this.o.offline || this.disposing || (this.data.partnershipSweep?.doneRules ?? 0) >= PARTNERSHIP_RULES) return Promise.resolve();
+    return (this.sweeping ??= this.sweepLeads().finally(() => {
+      this.sweeping = null;
+    }));
+  }
+
+  /** One lead at a time, a pause between each; out of a run's way (its end calls this again). */
+  private async sweepLeads(): Promise<void> {
+    const away = (): boolean => this.disposing || this.running !== null;
+    const pause = async (ms: number): Promise<void> => {
+      for (let left = ms; left > 0 && !this.disposing; left -= 500) await (this.o.sleep ?? Bun.sleep)(Math.min(500, left));
+    };
+    /** Reads in a row that failed, by platform: too many and it's left alone, those leads still to be checked. */
+    const bad = new Map<string, string[]>();
+    let read = 0;
+    for (;;) {
+      if (this.disposing) return;
+      // a run, an import's reads or an opening detail goes first
+      if (this.running || this.importing || this.filling.size) {
+        await (this.running ?? this.importing ?? pause(1000));
+        continue;
+      }
+      const c = this.nextToCheck();
+      if (!c) break;
+      const id = recordId(c);
+      const platform = c.platform as CreatorPlatform;
+      const r = await this.readLead(id, { fill: false, check: true, stopped: away });
+      if (this.disposing) return;
+      if (r === "stopped") {
+        await pause(1000);
+        continue;
+      }
+      read++;
+      if (r === "ok") bad.delete(platform);
+      else if (r !== "gone") {
+        const ids = [...(bad.get(platform) ?? []), id];
+        bad.set(platform, ids);
+        if (r === "blocked" || ids.length >= BAD_READS_MAX) {
+          for (const x of ids) delete this.find(x)?.partnership?.tried_rules;
+          this.restPlatform(platform, r === "blocked" ? "it refused a read" : `${ids.length} reads in a row didn't work`);
+          bad.delete(platform);
+        }
+      }
+      await pause(CHECK_PAUSE_MS);
+    }
+    if (!this.nextToCheck(true)) {
+      this.data.partnershipSweep = { ...(this.data.partnershipSweep ?? {}), doneRules: PARTNERSHIP_RULES, doneAt: new Date().toISOString() };
+      this.logLine(`Partnership check of older leads: done (${read} read now).`, "ok");
+    } else {
+      // the rest are on a platform left alone: again once it isn't (or at Hub's next start)
+      const until = Math.min(...Object.values(this.data.partnershipSweep?.rest ?? {}).map((x) => Date.parse(x.until)).filter((t) => t > Date.now()));
+      if (Number.isFinite(until)) setTimeout(() => void this.sweepPartnerships(), until - Date.now() + 60_000).unref?.();
+    }
+    this.touch();
+  }
+
+  /** The partnership set by hand ("yes" with a name or not, "none"), or back to the checks ("auto"). No check touches it. */
+  setPartnership(id: string, value: string, name: string): string | null {
+    const c = this.find(id);
+    if (!c) return "No such lead.";
+    const p = setManual(c.partnership, value, name);
+    if (!p) return "Pick Automatic, Has a partner or No partner.";
+    if (Object.keys(p).length) c.partnership = p;
+    else delete c.partnership;
+    this.touch();
+    return null;
   }
 
   private find(id: string): CreatorRecord | undefined {
@@ -519,7 +735,7 @@ export class Collector {
   }
 
   /** Links (bio, link-in-bio pages), the email and its source, a WhatsApp number. A typed email stays. */
-  private async enrichRec(rec: CreatorRecord, bioSource: string, stopped: () => boolean): Promise<CreatorRecord> {
+  private async enrichRec(rec: CreatorRecord, bioSource: string, seen: SeenText, stopped: () => boolean): Promise<CreatorRecord> {
     if (this.o.offline) return rec;
     const sleep = async (ms: number): Promise<void> => {
       for (let left = ms; left > 0 && !stopped(); left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
@@ -534,6 +750,8 @@ export class Collector {
     }
     // Every way to contact them (WhatsApp, Discord, Instagram, emails), each with where it was found.
     refreshContacts(out, { emails: [...(platformEmail ? [platformEmail] : []), ...e.emails], bioSource });
+    // Whether they promote a store now, from what was just read (the videos' words aren't kept).
+    out.partnership = keepCheck(undefined, checkPartnership({ name: rec.name, handle: rec.handle, bio: rec.description, bioRead: true, bioSource, links: e.links, linksRead: seen.linksRead, pages: e.pages, missedPages: e.missedPages, videos: seen.texts }));
     return out;
   }
 
@@ -576,7 +794,7 @@ export class Collector {
       target,
       gapDays: s.gapDays,
       isKnown: (keys: string[]) => this.isKnown(keys),
-      enrich: (rec: CreatorRecord, bio: string) => this.enrichRec(rec, bio, stopped),
+      enrich: (rec: CreatorRecord, bio: string, seen: SeenText) => this.enrichRec(rec, bio, seen, stopped),
       add: (rec: CreatorRecord) => this.add(rec),
       count: () => this.data.creators.length - before,
       stopped,
@@ -1186,6 +1404,17 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       if (why) return err(404, why);
       return ok({ ok: true });
     }
+    case "POST partnership": {
+      const b = bodyOf(call);
+      const why = c.setPartnership(String(b.id ?? ""), String(b.value ?? ""), typeof b.name === "string" ? b.name : "");
+      if (why) return err(400, why);
+      return ok((c.detail(String(b.id)) ?? {}) as never);
+    }
+    case "POST partnership-rest": {
+      const why = c.restFrom(bodyOf(call));
+      if (why) return err(400, why);
+      return ok({ sweep: c.data.partnershipSweep ?? null } as never);
+    }
     case "POST remove":
       c.remove(String(bodyOf(call).id ?? ""));
       return ok(c.view() as never);
@@ -1290,6 +1519,8 @@ export const collectorEngine: TabEngine = {
     const dir = ctx.env.HUB_COLLECTOR_DIR || ctx.dir;
     const persons = ctx.env.HUB_COLLECTOR_SEND === "fake" ? fakePersons() : livePersons(personsService);
     collector = new Collector(dir, { offline, changed: () => ctx.changed(), log: (l) => ctx.log(l), notify: (key, title, body) => ctx.notify?.(key, title, body), persons });
+    const c = collector;
+    if (!offline) setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
   },
   async route(call: Call): Promise<Reply | null> {
     if (call.path[0] !== "v1" || call.path[1] !== "collector") return null;

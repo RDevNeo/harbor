@@ -5,6 +5,7 @@
 // platform_id + name required), so Copy JSONL and Send message (Persons › Creators) carry everything along.
 import { refreshContacts } from "./contacts.ts";
 import { backfillRuns, parseRuns, type RunRecord } from "./history.ts";
+import { parsePartnership, type Partnership } from "./partnerships.ts";
 
 export interface RecentVideo {
   video_id: string;
@@ -88,6 +89,9 @@ export interface CreatorRecord {
   approved?: Approved | null;
   /** The detail's Quick note: private, never exported. */
   note?: string;
+  /** Whether they promote a store or a brand now (lib/partnerships.ts): found by a check, or set by the user. Hub's
+   *  own: not in the note, never exported. */
+  partnership?: Partnership;
 }
 
 /** Where Approve sends a lead: Approved alone ("list"), or Approved and a Persons list, no message sent: "persons" is
@@ -184,6 +188,14 @@ export interface LogLine {
   tone: string;
 }
 
+/** The one-time background check of older leads' partnerships: which rules it's done with, and the platforms left alone
+ *  after they refused a read (until when, how many times). Which leads are done is on the leads (tried_rules). */
+export interface PartnershipSweep {
+  doneRules: number;
+  doneAt?: string;
+  rest?: Partial<Record<CreatorPlatform, { until: string; times: number; why: string }>>;
+}
+
 export interface CollectorData {
   v: 2;
   settings: Settings;
@@ -196,6 +208,7 @@ export interface CollectorData {
   unseen: number;
   /** Every finished run (History), oldest first (lib/history.ts). */
   runs: RunRecord[];
+  partnershipSweep?: PartnershipSweep;
 }
 
 export const GAP_CHOICES: { value: number; label: string }[] = [
@@ -285,6 +298,12 @@ export function migrate(raw: unknown): CollectorData {
           return { ...rest, contacts: ok };
         })
         .map((c) => {
+          // The partnership came later: absent on older records (not checked), a bad one dropped.
+          const { partnership, ...rest } = c;
+          const ok = parsePartnership(partnership);
+          return { ...rest, ...(ok ? { partnership: ok } : {}) };
+        })
+        .map((c) => {
           const { history: _h, update_error: _e, ...rest } = c as CreatorRecord & { history?: unknown; update_error?: unknown };
           return rest;
         })
@@ -296,12 +315,21 @@ export function migrate(raw: unknown): CollectorData {
   d.unseen = typeof r.unseen === "number" && Number.isInteger(r.unseen) && r.unseen > 0 ? r.unseen : 0;
   // History came later: a file without it gets its runs rebuilt once from the leads (and the last run as saved).
   d.runs = Array.isArray(r.runs) ? parseRuns(r.runs) : backfillRuns(d.creators, d.run);
+  const sw = r.partnershipSweep && typeof r.partnershipSweep === "object" ? (r.partnershipSweep as PartnershipSweep) : null;
+  if (sw) {
+    const rest: NonNullable<PartnershipSweep["rest"]> = {};
+    for (const p of PLATFORMS) {
+      const x = sw.rest?.[p];
+      if (x && Number.isFinite(Date.parse(x.until)) && typeof x.times === "number") rest[p] = { until: x.until, times: x.times, why: String(x.why ?? "") };
+    }
+    d.partnershipSweep = { doneRules: Number(sw.doneRules) || 0, ...(typeof sw.doneAt === "string" ? { doneAt: sw.doneAt } : {}), ...(Object.keys(rest).length ? { rest } : {}) };
+  }
   return d;
 }
 
 /** The CRM's fields (and the email), as the record it imports. */
 export function exportRecord(c: CreatorRecord): Record<string, unknown> {
-  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, ...rest } = c;
+  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, ...rest } = c;
   const out: Record<string, unknown> = { ...rest, links: c.links.map(({ label, url }) => ({ label, url })) };
   // The CRM's own Reach columns (creators.reach_kind / reach_value).
   if (reach) {

@@ -4,6 +4,7 @@
 // Gentle: a few pages per creator at most, one at a time, a pause between each.
 import { bestEmail, extractEmails } from "./email.ts";
 import { extractUrls, hostOf, isLinkInBio, kindLabel, kindOf, mergeLinks, normalizeUrl } from "./links.ts";
+import { referralLink } from "./partnerships.ts";
 import type { CreatorLink } from "./types.ts";
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -29,6 +30,9 @@ export interface Enriched {
   email: FoundEmail | null;
   /** Every email seen, with its source (the first business-looking one is `email`). */
   emails: FoundEmail[];
+  /** The link-in-bio pages read ("linktr.ee/x"), and those that couldn't be (refused, empty, over the limit). */
+  pages: string[];
+  missedPages: string[];
 }
 
 export interface EnrichCtx {
@@ -36,12 +40,15 @@ export interface EnrichCtx {
   sleep(ms: number): Promise<void>;
   stopped?(): boolean;
   log?(text: string): void;
+  /** Hosts that refused a page (429, 403): their pages are left alone (the partnership check keeps these). */
+  refused?: Set<string>;
 }
 
 /** A page's HTML (a browser's UA, English then Portuguese), or null when it doesn't answer one. */
-export async function fetchPage(f: Fetch, url: string): Promise<{ html: string; url: string } | null> {
+export async function fetchPage(f: Fetch, url: string, status?: (code: number) => void): Promise<{ html: string; url: string } | null> {
   try {
     const r = await f(url, { headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml", "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8" }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
+    status?.(r.status);
     if (!r.ok) return null;
     const type = r.headers.get("content-type") ?? "";
     if (type && !/html|text\/plain/i.test(type)) return null;
@@ -111,6 +118,35 @@ export function fromText(text: string | null | undefined, source: string): { lin
 }
 
 /**
+ * The creator's link-in-bio pages (the first LINK_PAGES_MAX of `links`): the links on each, and which pages couldn't be
+ * read. A page with no links at all didn't really show (drawn by scripts, a "checking your browser" page): not read.
+ */
+export async function readLinkPages(c: EnrichCtx, links: CreatorLink[], onPage?: (html: string, src: string) => void): Promise<{ links: CreatorLink[]; pages: string[]; missedPages: string[] }> {
+  const all = links.filter((l) => isLinkInBio(l.url));
+  const pages: string[] = [];
+  const missedPages = all.slice(LINK_PAGES_MAX).map((l) => shortUrl(l.url));
+  let out = links;
+  for (const l of all.slice(0, LINK_PAGES_MAX)) {
+    const src = shortUrl(l.url);
+    const host = hostOf(l.url) ?? "";
+    if (c.stopped?.() || c.refused?.has(host)) {
+      missedPages.push(src);
+      continue;
+    }
+    const page = await fetchPage(c.fetch, l.url, (code) => {
+      if (code === 429 || code === 403) c.refused?.add(host);
+    });
+    await c.sleep(PAGE_DELAY_MS);
+    const found = page ? [...linktreeLinks(page.html), ...pageLinks(page.html, page.url)].filter((x) => !/^mailto:/i.test(x.url)) : [];
+    (found.length ? pages : missedPages).push(src);
+    if (!page) continue;
+    out = mergeLinks(out, found.map((x) => ({ ...x, source: src })));
+    onPage?.(page.html, src);
+  }
+  return { links: out, pages, missedPages };
+}
+
+/**
  * Everything findable for one creator, from what the platform gave (`links`, `bio`): link-in-bio pages opened, and their
  * website when there's still no email. `bioSource` names the bio ("YouTube About", "Instagram bio").
  */
@@ -124,23 +160,12 @@ export async function enrich(c: EnrichCtx, input: { links: CreatorLink[]; bio: s
   for (const l of input.links) if (/^mailto:/i.test(l.url)) addEmails(extractEmails(l.url), input.bioSource);
 
   const stopped = (): boolean => c.stopped?.() ?? false;
-  const bioPages = links.filter((l) => isLinkInBio(l.url)).slice(0, LINK_PAGES_MAX);
-  for (const l of bioPages) {
-    if (stopped()) break;
-    const page = await fetchPage(c.fetch, l.url);
-    await c.sleep(PAGE_DELAY_MS);
-    if (!page) continue;
-    const src = shortUrl(l.url);
-    const found = [...linktreeLinks(page.html), ...pageLinks(page.html, page.url)];
-    links = mergeLinks(
-      links,
-      found.filter((x) => !/^mailto:/i.test(x.url)).map((x) => ({ ...x, source: src })),
-    );
-    addEmails(extractEmails(page.html), src);
-  }
+  const read = await readLinkPages(c, links, (html, src) => addEmails(extractEmails(html), src));
+  links = read.links;
 
   if (!emails.length) {
-    const sites = links.filter((l) => kindOf(l.url) === "website" && !NOT_THEIR_SITE.test(hostOf(l.url) ?? "")).slice(0, SITES_MAX);
+    // Never a referral (a visit could count as a click of theirs).
+    const sites = links.filter((l) => kindOf(l.url) === "website" && !NOT_THEIR_SITE.test(hostOf(l.url) ?? "") && !referralLink(l.url, l.label)).slice(0, SITES_MAX);
     for (const l of sites) {
       if (stopped() || emails.length) break;
       const home = await fetchPage(c.fetch, l.url);
@@ -168,5 +193,5 @@ export async function enrich(c: EnrichCtx, input: { links: CreatorLink[]; bio: s
 
   links = links.filter((l) => !/^mailto:/i.test(l.url)).map((l) => (l.label ? l : { ...l, label: kindLabel(kindOf(l.url)) }));
   const best = bestEmail(emails.map((e) => e.email));
-  return { links, email: best ? emails.find((e) => e.email === best)! : null, emails };
+  return { links, email: best ? emails.find((e) => e.email === best)! : null, emails, pages: read.pages, missedPages: read.missedPages };
 }

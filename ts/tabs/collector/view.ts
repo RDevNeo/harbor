@@ -5,6 +5,7 @@ import { avatarKey } from "./avatar-key.ts";
 import { CONTACT_LABEL, contactHref, contactsOf, contactText } from "./lib/contacts.ts";
 import { compactCount, dayAgo } from "./lib/format.ts";
 import { historyView } from "./lib/history.ts";
+import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
 import { brandOf, linkTitle, linksText, REACH_META, reachDrafts, reachHref, reachStart } from "./lib/reach.ts";
 import { GAP_CHOICES, listOf, PLATFORM_LABEL, APPROVE_PLACE, type ApproveTo, type SortMode, type CollectorData, type CreatorPlatform, type CreatorRecord, type ReachKind } from "./lib/types.ts";
 
@@ -77,6 +78,11 @@ export interface RowView {
   /** Every way to contact them, best first (typed, then found: email, WhatsApp, Instagram, Discord): the card's
    *  contact line shows the first and the others' marks. */
   contacts: ContactView[];
+  /** The card's mark: "Partner: Rox Store" ("found"), "Possible partner: …" ("possible"), "" for anything else; and
+   *  every partner's name (the filter box matches them). */
+  partner: string;
+  partnerTone: "found" | "possible" | "";
+  partners: string[];
 }
 
 export interface ContactView {
@@ -113,9 +119,10 @@ export const APPROVE_CHOICES: { value: ApproveTo; label: string; tip: string }[]
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string | null): RowView {
+export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string | null, now = Date.now()): RowView {
   const handle = c.handle ? (c.handle.startsWith("@") ? c.handle : `@${c.handle}`) : "";
   const url = c.profile_url ?? "";
+  const pv = partnershipView(c.partnership, now);
   return {
     id: `${c.platform}:${c.platform_id}`,
     name: c.name,
@@ -148,6 +155,9 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
       const text = contactText(x);
       return { kind: x.kind, text, value: x.value, source: x.source, href: contactHref(x) ?? "", tip: `${CONTACT_LABEL[x.kind]} ${text} · ${x.source === "typed" ? "typed" : `from ${x.source}`}` };
     }),
+    partner: pv.mark,
+    partnerTone: pv.mark && (pv.state === "found" || pv.state === "possible") ? pv.state : "",
+    partners: pv.names,
   };
 }
 
@@ -200,6 +210,8 @@ export interface DetailView extends RowView {
   edit: { name: string; handle: string; bio: string; links: string };
   /** The Quick note (private). */
   note: string;
+  /** Whether they promote a store or a brand: its line, where it was found, what the user set. */
+  partnership: PartnershipView;
   /** "Approved on 3 Nov 2026" / "… and added to Persons › Creators" (or Neobux), "" when not approved. */
   approvedNote: string;
 }
@@ -213,7 +225,7 @@ const STAT_LABELS: Record<string, [string, string, string, string]> = {
 };
 
 export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => string | null, now = Date.now()): DetailView {
-  const row = creatorRow(c, pic);
+  const row = creatorRow(c, pic, now);
   const L = STAT_LABELS[c.platform] ?? STAT_LABELS.youtube!;
   const stats: StatView[] = [];
   if (c.subscriber_count !== null && c.subscriber_count !== undefined) stats.push({ icon: "users", value: compactCount(c.subscriber_count), label: L[0] });
@@ -253,6 +265,7 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
     contacted: ct ? `Sent ${SENT_WHAT[ct.via] ?? "a message"} on ${new Date(ct.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} to ${ct.to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}` : "",
     edit: { name: c.name, handle: c.handle ?? "", bio: c.description ?? "", links: linksText(c.links) },
     note: c.note ?? "",
+    partnership: partnershipView(c.partnership, now),
     approvedNote: row.approved && c.approved ? `Approved on ${day(c.approved.at)}${row.approvedTo ? ` and added to Persons › ${row.approvedTo}` : ""}` : "",
   };
 }
@@ -269,7 +282,7 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
   const rows = d.creators
     .slice(-ROWS_MAX)
     .reverse()
-    .map((c) => creatorRow(c, pic));
+    .map((c) => creatorRow(c, pic, now));
   const restricted = rows.filter((r) => r.restricted).length;
   const approved = rows.filter((r) => r.approved).length;
   const sent = rows.filter((r) => r.sent).length;

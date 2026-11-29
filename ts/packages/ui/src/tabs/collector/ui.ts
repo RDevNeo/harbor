@@ -58,6 +58,10 @@ export interface Row {
   reachValue?: string;
   /** Every way to contact them, best first (view.ts ContactView). */
   contacts?: { kind: string; text: string; value: string; source: string; href: string; tip: string }[];
+  /** "Partner: Rox Store" ("found"), "Possible partner: …" ("possible"), and every partner's name. */
+  partner?: string;
+  partnerTone?: string;
+  partners?: string[];
 }
 export interface CollectorView {
   rev: number;
@@ -97,7 +101,7 @@ export interface Compose {
 }
 
 export type Page = "collector" | "available" | "approved" | "sent" | "restricted" | "history";
-type Bus = Record<string, unknown> & { query: string; target: string; filter: string; contact_text: string; session_cookie: string; s_to: string; s_subject: string; s_text: string; d_reach_text: string; e_name: string; e_handle: string; e_bio: string; e_links: string };
+type Bus = Record<string, unknown> & { query: string; target: string; filter: string; contact_text: string; session_cookie: string; s_to: string; s_subject: string; s_text: string; d_reach_text: string; d_part_name: string; e_name: string; e_handle: string; e_bio: string; e_links: string };
 
 /** Add contact's channels, in the order the composer has them. */
 const CONTACT_KINDS: readonly ReachKind[] = ["email", "whatsapp", "discord", "instagram"];
@@ -310,7 +314,7 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
   const all = v.creators.filter((c) => listOfRow(c) === page);
   const only = v.settings.platforms ?? [];
   const shown = only.length ? all.filter((c) => only.includes(c.platformKey ?? "")) : all;
-  const matched = q ? shown.filter((c) => [c.name, c.handle, c.email, c.platform, c.short, ...(c.contacts ?? []).map((x) => x.value)].some((x) => x.toLowerCase().includes(q))) : shown;
+  const matched = q ? shown.filter((c) => [c.name, c.handle, c.email, c.platform, c.short, ...(c.contacts ?? []).map((x) => x.value), ...(c.partners ?? [])].some((x) => x.toLowerCase().includes(q))) : shown;
   // Sent: the newest sent first (Sort doesn't apply there)
   const rows = page === "sent" ? [...matched].sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? "")) : sortRows(matched, v.settings.sort ?? "followers-desc");
   const none: [string, string] = ({ restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): once it goes out by email, WhatsApp, Discord or Instagram, the lead moves here. A failed send doesn't."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "sent" | "restricted", [string, string]>)[page];
@@ -395,6 +399,9 @@ export function createCollectorUi(): TabUi {
   let reachErr = "";
   let editOpen = false;
   let editErr = "";
+  /** The partnership's popover (its evidence, and setting it by hand) is over the detail. */
+  let partOpen = false;
+  let partBusy = false;
   // The review bar: the list the detail was opened from (its ids in its filter and order).
   let queue: string[] = [];
   let reviewBusy = false;
@@ -619,7 +626,9 @@ export function createCollectorUi(): TabUi {
           // Sent: the channel and the day on the right, in the followers' place; Approved: the Persons list and the day
           followers: side ? side : x.subs !== null && x.subs !== undefined ? `${compactCount(x.subs)} followers` : "",
           ...contactLine(x.contacts ?? []),
-          sig: `${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.approved}|${x.subs ?? ""}|${!!px}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
+          partner: x.partner ?? "",
+          partner_tone: x.partnerTone ?? "",
+          sig: `${x.partner ?? ""}|${x.partnerTone ?? ""}|${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.approved}|${x.subs ?? ""}|${!!px}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
         };
       }),
     );
@@ -702,6 +711,17 @@ export function createCollectorUi(): TabUi {
     }
     set("d_bio", d.bio);
     set("d_bio_line", bioLine(d.bio));
+    const part = d.partnership;
+    set("d_part_state", part.state);
+    set("d_part_line", part.line);
+    set("d_part_sub", part.sub);
+    set("d_part_manual", part.manual);
+    set("part_open", partOpen && detailOpen);
+    const evSig = JSON.stringify(part.evidence);
+    if (sigs.d_part_evidence !== evSig) {
+      b.d_part_evidence = new slint.ArrayModel(part.evidence.map((e) => ({ ...e })));
+      sigs.d_part_evidence = evSig;
+    }
     const reachSig = `${reachKind}`;
     if (sigs.d_reaches !== reachSig) {
       b.d_reaches = new slint.ArrayModel(REACH_KINDS.map((k) => ({ kind: k, label: REACH_META[k].label, color: REACH_META[k].color, on: k === reachKind })));
@@ -732,6 +752,9 @@ export function createCollectorUi(): TabUi {
   const takeDetail = (d: DetailView, resetReach: boolean): void => {
     const prev = detail;
     detail = d;
+    // another lead: its popover closed, its name in the field
+    if (!prev || prev.id !== d.id) partOpen = false;
+    if (bus && !partOpen) bus.d_part_name = d.partnership.manualName;
     if (resetReach || !prev || prev.id !== d.id) {
       reachKind = d.reachKind;
       reachPicked = false;
@@ -748,6 +771,7 @@ export function createCollectorUi(): TabUi {
   const closeDetail = (): void => {
     detailOpen = false;
     editOpen = false;
+    partOpen = false;
     queue = [];
     // a lead still being read for ← / → doesn't open the detail again
     stepping = "";
@@ -761,7 +785,7 @@ export function createCollectorUi(): TabUi {
    *  back to the list at its end (no toast: the move is the feedback, errors still toast). */
   const review = async (what: ReviewMove): Promise<void> => {
     const d = detail;
-    if (!d || !detailOpen || reviewBusy || editOpen || sendOpen) return;
+    if (!d || !detailOpen || reviewBusy || editOpen || sendOpen || partOpen) return;
     reviewBusy = true;
     render();
     try {
@@ -816,7 +840,7 @@ export function createCollectorUi(): TabUi {
    *  is over the detail, nor during a review move. */
   const step = (dir: number): void => {
     const d = detail;
-    if (!d || !detailOpen || editOpen || sendOpen || reviewBusy) return;
+    if (!d || !detailOpen || editOpen || sendOpen || partOpen || reviewBusy) return;
     const other = stepLead(queue, stepping || d.id, dir);
     if (other) void showDetail(other, false);
   };
@@ -1062,6 +1086,32 @@ export function createCollectorUi(): TabUi {
       void post("settings", { platforms: view.settings.platforms });
     });
     on("approve_set", (id: string, yes: boolean) => void post("approve", { id, approved: yes }));
+    on("part_show", () => {
+      if (!detail) return;
+      b.d_part_name = detail.partnership.manualName;
+      partOpen = true;
+      render();
+    });
+    on("part_close", () => {
+      partOpen = false;
+      render();
+    });
+    on("part_set", (value: string) => {
+      const d = detail;
+      if (!d || partBusy) return;
+      partBusy = true;
+      void call("POST", "v1/collector/partnership", { id: d.id, value, name: b.d_part_name })
+        .then((r) => {
+          if (detail?.id !== d.id) return;
+          // the popover stays open on Automatic (its evidence) and closes on a choice made
+          partOpen = value === "auto";
+          takeDetail(r as DetailView, false);
+          if (partOpen) b.d_part_name = "";
+          void load();
+        })
+        .catch((e: unknown) => ctx?.toast(errText(e)))
+        .finally(() => (partBusy = false));
+    });
     on("reach_pick", (k: string) => {
       if (!(REACH_KINDS as readonly string[]).includes(k) || k === reachKind) return;
       drafts[reachKind] = b.d_reach_text;

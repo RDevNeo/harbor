@@ -3,6 +3,7 @@
 // freshness gate: absolute ISO dates, ~21KB) and its About data (stats and profile links). Public data, no login.
 // The parsing is the userscript's, line for line where it could be; only the transport changed (no `window.ytcfg`: the
 // innertube key and client version come from the first search page's HTML).
+import type { VideoText } from "./partnerships.ts";
 import type { CreatorLink, RecentVideo } from "./types.ts";
 
 export const YT_SORT = { RELEVANCE: 0, DATE: 1, RATING: 2, VIEWS: 3 } as const;
@@ -277,10 +278,12 @@ export function decodeXmlText(raw: string): string {
 
 export const YT_RECENT_VIDEO_LIMIT = 3;
 
-/** The Atom feed: the newest entry's time (null: no uploads) and the newest three (the CRM's podium). */
-export function ytParseFeed(xml: string): { newest: number | null; videos: RecentVideo[] } {
+/** The Atom feed: the newest entry's time (null: no uploads), the newest three (the CRM's podium), and every entry's
+ *  words (its newest 15 with their whole descriptions: partnerships.ts reads them, they're never kept). */
+export function ytParseFeed(xml: string): { newest: number | null; videos: RecentVideo[]; texts: VideoText[] } {
   let newest = 0;
   const videos: RecentVideo[] = [];
+  const texts: VideoText[] = [];
   // Entries only: the document's first <published> is the channel's creation date.
   for (const chunk of xml.split("<entry>").slice(1)) {
     const published = chunk.match(/<published>([^<]+)<\/published>/);
@@ -293,6 +296,8 @@ export function ytParseFeed(xml: string): { newest: number | null; videos: Recen
     const thumb = chunk.match(/<media:thumbnail[^>]+url="([^"]+)"/);
     const views = chunk.match(/<media:statistics[^>]+views="(\d+)"/);
     const url = href ? decodeXmlText(href[1]!) : `https://www.youtube.com/watch?v=${id[1]}`;
+    const desc = chunk.match(/<media:description>([\s\S]*?)<\/media:description>/);
+    texts.push({ url, title: title ? decodeXmlText(title[1]!).trim() : "", text: desc ? decodeXmlText(desc[1]!) : "", published_at: published ? published[1]! : null });
     videos.push({
       video_id: id[1]!,
       title: title ? decodeXmlText(title[1]!).trim() || null : null,
@@ -304,7 +309,7 @@ export function ytParseFeed(xml: string): { newest: number | null; videos: Recen
     });
   }
   videos.sort((a, b) => (b.published_at ? Date.parse(b.published_at) : 0) - (a.published_at ? Date.parse(a.published_at) : 0));
-  return { newest: newest > 0 ? newest : null, videos: videos.slice(0, YT_RECENT_VIDEO_LIMIT) };
+  return { newest: newest > 0 ? newest : null, videos: videos.slice(0, YT_RECENT_VIDEO_LIMIT), texts };
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -365,10 +370,14 @@ export class YouTube {
     return r.json();
   }
 
-  async feed(channelId: string): Promise<{ newest: number | null; videos: RecentVideo[] }> {
+  /** `texts` is absent when the reader doesn't give the videos' words (then they count as not read). */
+  async feed(channelId: string): Promise<{ newest: number | null; videos: RecentVideo[]; texts?: VideoText[] }> {
     const r = await this.fetchFn(`${this.origin}/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`, { headers: this.headers(), signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw new Error(`feed HTTP ${r.status}`);
-    return ytParseFeed(await r.text());
+    const xml = await r.text();
+    // A page that isn't the feed (a block, a consent page) is a failed read, not a channel with no videos.
+    if (!/<feed[\s>]/.test(xml)) throw new Error("feed: not a feed");
+    return ytParseFeed(xml);
   }
 
   async about(channelId: string): Promise<ChannelAbout> {
