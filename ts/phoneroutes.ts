@@ -1,5 +1,5 @@
 import { actions, apiMoveTargets, apiPeople, codeState, movePcBlocker, movePcTargets, apiPeopleSet, type Call, confirmOwner, err, gatherVersions, type Hub, type Json, meshPcs, type OwnerSources, ok, type PhoneRoutes, profileCheckJson, project, type ProfileScheduler, type Reply, versionsInput, versionsJson } from "./packages/net/src/index.ts";
-import { type Chat, cost, type Store, usageCtl } from "./packages/store/src/index.ts";
+import { type Chat, cost, secrets, type Store, usageCtl } from "./packages/store/src/index.ts";
 import { type Engine, providers } from "./packages/agents/src/index.ts";
 import { forkable } from "./packages/agents/src/fork.ts";
 import { machines } from "./packages/mcp/src/index.ts";
@@ -159,6 +159,13 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
         e.limits.continueChat(c.id, true);
         h.hub.touch(c.id, true);
         return ok({ ok: true });
+      // The card of a key request goes (secrettools.ts `answer`): only of a card this chat shows. Granting isn't here.
+      case "dismiss_ask": {
+        const ask = typeof b.ask === "string" ? b.ask : "";
+        if (h.secrets === undefined || !secrets.teamAsks(h.secrets.asks(null), e.chats, c.id).some((a) => a.id === ask)) return err(404, "This request was answered already or is gone.");
+        h.secrets.answer(ask, { dismiss: true });
+        return ok({ ok: true });
+      }
       case "cancel_limit":
         e.limits.cancelLimit(c.id);
         h.hub.touch(c.id, true);
@@ -692,7 +699,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
     if (p[0] === "v1" && p[1] === "chats" && chat !== null && p.length === 4) {
       const moved = ["workspace", "workspaces", "share", "shares"].includes(name) && h.moves ? await h.moves.route(call, chat) : null;
       if (moved) return moved;
-      if ((m === "POST" && ["main", "stop_all", "retire", "fork", "continue", "cancel_limit", "continue_on", "pin", "use_other", "snooze", "mention", "slash", "move", "clone", "run_on"].includes(name)) || (m === "DELETE" && name === "snooze")) return action(chat, name, call);
+      if ((m === "POST" && ["main", "stop_all", "retire", "fork", "continue", "cancel_limit", "dismiss_ask", "continue_on", "pin", "use_other", "snooze", "mention", "slash", "move", "clone", "run_on"].includes(name)) || (m === "DELETE" && name === "snooze")) return action(chat, name, call);
       if (m === "GET" && ["mention", "team", "slash", "tags"].includes(name)) return action(chat, name, call);
       if (m === "GET" && name === "move_targets") return ok(await moveTargets(chat));
       if (m === "GET" && name === "patches") {

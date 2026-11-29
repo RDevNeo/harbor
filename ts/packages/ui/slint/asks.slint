@@ -1,0 +1,126 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Btn, Glyph, Input, Variant } from "widgets.slint";
+
+// A key request waiting for the user (logic/askcards.ts).
+export struct AskCardRow {
+    id: string,
+    title: string,
+    reason: string,
+    how: string,
+    note: string,
+    kind: string,
+    go: string,
+    alt: string,
+    alt2: string,
+    no: string,
+    muted: bool,
+}
+
+// Over the composer, like its notices: the request, what it's for and its answers. Amber while the agent waits for it.
+export component AskCard inherits Rectangle {
+    in property <AskCardRow> ask;
+    // The card's id, its answer (0 the primary one, 1, 2; -1 Deny or Dismiss) and the key typed.
+    callback answer(string, int, string);
+    // Another request in this card's place (another chat opened): the key typed for the last one never goes to it.
+    property <string> id: ask.id;
+    changed id => {
+        value.text = "";
+    }
+    property <bool> ready: ask.kind != "value" || value.text != "";
+    background: ask.muted ? Theme.bg200 : Theme.amber-100;
+    border-width: 1px;
+    border-color: ask.muted ? Theme.border : Theme.amber-500;
+    border-radius: 12px;
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    body := HorizontalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Glyph {
+                width: 15px;
+                icon: Icons.lock;
+                size: 15px;
+                color: root.ask.muted ? Theme.subtle : Theme.amber-900;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text {
+                text: root.ask.title;
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.fg;
+                wrap: word-wrap;
+            }
+            if root.ask.reason != "": Text {
+                text: root.ask.reason;
+                font-size: 13px;
+                color: Theme.gray-900;
+                wrap: word-wrap;
+            }
+            if root.ask.how != "": Text {
+                text: "How to get it: " + root.ask.how;
+                font-size: 13px;
+                color: Theme.gray-900;
+                wrap: word-wrap;
+            }
+            value := Input {
+                visible: root.ask.kind == "value";
+                height: root.ask.kind == "value" ? 36px : 0px;
+                password: true;
+                hint: "Paste the key";
+            }
+            Text {
+                text: root.ask.note;
+                font-size: 12px;
+                color: Theme.subtle;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                padding-top: 2px;
+                if root.ask.go != "": Btn {
+                    text: root.ask.go;
+                    size: xs;
+                    variant: root.ask.muted ? Variant.outline : Variant.primary;
+                    enabled: root.ready;
+                    clicked => {
+                        root.answer(root.ask.id, 0, value.text);
+                    }
+                }
+                if root.ask.alt != "": Btn {
+                    text: root.ask.alt;
+                    size: xs;
+                    enabled: root.ready;
+                    clicked => {
+                        root.answer(root.ask.id, 1, value.text);
+                    }
+                }
+                if root.ask.alt2 != "": Btn {
+                    text: root.ask.alt2;
+                    size: xs;
+                    enabled: root.ready;
+                    clicked => {
+                        root.answer(root.ask.id, 2, value.text);
+                    }
+                }
+                Btn {
+                    text: root.ask.no;
+                    size: xs;
+                    variant: Variant.ghost-muted;
+                    clicked => {
+                        root.answer(root.ask.id, -1, "");
+                    }
+                }
+            }
+        }
+    }
+}

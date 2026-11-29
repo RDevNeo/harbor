@@ -126,7 +126,7 @@ writeFileSync(join(dir, "home", ".opencode", "bin", "opencode"), '#!/bin/sh\n[ "
 }
 
 // Imported after the environment is set: the store reads its folders when loaded.
-const { blankChat, dataDir, Store } = await import("../packages/store/src/index.ts");
+const { blankChat, dataDir, secrets, Store } = await import("../packages/store/src/index.ts");
 type Item = import("../packages/store/src/index.ts").Item;
 const { startHub } = await import("../hub.ts");
 
@@ -276,6 +276,14 @@ chat({ repoId: api, title: "Rate limiter", role: "sub", parent: lead.id, name: "
 ]);
 const dash = chat({ repoId: api, title: "Dashboard page", role: "sub", parent: lead.id, name: "dash", updated: ago(1) }, [user("A page listing keys near their limit.", ago(54))]);
 seed.setMainChat(api, lead.id);
+// Key requests over the lead's composer: one its sub-agent waits on, one the chat moved on from.
+{
+  const ask = { kind: "use" as const, minutes: 60, how_to_get: "", env_file: "", env_var: "" };
+  secrets.saveAsks(seed, [
+    { ...ask, id: "rigask1", chat: dash.id, agent: "dash", names: ["METRICS_API_KEY"], reason: "Read the last week's request counts for the dashboard.", at: ago(1), passed: false },
+    { ...ask, id: "rigask2", chat: lead.id, agent: "lead", names: ["STAGING_DEPLOY_KEY"], reason: "Put the limits on staging.", at: ago(50), passed: true },
+  ]);
+}
 
 const linked = chat({ repoId: web, title: "Move images to the CDN", updated: ago(90) }, [
   user("Serve product images from the CDN.", ago(100)),

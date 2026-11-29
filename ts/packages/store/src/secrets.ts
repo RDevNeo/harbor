@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep as pathSep } from "node:path";
 import { dataDir, now, privateDir, writePrivate } from "./paths.ts";
+import type { Item } from "./item.ts";
 import type { Store } from "./store.ts";
 import { clipMiddle } from "./text.ts";
 import { platform, proc as osProc } from "@harbor/os";
@@ -42,6 +43,10 @@ export interface Ask {
   /** A .env file in the chat's folder, and the variable the key goes in there. */
   env_file: string;
   env_var: string;
+  /** When it was asked (unix seconds); 0: before Hub kept it (`placeAsks` sets it). */
+  at: number;
+  /** Its chat moved on (`passAsks`): the card stays, to answer or dismiss, but the chat no longer waits on it. */
+  passed: boolean;
 }
 
 /** A chat's use of a key until `until` (kv `secret_grants`). */
@@ -140,7 +145,7 @@ export function loadAsks(store: Store): Ask[] {
     if (kind !== "value" && kind !== "use" && kind !== "env") return [];
     if (!Array.isArray(names) || !names.every((n): n is string => typeof n === "string")) return [];
     if (id === null || reason === null || agent === null || how === null || file === null || envVar === null || chat === null || minutes === null) return [];
-    out.push({ id, chat, kind, names, reason, agent, minutes, how_to_get: how, env_file: file, env_var: envVar });
+    out.push({ id, chat, kind, names, reason, agent, minutes, how_to_get: how, env_file: file, env_var: envVar, at: typeof a.at === "number" ? a.at : 0, passed: a.passed === true });
   }
   return out;
 }
@@ -160,9 +165,48 @@ export function saveAsks(store: Store, asks: readonly Ask[]): void {
         how_to_get: a.how_to_get,
         env_file: a.env_file,
         env_var: a.env_var,
+        at: a.at,
+        passed: a.passed,
       })),
     ),
   );
+}
+
+/** Someone who directs chat `chat` wrote to it after its cards were asked (the user; a sub-agent's own lead): it no
+ *  longer waits on them. A process, a sub-agent's report, a wake-up or a webhook that wakes it says nothing about them. */
+export function passAsks(store: Store, chat: number): void {
+  const asks = loadAsks(store);
+  if (!asks.some((a) => a.chat === chat && !a.passed)) return;
+  saveAsks(store, asks.map((a) => (a.chat === chat ? { ...a, passed: true } : a)));
+}
+
+const ASK_TOOL: Record<AskKind, string> = { value: "request_secret", use: "request_secret_access", env: "write_secret_to_env" };
+
+/** Whether a card with no time was passed, from its chat's items: its last call, then a message of the user's (or, in a
+ *  sub-agent's chat, of its lead's). A call that isn't there any more is long past. */
+export function askPassed(items: readonly Item[], ask: Pick<Ask, "kind" | "names">): boolean {
+  const call = items.findLastIndex(
+    (it) => it.kind === "tool" && it.name.split("__").at(-1) === ASK_TOOL[ask.kind] && ask.names.every((n) => it.input.toUpperCase().replace(/[^A-Z0-9_]/g, "_").includes(n)),
+  );
+  return call < 0 || items.slice(call + 1).some((it) => it.kind === "user" || (it.kind === "message" && it.from === "lead"));
+}
+
+/** Gives the cards asked before Hub kept their time one, and works out once whether their chats moved on. */
+export function placeAsks(store: Store, items: (chat: number) => readonly Item[], at: number = now()): void {
+  const asks = loadAsks(store);
+  if (!asks.some((a) => a.at === 0)) return;
+  saveAsks(store, asks.map((a) => (a.at === 0 ? { ...a, at, passed: a.passed || askPassed(items(a.chat), a) } : a)));
+}
+
+/** The cards shown in chat `id`: its own and, in a lead's, its sub-agents' (not retired ones'). */
+export function teamAsks(asks: readonly Ask[], chats: readonly { id: number; parent: number | null; role: string; retired: boolean }[], id: number): Ask[] {
+  const team = new Set([id, ...chats.filter((c) => c.role === "sub" && c.parent === id && !c.retired).map((c) => c.id)]);
+  return asks.filter((a) => team.has(a.chat));
+}
+
+/** "The agent asks to use STRIPE_KEY", "api asks for …", "api asks to write … to .env". */
+export function askTitle(a: Pick<Ask, "agent" | "kind" | "names" | "env_file">): string {
+  return `${a.agent === "lead" ? "The agent" : a.agent} asks ${a.kind === "value" ? "for" : a.kind === "use" ? "to use" : "to write"} ${a.names.join(", ")}${a.kind === "env" && a.env_file !== "" ? ` to ${a.env_file}` : ""}`;
 }
 
 /** Known key formats: a prefix and the name such a key usually goes by. */

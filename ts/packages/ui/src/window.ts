@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as slint from "slint-ui";
 import { malloc } from "@harbor/store";
 import type { TermKey } from "./logic/terminal.ts";
+import type { AskCardData } from "./logic/askcards.ts";
 import type { PatchChipData } from "./logic/patchchips.ts";
 import { type TipParts, tipParts } from "./logic/tips.ts";
 import type { MdLinkData } from "./markdown.ts";
@@ -744,6 +745,8 @@ export interface AppWindow extends slint.ComponentHandle {
   trust: () => void;
   patch_chips: slint.Model<PatchChipData>;
   patch_chip: (i: number, x: number, y: number) => void;
+  asks: slint.Model<AskCardData>;
+  ask_answer: (id: string, pick: number, value: string) => void;
   mentions: slint.Model<{ head: string; snippet: string; tip: string; note: string; hint: string; focus: boolean }>;
   note_edited: (i: number, text: string) => void;
   note_key: (e: KeyEvent) => boolean;

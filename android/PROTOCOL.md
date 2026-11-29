@@ -739,7 +739,16 @@ the desktop shows nothing:
   own turn is done but something will wake it: `procs` processes it started (start_process) that
   report their exit (one serving a URL doesn't count), `subs` of its sub-agents running or with
   work queued, its next wake-up (`wake_ms`, snooze) and `keys` asked of the user (request_secret).
+  A key counts until it's answered, or until the user writes to the chat that asked (a sub-agent's: until
+  its lead writes to it). What else wakes a chat (a process, a sub-agent's report, a wake-up, a
+  webhook) doesn't end it; asking again makes a new one that counts.
   Draw an amber dot and `text` ("Waiting · 2 processes · wake 14:30"), not while `working`.
+- `asks: [{id, text, reason, at_ms, passed}]` (Hub; older ones send none): the key requests shown in
+  the chat, a lead's sub-agents' too. `passed`: its chat moved on (above), so `wait.keys` leaves it
+  out. Draw each as a card with **Deny** (**Dismiss** when `passed`) →
+  `POST /v1/chats/{id}/dismiss_ask {"ask": id}` → `{"ok": true}` (`404` when it's gone): the agent is
+  told no, or nothing when `passed`. Keys are allowed on the PC, never on the phone. `at_ms` of a
+  request from before Hub kept its time is when Hub first saw it.
 - `limit: {text, can_cancel}`: the usage-limit line (clock icon, `text`), with **Continue now**
   (`POST /v1/chats/{id}/continue`) and, when `can_cancel`, **Cancel** (`POST /v1/chats/{id}/cancel_limit`).
   `targets: [{id, name}]` (optional, hubs before 0.48 send none): other signed-in accounts of the
@@ -2769,13 +2778,13 @@ source keep it in `~/.local/share/harbor/` (Settings › Phones › Download).
 Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hides what uses them).
 
 - `GET /v1/secrets/asks[?chat=ID|gid]` → `{"asks": [{"id", "chat", "kind": "value"|"use"|"env",
-  "names": [..], "reason", "agent", "minutes", "how_to_get", "env_file", "env_var",
+  "names": [..], "reason", "agent", "minutes", "how_to_get", "env_file", "env_var", "passed",
   "spans": [{"kind": "minutes", "minutes", "label"} | {"kind": "not", "label"}]}]}`: the cards of
   request_secret (`value`), request_secret_access (`use`) and write_secret_to_env (`env`, no spans)
   waiting on this PC. A change of a chat's cards puts the chat in `changed_chats`.
 - `POST /v1/secrets/asks/{id}` with `{"value", "span"?}` (value; span `{"kind":"not"}` saves it
   with no use), `{"span"?}` (use; default the minutes asked), `{}` (env: write it) or
-  `{"deny": true}` → `{"ok": true}`; `400 {error}` (a value under 4 characters, a bad span or .env
+  `{"deny": true}` or `{"dismiss": true}` (as `dismiss_ask` above) → `{"ok": true}`; `400 {error}` (a value under 4 characters, a bad span or .env
   file), `404` when it's answered already. The agent gets a `[secret NAME]` message.
 - Patches: `GET /v1/chats/{id}/patches` → `{"links": [{title, url}], "untrusted": [{"id", "title",
   "path", "why", "state": "untrusted"|"blocked"|"error"}], "buttons": [{"id", "title", "kind":

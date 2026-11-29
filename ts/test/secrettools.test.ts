@@ -4,8 +4,10 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dictate } from "../packages/media/src/index.ts";
-import { blankChat, dataDir, secrets, Store } from "../packages/store/src/index.ts";
+import { statusWords } from "../packages/agents/src/tools.ts";
+import { blankChat, dataDir, type Item, secrets, Store } from "../packages/store/src/index.ts";
 import { type RunningHub, startHub } from "../hub.ts";
+import { askAnswer, askCard, copyCards } from "../packages/ui/src/logic/askcards.ts";
 import { parseSpan } from "../secrettools.ts";
 
 // Person Hub's engine: the secret tools' cards, patches to trust and the team's actions, through the phone API.
@@ -121,6 +123,100 @@ test("a_key_asked_for_is_answered_through_the_api_and_used_hidden", async () => 
   expect(await json("POST", `/v1/secrets/asks/${ask?.id}`, { deny: true })).toEqual([200, { ok: true }]);
   quiet(other.id, false);
   await expect(h.engine.tool(other.id, "run_with_secrets", { command: "true", secrets: ["BOAT_KEY"] })).rejects.toThrow("not allowed now");
+});
+
+test("an_abandoned_key_request_isn't_waited_on_and_its_card_stays_until_dismissed", async () => {
+  const e = h.engine;
+  const lead = h.store.createChat(blankChat({ title: "Asks", account: "claude", role: "lead", name: "lead", repoId: repo }));
+  const sub = h.store.createChat(blankChat({ title: "Ship", account: "claude", role: "sub", name: "ship", parent: lead.id, repoId: repo }));
+  e.reload();
+  const start = e.startTurn;
+  const turns: [number, string][] = [];
+  e.startTurn = ((id: number, prompt: string) => void turns.push([id, prompt])) as typeof start;
+  try {
+    const keys = async (id: number): Promise<[number, number, string]> => {
+      const me = e.chat(id);
+      const status = ((await json("GET", `/v1/chats/${id}/items`))[1].status ?? {}) as { wait: { keys: number } | null; asks: { id: string; passed: boolean }[] };
+      const said = me === undefined ? "" : statusWords(e, me);
+      expect(said.includes("key")).toBe((e.waiting(id)?.keys ?? 0) > 0);
+      expect(status.wait?.keys ?? 0).toBe(e.waiting(id)?.keys ?? 0);
+      return [status.wait?.keys ?? 0, status.asks.length, status.asks.map((a) => (a.passed ? "passed" : "open")).join()];
+    };
+    const ask = (id: number, name: string) => e.tool(id, "request_secret", { name, reason: "To ship" });
+    await ask(lead.id, "LEAD_KEY");
+    expect(await keys(lead.id)).toEqual([1, 1, "open"]);
+    // What wakes a chat by itself doesn't say the agent no longer needs the key.
+    e.trigger(lead.id, "[process build] finished", true);
+    e.trigger(lead.id, "[agent ship finished] still blocked", true);
+    expect(await keys(lead.id)).toEqual([1, 1, "open"]);
+    // The user's next message does; asking again makes a new card that counts.
+    e.send(lead.id, "leave that, do the other thing");
+    expect(await keys(lead.id)).toEqual([0, 1, "passed"]);
+    await ask(lead.id, "LEAD_KEY");
+    expect(await keys(lead.id)).toEqual([1, 1, "open"]);
+    e.send(lead.id, "never mind");
+    // A sub-agent's: its lead waits on it and shows it, whatever the user says to the lead, until the lead writes to it.
+    await ask(sub.id, "SUB_KEY");
+    expect(await keys(lead.id)).toEqual([1, 2, "passed,open"]);
+    e.send(lead.id, "how is it going?");
+    expect(await keys(sub.id)).toEqual([1, 1, "open"]);
+    expect(await keys(lead.id)).toEqual([1, 2, "passed,open"]);
+    await e.tool(lead.id, "message_agent", { agent: "ship", text: "Use the other way" });
+    expect(await keys(lead.id)).toEqual([0, 2, "passed,passed"]);
+    // Dismissed from the phone: gone, and an agent that moved on isn't woken for it.
+    const cards = ((await json("GET", `/v1/chats/${lead.id}/items`))[1].status as { asks: { id: string }[] }).asks;
+    const before = turns.length;
+    expect((await json("POST", `/v1/chats/${sub.id}/dismiss_ask`, { ask: cards[0]?.id }))[0]).toBe(404);
+    for (const c of cards) expect(await json("POST", `/v1/chats/${lead.id}/dismiss_ask`, { ask: c.id })).toEqual([200, { ok: true }]);
+    expect(turns.length).toBe(before);
+    expect(await keys(lead.id)).toEqual([0, 0, ""]);
+    // One it still waits on: it's told no, and the status clears.
+    await ask(lead.id, "LEAD_KEY");
+    const live = secrets.loadAsks(h.store).find((a) => a.chat === lead.id);
+    expect(await json("POST", `/v1/chats/${lead.id}/dismiss_ask`, { ask: live?.id })).toEqual([200, { ok: true }]);
+    expect(turns.at(-1)).toEqual([lead.id, "[secret LEAD_KEY] The user said no."]);
+    expect(await keys(lead.id)).toEqual([0, 0, ""]);
+    expect(secrets.loadGrants(h.store).some((g) => g.chat === lead.id || g.chat === sub.id)).toBe(false);
+  } finally {
+    e.startTurn = start;
+  }
+});
+
+test("cards_asked_before_hub_kept_their_time_are_placed_once_from_the_transcript", () => {
+  const call = (name: string, input: string): Item => ({ kind: "tool", id: "t", name: `mcp__hub__${name}`, summary: "", input, result: "", is_error: false });
+  const wrote: Item = { kind: "user", text: "go on", files: [], at: 1, mentions: [], sender: "", intent: "" };
+  const report: Item = { kind: "notice", icon: "check", text: "build finished", detail: "" };
+  const mate = (from: string): Item => ({ kind: "message", from, to: "x", text: "hi" });
+  const use = call("request_secret_access", '{"names": ["api-key"]}');
+  const ask = { kind: "use" as const, names: ["API_KEY"] };
+  expect(secrets.askPassed([wrote, use, report, mate("ship")], ask)).toBe(false);
+  expect(secrets.askPassed([use, report, wrote], ask)).toBe(true);
+  expect(secrets.askPassed([use, wrote, use], ask)).toBe(false);
+  expect(secrets.askPassed([use, mate("lead")], ask)).toBe(true);
+  expect(secrets.askPassed([use, wrote, call("request_secret", '{"name": "API_KEY"}')], ask)).toBe(true);
+  expect(secrets.askPassed([report], ask)).toBe(true);
+  const kv = new Map<string, string>();
+  const store = { get: (k: string) => kv.get(k) ?? null, set: (k: string, v: string) => void kv.set(k, v) } as unknown as Store;
+  const old = { kind: "use", names: ["API_KEY"], reason: "r", agent: "lead", minutes: 60, how_to_get: "", env_file: "", env_var: "" };
+  kv.set("secret_asks", JSON.stringify([{ ...old, id: "a", chat: 1 }, { ...old, id: "b", chat: 2 }]));
+  secrets.placeAsks(store, (c) => (c === 1 ? [use, wrote] : [use, report]), 500);
+  expect(secrets.loadAsks(store)).toEqual([{ ...old, id: "a", chat: 1, at: 500, passed: true }, { ...old, id: "b", chat: 2, at: 500, passed: false }] as secrets.Ask[]);
+  // Placed once: later items don't change it.
+  secrets.placeAsks(store, () => [use, wrote], 900);
+  expect(secrets.loadAsks(store).map((a) => [a.at, a.passed])).toEqual([[500, true], [500, false]]);
+});
+
+test("a_card's_buttons_and_a_copy's_cards", () => {
+  const ask: secrets.Ask = { id: "a", chat: 1, kind: "value", names: ["API_KEY"], reason: "r", agent: "lead", minutes: 15, how_to_get: "", env_file: "", env_var: "", at: 1, passed: false };
+  expect(askCard(ask)).toMatchObject({ title: "The agent asks for API_KEY", go: "Save and allow 15 min", alt: "5 min", alt2: "Save only", no: "Deny", muted: false });
+  expect(askAnswer(ask, 2, "v")).toEqual({ value: "v", span: { kind: "not" } });
+  expect(askCard({ ...ask, kind: "use", minutes: 60, passed: true })).toMatchObject({ go: "Allow 1 h", alt: "5 min", alt2: "", no: "Dismiss", muted: true });
+  expect(askAnswer({ ...ask, kind: "use", minutes: 60 }, 0, "")).toEqual({ span: { kind: "minutes", minutes: 60 } });
+  expect(askAnswer({ ...ask, kind: "env" }, 0, "")).toEqual({});
+  expect(askAnswer(ask, -1, "typed")).toEqual({ dismiss: true });
+  // Another PC's chat: read and dismissed here, answered there.
+  expect(copyCards({ asks: [{ id: "a", text: "The agent asks for X", reason: "r", at_ms: 1, passed: false }] }, "Tower")).toMatchObject([{ id: "a", kind: "", go: "", no: "Deny", note: "Answer it in Hub on Tower." }]);
+  expect(copyCards(null, "Tower")).toEqual([]);
 });
 
 test("patches_to_trust_and_the_team's_actions", async () => {

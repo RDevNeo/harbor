@@ -994,6 +994,7 @@ public class Chat extends Base implements Images.Gallery {
             r.addView(Ui.subtitle(Ui.text(this, wait.optString("text", "Waiting"), 14, Ui.AMBER)), Ui.margins(Ui.weight(), 8, 0, 0, 0));
             status.addView(r, Ui.margins(Ui.fill(), 0, 4, 0, 4));
         }
+        asks(b.optJSONArray("asks"));
         if (limit != null) {
             LinearLayout r = Ui.row(this);
             r.addView(Ui.icon(this, Ui.I_CLOCK, 15, Ui.AMBER));
@@ -1238,6 +1239,37 @@ public class Chat extends Base implements Images.Gallery {
             super.onVisibilityAggregated(visible);
             if (visible) invalidate();
         }
+    }
+
+    /** The chat's key requests (hubs that send `status.asks`): what is asked, and Dismiss. Keys are allowed on the PC, never here. */
+    private void asks(JSONArray list) {
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject k = list.optJSONObject(i);
+            if (k == null) continue;
+            boolean passed = k.optBoolean("passed");
+            String id = k.optString("id");
+            LinearLayout card = Ui.col(this);
+            card.setBackground(Ui.round(Ui.CARD, passed ? Ui.LINE : Ui.AMBER, 16));
+            card.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+            LinearLayout head = Ui.row(this);
+            head.addView(Ui.icon(this, Ui.I_LOCK, 15, passed ? Ui.G700 : Ui.AMBER));
+            head.addView(Ui.bold(this, k.optString("text"), 14, Ui.FG), Ui.margins(Ui.weight(), 8, 0, 0, 0));
+            card.addView(head, Ui.fill());
+            String reason = k.optString("reason");
+            if (!reason.isEmpty()) {
+                TextView why = Ui.text(this, reason, 14, Ui.G900);
+                why.setMaxLines(6);
+                why.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(why, Ui.margins(Ui.fill(), 0, 6, 0, 0));
+            }
+            card.addView(Ui.text(this, passed ? "Asked earlier. The chat has moved on and doesn't wait for it." : "Answer it in Hub on the PC.", 13, Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 8));
+            card.addView(small(passed ? "Dismiss" : "Deny", () -> dismissAsk(id)), Ui.wrap());
+            status.addView(card, Ui.margins(Ui.fill(), 0, 4, 0, 4));
+        }
+    }
+
+    private void dismissAsk(String id) {
+        Ui.bg(this, () -> hub.call("POST", "/v1/chats/" + chatId + "/dismiss_ask", new JSONObject().put("ask", id)), r -> load(false));
     }
 
     private TextView small(String label, Runnable on) {

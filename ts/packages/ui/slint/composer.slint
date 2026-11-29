@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
+import { AskCard, AskCardRow } from "asks.slint";
 import { Btn, Glyph, Trigger, VSep, RoundButton, StopButton, FileChip, PopoverFrame, TipArea, AccountMark, Variant, Spinner } from "widgets.slint";
 
 export struct MenuEntry {
@@ -528,6 +529,8 @@ export component Composer {
     callback trust();
     in property <[PatchChip]> patch-chips;
     callback patch-chip(int, length, length);
+    in property <[AskCardRow]> asks;
+    callback ask-answer(string, int, string);
     in property <WorkBarData> bar;
     in property <[MentionChip]> mentions;
     callback remove-mention(int);
@@ -674,6 +677,12 @@ export component Composer {
                     color: root.state.notice-tone == "warn" ? Theme.amber-1000 : Theme.subtle;
                     wrap: word-wrap;
                 }
+            }
+        }
+        for a in root.asks: AskCard {
+            ask: a;
+            answer(id, pick, value) => {
+                root.ask-answer(id, pick, value);
             }
         }
         if root.patch-chips.length > 0: HorizontalLayout {

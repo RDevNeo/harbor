@@ -1071,7 +1071,9 @@ export class PhoneRoutes {
       // and is made here (a stop has nothing to stop: nothing of it runs anywhere).
       const off = !this.d.hub.mesh.on || this.d.hub.mesh.peer(c.home)?.online !== true;
       const sending = m === "POST" && p.length === 4 && p[3] === "send";
-      if (!off || sending || !this.d.failover?.adopt) return this.forward(c, m, p, body, sender, call.global, who);
+      // A key request is its PC's: dismissing it never takes the chat over.
+      const dismissing = m === "POST" && p.length === 4 && p[3] === "dismiss_ask";
+      if (!off || sending || dismissing || !this.d.failover?.adopt) return this.forward(c, m, p, body, sender, call.global, who);
       if (m === "POST" && p.length === 4 && p[3] === "stop") return ok({ ok: true, returned: [], held: false });
       // Someone else's phone doesn't make another PC's chat this PC's (it would run with this PC's owner's account).
       if (m !== "GET" && this.othersPhone(who)) return err(503, this.notForOthers(c));

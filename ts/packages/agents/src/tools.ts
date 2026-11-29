@@ -63,6 +63,7 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       if (!target) throw new Error(team.noAgent(e.chats, leadId, to));
       if (target.id === me.id) throw new Error("that is you");
       const from = isLead ? "lead" : me.name;
+      if (target.parent === me.id) secrets.passAsks(e.store, target.id);
       e.transcript(target.id).items.push({ kind: "message", from, to: target.name, text });
       e.persist(target.id);
       const busy = e.turns.has(target.id);

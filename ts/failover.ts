@@ -20,7 +20,7 @@ import {
   takenKey,
   type WaitingMessage,
 } from "./packages/net/src/index.ts";
-import { type Chat, newUuid, repoDir, type Store } from "./packages/store/src/index.ts";
+import { type Chat, newUuid, repoDir, secrets, type Store } from "./packages/store/src/index.ts";
 import { freshSession } from "./continuehere.ts";
 
 /**
@@ -276,7 +276,9 @@ export class Failover {
     if (!e) return err(503, "the engine isn't started");
     if (c.home !== "") return err(409, "this chat runs on another PC now");
     if (this.h.mine?.(to) !== true) return err(403, "only a PC of this account's workspaces takes its chats");
-    const busy = () => e.running(c.id) || e.queuedCount(c.id) > 0 || e.waiting(c.id) !== null || e.chats.some((k) => k.parent === c.id && k.home === "" && e.running(k.id));
+    // A key request the chat moved on from no longer counts as waiting, but is answered on this PC, where the key goes.
+    const asked = () => secrets.teamAsks(secrets.loadAsks(this.h.store), e.chats, c.id).length > 0;
+    const busy = () => e.running(c.id) || e.queuedCount(c.id) > 0 || e.waiting(c.id) !== null || asked() || e.chats.some((k) => k.parent === c.id && k.home === "" && e.running(k.id));
     if (busy()) return { status: 409, body: { error: "it runs here now", running: true } };
     // Syncing already (another PC is taking it, its own newest version isn't here): that one goes first.
     const syncing = this.h.syncing?.why(c.id) ?? null;

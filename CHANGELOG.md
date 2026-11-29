@@ -5,6 +5,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 
 ## [Unreleased]
 
+### Fixed
+- **A forgotten key request no longer keeps a chat "Waiting", and key requests have a card (PC and phone).** Hub had
+  no card for an agent's key request, so it couldn't be answered and its chat said "Waiting · key" for good. The PC
+  now shows a card over the composer (a lead's chat shows its sub-agents' too): allow it for the time asked or less,
+  type and save a new key, write it to the .env file, or Deny. The phone shows the request with Deny; keys are still
+  allowed only on the PC. A request counts as waiting until it's answered, or until the user writes to the chat that
+  asked (for a sub-agent: until its lead writes to it). A process, a sub-agent's report, a wake-up or a webhook doesn't
+  end it, as the agent may still be blocked, and asking again makes a new request that counts. A request its chat moved
+  on from keeps a quiet card that can still be answered; Dismiss removes it without waking the agent. Requests from
+  before this are placed once, by what came after them in the chat. The sidebar, the chat's end, the phone and
+  list_chats read the same state. Another PC's chat shows its cards and can dismiss them, and is answered on that PC. A
+  chat with a card left stays on its PC (Run anywhere doesn't hand it over). The same on Linux, macOS and Windows.
+
 ### Changed
 - **Collector: Discord usernames in place of user IDs (PC and phone).** A lead's Discord ID shows as its username once
   that's known (card, Reach, Send message), and a click copies it for Discord's Add Friend. The ID stays what's saved,

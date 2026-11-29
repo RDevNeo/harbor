@@ -90,6 +90,9 @@ Per tab:
 
 - **Projects**: sidebar = projects (head rows with chevron and letter square) and their chats (two-line rows on a
   guide line), Threads, Settled; page = the chat; team = the corner badge's floating card.
+  Key requests are cards over the composer (asks.slint: lock glyph, 13px title and reason, xs Btns; amber while the
+  agent waits, bg200 with a hairline once its chat moved on); on the phone, 16dp-radius cards after the "Waiting"
+  line with Deny / Dismiss.
 - **Persons**: sidebar = All people, then STORES / CREATORS / SPOKPAY / NEOBUX / PERSONAL sections (stores as head rows with their
   picture or colour square, people as avatar rows with channel mark, status line, time and unread; SpokPay's people
   under Clients (green "C") and Leads (blue "L"), head rows drawn as stores, open until folded), Settled folds;

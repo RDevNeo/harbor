@@ -37,6 +37,7 @@ import { richTip } from "./logic/tips.ts";
 import { type MemFigure, MemWatch } from "./memwatch.ts";
 import { PatchBar } from "./patchbar.ts";
 import { HotDev, hotDir, shareHost, tsRoot } from "./hotdev.ts";
+import { type AskCardData, askAnswer, askCard, copyCards } from "./logic/askcards.ts";
 import type { PatchChipData } from "./logic/patchchips.ts";
 import type { PcCard } from "./logic/mempop.ts";
 import { fakeMemory } from "./fakememory.ts";
@@ -441,6 +442,7 @@ export class Shell {
   });
   /** The open chat's patches: the chips over the composer and their list panels (patchbar.ts). */
   readonly patchBar: PatchBar;
+  private readonly asks = new slint.ArrayModel<AskCardData>([]);
   private readonly patchChips = new slint.ArrayModel<PatchChipData>([]);
   private readonly listRows = { right: new slint.ArrayModel<ListRow>([]), bottom: new slint.ArrayModel<ListRow>([]) };
   private readonly prs: chatpr.ChatPrs;
@@ -803,6 +805,8 @@ export class Shell {
     w.right_file_transfers = this.fileTransfers.right;
     w.bottom_file_transfers = this.fileTransfers.bottom;
     w.files_act = (d, a, i) => this.filesAct(d === "right" ? "right" : "bottom", a, i);
+    w.asks = this.asks;
+    w.ask_answer = (id, pick, value) => this.answerAsk(id, pick, value);
     w.patch_chips = this.patchChips;
     w.patch_chip = (i, x, y) => this.patchBar.click(i, x, y);
     w.right_list_rows = this.listRows.right;
@@ -2159,7 +2163,7 @@ export class Shell {
   }
 
   /** A row's status. Working is its own turn; a lead whose subagents still run once its turn is done waits on them. */
-  private chatStatus(c: Chat, idle: Status, asks: readonly { chat: number }[]): Status {
+  private chatStatus(c: Chat, idle: Status, asks: readonly secrets.Ask[]): Status {
     const since = this.engine.liveSince(c.id);
     const t = now();
     const w = since === null ? this.engine.waiting(c.id, asks) : null;
@@ -2767,8 +2771,28 @@ export class Shell {
     return { state, mine };
   }
 
+  /** The open chat's key requests over its composer (a lead's: its sub-agents' too), as its status and the phone show them. */
+  private refreshAsks(): void {
+    const c = this.view === "chat" ? this.data.chat(this.chatId) : undefined;
+    let cards: AskCardData[] = [];
+    if (c !== undefined && c.home !== "") cards = copyCards(this.meshChat.copyStatus(c), this.meshChat.homeName(c));
+    else if (c !== undefined) cards = secrets.teamAsks(secrets.loadAsks(this.data.store), this.engine.chats, c.id).map(askCard);
+    sync(this.asks, cards, sameJson);
+  }
+
+  private answerAsk(id: string, pick: number, value: string): void {
+    if (this.meshChat.dismissAsk(this.data.chat(this.chatId), id)) return;
+    const ask = secrets.loadAsks(this.data.store).find((a) => a.id === id);
+    if (ask !== undefined) {
+      const error = this.hub.answerAsk?.(id, askAnswer(ask, pick, value)) ?? "";
+      if (error !== "") this.toast(error);
+    }
+    this.refreshAll();
+  }
+
   private refreshComposer(): void {
     this.composerChanged();
+    this.refreshAsks();
     this.shareDraft();
     this.refreshMentions();
     const repo = this.currentRepo();
@@ -6160,6 +6184,8 @@ export interface ShellHub extends PageHub {
   homeImage?: (chat: number, path: string) => Promise<Uint8Array | null>;
   /** Part of a file a reply of a chat that runs on another PC attached, from that PC (`range`: a Range header's value). */
   homeFile?: (chat: number, path: string, range: string) => Promise<{ status: number; body: Uint8Array; range?: string } | null>;
+  /** Answers a key request's card (secrettools.ts `answer`): what went wrong, "" for nothing; absent without a hub. */
+  answerAsk?: (id: string, body: Record<string, unknown>) => string;
   /** Chats homed on other PCs and the leases (mesh.rs); none without a hub. */
   mesh?: ShellMesh;
   /** Move to workspace… (workspacemoves.ts); none without a hub. */

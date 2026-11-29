@@ -59,14 +59,21 @@ test("a snooze waits until its wake-up, the earliest one shown", () => {
 });
 
 test("a key asked of the user waits until it's answered", () => {
-  const asks = [{ chat: 2 }, { chat: 9 }];
+  const asks = [{ chat: 2, passed: false }, { chat: 9, passed: false }];
   expect(waitingOf(source(), 1, asks)?.keys).toBe(1);
   expect(waitText(waitingOf(source(), 9, asks)!, NOW, 0)).toBe("Waiting · key");
 });
 
+test("a key its chat moved on from isn't waited on; a process beside it still is", () => {
+  expect(waitingOf(source(), 9, [{ chat: 9, passed: true }])).toBeNull();
+  expect(waitingOf(source(), 1, [{ chat: 2, passed: true }])).toBeNull();
+  const s = source({ procs: [{ lead: 1, owner: 1, url: null }] });
+  expect(waitText(waitingOf(s, 1, [{ chat: 1, passed: true }])!, NOW, 0)).toBe("Waiting · process");
+});
+
 test("everything at once reads subagents, processes, wake-up, keys", () => {
   const s = source({ live: [2], procs: [{ lead: 1, owner: 1, url: null }], timers: [{ chatId: 1, at: NOW + 86400 }] });
-  const w = waitingOf(s, 1, [{ chat: 1 }, { chat: 1 }])!;
+  const w = waitingOf(s, 1, [{ chat: 1, passed: false }, { chat: 1, passed: false }])!;
   expect(waitText(w, NOW, 0)).toBe("Waiting · subagent · process · wake Fri 12:00 · 2 keys");
   expect(waitWords(w, NOW, 0)).toBe("waiting on subagent, process, wake Fri 12:00, 2 keys");
 });

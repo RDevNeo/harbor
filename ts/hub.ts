@@ -253,6 +253,8 @@ export interface RunningHub {
   /** This PC's and the mesh's agent accounts, each sign-in once (meshaccounts.ts); another PC's run there. */
   sharedAccounts: () => SharedAccount[];
   windowMesh: WindowMesh;
+  /** A key request's card answered in the window: what went wrong, "" for nothing. */
+  answerAsk(id: string, body: Record<string, unknown>): string;
   funnel: Funnel;
   prs: chatpr.ChatPrs;
   account: AccountService;
@@ -662,7 +664,22 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   // The lead's checkout tools (create_branch, switch_branch…): the picker's code, driven by the agent.
   const checkoutTools = new CheckoutTools({ store, engine: () => eng(), worktrees });
   // Keys for agents (secrettools.ts): the secret team tools and their cards' phone API.
-  const secretTools = new SecretTools({ store, engine: () => eng(), touch: (chat) => void hub.touch(chat, false) });
+  // The cards waiting, read at most once a second (a chat list asks for each chat's `wait`) and again once one changed.
+  let asks: { at: number; list: secrets.Ask[] } = { at: 0, list: [] };
+  const asksNow = (): secrets.Ask[] => {
+    if (Date.now() - asks.at > 1000) asks = { at: Date.now(), list: secrets.loadAsks(store) };
+    return asks.list;
+  };
+  const secretTools = new SecretTools({
+    store,
+    engine: () => eng(),
+    touch: (chat) => {
+      asks.at = 0;
+      // The window too: a phone can dismiss a card.
+      if (engine) engine.changed(chat);
+      else hub.touch(chat, true);
+    },
+  });
   // Delete merged worktrees: on this PC's own chats only, never on a copy of someone's data.
   // Moved or renamed folders followed (foldertrack.ts): this PC's own Harbor only, never a rig on a copy of its data.
   const folders = offline
@@ -1278,12 +1295,6 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   engine = o.engine ? o.engine(host, notes, voicePeers) : new Engine({ store, ...host, ...own });
   const live = engine;
   failover.start();
-  // The secret cards waiting for the user, read at most once a second (a chat list asks for each chat's `wait`).
-  let asks: { at: number; list: secrets.Ask[] } = { at: 0, list: [] };
-  const asksNow = (): secrets.Ask[] => {
-    if (Date.now() - asks.at > 1000) asks = { at: Date.now(), list: secrets.loadAsks(store) };
-    return asks.list;
-  };
   const stopWhatsapp = o.whatsappKeep === true && !offline ? whatsapp.keep((n) => live.host.notify?.("whatsapp", n.key, n.title, n.body)) : () => {};
   const funnel = new Funnel(() => providers.which("tailscale") !== null, () => live.hookPort);
   const moveAccounts = (): MovePcAccount[] =>
@@ -1715,6 +1726,14 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     syncing,
     sharedAccounts: sharedNow,
     windowMesh,
+    answerAsk: (id, body) => {
+      try {
+        secretTools.answer(id, body);
+        return "";
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    },
     setBusyIn: (f) => {
       busyIn = f;
     },

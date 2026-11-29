@@ -13,7 +13,7 @@ export interface ShellMesh {
   peer(id: string): { name: string; online: boolean } | null;
   /** The mesh's other PCs, for chat links naming one (chatlink.ts). */
   peers?(): { name: string; online: boolean }[];
-  remote(id: number): { running: boolean; queued: number; worktree?: string | null; branch?: string; pr?: unknown } | null;
+  remote(id: number): { running: boolean; queued: number; worktree?: string | null; branch?: string; pr?: unknown; status?: unknown } | null;
   typers(id: number): { device: string; label: string }[];
   viewers(id: number): { device: string; kind: string; label: string }[];
   forward(c: Chat, method: string, tail: string[], body: Record<string, unknown>, files?: readonly string[]): Promise<{ status: number; body: unknown }>;
@@ -186,6 +186,20 @@ export class MeshChat {
 
   stop(c: Chat | undefined): boolean {
     return this.call(c, "stop", "POST", ["stop"], { hold: true });
+  }
+
+  /** Dismisses a key request at the chat's home PC; while that's off it stays (it never brings the chat here). */
+  dismissAsk(c: Chat | undefined, ask: string): boolean {
+    if (!this.foreign(c)) return false;
+    const home = this.m.home(c);
+    if (home?.online === true) return this.call(c, "dismiss it", "POST", ["dismiss_ask"], { ask });
+    this.fail(c.id, `Couldn't dismiss it: ${home?.name ?? c.home} is off`);
+    return true;
+  }
+
+  /** The copy's status as its home PC sent it (statusbars.ts). */
+  copyStatus(c: Chat): unknown {
+    return this.m.remote(c.id)?.status ?? null;
   }
 
   patch(c: Chat | undefined, body: Record<string, unknown>): boolean {

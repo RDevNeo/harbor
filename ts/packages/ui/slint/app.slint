@@ -17,6 +17,7 @@ import { Spin, Ui, TextKeys, Btn, BtnSize, Variant, Glyph, TipLayer, TipArea, Me
 import { Sidebar, SideRow } from "sidebar.slint";
 import { Transcript, CardData } from "chat.slint";
 import { Composer, ComposerState, MenuEntry, StripRow, FileItem, MentionChip, WorkBarData, PatchChip } from "composer.slint";
+import { AskCardRow } from "asks.slint";
 import { MdBlock } from "markdown.slint";
 import { TeamPanel, AgentRow, WakeRow, HookRow, ProcItem, EarlierChat } from "team.slint";
 import { ModelPicker, RailItem, ModelRow, PinRow, ProjectPop, ProjectPopRow } from "picker.slint";
@@ -622,6 +623,8 @@ export component AppWindow inherits Window {
     callback trust();
     in property <[PatchChip]> patch-chips;
     callback patch-chip(int, length, length);
+    in property <[AskCardRow]> asks;
+    callback ask-answer(string, int, string);
     in property <[MentionChip]> mentions;
     callback remove-mention(int);
     callback note-edited(int, string);
@@ -1502,6 +1505,10 @@ export component AppWindow inherits Window {
                                 patch-chips: root.patch-chips;
                                 patch-chip(i, x, y) => {
                                     root.patch-chip(i, x, y);
+                                }
+                                asks: root.asks;
+                                ask-answer(id, pick, value) => {
+                                    root.ask-answer(id, pick, value);
                                 }
                                 bar: root.work-bar;
                                 mentions: root.mentions;

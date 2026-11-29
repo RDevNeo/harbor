@@ -1,7 +1,12 @@
 /** "Waiting": a chat whose own turn has ended but that something will wake again: a process it
  *  started (start_process) that will report its exit, its subagents (their reports wake the lead),
  *  a wake-up it asked for (snooze), or a key it asked the user for (request_secret). It ends when
- *  none is left, or when a turn starts (working comes first). */
+ *  none is left, or when a turn starts (working comes first).
+ *
+ *  A key counts until it's answered or dismissed, or until whoever directs the asking agent writes to it again: the
+ *  user to that chat or, to a sub-agent, its lead (store secrets.ts `passAsks`). The agent was told something newer
+ *  and can ask again, which makes a new card that counts. A turn started by a process, a sub-agent's report, a wake-up
+ *  or a webhook doesn't end it: the agent may well still be blocked. The card stays either way. */
 
 /** What a chat waits on; null from `waitingOf` when it waits on nothing. */
 export interface Waiting {
@@ -11,8 +16,14 @@ export interface Waiting {
   subs: number;
   /** The next wake-up it asked for (unix seconds), null for none. */
   wake: number | null;
-  /** Keys it asked the user for, still unanswered. */
+  /** Keys it asked the user for, unanswered and not passed (above). */
   keys: number;
+}
+
+/** A secret card, as `waitingOf` reads it. */
+export interface WaitAsk {
+  chat: number;
+  passed: boolean;
 }
 
 /** The parts of the engine `waitingOf` reads. */
@@ -34,7 +45,7 @@ export function procWakes(s: WaitSource, p: { lead: number; owner: number }): nu
 
 /** What chat `id` waits on (a lead: its subagents' waits too, as their reports come back to it); null for nothing.
  *  `asks`: the secret cards waiting for the user (kv `secret_asks`), read once by the caller. */
-export function waitingOf(s: WaitSource, id: number, asks: readonly { chat: number }[] = []): Waiting | null {
+export function waitingOf(s: WaitSource, id: number, asks: readonly WaitAsk[] = []): Waiting | null {
   const me = s.chats.find((c) => c.id === id);
   if (!me || me.retired) return null;
   const subs = me.role === "lead" ? s.chats.filter((c) => c.role === "sub" && c.parent === id && !c.retired) : [];
@@ -42,7 +53,7 @@ export function waitingOf(s: WaitSource, id: number, asks: readonly { chat: numb
   const procs = s.procs.filter((p) => p.url === null && team.has(procWakes(s, p))).length;
   const busy = subs.filter((c) => s.live(c.id) || (s.pending.get(c.id)?.length ?? 0) > 0).length;
   const wakes = s.timers.filter((t) => team.has(t.chatId)).map((t) => t.at);
-  const keys = asks.filter((a) => team.has(a.chat)).length;
+  const keys = asks.filter((a) => !a.passed && team.has(a.chat)).length;
   const w: Waiting = { procs, subs: busy, wake: wakes.length === 0 ? null : Math.min(...wakes), keys };
   return procs === 0 && busy === 0 && w.wake === null && keys === 0 ? null : w;
 }

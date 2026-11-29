@@ -14,7 +14,7 @@ type Rec = Record<string, unknown>;
 export interface SecretHost {
   store: Store;
   engine: () => Engine;
-  /** A chat's cards or grants changed: it goes out in `changed_chats`. */
+  /** A chat's cards or grants changed: it goes out in `changed_chats`, and its status and list row are read again. */
   touch: (chat: number) => void;
   /** secrets.json (tests: their own). */
   path?: string;
@@ -42,7 +42,7 @@ export function askJson(a: secrets.Ask, chatRef: string | number): Rec {
           ...secrets.spans(a.minutes).map((s) => ({ ...s, label: secrets.spanLabel(s, a.minutes) })),
           ...(a.kind === "value" ? [{ kind: "not", label: secrets.spanLabel({ kind: "not" }, a.minutes) }] : []),
         ];
-  return { id: a.id, chat: chatRef, kind: a.kind, names: a.names, reason: a.reason, agent: a.agent, minutes: a.minutes, how_to_get: a.how_to_get, env_file: a.env_file, env_var: a.env_var, spans };
+  return { id: a.id, chat: chatRef, kind: a.kind, names: a.names, reason: a.reason, agent: a.agent, minutes: a.minutes, how_to_get: a.how_to_get, env_file: a.env_file, env_var: a.env_var, passed: a.passed, spans };
 }
 
 /** A span from the card's answer: {kind:"minutes", minutes} (1..1440) or {kind:"not"}; null when it's neither. */
@@ -62,6 +62,14 @@ export class SecretTools {
   constructor(private readonly h: SecretHost) {
     this.path = h.path ?? secrets.secretsPath();
     this.now = h.now ?? (() => Math.floor(Date.now() / 1000));
+    secrets.placeAsks(h.store, (chat) => h.store.items(chat), this.now());
+  }
+
+  /** A card changed: its chat, and the lead that shows its sub-agents' cards and waits on them. */
+  private touch(chat: number): void {
+    this.h.touch(chat);
+    const c = this.h.engine().chat(chat);
+    if (c?.role === "sub" && c.parent !== null) this.h.touch(c.parent);
   }
 
   /** Every 30 s: uses whose time is up end, and their agents are told. */
@@ -98,14 +106,14 @@ export class SecretTools {
     return me.role === "sub" ? me.name : "lead";
   }
 
-  private ask(me: Chat, a: Omit<secrets.Ask, "id" | "chat" | "agent">): secrets.Ask {
+  private ask(me: Chat, a: Omit<secrets.Ask, "id" | "chat" | "agent" | "at" | "passed">): secrets.Ask {
     const asks = secrets.loadAsks(this.h.store);
     // The same question again replaces the card it had.
     const kept = asks.filter((x) => !(x.chat === me.id && x.kind === a.kind && x.names.join() === a.names.join()));
-    const ask: secrets.Ask = { id: randomBytes(6).toString("hex"), chat: me.id, agent: this.agentOf(me), ...a };
+    const ask: secrets.Ask = { id: randomBytes(6).toString("hex"), chat: me.id, agent: this.agentOf(me), at: this.now(), passed: false, ...a };
     secrets.saveAsks(this.h.store, [...kept, ask]);
-    this.h.engine().notice(me.id, "key", `${ask.agent === "lead" ? "The agent" : ask.agent} asks ${a.kind === "value" ? "for" : a.kind === "use" ? "to use" : "to write"} ${a.names.join(", ")}`, a.reason);
-    this.h.touch(me.id);
+    this.h.engine().notice(me.id, "key", secrets.askTitle({ ...ask, env_file: "" }), a.reason);
+    this.touch(me.id);
     return ask;
   }
 
@@ -198,7 +206,9 @@ export class SecretTools {
 
   /**
    * The user's answer to a card: {value, span} (request_secret; span {kind:"not"} saves it with no use),
-   * {span} (request_secret_access), {} (write_secret_to_env) or {deny: true}. An Error's message is for the user.
+   * {span} (request_secret_access), {} (write_secret_to_env), {deny: true} or
+   * {dismiss: true}: the card goes; an agent still blocked on it is told no, one that moved on isn't woken for it.
+   * An Error's message is for the user.
    */
   answer(id: string, body: Rec): { chat: number } {
     const all = secrets.loadAsks(this.h.store);
@@ -207,13 +217,20 @@ export class SecretTools {
     const e = this.h.engine();
     const chat = e.chat(ask.chat);
     const names = ask.names.join(", ");
-    const done = (text: string): { chat: number } => {
+    const drop = (): void => {
       secrets.saveAsks(this.h.store, secrets.loadAsks(this.h.store).filter((a) => a.id !== id));
-      this.h.touch(ask.chat);
+      this.touch(ask.chat);
+    };
+    if (body.dismiss === true && ask.passed) {
+      drop();
+      return { chat: ask.chat };
+    }
+    const done = (text: string): { chat: number } => {
+      drop();
       this.tell(ask.chat, text, true);
       return { chat: ask.chat };
     };
-    if (body.deny === true) return done(`[secret ${names}] The user said no.`);
+    if (body.deny === true || body.dismiss === true) return done(`[secret ${names}] The user said no.`);
     const span = body.span === undefined ? null : parseSpan(body.span);
     if (body.span !== undefined && span === null) throw new Error("span: {kind: 'minutes', minutes} or {kind: 'not'}");
     const grantFor = (s: secrets.Span | null): string => {

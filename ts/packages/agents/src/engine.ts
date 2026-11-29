@@ -21,7 +21,7 @@ import { access as accessLevels, type Account, accountEnv, applyUsage, binStr, e
 import * as linkctx from "./linkcontext.ts";
 import * as team from "./team.ts";
 import * as toolsModule from "./tools.ts";
-import { fromJson as waitFromJson, type Waiting, waitingOf } from "./waiting.ts";
+import { fromJson as waitFromJson, type WaitAsk, type Waiting, waitingOf } from "./waiting.ts";
 import { type FromAgent, type Intent, NOT_LANDED, PROMOTED, QueueState, type Queued, queuedItem, queuedPrompt, sentFrom, STEER, steering, type Mode, withWho } from "./queue.ts";
 export { type FromAgent, NOT_LANDED, PROMOTED, QueueState, type Queued, queuedItem, queuedPrompt, sentFrom, STEER, type Mode } from "./queue.ts";
 import { Recaps } from "./recap.ts";
@@ -638,7 +638,7 @@ export class Engine {
 
   /** What the chat waits on once its own turn is done (waiting.ts): its processes, subagents, wake-ups, keys asked;
    *  null for nothing. `asks`: the secret cards (kv `secret_asks`), when the caller read them already for a list. */
-  waiting(id: number, asks: readonly { chat: number }[] = secrets.loadAsks(this.store)): Waiting | null {
+  waiting(id: number, asks: readonly WaitAsk[] = secrets.loadAsks(this.store)): Waiting | null {
     // Another PC's chat: its processes and wake-ups are there; its home PC says what it waits on.
     if (this.foreign(id)) {
       const st = this.host.copyTurn?.(id)?.status;
@@ -1115,6 +1115,7 @@ export class Engine {
    *  read_messages takes. */
   deliver(id: number, text: string, by: FromAgent, mode: Mode = "queue"): Delivery {
     const prompt = `${by.tag}${text}`;
+    if (this.chat(id)?.parent === by.chat) secrets.passAsks(this.store, id);
     this.unsettle(id);
     if (!this.turns.has(id) || this.host.moving?.(id)) {
       this.transcript(id).items.push({ kind: "message", from: by.from, to: by.to, text });
@@ -1325,6 +1326,7 @@ export class Engine {
     this.host.adopt?.(id, opts.from ?? null);
     // Someone wrote to it (here, a phone or another PC): what it asked is answered, its notifications go.
     this.host.seen?.(id);
+    secrets.passAsks(this.store, id);
     this.unsettle(id);
     this.resumeAuto(id);
     // Context another app handed the chat with its link goes with this message (to the agent only).
