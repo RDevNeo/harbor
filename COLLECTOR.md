@@ -254,9 +254,10 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
   and both would cost a page per video.
 - **When**: a run's new leads (nothing more is read); a lead whose detail opens, when unchecked, not fully checked or
   older than 14 days (at most one try a day); and once, in the background from a minute after Hub starts, the
-  Available, Sent and Approved leads (never Restricted or Instagram): YouTube's first, then TikTok's, one lead at a
-  time, 4 s apart, waiting for a run, an import or an opening detail. A restart goes on where it was (`tried_rules` on
-  each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
+  Available, Sent and Approved **YouTube** leads (never Restricted), one lead at a time, 4 s apart, waiting for a run,
+  an import or an opening detail. Never TikTok's (the user's choice) or Instagram's: an older TikTok lead stays Not
+  checked until its detail opens, and TikTok's rest neither keeps the background check open nor starts it again. A
+  restart goes on where it was (`tried_rules` on each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
   for 24 h, kept through restarts: neither the background check nor an opening detail reads anything there for a check
   (what a detail always filled and the user's runs go on). After 3 rests the background check gives it up; details
   still check once its rest is over. A refusal met outside Hub is told with

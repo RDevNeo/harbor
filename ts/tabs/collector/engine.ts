@@ -522,18 +522,18 @@ export class Collector {
     this.logLine(`Partnership check: ${PLATFORM_LABEL[platform]} left alone for up to a day (${why}).`);
   }
 
-  /** The next lead the background check reads: YouTube's before TikTok's (the quicker to refuse), each Available, then
-   *  Sent, then Approved; never Restricted nor Instagram (no extra request there), nor one set by hand, nor on a platform that refused (three times: not any more). */
-  private nextToCheck(anyPlatform = false): CreatorRecord | null {
+  /** The next lead the background check reads: YouTube's only (the user's choice: TikTok's stay Not checked until
+   *  their detail opens), Available, then Sent, then Approved; never Restricted, nor one set by hand, nor while YouTube
+   *  rests after a refusal (`evenResting`: those too; three refusals: not any more). */
+  private nextToCheck(evenResting = false): CreatorRecord | null {
     const order = ["available", "sent", "approved"];
     const todo = this.data.creators.filter((c) => {
-      if ((c.platform !== "youtube" && c.platform !== "tiktok") || !order.includes(listOf(c)) || c.partnership?.manual) return false;
+      if (c.platform !== "youtube" || !order.includes(listOf(c)) || c.partnership?.manual) return false;
       if ((c.partnership?.tried_rules ?? 0) >= PARTNERSHIP_RULES || this.filling.has(recordId(c))) return false;
       if ((this.data.partnershipSweep?.rest?.[c.platform]?.times ?? 0) >= REST_MAX) return false;
-      return anyPlatform || !this.resting(c.platform);
+      return evenResting || !this.resting(c.platform);
     });
-    const at = (c: CreatorRecord): number => (c.platform === "youtube" ? 0 : order.length) + order.indexOf(listOf(c));
-    return todo.sort((a, b) => at(a) - at(b))[0] ?? null;
+    return todo.sort((a, b) => order.indexOf(listOf(a)) - order.indexOf(listOf(b)))[0] ?? null;
   }
 
   /** Turns the background check on (the engine does, a minute after it starts): the leads kept before there was one,
@@ -593,9 +593,9 @@ export class Collector {
       this.data.partnershipSweep = { ...(this.data.partnershipSweep ?? {}), doneRules: PARTNERSHIP_RULES, doneAt: new Date().toISOString() };
       this.logLine(`Partnership check of older leads: done (${read} read now).`, "ok");
     } else {
-      // the rest are on a platform left alone: again once it isn't (or at Hub's next start)
-      const until = Math.min(...Object.values(this.data.partnershipSweep?.rest ?? {}).map((x) => Date.parse(x.until)).filter((t) => t > Date.now()));
-      if (Number.isFinite(until)) setTimeout(() => void this.sweepPartnerships(), until - Date.now() + 60_000).unref?.();
+      // YouTube is left alone: again once it isn't (or at Hub's next start). Another platform's rest starts nothing
+      const until = Date.parse(this.data.partnershipSweep?.rest?.youtube?.until ?? "");
+      if (until > Date.now()) setTimeout(() => void this.sweepPartnerships(), until - Date.now() + 60_000).unref?.();
     }
     this.touch();
   }

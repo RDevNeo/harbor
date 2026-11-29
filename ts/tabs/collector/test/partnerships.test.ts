@@ -1,7 +1,7 @@
 // Partnerships: the rules (made-up creators shaped like real ones), what's kept, and the engine's checks. Nothing here
 // goes online.
-import { describe, expect, it } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { describe, expect, it, spyOn } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkDue, Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
@@ -320,13 +320,49 @@ describe("the engine's checks", () => {
     expect(calls).toHaveLength(6);
   });
 
-  it("reads YouTube's leads before TikTok's; a 403 from TikTok stops it after that one read", async () => {
+  it("the background check is YouTube's only: unchecked TikTok leads are never read, nor after a reload past TikTok's rest", async () => {
     const calls: string[] = [];
-    const tiktok = { profile: async (h: string) => (calls.push(`tiktok ${h}`), Promise.reject(new Error("TikTok HTTP 403"))), async *discover() {} };
-    const { c } = open([lead("t1", { platform: "tiktok" }), lead("t2", { platform: "tiktok" }), lead("y", { approved: { at: "2026-11-02T00:00:00Z", to: "list", person: null } })], { youtube: fakeYt("", calls) as never, tiktok: tiktok as never });
-    await c.checkOlderLeads();
-    expect(calls).toEqual(["feed y", "about y", "tiktok t1"]);
-    expect(c.data.partnershipSweep).toMatchObject({ doneRules: 0, rest: { tiktok: { times: 1 } } });
+    const tiktok = { profile: async (h: string) => (calls.push(`tiktok ${h}`), Promise.reject(new Error("no"))), async *discover() {} };
+    const over = { youtube: fakeYt("", calls) as never, tiktok: tiktok as never, fetch: async (u: string) => (calls.push(`page ${u}`), new Response("", { status: 404 })) };
+    const links = [{ label: null, url: "https://linktr.ee/t" }];
+    const tt = [
+      lead("t1", { platform: "tiktok", links }),
+      lead("t2", { platform: "tiktok", links, contacted: { at: "2026-11-03T00:00:00Z", via: "gmail", to: "x", person: null } }),
+      lead("t3", { platform: "tiktok", links, approved: { at: "2026-11-02T00:00:00Z", to: "list", person: null } }),
+    ];
+    const { c, dir } = open([...tt, lead("y")], over);
+    expect(c.restFrom({ platform: "tiktok", until: new Date(Date.now() + DAY / 2).toISOString(), why: "403" })).toBeNull();
+    const timers = spyOn(globalThis, "setTimeout");
+    const longTimers = (): number => timers.mock.calls.filter((x) => Number(x[1]) >= 60_000).length;
+    const untouched = (x: Collector): void => {
+      expect(x.data.partnershipSweep!.doneRules).toBe(PARTNERSHIP_RULES);
+      for (const t of tt) {
+        expect(of(x, t.platform_id).partnership).toBeUndefined();
+        expect(partnershipView(of(x, t.platform_id).partnership)).toMatchObject({ state: "unchecked", line: "Not checked" });
+      }
+      expect(calls).toEqual(["feed y", "about y"]);
+      expect(longTimers()).toBe(0);
+    };
+    try {
+      await c.checkOlderLeads();
+      untouched(c);
+      await c.flush();
+      // the rest is over, both with the check done and with it not (as saved before it was YouTube's only)
+      const file = join(dir, "state.json");
+      for (const doneRules of [PARTNERSHIP_RULES, 0]) {
+        const saved = JSON.parse(readFileSync(file, "utf8"));
+        saved.partnershipSweep.doneRules = doneRules;
+        saved.partnershipSweep.rest.tiktok.until = new Date(Date.now() - DAY).toISOString();
+        writeFileSync(file, JSON.stringify(saved));
+        const again = open([], over, dir).c;
+        expect(again.data.partnershipSweep!.doneRules).toBe(doneRules);
+        await again.checkOlderLeads();
+        untouched(again);
+        await again.flush();
+      }
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it("a rest told by hand, before anything was read: nothing is asked there, the rest is read, and it's kept", async () => {
@@ -341,7 +377,7 @@ describe("the engine's checks", () => {
     expect(c.data.partnershipSweep!.rest!.tiktok).toEqual({ until, times: 1, why: "403" });
     await c.checkOlderLeads();
     expect(calls).toEqual(["feed y", "about y"]);
-    expect(c.data.partnershipSweep!.doneRules).toBe(0);
+    expect(c.data.partnershipSweep!.doneRules).toBe(PARTNERSHIP_RULES);
     expect(partnershipView(of(c, "t1").partnership)).toMatchObject({ state: "unchecked", line: "Not checked" });
     await c.flush();
     expect(open([], {}, dir).c.data.partnershipSweep!.rest!.tiktok).toEqual({ until, times: 1, why: "403" });
