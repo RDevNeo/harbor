@@ -359,17 +359,20 @@ const folded = (s: unknown): string =>
 
 /**
  * The stores whose CRM contact has one of these Discord usernames (SpokPay's CRM keeps a store
- * owner's Discord handle as `channels.discord`). Deleted stores are left out; one entry per slug.
+ * owner's Discord handle as `channels.discord`), deleted ones too; one entry per slug.
  */
-export function storesOfDiscord(contacts: readonly Pick<CrmContact, "ref" | "discord" | "stores">[], usernames: readonly string[]): OwnerStore[] {
+export function tiesOfDiscord(contacts: readonly Pick<CrmContact, "ref" | "discord" | "stores">[], usernames: readonly string[]): OwnerStore[] {
   const want = new Set(usernames.map(folded).filter(Boolean));
   const out = new Map<string, OwnerStore>();
   for (const c of contacts) {
     if (!want.has(folded(c.discord))) continue;
-    for (const s of c.stores) if (s.state !== "deleted" && !out.has(s.slug)) out.set(s.slug, { slug: s.slug, name: s.name, state: s.state, role: s.role, contact: c.ref });
+    for (const s of c.stores) if (!out.has(s.slug)) out.set(s.slug, { slug: s.slug, name: s.name, state: s.state, role: s.role, contact: c.ref });
   }
   return [...out.values()];
 }
+
+/** `tiesOfDiscord` without the deleted stores. */
+export const storesOfDiscord = (contacts: Parameters<typeof tiesOfDiscord>[0], usernames: readonly string[]): OwnerStore[] => tiesOfDiscord(contacts, usernames).filter((s) => s.state !== "deleted");
 
 /** Which permissions a probe answer shows: 2xx (or a 400/404 refusal made after the permission check) = held; 403 = not. */
 export function heldFromProbe(status: number, code?: string): boolean | null {

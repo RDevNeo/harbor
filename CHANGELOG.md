@@ -288,6 +288,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   their whole conversation, not only what arrives after.
 
 ### Added
+- **Persons: the stores of someone in SpokPay, one click away (PC and phone).** Their details have Stores (over Notes on
+  the PC, under their name on the phone): a card each with the logo, name and spokpay.com address, and Frozen or Closed
+  when it is. A click opens the store's site. More than 4 fold under "Show all N"; no store, no section. They come from
+  the store remembered for them, the imported "C-7 · slug, slug · active" note and SpokPay's CRM by Discord username
+  (deleted stores left out). What's known shows at once, also without a key or offline; names, states and logos follow,
+  kept 10 minutes (CRM) and 6 hours (names and logos). The phone gets its cards
+  over the air (no new APK).
 - **Persons: Neobux, a section of its own (PC and phone), and Collector sends leads there.** Neobux (the user's own
   Robux store) sits between SpokPay and Personal: sidebar section, Move to…, Settle, the person's places, Add to
   Neobux. data.json gets the list once (`{ id: "neobux", name: "Neobux", accountId: "gmail" }`, before Personal).

@@ -139,7 +139,12 @@ conversation (`proposing`, then `proposals`); without a SpokPay project the mess
 ## GET /v1/persons/person/{id}
 The panel: `{ person: {...all fields of data.json's person}, avatarBig, stores: [{id,name}], lists: [...],
 identities: [{ kind, value, section, label }], socials: [{ url, platform, handle, uploads: [{ title, url, thumb, at, views }] }],
-spokpay: {...}|null }`
+spokpay: {...}|null, storeCards: [{ slug, name, url, sub, state: ""|"frozen"|"closed", initials, iconUrl, icon }] }`
+`storeCards`: the SpokPay stores of someone in SpokPay (else empty), as known on the PC, without a call (`storecards.ts`:
+remembered links, the imported "C-7 · slug, slug · active" note, SpokPay's CRM by Discord handle). `url` redirects to
+the store's site; `icon` is an `img/url` path.
+## GET /v1/persons/person/{id}/stores → `{ storeCards }`
+The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h; a failed read keeps what is known).
 ## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials? } → `{ ok, person }`
 Another `discordUsername` without a `discordId` drops the old id; the new one is looked up as POST people does.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay

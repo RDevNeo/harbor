@@ -180,6 +180,9 @@ export struct PUpload { title: string, meta: string, url: string, thumb: image, 
 
 export struct PSocial { platform: string, handle: string, url: string, uploads: [PUpload], note: string }
 
+/** A SpokPay store of the person (the panel's STORES): a click opens its site. `state`: "Frozen" | "Closed" | "". */
+export struct PStoreCard { name: string, sub: string, url: string, state: string, initials: string, logo: image, has-logo: bool }
+
 export struct PChip { id: string, label: string, on: bool, color: color }
 /** Forward to Projects' picker: a group's heading ("head"), a project ("item") or "empty"; `hi` = the keyboard's row. */
 export struct PFwdRow { kind: string, id: string, name: string, path: string, on: bool, dot: bool, hi: bool }
@@ -309,6 +312,10 @@ export global PersonsBus {
     in property <bool> p-has-avatar;
     in property <string> p-sub;
     in-out property <string> p-notes;
+    in property <[PStoreCard]> p-stores; // the ones shown
+    in property <int> p-stores-total;
+    in property <bool> p-stores-more; // some are folded: "Show all N"
+    callback all-stores();
     in property <[PSocial]> p-socials;
     in property <bool> p-socials-loading;
     in property <string> p-pos; // "3 of 12"
@@ -3909,6 +3916,90 @@ component SrPane inherits Rectangle {
 
 // ---------- the person panel ----------
 
+/** One SpokPay store: its logo (its initials until read), name, address, its state when it isn't open. */
+component StoreCard inherits Rectangle {
+    in property <PStoreCard> s;
+    height: 48px;
+    border-radius: Ds.radius-md;
+    border-width: 1px;
+    border-color: area.has-hover ? Theme.gray-600 : Theme.border;
+    background: area.has-hover ? Theme.gray-100 : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            PersonsBus.open-url(root.s.url);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 6px;
+                background: Theme.gray-200;
+                clip: true;
+                if !root.s.has-logo: Text {
+                    text: root.s.initials;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.gray-900;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.s.has-logo: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.s.logo;
+                    image-fit: cover;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.s.name;
+                font-size: Ds.t-sm;
+                color: Theme.fg;
+                overflow: elide;
+            }
+            Text {
+                text: root.s.sub;
+                font-size: Ds.t-xs;
+                color: Theme.subtle;
+                overflow: elide;
+            }
+        }
+        if root.s.state != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: state-text.preferred-width + 10px;
+                height: 16px;
+                border-radius: 4px;
+                background: Theme.amber-200;
+                state-text := Text {
+                    text: root.s.state;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    color: Theme.amber-900;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Glyph {
+                icon: Icons.external;
+                size: 14px;
+                color: area.has-hover ? Theme.fg : Theme.subtle;
+            }
+        }
+    }
+}
+
 component Panel inherits PanelSurface {
     property <length> inner-w: self.width - 36px;
     VerticalLayout {
@@ -4078,6 +4169,24 @@ component Panel inherits PanelSurface {
                                 clicked => {
                                     PersonsBus.unlink(l.id);
                                 }
+                            }
+                        }
+                    }
+                }
+                // Their SpokPay stores: a click anywhere on a card opens the store's site
+                if PersonsBus.p-stores.length > 0: PanelSection {
+                    title: PersonsBus.p-stores-total > 1 ? "STORES (" + PersonsBus.p-stores-total + ")" : "STORES";
+                    for s in PersonsBus.p-stores: StoreCard {
+                        s: s;
+                    }
+                    if PersonsBus.p-stores-more: HorizontalLayout {
+                        alignment: start;
+                        Btn {
+                            text: "Show all " + PersonsBus.p-stores-total;
+                            size: BtnSize.xs;
+                            variant: Variant.ghost-muted;
+                            clicked => {
+                                PersonsBus.all-stores();
                             }
                         }
                     }

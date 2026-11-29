@@ -53,11 +53,26 @@ interface PanelJson {
   avatarPath: string | null;
   stores: { id: string; name: string; owner: boolean; color: string }[];
   lists: { id: string; name: string }[];
+  spokpayGroup?: string | null;
   identities: { kind: string; value: string; section: string | null; label: string }[];
   /** People linked into them: who, their identifiers, their own AI chats (still reachable). */
   linked?: { id: string; name: string; at: string; ids: string[]; aiChats: { section: string; chat: string }[] }[];
+  storeCards?: StoreCardJson[];
   socials: { url: string; platform: string | null; handle: string | null; note?: string; uploads: { title: string; url: string; thumb: string | null; meta?: string }[] }[];
 }
+
+/** A SpokPay store of the open person (engine: persons/src/storecards.ts). */
+interface StoreCardJson {
+  slug: string;
+  name: string;
+  url: string;
+  sub: string;
+  state: "" | "frozen" | "closed";
+  initials: string;
+  iconUrl: string | null;
+}
+/** More stores than this fold under "Show all N". */
+const STORES_SHOWN = 4;
 
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", mp4: "video/mp4", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", m4a: "audio/mp4", wav: "audio/wav", txt: "text/plain", zip: "application/zip" };
 const mimeOf = (f: string): string => MIME[f.toLowerCase().split(".").pop() ?? ""] ?? "application/octet-stream";
@@ -210,6 +225,10 @@ class PersonsTab {
   private query = "";
   private chat: ChatJson | null = null;
   private panelData: PanelJson | null = null;
+  /** Counts the panel's store reads: only the newest one's answer is drawn. */
+  private storesAsk = 0;
+  /** "Show all N" pressed: whose stores are all shown. */
+  private storesAll = "";
   private panelOpen = true;
   /** The composer writes to the person's AI (Person Hub's "To: AI | Name" switch), remembered per chat. */
   private aiMode = false;
@@ -350,6 +369,10 @@ class PersonsTab {
     on("older", () => void this.older());
     on("pane_up", () => setTimeout(() => this.comeBack(), 0));
     on("jump_reply", ((id: string) => void this.jumpReply(id)) as Cb);
+    on("all_stores", () => {
+      this.storesAll = this.ui.open?.id ?? "";
+      this.render();
+    });
     on("toggle_panel", () => {
       this.panelOpen = !this.panelOpen;
       if (this.panelOpen) void this.loadPanel();
@@ -1400,6 +1423,14 @@ class PersonsTab {
     b.p_has_avatar = !!px;
     const p = d.person;
     b.p_sub = [p.discordUsername ? `@${p.discordUsername}` : "", p.email ?? ""].filter(Boolean).join(" · ");
+    const stores = d.storeCards ?? [];
+    const fold = stores.length > STORES_SHOWN && this.storesAll !== p.id;
+    b.p_stores = (fold ? stores.slice(0, STORES_SHOWN) : stores).map((s) => {
+      const logo = s.iconUrl ? this.urlPic(s.iconUrl, 96) : null;
+      return { name: s.name, sub: s.sub, url: s.url, state: s.state === "frozen" ? "Frozen" : s.state === "closed" ? "Closed" : "", initials: s.initials, logo: logo ?? NO_PX, has_logo: !!logo };
+    });
+    b.p_stores_total = stores.length;
+    b.p_stores_more = fold;
     b.p_socials = d.socials.map((s) => ({
       platform: s.platform ?? "Link",
       handle: s.handle ?? s.url,
@@ -1615,7 +1646,8 @@ class PersonsTab {
     }, 1500);
   }
 
-  /** The panel: at once with the socials as cached, then again once their latest uploads are read. */
+  /** The panel: at once with the socials and SpokPay stores as cached, then again as their latest uploads and
+   *  SpokPay's answer are read. */
   private async loadPanel(): Promise<void> {
     const open = this.ui.open;
     if (!open) return;
@@ -1629,10 +1661,22 @@ class PersonsTab {
       return true;
     };
     if (!(await get("cached"))) return;
+    void this.loadStores(open.id);
     if (!this.panelData?.person.socials?.length) return;
     this.bus.p_socials_loading = true;
     await get("fresh");
     this.bus.p_socials_loading = false;
+  }
+
+  /** The store cards as SpokPay has them now; a late answer, or one for someone no longer open, is dropped. */
+  private async loadStores(id: string): Promise<void> {
+    if (!this.panelData?.spokpayGroup) return;
+    const ask = ++this.storesAsk;
+    const r = await this.api("GET", `person/${encodeURIComponent(id)}/stores`).catch(() => null);
+    const cards = (r?.body as { storeCards?: StoreCardJson[] } | undefined)?.storeCards;
+    if (r?.status !== 200 || !cards || ask !== this.storesAsk || this.ui.open?.id !== id || this.panelData?.person.id !== id) return;
+    this.panelData.storeCards = cards;
+    this.render();
   }
 
   /** Scrolled to the top: older rows already read are drawn (a page more), else the engine's next older page. */

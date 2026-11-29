@@ -82,6 +82,8 @@ export interface Spokpay {
   requests(slugs: string[]): Promise<SrRow[]>;
   stores(search: string): Promise<SpStore[]>;
   ownerStores(usernames: string[]): Promise<OwnerStore[]>;
+  /** `ownerStores` with the deleted stores too (their state says so). */
+  ownerTies(usernames: string[]): Promise<OwnerStore[]>;
   reply(ref: string, input: { text: string; images?: ImageBytes[] }, idempotencyKey?: string): Promise<{ siteRequest: SrHeader; message: SrMessage | null }>;
   setStatus(ref: string, to: StatusMove | string): Promise<{ siteRequest: SrHeader }>;
   proposals(): Proposal[];
@@ -407,8 +409,8 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
       return core.readStorePage((await request("GET", "/admin/stores", { query: { search: q || undefined, numItems: core.LIMITS.storesPage } })).body).page;
     });
 
-  /** The stores of the store owners whose Discord handle is one of `usernames` (crm:read). */
-  const ownerStores = (usernames: string[]): Promise<OwnerStore[]> =>
+  /** The stores of the store owners whose Discord handle is one of `usernames`, deleted ones too (crm:read). */
+  const ownerTies = (usernames: string[]): Promise<OwnerStore[]> =>
     guarded(async () => {
       await need("crm:read");
       const names = [
@@ -423,8 +425,9 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
         ),
       ].slice(0, 4);
       const pages = await Promise.all(names.map(async (u) => core.readCrmPage((await request("GET", "/admin/crm/contacts", { query: { kind: "store_owner", search: u, numItems: 20 } })).body)));
-      return core.storesOfDiscord(pages.flat(), names);
+      return core.tiesOfDiscord(pages.flat(), names);
     });
+  const ownerStores = async (usernames: string[]): Promise<OwnerStore[]> => (await ownerTies(usernames)).filter((s) => s.state !== "deleted");
 
   /** POST /admin/site-requests (site-requests:open): the one write, only on the user's Open. */
   const open = (input: core.OpeningInput, idem?: string): Promise<{ siteRequest: SrHeader; opened: boolean }> =>
@@ -625,6 +628,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     requests,
     stores,
     ownerStores,
+    ownerTies,
     reply,
     setStatus,
     proposals,

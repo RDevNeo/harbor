@@ -3,7 +3,7 @@
 // HUB_PERSONS_OFFLINE=1 (or Hub's HARBOR_OFFLINE=1) starts it without connections or background reads, conversations from
 // the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data).
 import { desktop } from "../../packages/os/src/index.ts";
-import { AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonsRoutes, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
 import { colorOf } from "../../packages/persons/src/routes.ts";
@@ -97,7 +97,7 @@ export const personsEngine: TabEngine = {
         svc.touch();
       },
     });
-    routes = new PersonsRoutes(service, { agent, sites, board, audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
+    routes = new PersonsRoutes(service, { agent, sites, board, storeCards: new PersonStores(spokpay, dir, { offline }), audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
     // People the phones were told about (a notification each): once nothing of theirs is unread any more (read here
     // or on a phone, Mark as read, a reply), the phones take it away.
     const told = new Set<string>();

@@ -25,6 +25,7 @@ import type { ConnView, PersonsService, RowInfo } from "./service.ts";
 import { forwardableFiles, forwardedNote, projectChatTitle, projectNote, splitForwarded } from "./forward.ts";
 import { defaultProject, projectChoices } from "./projects.ts";
 import type { SiteRequests } from "./siterequests.ts";
+import type { PersonStores, StoreCard } from "./storecards.ts";
 import type { SiteRequestBoard } from "./srboard.ts";
 import { initialsOf, siteRequestPageUrl } from "./srlist.ts";
 import { normalizeRef } from "./spokpay-core.ts";
@@ -97,12 +98,15 @@ export function contactMessage(r: { person: Person; existed: boolean; was: strin
 const NOBODY = "give a name, a Discord id or username, an email or a WhatsApp number";
 const sectionOf = (s: string | null | undefined): SectionId | null => (s && isSection(s) ? s : null);
 
+/** A store card as the PC (`iconUrl`) and the phone (`icon`, through the PC) draw it. */
+const storeCardJson = (c: StoreCard) => ({ ...c, initials: initials(c.name), icon: c.iconUrl ? `/v1/persons/img/url?u=${encodeURIComponent(c.iconUrl)}` : null });
+
 export class PersonsRoutes {
   readonly avatars: Avatars;
   /** WhatsApp photos by number: file or null (asked once per run per number). */
   private waPhotos = new Map<string, string | null>();
 
-  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
+  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; storeCards?: PersonStores; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
     this.avatars = new Avatars(s.dir, () => s.touch());
   }
 
@@ -146,6 +150,7 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "link") return this.link(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "unlink") return this.unlinkRoute(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "move") return this.moveRoute(rest[1], obj(c.body));
+        if (m === "GET" && rest[2] === "stores") return await this.storesRoute(rest[1]);
         if (m === "GET") return await this.panel(rest[1], q(c, "socials") !== "cached");
         if (m === "PATCH") return await this.patchPerson(rest[1], obj(c.body));
         if (m === "DELETE") return this.deletePerson(rest[1]);
@@ -1270,10 +1275,19 @@ export class PersonsRoutes {
       stores: d.stores.filter((s) => p.storeIds.includes(s.id) || s.ownerId === p.id).map((s) => ({ id: s.id, name: s.name, owner: s.ownerId === p.id, color: s.color ?? "#64748b" })),
       lists: d.lists.filter((l) => p.listIds.includes(l.id)).map((l) => ({ id: l.id, name: l.name })),
       spokpayGroup: groupOf(p),
+      storeCards: json(this.extra.storeCards?.now(this.s.person(p.id) ?? p, d).map(storeCardJson) ?? []),
       identities: json(identities),
       linked: json((p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person), at: l.at, ids: [l.person.discordUsername ? `@${l.person.discordUsername}` : l.person.discordId, l.person.email ? l.person.email : "", l.person.whatsapp ? `+${l.person.whatsapp}` : "", l.person.instagramUsername ? `@${l.person.instagramUsername}` : "", ...(l.person.identities ?? []).map((i) => (i.kind === "whatsapp" ? `+${i.value}` : i.value))].filter(Boolean), aiChats: this.extra.ai?.chatsOf?.(l.person) ?? [] }))),
       socials: socials ?? (p.socials ?? []).map((url) => ({ url, platform: null, handle: null, uploads: [] })),
     });
+  }
+
+  /** `GET person/{id}/stores`: the panel's SpokPay store cards, read from SpokPay where the kept answers are old. */
+  private async storesRoute(personId: string): Promise<Reply> {
+    const d = this.s.data;
+    const p = this.s.person(decodeURIComponent(personId));
+    if (!d || !p) return err(404, "no such person");
+    return ok({ storeCards: json((await this.extra.storeCards?.read(p, d))?.map(storeCardJson) ?? []) });
   }
 
   private async patchPerson(personId: string, b: Record<string, unknown>): Promise<Reply> {

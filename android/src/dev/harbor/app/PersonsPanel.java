@@ -20,7 +20,7 @@ import java.util.Iterator;
 import java.util.List;
 
 /** A person's details, full screen over their chat (Person Hub's PersonPanel on the phone): the
- *  big avatar and name (a tap renames), their socials with the latest uploads, notes, and Delete.
+ *  big avatar and name (a tap renames), their SpokPay stores (a tap opens the site), socials with the latest uploads, notes, and Delete.
  *  Settle / Unsettle is in the person's long-press menu (PersonsHome.menu). GET/PATCH/DELETE
  *  /v1/persons/person/{id}. */
 final class PersonsPanel {
@@ -33,6 +33,12 @@ final class PersonsPanel {
     private EditText notes;
     private String savedNotes;
     private boolean closed;
+    /** The SpokPay store cards: filled again on their own when SpokPay's answer comes (notes being typed stay). */
+    private LinearLayout stores;
+    private boolean allStores;
+    private int storesAsk;
+    /** More stores than this fold under "Show all N". */
+    private static final int STORES_SHOWN = 4;
 
     PersonsPanel(PersonsState p, String pid, String section) {
         this.p = p;
@@ -80,8 +86,67 @@ final class PersonsPanel {
                 }
                 data = fr;
                 render();
+                loadStores();
             });
         });
+    }
+
+    /** The store cards as SpokPay has them now; a late answer, or one after the page closed, is dropped. */
+    private void loadStores() {
+        if (p.hub == null || PersonsHome.groupOf(person()).isEmpty()) return;
+        int ask = ++storesAsk;
+        Ui.pool.execute(() -> {
+            JSONObject r = null;
+            try { r = p.hub.get(path() + "/stores"); } catch (Exception e) { /* the cards already shown stay */ }
+            JSONArray cards = r == null ? null : r.optJSONArray("storeCards");
+            if (cards == null) return; // also a PC without this route
+            Ui.main.post(() -> {
+                if (closed || a.isDestroyed() || data == null || ask != storesAsk) return;
+                PersonsUi.put(data, "storeCards", cards);
+                drawStores();
+            });
+        });
+    }
+
+    /** Their SpokPay stores, one card each: a tap opens the store's site. None: nothing. */
+    private void drawStores() {
+        if (stores == null) return;
+        stores.removeAllViews();
+        List<JSONObject> list = PersonsHome.objs(PersonsUi.arr(data, "storeCards"));
+        if (list.isEmpty()) return;
+        stores.addView(label(list.size() > 1 ? "Stores (" + list.size() + ")" : "Stores"));
+        boolean fold = !allStores && list.size() > STORES_SHOWN;
+        for (JSONObject s : fold ? list.subList(0, STORES_SHOWN) : list)
+            stores.addView(store(s), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+        if (!fold) return;
+        stores.addView(Ds.chip(a, "Show all " + list.size(), false, v -> { allStores = true; drawStores(); }), Ui.wrap());
+    }
+
+    private View store(JSONObject s) {
+        String name = PersonsUi.s(s, "name"), url = PersonsUi.s(s, "url"), state = PersonsUi.s(s, "state"), icon = PersonsUi.s(s, "icon");
+        FrameLayout logo = new FrameLayout(a);
+        TextView ini = Ui.text(a, PersonsUi.s(s, "initials"), 13, Ui.G700);
+        ini.setGravity(Gravity.CENTER);
+        ini.setBackground(Ui.round(Ui.G200, 0, 8));
+        logo.addView(ini, new FrameLayout.LayoutParams(-1, -1));
+        if (!icon.isEmpty()) {
+            ImageView iv = new ImageView(a);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(Ui.round(0, 0, 8));
+            iv.setClipToOutline(true);
+            logo.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+            PersonsUi.image(a, p.hub, icon, iv, Ui.dp(36), null);
+        }
+        logo.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        LinearLayout c = Ui.card(a);
+        LinearLayout r = Ui.cardRow(a, logo, name, PersonsUi.s(s, "sub"), Ui.FG, url.isEmpty() ? null : v -> Ui.openUrl(a, url));
+        r.setMinimumHeight(Ui.dp(56));
+        r.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
+        if (!state.isEmpty()) r.addView(Collector.badge(a, "frozen".equals(state) ? "Frozen" : "Closed", Ui.AMBER), Ui.margins(Ui.wrap(), 8, 0, 8, 0));
+        r.addView(Ui.icon(a, Ui.I_EXTERNAL, 16, Ui.G600), new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        r.setContentDescription("Open " + name);
+        c.addView(r, Ui.fill());
+        return c;
     }
 
     /** A new state: the settle buttons and the name follow it (notes being typed stay). */
@@ -153,6 +218,10 @@ final class PersonsPanel {
             gr.addView(Ds.chip(a, client ? "Move to Leads" : "Move to Clients", false, v -> PersonsHome.setGroup(p, pid, gn, client ? "leads" : "clients")));
             body.addView(gr, Ui.fill());
         }
+
+        stores = Ui.col(a);
+        body.addView(stores, Ui.fill());
+        drawStores();
 
         // Linked: people linked into this one (one chat over all their channels); Link… adds, Unlink splits one back out
         {

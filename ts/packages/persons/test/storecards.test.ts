@@ -1,0 +1,139 @@
+// The panel's STORES (storecards.ts): the notes' exact shape, the merge, deleted stores, and the kept answers.
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Person, Store } from "../src/model/types.ts";
+import { SpokpayError, storesOfDiscord, tiesOfDiscord, type OwnerStore, type SpStore } from "../src/spokpay-core.ts";
+import { resolveStore } from "../src/spokpay-view.ts";
+import { noteSlugs, PersonStores, storeCards, storeSlugs } from "../src/storecards.ts";
+
+const person = (over: Partial<Person> = {}): Person => ({ id: "p1", name: "Ana", listIds: ["spokpay"], storeIds: [], spokpayGroup: "clients", discordUsername: "ana", ...over }) as Person;
+const tie = (slug: string, state: OwnerStore["state"] = "open", name = slug.toUpperCase()): OwnerStore => ({ slug, name, state, role: "owner", contact: "C-1" });
+const none = { people: {}, stores: {} };
+const data = { stores: [] as Store[] };
+
+describe("noteSlugs", () => {
+  it("reads the imported line, one slug or many, any client status", () => {
+    expect(noteSlugs("C-118 · central-robux · active")).toEqual(["central-robux"]);
+    expect(noteSlugs("C-30 · 918, candy-shop, 918 · churned")).toEqual(["918", "candy-shop"]);
+    expect(noteSlugs("C-4 · a · at_risk")).toEqual(["a"]);
+    expect(noteSlugs("C-4 · a · onboarding")).toEqual(["a"]);
+    expect(noteSlugs("likes cats\r\nC-4 · a · active\r\ncall on Monday")).toEqual(["a"]);
+  });
+  it("takes nothing from any other text", () => {
+    for (const n of [undefined, "", "banana-buxx", "C-7 · a", "C-7 · a · paused", "C-7 - a - active", "C-x · a · active", "see C-7 · a · active", "C-7 · a · active (old)", "C-7 · A Store · active", "C-7 · a, B! · active", "C-7 · a,b · active", "C-7 ·  · active", "C-7 · a · b · active", "C-7 · https://x.com · active"]) expect(noteSlugs(n)).toEqual([]);
+  });
+});
+
+describe("storeSlugs and storeCards", () => {
+  const p = person({ notes: "C-7 · b, c · active" });
+  it("merges every source, one per slug, the CRM's own last", () => {
+    const stores = [{ id: "s1", name: "Mine", ownerId: "p1" }] as Store[];
+    expect(storeSlugs(p, { stores }, { people: { p1: "a" }, stores: { s1: "b", other: "z" } }, [tie("d"), tie("c"), tie("a")])).toEqual(["a", "b", "c", "d"]);
+  });
+  it("a deleted store doesn't come back through the notes or a link", () => {
+    expect(storeSlugs(p, data, { people: { p1: "a" }, stores: {} }, [tie("a", "deleted"), tie("b", "deleted")])).toEqual(["c"]);
+  });
+  it("drops bad slugs, and is empty outside SpokPay; Leads count", () => {
+    expect(storeSlugs(person(), data, { people: { p1: "../x" }, stores: {} }, [])).toEqual([]);
+    expect(storeSlugs(person({ listIds: ["creators"], notes: p.notes! }), data, none, [tie("a")])).toEqual([]);
+    expect(storeSlugs(person({ spokpayGroup: "leads" }), data, none, [tie("a")])).toEqual(["a"]);
+  });
+  it("names, states and logos; the CRM's state wins; the notes' status is no badge", () => {
+    const info = { b: { name: "Bee", iconUrl: "https://x/b.png", frozen: true }, c: { name: "Old C", iconUrl: null, frozen: true } } as Record<string, { name: string; iconUrl: string | null; frozen: boolean }>;
+    const cards = storeCards(["a", "b", "c", "d"], [tie("c", "open", "Cee"), tie("d", "closed")], (s) => info[s] ?? null);
+    expect(cards.map((c) => [c.name, c.state, c.iconUrl])).toEqual([["a", "", null], ["Bee", "frozen", "https://x/b.png"], ["Cee", "", null], ["D", "closed", null]]);
+    expect(cards[0]).toMatchObject({ url: "https://spokpay.com/a", sub: "spokpay.com/a" });
+  });
+});
+
+describe("CRM ties", () => {
+  const contacts = [{ ref: "C-1", discord: "@Ana", stores: [tie("a"), tie("x", "deleted")] }, { ref: "C-2", discord: "anab", stores: [tie("no")] }];
+  it("keeps deleted stores; storesOfDiscord and resolveStore still don't use them", () => {
+    expect(tiesOfDiscord(contacts, ["ana"]).map((s) => s.slug)).toEqual(["a", "x"]);
+    expect(storesOfDiscord(contacts, ["ana"]).map((s) => s.slug)).toEqual(["a"]);
+    expect(resolveStore(person(), data, none, storesOfDiscord(contacts, ["ana"])).slug).toBe("a");
+  });
+});
+
+describe("PersonStores", () => {
+  let dir = "";
+  beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "storecards-"))));
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const p = person({ notes: "C-7 · a · active" });
+
+  function fake(o: { connected?: boolean; perms?: Record<string, boolean>; ties?: () => OwnerStore[]; stores?: (q: string) => SpStore[] } = {}) {
+    const calls: string[] = [];
+    const sp = {
+      status: () => ({ connected: o.connected ?? true, permissions: o.perms ?? {} }),
+      links: () => ({ version: 1, people: {}, stores: {}, refs: {} }),
+      ownerTies: async (names: string[]) => (calls.push(`crm ${names.join()}`), o.ties?.() ?? []),
+      stores: async (q: string) => (calls.push(`stores ${q}`), o.stores?.(q) ?? [{ name: `Store ${q}`, slug: q, ownerEmail: "", iconUrl: null, frozenAt: null }]),
+    };
+    return { calls, sp: sp as unknown as ConstructorParameters<typeof PersonStores>[0] };
+  }
+
+  it("shows the notes' stores without a call, then SpokPay's; kept answers (also on disk) aren't asked again", async () => {
+    let t = 1_000;
+    const f = fake({ ties: () => [tie("b")] });
+    const s = new PersonStores(f.sp, dir, { now: () => t });
+    expect(s.now(p, data).map((c) => c.name)).toEqual(["a"]);
+    expect(f.calls).toEqual([]);
+    const [one, two] = await Promise.all([s.read(p, data), s.read(p, data)]);
+    expect(one.map((c) => c.name)).toEqual(["Store a", "B"]);
+    expect(two).toEqual(one);
+    expect(f.calls.sort()).toEqual(["crm ana", "stores a", "stores b"]);
+    await s.read(p, data);
+    expect(f.calls).toHaveLength(3);
+    await s.saved();
+    const again = fake();
+    expect(new PersonStores(again.sp, dir).now(p, data)).toEqual(one);
+    expect(again.calls).toEqual([]);
+    t += 11 * 60_000; // only the CRM's answer is old
+    await s.read(p, data);
+    expect(f.calls.slice(3)).toEqual(["crm ana"]);
+  });
+
+  it("a deleted store leaves once the CRM answers, and isn't looked up", async () => {
+    const f = fake({ ties: () => [tie("a", "deleted")] });
+    const s = new PersonStores(f.sp, dir);
+    expect(await s.read(p, data)).toEqual([]);
+    expect(f.calls).toEqual(["crm ana"]);
+  });
+
+  it("no key, missing permissions or offline: the notes' cards and no call", async () => {
+    for (const [f, offline] of [[fake({ connected: false }), false], [fake({ perms: { "crm:read": false, "stores:read": false } }), false], [fake(), true]] as const) {
+      expect((await new PersonStores(f.sp, dir, { offline }).read(p, data)).map((c) => c.slug)).toEqual(["a"]);
+      expect(f.calls).toEqual([]);
+    }
+  });
+
+  it("rate limited: keeps the cards, and waits as long as SpokPay says before asking again", async () => {
+    let t = 1_000;
+    let limited = true;
+    const f = fake({ ties: () => { if (limited) throw new SpokpayError(429, "LIMIT_REACHED", "slow down", "120"); return [tie("b")]; } });
+    const s = new PersonStores(f.sp, dir, { now: () => t });
+    expect((await s.read(p, data)).map((c) => c.slug)).toEqual(["a"]);
+    expect(f.calls).toEqual(["crm ana"]);
+    t += 90_000;
+    await s.read(p, data);
+    expect(f.calls).toHaveLength(1);
+    t += 31_000;
+    limited = false;
+    expect((await s.read(p, data)).map((c) => c.slug)).toEqual(["a", "b"]);
+  });
+
+  it("without crm:read (refused now), names still come from the store list; many stores all finish", async () => {
+    const many = person({ notes: `C-30 · ${Array.from({ length: 13 }, (_, i) => `s-${i}`).join(", ")} · churned` });
+    const f = fake({ ties: () => { throw new SpokpayError(403, "NOT_AUTHORIZED", "no"); } });
+    const cards = await new PersonStores(f.sp, dir).read(many, data);
+    expect(cards).toHaveLength(13);
+    expect(cards.every((c) => c.name === `Store ${c.slug}`)).toBe(true);
+  });
+
+  it("only the very same slug counts in a search", async () => {
+    const f = fake({ stores: () => [{ name: "Other", slug: "a-2", ownerEmail: "", iconUrl: "https://x/i.png", frozenAt: 1 }] });
+    expect(await new PersonStores(f.sp, dir).read(p, data)).toMatchObject([{ slug: "a", name: "a", state: "", iconUrl: null }]);
+  });
+});

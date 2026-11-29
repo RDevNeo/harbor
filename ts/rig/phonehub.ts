@@ -59,7 +59,7 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       person("p5", "Elisa Prado", { email: "elisa@example.com", listIds: ["creators"] }),
       person("p6", "Felipe Costa", { email: "felipe@example.com", listIds: ["creators"] }),
       // SpokPay: a Client and two Leads (none = a Lead)
-      person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients" }),
+      person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients", notes: "C-7 · gabi-store, gabi-fruits, gabi-pets, gabi-games, gabi-gifts · active" }),
       person("p8", "Hugo Martins", { email: "hugo@example.com", listIds: ["spokpay"], spokpayGroup: "leads" }),
       person("p9", "Iara Nunes", { email: "iara@example.com", listIds: ["spokpay"] }),
     ],
