@@ -11,6 +11,7 @@ import {
   isFresh,
   normalizeSocials,
   parseSocialUrl,
+  socialsField,
   parseYoutubeFeed,
   socialHandle,
   tiktokTimeFromId,
@@ -37,6 +38,22 @@ describe("parseSocialUrl", () => {
   it("labels a profile by its handle", () => {
     const t = parseSocialUrl("tiktok.com/@a.b");
     expect(t && socialHandle(t)).toBe("@a.b");
+  });
+});
+
+describe("socialsField (the person form)", () => {
+  it("takes links without https:// and any separator people type", () => {
+    const r = socialsField(" tiktok.com/@a, https://youtube.com/@b;instagram.com/c\n\nwww.tiktok.com/@d ");
+    expect(r.error).toBeNull();
+    expect(normalizeSocials(r.urls)).toEqual(["https://www.tiktok.com/@a", "https://www.youtube.com/@b", "https://www.instagram.com/c/", "https://www.tiktok.com/@d"]);
+    expect(socialsField("  ")).toEqual({ urls: [], error: null });
+  });
+  it("names what isn't a profile link; links already saved always pass; too many is said, not cut", () => {
+    expect(socialsField("tiktok.com/@a @someone youtube.com/watch?v=1").error).toBe("Not a TikTok, Instagram or YouTube profile link: @someone, youtube.com/watch?v=1");
+    expect(socialsField("https://old.example/x tiktok.com/@a", ["https://old.example/x"]).error).toBeNull();
+    const n = (k: number) => Array.from({ length: k }, (_, i) => `tiktok.com/@u${i}`).join(" ");
+    expect(socialsField(n(12)).error).toBeNull();
+    expect(socialsField(n(13)).error).toContain("Up to 12");
   });
 });
 

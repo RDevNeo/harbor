@@ -41,6 +41,10 @@ export interface Connection extends ConnMeta {
   track(peers: string[]): Promise<Record<string, Conversation>>;
   lookup(query: string): Promise<LookupResult>;
   user(id: string): Promise<ChannelUser | null>;
+  /** Discord: the account with exactly this username among those this session has seen. Nothing is asked of Discord. */
+  known?(username: string): ChannelUser | null;
+  /** Discord: the usernames (lowercase) whose id Persons waits for: an account learned with one comes in a "users" event. */
+  waitFor?(usernames: string[]): void;
   /** Discord: who an ID is, each request asked once (`before` runs before each) and every refusal thrown; null only for
    *  Discord's Unknown User. For lookups started by hand that must stop at the first refusal. */
   userOnce?(id: string, before: () => Promise<void>): Promise<ChannelUser | null>;

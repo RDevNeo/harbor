@@ -807,7 +807,7 @@ final class PersonsChat {
         }
         if (msgs.isEmpty() && ai.length() == 0 && pending.isEmpty()) {
             String s = loadError != null ? loadError : data == null ? "" : acctId() == null
-                    ? "No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section's + menu on the PC, and give them that identifier."
+                    ? noChannel("No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section's + menu on the PC, and give them that identifier.")
                     : "No messages yet.";
             boolean err = loadError != null;
             want.add(keep(next, nextSig, "empty", err + s, () -> {
@@ -1682,6 +1682,15 @@ final class PersonsChat {
 
     private boolean aiOn() { return data == null || data.optBoolean("aiOn", true); }
 
+    /** Their Discord username's id isn't known yet (`noDiscord`; the PC's noChannelNote), else `other`. */
+    private String noChannel(String other) {
+        JSONObject d = data == null ? null : data.optJSONObject("noDiscord");
+        if (d == null) return other;
+        String at = "@" + PersonsUi.s(d, "username"), owner = PersonsUi.s(d, "owner");
+        if (!owner.isEmpty()) return at + " is already " + owner + " in Persons. Link them, or change the Discord username in Edit on the PC.";
+        return "Discord hasn't found " + at + " yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit on the PC.";
+    }
+
     /** Why the composer can't write to the person (null: it can), Person Hub's notes. */
     private String blockedNote() {
         if (data == null) return null;
@@ -1689,7 +1698,7 @@ final class PersonsChat {
         String k = kind();
         String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "Discord";
         String what = "gmail".equals(k) ? "email address" : "whatsapp".equals(k) ? "WhatsApp number" : "instagram".equals(k) ? "Instagram account" : "Discord account";
-        if (ac == null) return "No channel to talk to " + name() + " here: connect Discord, Gmail or WhatsApp on the PC, and give them that identifier.";
+        if (ac == null) return noChannel("No channel to talk to " + name() + " here: connect Discord, Gmail or WhatsApp on the PC, and give them that identifier.");
         if (PersonsUi.s(data, "peer").isEmpty()) return "Add their " + what + " on the PC (Edit) to message them here.";
         if (!ac.optBoolean("connected", true)) return "Sign in to " + app + " on the PC to message.";
         return null;

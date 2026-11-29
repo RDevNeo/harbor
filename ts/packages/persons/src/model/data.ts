@@ -158,7 +158,7 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   return tidyGroup(person)
 }
 
-const validPerson = (p: Person): boolean => !!(p.id && (p.name || p.discordId || p.discordUsername || p.email || p.whatsapp || p.instagram))
+export const validPerson = (p: Person): boolean => !!(p.id && (p.name || p.discordId || p.discordUsername || p.email || p.whatsapp || p.instagram))
 
 function normLinks(v: unknown, storeIds: Set<string>, listIds: Set<string>, now: string, depth: number): PersonLink[] {
   if (!Array.isArray(v)) return []
@@ -249,6 +249,30 @@ export const SEEN_KEY = /^[\w-]{1,60}(:\S{1,254})?$/
 export const isDiscordId = (s: string) => /^\d{15,21}$/.test(s.trim())
 
 export const cleanUsername = (s: string) => s.trim().replace(/^@/, '')
+
+/** Two Discord usernames that are the same account's (case and a leading @ aside); never two empty ones. */
+export const sameUsername = (a: string | undefined, b: string | undefined): boolean => {
+  const x = cleanUsername(a ?? '').toLowerCase()
+  return !!x && x === cleanUsername(b ?? '').toLowerCase()
+}
+
+/** Known by a Discord username, its id not found yet: no Discord chat until it is. */
+export const awaitsDiscord = (p: Pick<Person, 'discordId' | 'discordUsername'>): boolean => !p.discordId && !!cleanUsername(p.discordUsername ?? '')
+
+/**
+ * The account with exactly this username. Bots and legacy "name#1234" accounts can share a name with someone else, and
+ * a name someone gave up can still be seen on two accounts: none then.
+ */
+export function exactUser<U extends Pick<ChannelUser, 'id' | 'username' | 'discriminator' | 'bot'>>(users: Iterable<U>, username: string): U | null {
+  const hits = [...users].filter((u) => sameUsername(u.username, username) && !u.bot && (!u.discriminator || u.discriminator === '0'))
+  return hits.length && hits.every((u) => u.id === hits[0]!.id) ? hits[0]! : null
+}
+
+/** `p` without what was read from their Discord account (it's another account now); read again at the next pass. */
+export function dropDiscordProfile(p: Person): Person {
+  const { avatar: _a, displayName: _d, profileAt: _p, ...rest } = p
+  return rest
+}
 
 /** What search looks at: names, identifiers and notes, theirs and their linked people's (lowercase). */
 export function searchText(p: Person): string {

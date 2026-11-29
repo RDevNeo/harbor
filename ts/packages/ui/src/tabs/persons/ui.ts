@@ -18,7 +18,8 @@ import { messageLinks } from "./links.ts";
 import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
-import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { socialsField } from "../../../../persons/src/socials.ts";
+import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, noChannelNote, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, shownFor, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -761,12 +762,12 @@ class PersonsTab {
     // more above: older rows not drawn yet, or older pages the engine has
     b.c_more = c.more || all.length > this.shownRows;
     b.c_loading = false;
-    b.c_empty = c.account ? "No messages yet." : "No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section's +, and give them that identifier (Edit).";
+    b.c_empty = c.account ? "No messages yet." : noChannelNote(c.noDiscord);
     // the composer (Person Hub's): who it goes to, the reply / forward, the subject of a first email, the files
     const aiOn = c.aiOn !== false;
     if (!aiOn) this.aiMode = false;
     const kind = c.account?.kind ?? "";
-    const blocked = blockedNote({ hasAccount: !!c.account, hasPeer: !!c.peer, connected: !!c.account?.connected, kind });
+    const blocked = blockedNote({ noDiscord: c.noDiscord, hasAccount: !!c.account, hasPeer: !!c.peer, connected: !!c.account?.connected, kind });
     b.c_ai_on = aiOn;
     b.c_can_send = !blocked;
     b.c_blocked = blocked ?? "";
@@ -3041,14 +3042,16 @@ class PersonsTab {
   private async okDialog(): Promise<void> {
     const f = this.dialogOk;
     if (!f) return this.closeDialog();
+    if (this.bus.d_busy) return; // Enter again while it saves
     this.bus.d_busy = true;
+    // (closed meanwhile, maybe with another dialog open: that one isn't ours to touch)
     try {
       await f();
-      this.closeDialog();
+      if (this.dialogOk === f) this.closeDialog();
     } catch (e) {
-      this.bus.d_error = e instanceof Error ? e.message : String(e);
+      if (this.dialogOk === f) this.bus.d_error = e instanceof Error ? e.message : String(e);
     } finally {
-      this.bus.d_busy = false;
+      if (this.dialogOk === f || !this.dialogOk) this.bus.d_busy = false;
     }
   }
 
@@ -3117,17 +3120,19 @@ class PersonsTab {
       this.renderChips();
       this.openDialog("person", p ? `Edit ${p.name || "person"}` : "Add person", "", p ? "Save" : "Add", async () => {
         const discord = String(b.f_discord ?? "").trim().replace(/^@/, "");
+        const socials = socialsField(String(b.f_socials ?? ""), p?.socials ?? []);
+        if (socials.error) throw new Error(socials.error);
         const fields: Record<string, unknown> = {
           name: String(b.f_name ?? "").trim(),
           email: String(b.f_email ?? "").trim(),
           whatsapp: String(b.f_whatsapp ?? "").trim(),
           storeIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("s:")).map(([k]) => k.slice(2)),
           listIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("l:")).map(([k]) => k.slice(2)),
-          socials: String(b.f_socials ?? "").split(/\s+/).filter((u) => /^https:\/\//.test(u)),
+          socials: socials.urls,
         };
         if (/^\d{15,21}$/.test(discord)) fields.discordId = discord;
         else if (discord) fields.discordUsername = discord;
-        else if (p) fields.discordId = "";
+        else if (p) Object.assign(fields, { discordId: "", discordUsername: "" });
         if (p) {
           const r = await this.api("PATCH", `person/${encodeURIComponent(p.id)}`, fields);
           if (r.status !== 200) throw new Error(String(r.body.error ?? "Not saved"));

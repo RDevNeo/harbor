@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, OutgoingFile, PresenceStatus, Relation, SendResult } from "../model/types.ts";
+import { exactUser } from "../model/data.ts";
 import { tokenStore, type TokenStore } from "../tokens.ts";
 import * as core from "./discord-core.ts";
 import { createWorld, type World } from "./discord-world.ts";
@@ -108,6 +109,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
   let error: string | null = null;
   let stopped = false;
   const tracked = new Set<string>(); // discord ids of people in the app
+  const awaited = new Set<string>(); // usernames (lowercase) of people whose id isn't known yet (waitFor)
   const presence = new Map<string, PresenceStatus>(); // READY(_SUPPLEMENTAL), member chunks, PRESENCE_UPDATE
   const friends = new Set<string>(); // Discord sends friends' presence by itself
   // Others' presence comes only for members the session subscribes to (gateway op 37), as the
@@ -479,6 +481,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     const prev = users.get(u.id);
     users.set(u.id, u);
     if (tracked.has(u.id) && (!prev || prev.avatar !== u.avatar || prev.globalName !== u.globalName || prev.username !== u.username)) pendingUsers.set(u.id, u);
+    else if (awaited.size > 0 && u.id !== me?.id && prev?.username !== u.username && awaited.has(u.username.toLowerCase())) pendingUsers.set(u.id, u);
     return u;
   };
   let usersTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1176,6 +1179,16 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
         10,
       );
       return { matches: all.map((u) => core.withAvatar(u)), searchedServers: gatewayUp() && guildIds.length > 0 };
+    },
+
+    known(username) {
+      const u = exactUser([...users.values()].filter((x) => x.id !== me?.id), username);
+      return u ? core.withAvatar(u) : null;
+    },
+
+    waitFor(usernames) {
+      awaited.clear();
+      for (const u of usernames) awaited.add(u);
     },
 
     async user(uid) {

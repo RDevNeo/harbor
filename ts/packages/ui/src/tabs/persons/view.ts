@@ -409,6 +409,8 @@ export interface ChatJson {
   /** The chat the composer sends on: `id` is its key ("<connection>:<who>", what `account` takes back). */
   account: { id: string; conn?: string; kind: string; section: string; label: string; to?: string; connected: boolean } | null;
   accounts: { id: string; conn?: string; kind: string; label: string; to?: string; connected?: boolean }[];
+  /** No chat because their Discord username's id isn't known (menus.ts noChannelNote). */
+  noDiscord?: { username: string; owner: string | null } | null;
   peer: string | null;
   /** Discord: friend | sent | incoming | blocked | none; null on the other channels (or signed out). */
   relation?: string | null;

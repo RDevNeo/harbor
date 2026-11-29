@@ -5,20 +5,20 @@ import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { paths } from "@harbor/os";
-import { chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
+import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind } from "./model/conversation.ts";
 import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
 import { groupOf, isSpokpayGroup } from "./model/spokpay-group.ts";
-import { cleanUsername, isDiscordId, isEmail, joinScope, normalizeData, personLabel, searchText } from "./model/data.ts";
+import { applyDiscordUser, awaitsDiscord, cleanUsername, dropDiscordProfile, isDiscordId, isEmail, joinScope, normalizeData, personLabel, sameUsername, searchText, validPerson } from "./model/data.ts";
 import { embedCard, embedFile } from "./model/embeds.ts";
 import { messageText, plainText, richText, withMentions, type Mentionable } from "./model/richtext.ts";
 import { previewLink, type LinkPreviews } from "./linkpreview.ts";
 import { headerStatus } from "./model/presence.ts";
 import { seenOf } from "./model/readState.ts";
-import type { AppData, ChannelKind, EmbedMedia, Message, OutgoingFile, Person, SectionId, Store } from "./model/types.ts";
+import type { AppData, ChannelKind, ChannelUser, EmbedMedia, Message, OutgoingFile, Person, SectionId, Store } from "./model/types.ts";
 import { Avatars, pictureUrls, storeImageFile, whatsappNumber } from "./avatars.ts";
 import { normalizeSocials } from "./socials.ts";
 import type { ConnView, PersonsService, RowInfo } from "./service.ts";
@@ -94,6 +94,7 @@ export function contactMessage(r: { person: Person; existed: boolean; was: strin
   return r.joined ? `Already in Persons as ${as}: added to Personal` : `Already in Personal as ${as}`;
 }
 
+const NOBODY = "give a name, a Discord id or username, an email or a WhatsApp number";
 const sectionOf = (s: string | null | undefined): SectionId | null => (s && isSection(s) ? s : null);
 
 export class PersonsRoutes {
@@ -146,10 +147,10 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "unlink") return this.unlinkRoute(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "move") return this.moveRoute(rest[1], obj(c.body));
         if (m === "GET") return await this.panel(rest[1], q(c, "socials") !== "cached");
-        if (m === "PATCH") return this.patchPerson(rest[1], obj(c.body));
+        if (m === "PATCH") return await this.patchPerson(rest[1], obj(c.body));
         if (m === "DELETE") return this.deletePerson(rest[1]);
       }
-      if (m === "POST" && rest[0] === "people") return this.createPerson(obj(c.body));
+      if (m === "POST" && rest[0] === "people") return await this.createPerson(obj(c.body));
       if (m === "POST" && rest[0] === "contacts" && rest.length === 1) return await this.addContact(obj(c.body));
       if (m === "GET" && rest[0] === "lookup") return await this.lookup(c);
       if (rest[0] === "stores") {
@@ -813,7 +814,7 @@ export class PersonsRoutes {
       proposing: sites ? json(sites.proposing(p.id).map((x) => ({ ...x, at: new Date(x.at).toISOString() }))) : [],
       linked: (p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person) })),
     };
-    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai), ...extras });
+    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], noDiscord: this.noDiscord(p, section), peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai), ...extras });
     const before = q(c, "before");
     if (before) {
       // an older page of the timeline: each chat that may still have messages before that one loads its page
@@ -877,6 +878,16 @@ export class PersonsRoutes {
       ai: aiJson(ai),
       ...extras,
     });
+  }
+
+  /** No chat because their Discord username's id isn't known (in a section with a Discord): the username, and who else
+   *  in Persons already is that account. */
+  private noDiscord(p: Person, section: SectionId | null): Json {
+    const sections = [...(section ? [section] : []), ...personSections(p)];
+    if (!awaitsDiscord(p) || !this.s.metas.some((m) => m.kind === "discord" && sections.some((x) => serves(m, x)))) return null;
+    const username = cleanUsername(p.discordUsername!);
+    const owner = this.s.discordOwner("", username, p.id);
+    return { username, owner: owner && allPeers(owner, "discord").length ? personLabel(owner) : null };
   }
 
   private connLabel(v: ConnView): string {
@@ -1265,7 +1276,7 @@ export class PersonsRoutes {
     });
   }
 
-  private patchPerson(personId: string, b: Record<string, unknown>): Reply {
+  private async patchPerson(personId: string, b: Record<string, unknown>): Promise<Reply> {
     const id = decodeURIComponent(personId);
     const before = this.s.person(id);
     if (!before) return err(404, "no such person");
@@ -1278,8 +1289,9 @@ export class PersonsRoutes {
       if (!this.s.setGroup(id, b.spokpayGroup)) return err(400, "they aren't in SpokPay");
     }
     if (typeof b.name === "string") this.s.rename(id, b.name);
+    let empty = false;
     this.s.updatePerson(id, (p) => {
-      const n: Person = { ...p };
+      let n: Person = { ...p };
       const at = new Date().toISOString();
       let changed = false;
       const set = <K extends "notes" | "email" | "whatsapp">(k: K, v: string | undefined): void => {
@@ -1291,14 +1303,17 @@ export class PersonsRoutes {
       if (typeof b.notes === "string") set("notes", b.notes.trim() ? b.notes : "");
       if (typeof b.email === "string") set("email", isEmail(b.email) ? b.email.trim().toLowerCase() : "");
       if (typeof b.whatsapp === "string") set("whatsapp", normWhatsApp(b.whatsapp));
-      if (typeof b.discordId === "string" && (b.discordId === "" || isDiscordId(b.discordId))) {
-        n.discordId = b.discordId.trim();
-        changed = true;
-      }
-      if (typeof b.discordUsername === "string") {
-        const u = cleanUsername(b.discordUsername);
-        if (u) n.discordUsername = u;
-        else delete n.discordUsername;
+      // who they are on Discord: an id sent wins; another username alone is another account, so the old id goes (the new
+      // one is looked up below). What was read from the old account goes with it.
+      const sentId = typeof b.discordId === "string" && (b.discordId === "" || isDiscordId(b.discordId)) ? b.discordId.trim() : undefined;
+      const sentName = typeof b.discordUsername === "string" ? cleanUsername(b.discordUsername) : undefined;
+      if (sentId !== undefined || sentName !== undefined) {
+        const renamed = !!sentName && !sameUsername(sentName, p.discordUsername);
+        const discordId = sentId ?? (renamed ? "" : p.discordId);
+        if (discordId !== p.discordId || (renamed && !discordId)) n = dropDiscordProfile(n);
+        if (sentName) n.discordUsername = sentName;
+        else if (sentName === "" || (p.discordId && discordId !== p.discordId)) delete n.discordUsername;
+        n.discordId = discordId;
         changed = true;
       }
       if (Array.isArray(b.storeIds)) {
@@ -1317,11 +1332,24 @@ export class PersonsRoutes {
         changed = true;
       }
       if (!changed) return p;
+      if (!validPerson(n)) {
+        empty = true;
+        return p;
+      }
       n.updatedAt = at;
       return n;
     });
+    if (empty) return err(400, NOBODY);
     // a WhatsApp number set or changed in Personal (or a person with one joining it): saved in the user's WhatsApp contacts
     this.s.saveWhatsAppContact(before, this.s.person(id));
+    // a username saved without its id: found now, so their chat is there (only when it was sent: notes don't wait)
+    const p = this.s.person(id);
+    if (typeof b.discordUsername === "string" && p && awaitsDiscord(p)) {
+      const name = p.discordUsername!;
+      const r = await this.s.findDiscordSoon(p);
+      if (r.user) this.s.adoptDiscord(id, name, r.user);
+      void r.late?.then((u) => u && this.s.adoptDiscord(id, name, u));
+    }
     return ok({ ok: true, person: json(this.s.person(id) ?? null) });
   }
 
@@ -1333,7 +1361,7 @@ export class PersonsRoutes {
     return ok({ ok: true, person: json(p) });
   }
 
-  private createPerson(b: Record<string, unknown>): Reply {
+  private async createPerson(b: Record<string, unknown>): Promise<Reply> {
     const d = this.s.data;
     if (!d) return err(503, "not loaded");
     // Undo of a delete: the person as they were (same id), if nobody took the id meanwhile
@@ -1348,22 +1376,42 @@ export class PersonsRoutes {
     const discordId = str(b.discordId)?.trim() ?? "";
     const email = str(b.email)?.trim().toLowerCase() ?? "";
     const wa = normWhatsApp(str(b.whatsapp) ?? "");
-    const dup = d.people.find((p) => (discordId && p.discordId === discordId) || (email && p.email === email) || (wa && p.whatsapp === wa));
-    if (dup) return ok({ ok: false, existing: dup.id, error: `${personLabel(dup)} already has that` });
-    let p: Person = { id: this.s.newId(), name: (str(b.name) ?? "").trim(), discordId: isDiscordId(discordId) ? discordId : "", storeIds: [], listIds: [], createdAt: at, updatedAt: at };
     const uname = cleanUsername(str(b.discordUsername) ?? "");
+    const taken = (by: Person | undefined): Reply | null => (by ? ok({ ok: false, existing: by.id, error: `${personLabel(by)} already has that` }) : null);
+    const sameContact = (): Person | undefined => this.s.data?.people.find((p) => (email && p.email === email) || (wa && p.whatsapp === wa));
+    const dup = taken(sameContact() ?? (isDiscordId(discordId) ? this.s.discordOwner(discordId) : undefined));
+    if (dup) return dup;
+    let p: Person = { id: this.s.newId(), name: (str(b.name) ?? "").trim(), discordId: isDiscordId(discordId) ? discordId : "", storeIds: [], listIds: [], createdAt: at, updatedAt: at };
     if (uname) p.discordUsername = uname;
     if (isEmail(email)) p.email = email;
     if (wa) p.whatsapp = wa;
     if (typeof b.avatar === "string" || b.avatar === null) p.avatar = b.avatar as string | null;
     if (str(b.displayName)) p.displayName = str(b.displayName)!;
+    const socials = normalizeSocials(b.socials);
+    if (socials.length) p.socials = socials;
     for (const sid of Array.isArray(b.storeIds) ? b.storeIds : []) if (typeof sid === "string" && d.stores.some((s) => s.id === sid)) p = joinScope(p, { kind: "store", id: sid }, at);
     for (const lid of Array.isArray(b.listIds) ? b.listIds : []) if (typeof lid === "string" && d.lists.some((l) => l.id === lid)) p = joinScope(p, { kind: "list", id: lid }, at);
-    if (!p.name && !p.discordId && !p.discordUsername && !p.email && !p.whatsapp) return err(400, "give a name, a Discord id or username, an email or a WhatsApp number");
+    if (!p.name && !p.discordId && !p.discordUsername && !p.email && !p.whatsapp) return err(400, NOBODY);
+    // a username alone: their id is found first, so the chat opens with its channel. It's saved without one when that
+    // takes too long or finds nobody. Meanwhile someone else may have been saved (a double submit, a sign-in's refresh).
+    let late: Promise<ChannelUser | null> | null = null;
+    if (awaitsDiscord(p)) {
+      const r = await this.s.findDiscordSoon(p);
+      late = r.late;
+      if (r.user) p = applyDiscordUser(p, r.user, at);
+      const same = this.s.discordOwner(p.discordId, uname);
+      // they were waiting for this very id
+      if (same && r.user) this.s.adoptDiscord(same.id, uname, r.user);
+      const now = taken(sameContact() ?? same);
+      if (now) return now;
+      const { stores, lists } = this.s.data ?? d;
+      p = { ...p, storeIds: p.storeIds.filter((x) => stores.some((s) => s.id === x)), listIds: p.listIds.filter((x) => lists.some((l) => l.id === x)) };
+    }
     const person = p;
     this.s.update((x) => ({ ...x, people: [...x.people, person] }));
     this.s.saveWhatsAppContact(undefined, person);
-    return ok({ ok: true, person: json(person) });
+    void late?.then((u) => u && this.s.adoptDiscord(person.id, uname, u));
+    return ok({ ok: true, person: json(this.s.person(person.id) ?? person) });
   }
 
   private saveStore(id: string | null, b: Record<string, unknown>): Reply {

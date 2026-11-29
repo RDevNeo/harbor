@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Persons: someone saved by Discord username gets their chat, and Add person keeps their socials (PC and phone).**
+  Saving a username now finds its user ID at once (exact match only, the section's Discord first; up to 4 s, and the
+  person is saved either way). Found later, on connecting or after a friend request or DM, the ID is added without
+  another search. An account that is already someone else here makes no duplicate. Changing the username no longer
+  keeps the old account's ID and profile. Until it's found, the chat says why. Add person saved no socials, and it and
+  Edit dropped links without https://: both take them now, with spaces, commas or new lines between, and name a link
+  that isn't a profile. The phone's new words need its next APK; the rest doesn't.
 - **A forgotten key request no longer keeps a chat "Waiting", and key requests have a card (PC and phone).** Hub had
   no card for an agent's key request, so it couldn't be answered and its chat said "Waiting · key" for good. The PC
   now shows a card over the composer (a lead's chat shows its sub-agents' too): allow it for the time asked or less,

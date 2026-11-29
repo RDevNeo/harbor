@@ -140,12 +140,16 @@ conversation (`proposing`, then `proposals`); without a SpokPay project the mess
 The panel: `{ person: {...all fields of data.json's person}, avatarBig, stores: [{id,name}], lists: [...],
 identities: [{ kind, value, section, label }], socials: [{ url, platform, handle, uploads: [{ title, url, thumb, at, views }] }],
 spokpay: {...}|null }`
-## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, socials? } → `{ ok, person }`
+## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials? } → `{ ok, person }`
+Another `discordUsername` without a `discordId` drops the old id; the new one is looked up as POST people does.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay
 (Add contact, Move to, a send from Collector or Persons) is a Lead; data.json version 8 made the people already there
 Clients (`model/spokpay-group.ts`; the version 7 file is kept as `data.before-v8.json`). The state's people and the
 panel carry `spokpayGroup` (null outside SpokPay).
-## POST /v1/persons/people  { name, discordId?, email?, whatsapp?, storeIds?, listIds? } → `{ ok, person }`
+## POST /v1/persons/people  { name, discordId?, discordUsername?, email?, whatsapp?, storeIds?, listIds?, socials? } → `{ ok, person }`
+Someone already here: `{ ok: false, existing, error }`. A username without its id is looked up for up to 4 s (exact
+matches only), then the person is saved either way; an id found later is added to them. Until then the chat has
+`noDiscord: { username, owner: <who already is that account>|null }` when their section has a Discord (else null).
 ## DELETE /v1/persons/person/{id} → `{ ok }`
 ## GET /v1/persons/lookup?section=S&kind=K&q=TEXT → `{ matches: [{ id, username, name, avatar }] }`
 

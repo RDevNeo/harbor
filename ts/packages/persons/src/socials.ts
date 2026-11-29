@@ -105,6 +105,9 @@ export const socialHandle = (t: SocialTarget): string => (t.kind === "handle" ? 
 /** Same profile? (case-insensitive except YouTube channel ids) */
 export const socialKey = (t: SocialTarget): string => `${t.platform}|${t.kind}|${t.kind === "channelId" ? t.value : t.value.toLowerCase()}`;
 
+/** The most profiles a person keeps. */
+export const SOCIALS_MAX = 12;
+
 /** A person's saved links, as data.json keeps them: profile URLs, canonical, unique, at most 12. */
 export function normalizeSocials(v: unknown): string[] {
   const seen = new Set<string>();
@@ -115,7 +118,20 @@ export function normalizeSocials(v: unknown): string[] {
     seen.add(socialKey(t));
     out.push(t.url);
   }
-  return out.slice(0, 12);
+  return out.slice(0, SOCIALS_MAX);
+}
+
+/**
+ * The person form's social field: links with spaces, commas, semicolons or new lines between them, https:// or not.
+ * `error` names what isn't a profile link, rather than dropping it; the links already saved (`saved`) always pass.
+ */
+export function socialsField(text: string, saved: readonly string[] = []): { urls: string[]; error: string | null } {
+  const entries = text.split(/[\s,;]+/).filter(Boolean);
+  const bad = entries.filter((x) => !saved.includes(x) && !parseSocialUrl(x));
+  if (bad.length) return { urls: [], error: `Not a TikTok, Instagram or YouTube profile link: ${bad.join(", ")}` };
+  const unique = new Set(entries.map((x) => { const t = parseSocialUrl(x); return t ? socialKey(t) : x; }));
+  if (unique.size > Math.max(SOCIALS_MAX, saved.length)) return { urls: [], error: `Up to ${SOCIALS_MAX} social profiles` };
+  return { urls: entries, error: null };
 }
 
 /** "22K", "1.4M", "950". */

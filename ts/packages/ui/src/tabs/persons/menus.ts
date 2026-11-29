@@ -94,11 +94,24 @@ export function composerHint(o: { toAi: boolean; forwarded: boolean; name: strin
   return `Message ${o.name}${o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : ""}`;
 }
 
+/** Their Discord username's id isn't known (the chat's `noDiscord`): `owner` = who in Persons already is that account. */
+export interface NoDiscord {
+  username: string;
+  owner: string | null;
+}
+
+/** Why there's no chat with them here: the empty chat's text and the composer's (the phone's PersonsChat.noChannel says the same). */
+export function noChannelNote(d: NoDiscord | null | undefined): string {
+  if (!d) return "No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section’s +, and give them that identifier (Edit).";
+  if (d.owner) return `@${d.username} is already ${d.owner} in Persons. Link them, or change the Discord username in Edit.`;
+  return `Discord hasn’t found @${d.username} yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit.`;
+}
+
 /** Why the composer can't write to the person (null: it can), Person Hub's notes. */
-export function blockedNote(o: { hasAccount: boolean; hasPeer: boolean; connected: boolean; kind: string }): string | null {
+export function blockedNote(o: { noDiscord?: NoDiscord | null | undefined; hasAccount: boolean; hasPeer: boolean; connected: boolean; kind: string }): string | null {
   const what = o.kind === "gmail" ? "email address" : o.kind === "whatsapp" ? "WhatsApp number" : o.kind === "instagram" ? "Instagram account" : "Discord account";
   const app = o.kind === "gmail" ? "Gmail" : o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : "Discord";
-  if (!o.hasAccount) return "No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section’s +, and give them that identifier (Edit).";
+  if (!o.hasAccount) return noChannelNote(o.noDiscord);
   if (!o.hasPeer) return `Add their ${what} (Edit) to message them here.`;
   if (!o.connected) return `Sign in to ${app} (the section’s + menu › Connections) to message.`;
   return null;
