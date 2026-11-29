@@ -94,6 +94,30 @@ export interface PersonsBridge {
   /** Every message Persons sent that went out (Collector's or typed in Persons; never a failed one), with who it went
    *  to: Collector moves the lead that is that person into Sent. Returns the unsubscribe. */
   onSent?(cb: (e: SentEvent) => void): () => void;
+  /** The Discord username Persons already has for a user ID ("" none, or two different ones). No network. */
+  discordKnown(id: string): string;
+  /** The connection Discord IDs are looked up on (lookupConn), null when there's none. */
+  discordLookup(): { id: string; label: string } | null;
+  /** Who a Discord user ID is, asked on exactly that connection, every refusal thrown (Connection.userOnce). */
+  discordUser(conn: string, id: string, before: () => Promise<void>): Promise<DiscordUser | null>;
+}
+
+/** Who Discord says a user ID is (a legacy name also has its discriminator). */
+export interface DiscordUser {
+  id: string;
+  username: string;
+  discriminator?: string;
+}
+
+type LookupConn = { id: string; kind: string; section: SectionId; also?: SectionId[]; connected: boolean; label: string; state: { me?: { id?: string } | null } };
+
+/** The Discord that IDs are looked up on (pure: tested): a connected one of Stores, else of Creators (Igor's). Never
+ *  SpokPay's (Fagner's account), one shared with SpokPay, or one signed in to that same account; no other in their place. */
+export function lookupConn<C extends LookupConn>(views: C[]): C | null {
+  const discords = views.filter((v) => v.kind === "discord");
+  const theirs = new Set(discords.filter((v) => v.id === "spokpay" || serves(v, "spokpay")).flatMap((v) => (v.state.me?.id ? [v.state.me.id] : [])));
+  const ok = discords.filter((v) => v.connected && v.id !== "spokpay" && !serves(v, "spokpay") && !(v.state.me?.id && theirs.has(v.state.me.id)));
+  return ok.find((v) => v.section === "stores") ?? ok.find((v) => v.section === "creators") ?? null;
 }
 
 /** A message Persons sent (onSent), and who in Persons it went to. */
@@ -241,6 +265,33 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
         if (t) clearInterval(t);
       };
     },
+    discordKnown: (id) => {
+      const names = new Set<string>();
+      for (const p of people()) {
+        if (p.discordId === id && p.discordUsername) names.add(p.discordUsername.trim().replace(/^@/, ""));
+        for (const x of p.identities ?? []) if (x.kind === "discord" && x.value === id && x.username) names.add(x.username.trim().replace(/^@/, ""));
+      }
+      return names.size === 1 ? [...names][0]! : "";
+    },
+    discordLookup: () => {
+      const v = lookupConn(svc()?.views() ?? []);
+      return v ? { id: v.id, label: v.label } : null;
+    },
+    discordUser: async (conn, id, before) => {
+      const s = svc();
+      if (!s) throw new Error("Persons isn't up.");
+      // the one the run started on, still signed in and still Igor's, before every request: never another instead
+      const check = (): void => {
+        const v = s.view(conn);
+        if (!v || lookupConn([v, ...s.views().filter((x) => serves(x, "spokpay"))])?.id !== conn) throw new Error("The Discord this run started on isn't connected any more.");
+      };
+      check();
+      const u = await s.userOnce(conn, id, async () => {
+        await before();
+        check();
+      });
+      return u ? { id: u.id, username: u.username, ...(u.discriminator ? { discriminator: u.discriminator } : {}) } : null;
+    },
     creatorKeys: (places = []) =>
       people()
         .filter((p) => ALWAYS_KNOWN.some((l) => p.listIds.includes(l)) || places.some((w) => { const x = parsePlace(w); return !!x && (x.section === "stores" ? p.storeIds.includes(x.store) : p.listIds.includes(x.section)); }))
@@ -333,13 +384,17 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
 }
 
 /** For tests and the screenshot rig: records what would have been sent, sends nothing. */
-export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: SendInput[]; added?: CreatorRecord[]; addedTo?: string[]; places?: PersonsPlace[] } = {}): PersonsBridge {
+export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: SendInput[]; added?: CreatorRecord[]; addedTo?: string[]; places?: PersonsPlace[]; discord?: Partial<Pick<PersonsBridge, "discordKnown" | "discordLookup" | "discordUser">> } = {}): PersonsBridge {
   const sent = o.sent ?? [];
   const added = o.added ?? [];
   const addedTo = o.addedTo ?? [];
   return {
     up: () => true,
     creatorKeys: () => o.keys ?? [],
+    discordKnown: () => "",
+    discordLookup: () => null,
+    discordUser: async () => null,
+    ...o.discord,
     places: () => o.places ?? [{ value: "store:robux", label: "Robux Paradise", section: "stores" }, { value: "creators", label: "Creators", section: "creators" }, { value: "spokpay", label: "SpokPay", section: "spokpay" }, { value: "neobux", label: "Neobux", section: "neobux" }, { value: "personal", label: "Personal", section: "personal" }],
     channels: (section) =>
       o.channels ??

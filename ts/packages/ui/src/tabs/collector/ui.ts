@@ -208,10 +208,18 @@ export function podium<T>(videos: T[]): { v: T | null; featured: boolean }[] {
   return [1, 0, 2].map((i) => ({ v: videos[i] ?? null, featured: i === 0 }));
 }
 
+/** Why the Reach field's text can't be saved or sent to ("" it can). */
+export function reachTextError(d: DetailView, kind: ReachKind, text: string): string {
+  // the username shown for a Discord ID they have stands for that ID (the engine keeps and sends to the ID)
+  const t = text.trim().replace(/^@/, "").toLowerCase();
+  if (kind === "discord" && (d.discordNames ?? []).some((n) => n.toLowerCase() === t)) return "";
+  return reachError(kind, text.trim()) ?? "";
+}
+
 /** What the Reach row shows for the kind picked and the text typed (pure: tested). */
 export function reachState(d: DetailView, kind: ReachKind, text: string): { error: string; canSave: boolean; hint: string } {
   const t = text.trim();
-  const error = t ? (reachError(kind, t) ?? "") : "";
+  const error = t ? reachTextError(d, kind, t) : "";
   const same = !!d.reach && d.reach === kind && d.reachValue === t;
   return { error, canSave: !!t && !error && !same, hint: REACH_META[kind].placeholder };
 }
@@ -1162,7 +1170,7 @@ export function createCollectorUi(): TabUi {
       const typed = b.d_reach_text.trim();
       // the template and channel picked last, unless a Reach icon was clicked here: then that icon's channel
       const kind = reachPicked ? reachKind : "";
-      void openCompose("", "", kind, kind && typed && !reachError(reachKind, typed) ? typed : "");
+      void openCompose("", "", kind, kind && typed && !reachTextError(d, reachKind, typed) ? typed : "");
     });
     on("to_edited", () => renderSend());
     on("edit_show", () => {

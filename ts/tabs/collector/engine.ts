@@ -33,6 +33,8 @@
 //   POST v1/collector/email           {id, email}: typed by hand ("" lets a found one take its place again)
 //   POST v1/collector/contact         {id, kind: email|whatsapp|discord|instagram, value}: a card's Add contact (typed,
 //                                     never replaced by one found later); answers the view
+//   POST v1/collector/discord-names   the usernames of the Discord IDs leads have (lib/discord-names.ts), in the background,
+//                                     started only by this call (409: why it can't); GET: how the last run went
 //   GET  v1/collector/export?which=   {text, count}: the Available (or "approved") leads as JSONL for SpokPayCRM →
 //                                     Creators → Import
 //   GET  v1/collector/avatar?id=      a cached picture or thumbnail (the phone)
@@ -62,6 +64,7 @@ import type { TabEngine, TabEngineCtx } from "../api.ts";
 import { personsService } from "../persons/engine.ts";
 import { avatarKey } from "./avatar-key.ts";
 import { bioSourceOf, contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
+import { discordIds, knownUsername, LOOKUP_PAUSE_MS, lookupError, NOT_FOUND_MAX, shownDiscord, typedDiscord, usernameOf, type DiscordNameResult, type DiscordNamesRun } from "./lib/discord-names.ts";
 import { enrich, fromText, readLinkPages } from "./lib/enrich.ts";
 import { allKeys, linkedKeys, ownKeys, recordId } from "./lib/identity.ts";
 import { Instagram } from "./lib/instagram.ts";
@@ -1058,9 +1061,11 @@ export class Collector {
       this.touch();
       return null;
     }
-    const why = reachError(kind, value);
+    // the username shown for an ID they have is that ID
+    const raw = kind === "discord" ? typedDiscord(c, value) : value;
+    const why = reachError(kind, raw);
     if (why) return why;
-    const v = normalizeReach(kind, value);
+    const v = normalizeReach(kind, raw);
     c.reach = { kind, value: v };
     if (kind === "email") {
       c.email = v;
@@ -1137,6 +1142,108 @@ export class Collector {
     }
     this.touch();
     return null;
+  }
+
+  // ---------- Discord usernames ----------
+
+  private naming: Promise<void> | null = null;
+
+  discordNamesRun(): DiscordNamesRun | null {
+    return this.data.discordNames ?? null;
+  }
+
+  /** Until the usernames' run ends. */
+  async named(): Promise<void> {
+    await this.naming;
+  }
+
+  /** Fills in the usernames the leads' Discord IDs miss, in the background; only ever started by the user's call.
+   *  Persons' own first, then one at a time on one of Igor's Discords. Null: started; else why it can't. */
+  startDiscordNames(): string | null {
+    if (this.o.offline) return "Collector is offline here.";
+    if (this.naming) return "Already looking usernames up.";
+    if (!this.o.persons.up()) return "Persons isn't up.";
+    const conn = this.o.persons.discordLookup();
+    if (!conn) return "No Stores or Creators Discord is connected in Persons (SpokPay's is never used).";
+    const byId = new Map<string, DiscordNameResult>();
+    for (const c of this.data.creators)
+      for (const id of discordIds(c)) {
+        if (c.discord_names?.[id]) continue;
+        const r = byId.get(id) ?? { id, leads: [], who: "", state: "not attempted", username: "", from: "", why: "" };
+        r.leads.push(recordId(c));
+        r.who = [r.who, c.handle || c.name].filter(Boolean).join(", ");
+        byId.set(id, r);
+      }
+    const run: DiscordNamesRun = { running: true, startedAt: new Date().toISOString(), endedAt: "", connection: `${conn.label} (${conn.id})`, lookups: 0, requests: 0, stopped: "", results: [...byId.values()] };
+    this.data.discordNames = run;
+    this.touch();
+    this.naming = this.findDiscordNames(run, conn.id)
+      .catch((e: unknown) => {
+        run.stopped = lookupError(e);
+      })
+      .then(async () => {
+        if (this.disposing) return; // the next start says it was interrupted
+        run.running = false;
+        run.endedAt = new Date().toISOString();
+        this.touch();
+        await this.flush();
+      })
+      .finally(() => {
+        this.naming = null;
+      });
+    return null;
+  }
+
+  private async findDiscordNames(run: DiscordNamesRun, conn: string): Promise<void> {
+    const holders = (id: string): CreatorRecord[] => this.data.creators.filter((c) => discordIds(c).includes(id));
+    const keep = async (r: DiscordNameResult, name: string, from: "persons" | "discord"): Promise<void> => {
+      Object.assign(r, { state: "resolved", username: name, from, why: "" });
+      for (const c of holders(r.id)) c.discord_names = { ...c.discord_names, [r.id]: name };
+      this.touch();
+      await this.flush();
+    };
+    for (const r of run.results) {
+      const name = knownUsername(this.o.persons.discordKnown(r.id));
+      if (name) await keep(r, name, "persons");
+    }
+    const before = async (): Promise<void> => {
+      if (run.requests > 0) await (this.o.sleep ?? Bun.sleep)(LOOKUP_PAUSE_MS);
+      if (this.disposing) throw new Error("Interrupted: Hub is closing.");
+      run.requests++;
+    };
+    let missing = 0;
+    for (const r of run.results) {
+      if (r.state !== "not attempted") continue;
+      if (this.disposing) return;
+      if (!holders(r.id).length) {
+        r.why = "no lead has this ID any more";
+        continue;
+      }
+      run.lookups++;
+      let u: Awaited<ReturnType<PersonsBridge["discordUser"]>>;
+      try {
+        u = await this.o.persons.discordUser(conn, r.id, before);
+      } catch (e) {
+        // anything but a user or Unknown User (401, 403, 429, a captcha, a verification, no answer…) ends the whole run
+        if (this.disposing) return;
+        run.stopped = lookupError(e);
+        Object.assign(r, { state: "failed", why: run.stopped });
+        return;
+      }
+      if (this.disposing) return;
+      missing = u ? 0 : missing + 1;
+      const got = !u ? { name: "", why: "not found (Unknown User)" } : u.id !== r.id ? { name: "", why: "Discord answered with another user" } : usernameOf(u);
+      if (got.name) await keep(r, got.name, "discord");
+      else {
+        Object.assign(r, { state: "unresolved", why: got.why });
+        this.touch();
+        await this.flush();
+      }
+      if (missing >= NOT_FOUND_MAX) {
+        run.stopped = `${NOT_FOUND_MAX} IDs in a row not found.`;
+        return;
+      }
+    }
   }
 
   // ---------- templates and Send message ----------
@@ -1230,19 +1337,21 @@ export class Collector {
       last: this.data.settings.lastChannel ?? "",
       lastKind: this.data.settings.lastChannel ? this.o.persons.channels().find((y) => y.id === this.data.settings.lastChannel)?.kind : undefined,
     });
+    const shown = (x: (typeof chans)[number]): string => (x.kind === "discord" ? shownDiscord(c, x.to) : x.to);
     const who = { name: c.name, handle: (c.handle ?? "").replace(/^@/, "") };
     return {
       id,
       name: c.name,
       templates: this.templates.map((x) => ({ id: x.id, name: x.name, description: x.description, builtin: !!x.builtin, place: x.place ?? "" })),
       template: t?.id ?? "",
-      channels: chans,
+      // (the fields show a Discord ID's username; Send takes it back to the ID)
+      channels: chans.map((x) => ({ ...x, to: shown(x) })),
       places: places.map((x) => ({ value: x.value, label: x.label, section: x.section })),
       place: place.value,
       placeLabel: place.label,
       channel: pick?.id ?? "",
       kind: pick?.kind ?? "gmail",
-      to: pick?.to ?? "",
+      to: pick ? shown(pick) : "",
       subject: pick && pick.kind !== "gmail" ? "" : fillTemplate(from.subject, who),
       text: fillTemplate(from.body, who),
       guard: pick && pick.connected ? this.o.persons.guard(pick.id, pick.to) : null,
@@ -1265,7 +1374,8 @@ export class Collector {
       const k = channel.replace(/^none-/, "");
       return { ok: false, error: (SEND_KINDS as readonly string[]).includes(k) ? `Persons › ${sectionName} has no ${SEND_APP[k as SendKind]}: add one there (${sectionName} › Connections).` : "Pick where it goes." };
     }
-    const to = String(b.to ?? "").trim();
+    const typedTo = String(b.to ?? "").trim();
+    const to = ch.kind === "discord" ? typedDiscord(c, typedTo) : typedTo;
     const text = String(b.text ?? "").trim();
     const subject = String(b.subject ?? "").trim();
     if (!to) return { ok: false, error: TYPE_TO[ch.kind] };
@@ -1450,6 +1560,13 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       } catch (e) {
         return err(409, errText(e));
       }
+    }
+    case "GET discord-names":
+      return ok({ run: c.discordNamesRun() } as never);
+    case "POST discord-names": {
+      const why = c.startDiscordNames();
+      if (why) return err(409, why);
+      return ok({ run: c.discordNamesRun() } as never);
     }
     case "POST edit": {
       const b = bodyOf(call);

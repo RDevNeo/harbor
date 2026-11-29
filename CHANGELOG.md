@@ -6,6 +6,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Collector: Discord usernames in place of user IDs (PC and phone).** A lead's Discord ID shows as its username once
+  that's known (card, Reach, Send message), and a click copies it for Discord's Add Friend. The ID stays what's saved,
+  sent to and exported. `POST v1/collector/discord-names`, started only by hand, fills the usernames in: Persons' own
+  first, then one at a time on the Stores or Creators Discord, stopping at the first refusal. The phone needs no new APK.
 - **The brands' real logos, and the account pill's chevron (PC and phone).** TikTok, Instagram, WhatsApp, YouTube,
   Discord and Gmail (Twitch and X in Collector) are their official logos in their own colours wherever Hub draws one:
   Instagram in its gradient, TikTok with its cyan and red edges (the note white on dark, black on light), YouTube's

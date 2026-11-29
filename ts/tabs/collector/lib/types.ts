@@ -3,6 +3,7 @@
 // videos, and whether it's Restricted (kept out of Available). The record stays the userscript's, field for field (one
 // JSON object per line is what SpokPayCRM → Creators → Import parses: influencers/src/lib/leadImport.ts, platform +
 // platform_id + name required), so Copy JSONL and Send message (Persons › Creators) carry everything along.
+import { parseNames, parseNamesRun, type DiscordNamesRun } from "./discord-names.ts";
 import { refreshContacts } from "./contacts.ts";
 import { backfillRuns, parseRuns, type RunRecord } from "./history.ts";
 import { parsePartnership, type Partnership } from "./partnerships.ts";
@@ -92,6 +93,9 @@ export interface CreatorRecord {
   /** Whether they promote a store or a brand now (lib/partnerships.ts): found by a check, or set by the user. Hub's
    *  own: not in the note, never exported. */
   partnership?: Partnership;
+  /** Discord user ID → username (lib/discord-names.ts): shown in the ID's place, which stays the value kept and sent to.
+   *  Hub's own: never exported. */
+  discord_names?: Record<string, string>;
 }
 
 /** Where Approve sends a lead: Approved alone ("list"), or Approved and a Persons list, no message sent: "persons" is
@@ -209,6 +213,8 @@ export interface CollectorData {
   /** Every finished run (History), oldest first (lib/history.ts). */
   runs: RunRecord[];
   partnershipSweep?: PartnershipSweep;
+  /** The last run of POST discord-names. */
+  discordNames?: DiscordNamesRun;
 }
 
 export const GAP_CHOICES: { value: number; label: string }[] = [
@@ -304,6 +310,11 @@ export function migrate(raw: unknown): CollectorData {
           return { ...rest, ...(ok ? { partnership: ok } : {}) };
         })
         .map((c) => {
+          const { discord_names, ...rest } = c;
+          const ok = parseNames(discord_names);
+          return { ...rest, ...(ok ? { discord_names: ok } : {}) };
+        })
+        .map((c) => {
           const { history: _h, update_error: _e, ...rest } = c as CreatorRecord & { history?: unknown; update_error?: unknown };
           return rest;
         })
@@ -324,12 +335,14 @@ export function migrate(raw: unknown): CollectorData {
     }
     d.partnershipSweep = { doneRules: Number(sw.doneRules) || 0, ...(typeof sw.doneAt === "string" ? { doneAt: sw.doneAt } : {}), ...(Object.keys(rest).length ? { rest } : {}) };
   }
+  const names = parseNamesRun(r.discordNames);
+  if (names) d.discordNames = names;
   return d;
 }
 
 /** The CRM's fields (and the email), as the record it imports. */
 export function exportRecord(c: CreatorRecord): Record<string, unknown> {
-  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, ...rest } = c;
+  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, ...rest } = c;
   const out: Record<string, unknown> = { ...rest, links: c.links.map(({ label, url }) => ({ label, url })) };
   // The CRM's own Reach columns (creators.reach_kind / reach_value).
   if (reach) {

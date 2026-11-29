@@ -41,6 +41,9 @@ export interface Connection extends ConnMeta {
   track(peers: string[]): Promise<Record<string, Conversation>>;
   lookup(query: string): Promise<LookupResult>;
   user(id: string): Promise<ChannelUser | null>;
+  /** Discord: who an ID is, each request asked once (`before` runs before each) and every refusal thrown; null only for
+   *  Discord's Unknown User. For lookups started by hand that must stop at the first refusal. */
+  userOnce?(id: string, before: () => Promise<void>): Promise<ChannelUser | null>;
   /** Newest page, or the page before message `before`. */
   history(peer: string, before?: string): Promise<Conversation>;
   /** `subject`: Gmail, starts a new thread. */

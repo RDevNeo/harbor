@@ -2,7 +2,8 @@
 // sources (with why one can't run), the run (one line while it goes, its leads), and every lead as a simple card:
 // picture, name and handle, platform, profile link, email (and where it came from), the 3 newest videos, Restricted.
 import { avatarKey } from "./avatar-key.ts";
-import { CONTACT_LABEL, contactHref, contactsOf, contactText } from "./lib/contacts.ts";
+import { CONTACT_LABEL, contactHref, contactsOf, contactText, dedupeContacts } from "./lib/contacts.ts";
+import { discordIds, shownDiscord } from "./lib/discord-names.ts";
 import { compactCount, dayAgo } from "./lib/format.ts";
 import { historyView } from "./lib/history.ts";
 import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
@@ -74,6 +75,7 @@ export interface RowView {
   subs: number | null;
   /** The Reach kind picked in the detail ("email", "discord", "whatsapp", "instagram"), "" when none: its icon on the card. */
   reach: string;
+  /** As shown: a Discord ID as its username when known. */
   reachValue: string;
   /** Every way to contact them, best first (typed, then found: email, WhatsApp, Instagram, Discord): the card's
    *  contact line shows the first and the others' marks. */
@@ -150,8 +152,9 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     platformKey: c.platform,
     subs: c.subscriber_count ?? null,
     reach: c.reach?.kind ?? "",
-    reachValue: c.reach?.value ?? "",
-    contacts: contactsOf(c).map((x) => {
+    reachValue: c.reach?.kind === "discord" ? shownDiscord(c, c.reach.value) : (c.reach?.value ?? ""),
+    contacts: dedupeContacts(contactsOf(c).map((x) => (x.kind === "discord" ? { ...x, value: shownDiscord(c, x.value) } : x))).map((x) => {
+      // (a Discord ID with a username is that username from here on: shown, and copied as any username)
       const text = contactText(x);
       return { kind: x.kind, text, value: x.value, source: x.source, href: contactHref(x) ?? "", tip: `${CONTACT_LABEL[x.kind]} ${text} · ${x.source === "typed" ? "typed" : `from ${x.source}`}` };
     }),
@@ -197,6 +200,8 @@ export interface DetailView extends RowView {
   reachKind: ReachKind;
   /** Each Reach kind's field: the saved value, else what Collector found. */
   drafts: Record<ReachKind, string>;
+  /** The usernames shown for the Discord IDs they have: in the Reach field each is its ID (kept on Save, sent to). */
+  discordNames: string[];
   /** The Reach's action button ("Send email", "Send WhatsApp", "Open in Discord", "Open Instagram") and where the
    *  non-message ones open. */
   reachSend: string;
@@ -242,6 +247,7 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
     }),
   );
   const kind = reachStart(c);
+  const drafts = reachDrafts(c);
   const href = c.reach ? reachHref(c.reach) : null;
   const ct = c.contacted;
   return {
@@ -254,7 +260,8 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
     foundVia: c.discovered_via ?? "",
     foundVideo: c.found_video ?? "",
     reachKind: kind,
-    drafts: reachDrafts(c),
+    drafts: { ...drafts, discord: shownDiscord(c, drafts.discord) },
+    discordNames: discordIds(c).flatMap((id) => c.discord_names?.[id] ?? []),
     reachSend: c.reach ? REACH_META[c.reach.kind].send : "",
     reachHref: href ?? "",
     links: c.links.map((l) => {
@@ -262,7 +269,7 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
       return { title: linkTitle(l), url: l.url, brand: b.key, color: b.color };
     }),
     openLabel: c.platform === "youtube" ? "Open channel" : "Open profile",
-    contacted: ct ? `Sent ${SENT_WHAT[ct.via] ?? "a message"} on ${new Date(ct.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} to ${ct.to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}` : "",
+    contacted: ct ? `Sent ${SENT_WHAT[ct.via] ?? "a message"} on ${new Date(ct.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} to ${ct.via === "discord" ? shownDiscord(c, ct.to) : ct.to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}` : "",
     edit: { name: c.name, handle: c.handle ?? "", bio: c.description ?? "", links: linksText(c.links) },
     note: c.note ?? "",
     partnership: partnershipView(c.partnership, now),

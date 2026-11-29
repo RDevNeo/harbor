@@ -737,6 +737,13 @@ export class PersonsService {
     return c.lookup(q);
   }
 
+  /** Connection.userOnce on exactly this connection (never another one instead). */
+  async userOnce(connId: string, id: string, before: () => Promise<void>): Promise<ChannelUser | null> {
+    const c = this.conns.get(connId);
+    if (!c?.userOnce) throw new Error("That connection can't look up a user ID");
+    return c.userOnce(id, before);
+  }
+
   async loadHistory(connId: string, peer: string, before?: string): Promise<number> {
     const c = this.conns.get(connId);
     const m = this.metas.find((x) => x.id === connId);

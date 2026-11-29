@@ -379,7 +379,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     return h;
   }
 
-  async function api<T = unknown>(method: string, p: string, body?: unknown, { tries = 3, refresh = true, extra }: { tries?: number; refresh?: boolean; extra?: Record<string, string> } = {}): Promise<T> {
+  async function api<T = unknown>(method: string, p: string, body?: unknown, { tries = 3, refresh = true, strict = false, extra }: { tries?: number; refresh?: boolean; strict?: boolean; extra?: Record<string, string> } = {}): Promise<T> {
     if (!token) throw new ApiError("Discord is not connected", 0);
     const used = token;
     for (let attempt = 1; ; attempt++) {
@@ -414,7 +414,10 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
         // empty
       }
       if (res.ok) return json as T;
-      if (res.status === 401 && refresh) {
+      // strict (with tries 1): one request, any refusal straight back: no login read again, the session left as it is
+      if (strict) {
+        // thrown below
+      } else if (res.status === 401 && refresh) {
         if (await refreshAfter401(used)) return api<T>(method, p, body, { tries, refresh: false, ...(extra ? { extra } : {}) });
       } else if (res.status === 401) {
         void signedOut("Discord signed this session out", false);
@@ -519,6 +522,9 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
   type Raw = Record<string, unknown>;
   const s = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 
+  /** What Discord wants from this account before anything else (a verification, its rules…), as it last said. */
+  let requiredAction: string | null = null;
+
   function onDispatch(t: string, data: unknown): void {
     world.apply(t, data, t === "READY" ? (core.slimUser((data as Raw | null)?.user as core.RawUser)?.id ?? me?.id ?? null) : (me?.id ?? null));
     for (const l of listeners) {
@@ -529,6 +535,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
       }
     }
     const d = (data ?? {}) as Raw;
+    if (t === "READY" || t === "USER_REQUIRED_ACTION_UPDATE") requiredAction = d.required_action ? String(d.required_action) : null;
     switch (t) {
       case "READY": {
         me = core.slimUser(d.user as core.RawUser) ?? me;
@@ -931,6 +938,37 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
     return list;
   }
 
+  /**
+   * Who an ID is, for a run started by hand (Connection.userOnce): `profile`'s two reads, each asked once, with nothing
+   * hidden: only Unknown User (404) counts as not found, every other answer (401, 403, 429, a captcha…) is thrown.
+   * `before` runs before each request (its pace). Nothing is read from or kept in the caches.
+   */
+  async function userOnce(uid: string, before: () => Promise<void>): Promise<core.SlimUser | null> {
+    const check = (): void => {
+      needConnected();
+      if (requiredAction) throw new Error(`Discord asks this account for something first: ${requiredAction}`);
+    };
+    const get = async <T>(p: string): Promise<{ got: T | null } | null> => {
+      check();
+      await before();
+      check();
+      let out: { got: T | null } | null = null;
+      try {
+        out = { got: await api<T | null>("GET", p, undefined, { tries: 1, strict: true }) };
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404 && !e.captcha && e.code === 10013)) throw e;
+      }
+      check();
+      return out;
+    };
+    const p = await get<{ user?: core.RawUser }>(`/users/${uid}/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false`);
+    if (p?.got?.user) return core.slimUser(p.got.user);
+    const u = await get<core.RawUser>(`/users/${uid}`);
+    if (!u) return null;
+    if (!u.got?.id) throw new Error("Discord's answer has no user in it");
+    return core.slimUser(u.got);
+  }
+
   async function profile(uid: string, { fresh = false }: { fresh?: boolean } = {}): Promise<core.SlimUser | null> {
     const c = profileCache.get(uid);
     if (c && !fresh && Date.now() - c.at < 10 * 60_000) return c.user;
@@ -1144,6 +1182,13 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Disc
       needConnected();
       if (!core.isSnowflake(String(uid))) throw new Error("Invalid id");
       const u = await profile(String(uid), { fresh: true });
+      return u ? core.withAvatar(u) : null;
+    },
+
+    async userOnce(uid, before) {
+      needConnected();
+      if (!core.isSnowflake(uid)) throw new Error("Invalid id");
+      const u = await userOnce(uid, before);
       return u ? core.withAvatar(u) : null;
     },
 

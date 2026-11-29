@@ -264,9 +264,31 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
   host that refuses isn't asked again by the checks until Hub restarts. `PARTNERSHIP_RULES` goes up when the rules
   change: those leads are then checked again.
 
+## Discord usernames
+
+A Discord user ID can't be added as a friend, a username can. A lead keeps its IDs as they are (what a send, the
+sent-message matching and the export's `reach_value` use) and, beside them, `discord_names` (ID → username,
+`lib/discord-names.ts`; never exported). Where an ID has a username, the engine gives the PC and the phone that username
+instead: the card's contact (a click copies it, as any username; an ID alone still opens its page), the Reach field,
+Send message's To, "Sent a Discord message … to". Saving or sending to the shown username keeps and uses its ID
+(`typedDiscord`: only for an ID the lead has now); any other text is as typed. An ID with no username shows as the ID.
+Never guessed from a handle, a bio or a display name. A legacy name keeps its discriminator ("Ana#0420"); a
+"deleted_user…" is unresolved. The filter box finds the username, not the ID behind it.
+
+`POST v1/collector/discord-names` (`hub api POST v1/collector/discord-names`; the same with GET says how the last run
+went, kept in state.json's `discordNames`) fills in the missing ones in the background. Only that call starts it: no
+timer, no start with Hub, none while typing; one at a time (409), and IDs already resolved are skipped. Persons' own
+usernames first (no network), then one ID at a time, 5 s before every request, on a connected **Stores** (else
+**Creators**) Discord. Never SpokPay's (Fagner's account) nor another one instead (`lookupConn`, checked again before
+every request). It uses `Connection.userOnce` (the profile, else `/users/{id}`), not Persons' usual lookup, which waits
+out a 429, reads the login again on a 401 and hides a refused profile read: here each request is made once, and
+**anything but a user or a 404 Unknown User (10013) ends the whole run** (401, 403, 429, a captcha, a verification asked
+of the account, no answer), as do 5 not found in a row. An answer about another ID isn't taken. Each result is saved as
+it's found; a restart leaves the run "Interrupted".
+
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
-`whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`); `settings.approveTo` and `note` are kept from the
+`whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
 
