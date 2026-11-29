@@ -13,6 +13,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   keeps the old account's ID and profile. Until it's found, the chat says why. Add person saved no socials, and it and
   Edit dropped links without https://: both take them now, with spaces, commas or new lines between, and name a link
   that isn't a profile. The phone's new words need its next APK; the rest doesn't.
+- **Persons: a chat's scroll stays put when a message is sent or comes in (PC and phone).** On the PC the chat drew a
+  fixed number of its newest rows, so each new one turned every row into the next: the row that came to be the message
+  last jumped to (a reply's quote), or the place the chat opened at, scrolled the chat back there, and scrolled up, what
+  was being read moved away. Rows now keep their place by their own id, those above what's being read stay drawn (a
+  chat still at its end goes back to its newest 40), and a jump is done once. At the end it stays at the end; a message
+  sent always goes there, and the row being sent becomes the message in place. Scrolled up, the message at the top
+  stays where it is whatever changes above it (older pages, edits, previews, the details panel), also after another
+  tab. Older pages survive live refreshes. The unread line stays where it was when the chat opened (it went as soon as
+  the chat was read, and blinked in over each message received). On the phone, scrolling to the top no longer jumps
+  to the start of the older page that loads.
 - **A forgotten key request no longer keeps a chat "Waiting", and key requests have a card (PC and phone).** Hub had
   no card for an agent's key request, so it couldn't be answered and its chat said "Waiting · key" for good. The PC
   now shows a card over the composer (a lead's chat shows its sub-agents' too): allow it for the time asked or less,

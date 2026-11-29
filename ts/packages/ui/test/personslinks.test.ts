@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { linkedMarkdown, messageLinks, trimUrl, urlLinks } from "../src/tabs/persons/links.ts";
-import { CHAT_PAGE, shownFor } from "../src/tabs/persons/view.ts";
 
 const HQ = "https://dwdt3bzbd477.fagner-hq.site/__hq/enter?t=abc123&to=%2Fpreview%2F1";
 const at = (text: string, url: string): number => Buffer.byteLength(text.slice(0, text.indexOf(url)));
@@ -52,22 +51,5 @@ describe("messageLinks", () => {
     const text = "*not bold* & 1. x\nnext https://a.b/c_d";
     const md = linkedMarkdown(text, urlLinks(text));
     expect(md).toBe("\\*not bold\\* \\& 1\\. x\\\nnext [https://a\\.b/c\\_d](<https://a.b/c_d>)");
-  });
-});
-
-describe("shownFor", () => {
-  const rows = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}` }));
-
-  test("a row already drawn changes nothing", () => {
-    expect(shownFor(rows, "m190", CHAT_PAGE)).toBe(CHAT_PAGE);
-  });
-
-  test("an older row: drawn with a few above it", () => {
-    expect(shownFor(rows, "m100", CHAT_PAGE)).toBe(108);
-    expect(shownFor(rows, "m2", CHAT_PAGE)).toBe(200);
-  });
-
-  test("an unknown row changes nothing", () => {
-    expect(shownFor(rows, "x", 60)).toBe(60);
   });
 });

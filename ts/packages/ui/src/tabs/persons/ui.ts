@@ -9,7 +9,8 @@ import { GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
 import { basename, join } from "node:path";
 import type { TabCtx, TabUi } from "../api.ts";
-import { sameRow, syncRows } from "../../modelsync.ts";
+import { sameRow, syncKeyed, syncRows } from "../../modelsync.ts";
+import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
 import { aiSlintParts, type PPartData } from "./aiparts.ts";
@@ -21,7 +22,7 @@ import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jum
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, noChannelNote, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
-import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, shownFor, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
+import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
 interface Pixels {
   width: number;
@@ -244,9 +245,22 @@ class PersonsTab {
   /** An attached audio file playing here (its tile's play button): where it was paused, and since when it plays. */
   private tilePlay: TilePlay | null = null;
   private renderQueued = false;
+  /** The keys of msgModel's rows (syncKeyed): their ids, a message that was a row being sent keeping that row's. */
+  private msgKeys: string[] = [];
+  /** The open chat's reads: the last one asked for, and the last one drawn (an older answer that comes late isn't). */
   private chatSeq = 0;
-  /** The open chat's newest rows drawn (CHAT_PAGE at first; more as it scrolls up, or to show a row jumped to). */
-  private shownRows = CHAT_PAGE;
+  private chatDrawn = 0;
+  /** The open chat's drawn messages (chatwindow.ts windowStart; []: its newest CHAT_PAGE rows). */
+  private drawn: string[] = [];
+  private trimTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Older pages of the open chat were read: live refreshes keep them. */
+  private olderRead = false;
+  private olderBusy: Promise<void> | null = null;
+  /** The open chat's messages that were rows being sent (message id → row id). */
+  private sentAs = new Map<string, string>();
+  /** The open chat's unread line, and whether the read that opened it is still on its way. */
+  private unreadLine: string | null = null;
+  private opening = false;
   /**
    * The chat (chatKey) the user marked unread while it was open: it isn't marked seen again until it's opened again
    * (another chat, then this one). Without it the open chat's reload, which follows its row going unread, read it at once.
@@ -334,6 +348,7 @@ class PersonsTab {
     on("send", () => void (this.sr ? this.srSend() : this.send()));
     on("typing", () => this.typing());
     on("older", () => void this.older());
+    on("pane_up", () => setTimeout(() => this.comeBack(), 0));
     on("jump_reply", ((id: string) => void this.jumpReply(id)) as Cb);
     on("toggle_panel", () => {
       this.panelOpen = !this.panelOpen;
@@ -738,7 +753,7 @@ class PersonsTab {
     const c = this.chat;
     if (!c) {
       b.c_loading = true;
-      syncRows(this.msgModel, []);
+      syncKeyed(this.msgModel, this.msgKeys, [], []);
       return;
     }
     const pp = c.person;
@@ -758,10 +773,12 @@ class PersonsTab {
     b.c_friend = friendButton(c.relation ?? null, this.friending === pp.id);
     b.c_gmail = c.account?.kind === "gmail";
     b.c_connected = !!c.account?.connected;
-    const all = chatRows(c, Date.now(), this.gone);
+    const all = this.allRows(c);
+    const start = windowStart(all, this.drawn);
+    this.drawn = drawnIds(all, start);
     // more above: older rows not drawn yet, or older pages the engine has
-    b.c_more = c.more || all.length > this.shownRows;
-    b.c_loading = false;
+    b.c_more = c.more || start > 0;
+    b.c_loading = !!this.olderBusy;
     b.c_empty = c.account ? "No messages yet." : noChannelNote(c.noDiscord);
     // the composer (Person Hub's): who it goes to, the reply / forward, the subject of a first email, the files
     const aiOn = c.aiOn !== false;
@@ -782,13 +799,38 @@ class PersonsTab {
     b.ai_mode = this.aiMode;
     b.panel = this.panelOpen;
     this.countArrived(c);
-    const rows = aiFolds(all.slice(-this.shownRows), this.aiFold);
+    const rows = aiFolds(all.slice(start), this.aiFold);
     this.foldedNow = new Set(rows.filter((r) => r.folded).map((r) => r.id));
     this.keepParts(rows);
     this.askPreviews(c, rows);
     const js = rows.map((r) => this.msgJs(r));
     // pictures (`images[].image`) compare by identity: never serialised (see sameRow)
-    syncRows(this.msgModel, js, sameRow);
+    const end = this.msgKeys.at(-1);
+    syncKeyed(this.msgModel, this.msgKeys, js, rows.map((r) => this.sentAs.get(r.id) ?? r.id), sameRow);
+    this.trimSoon(end !== this.msgKeys.at(-1));
+    // the row the pane holds still is gone: it picks another
+    const held = String(b.c_held_id ?? "");
+    if (held && !rows.some((r) => r.id === held)) b.c_hold_rev = (Number(b.c_hold_rev) || 0) + 1;
+  }
+
+  private allRows(c: ChatJson): MsgRow[] {
+    return chatRows(c, Date.now(), this.gone, this.sentAs);
+  }
+
+  /** A chat at its end, with many rows drawn (a long talk, older ones scrolled through): a moment after it's still,
+   *  back to its newest ones. Those that go are far above the view, which stays at its end. */
+  private trimSoon(moved: boolean): void {
+    if (this.drawn.length <= 2 * CHAT_PAGE) return;
+    if (this.trimTimer) {
+      if (!moved) return;
+      clearTimeout(this.trimTimer);
+    }
+    this.trimTimer = setTimeout(() => {
+      this.trimTimer = null;
+      if (!this.alive || this.olderBusy || this.bus.c_at_bottom === false) return;
+      this.drawn = [];
+      this.render();
+    }, 1200);
   }
 
   /** The files the composer on screen sends with its next message: the AI's, a site request's reply's or the person's. */
@@ -1420,7 +1462,14 @@ class PersonsTab {
     this.files = [];
     this.aiFiles = [];
     const k = this.chatKey();
-    this.shownRows = CHAT_PAGE;
+    this.drawn = [];
+    this.olderRead = false;
+    this.olderBusy = null;
+    this.sentAs = new Map();
+    this.unreadLine = null;
+    this.opening = true;
+    this.bus.place_id = "";
+    this.bus.jump_id = "";
     this.bus.c_open_rev = (Number(this.bus.c_open_rev) || 0) + 1;
     this.bus.c_arrived = 0;
     this.arrivedOf = { key: k, ids: null };
@@ -1457,26 +1506,36 @@ class PersonsTab {
   private placeOpened(c: ChatJson): void {
     const k = this.chatKey();
     const was = this.places.get(k);
-    const rows = this.msgModel;
-    const has = (id: string): boolean => {
-      for (let i = 0; i < rows.length; i++) if (rows.rowData(i)?.id === id) return true;
-      return false;
-    };
     let target: { id: string; off: number } | null = null;
     if (c.unreadFrom && (!was || was.end)) target = { id: `u${c.unreadFrom}`, off: 24 };
-    else if (was && !was.end && chatRows(c).some((r) => r.id === was.id)) target = { id: was.id, off: was.off };
-    if (target && c === this.chat) this.reveal(target.id);
-    if (!target || !has(target.id)) return;
-    const t = target;
+    else if (was && !was.end) target = { id: was.id, off: was.off };
+    if (target) this.place(target);
+  }
+
+  /** Puts a row of the open chat `off` under the view's top (nothing when it isn't in the chat). */
+  private place(t: { id: string; off: number }): void {
+    const k = this.chatKey();
+    const open = this.ui.open;
+    const c = this.chat;
+    if (!c || !this.allRows(c).some((r) => r.id === t.id)) return;
+    this.reveal(t.id);
     const put = (): void => {
-      if (this.chatKey() !== k) return;
+      if (this.chatKey() !== k || this.ui.open !== open) return;
       this.bus.place_id = t.id;
       this.bus.place_off = t.off;
       this.bus.place_rev = (Number(this.bus.place_rev) || 0) + 1;
     };
     put();
-    setTimeout(put, 16);
-    setTimeout(put, 60);
+    const rev = this.bus.place_rev;
+    const again = (): void => {
+      if (this.bus.place_id === t.id) put();
+    };
+    setTimeout(again, 16);
+    setTimeout(again, 60);
+    // placed: a row that takes this id later (or a pane built anew) isn't placed again
+    setTimeout(() => {
+      if (this.bus.place_id === t.id && this.ui.open === open && Number(this.bus.place_rev) <= Number(rev) + 2) this.bus.place_id = "";
+    }, 160);
   }
 
   /** Their messages new in the open chat since it was drawn: `c_arrived` goes up by them (ChatPane's "↓" badge). */
@@ -1497,14 +1556,25 @@ class PersonsTab {
     if (!open) return;
     const seq = ++this.chatSeq;
     if (first) this.account = null;
+    const account = this.account;
     const q: Record<string, string> = { section: open.section };
-    if (this.account) q.account = this.account;
+    if (account) q.account = account;
     const r = await this.ctx.call("GET", `v1/persons/chat/${encodeURIComponent(open.id)}`, q).catch(() => null);
-    if (seq !== this.chatSeq || this.ui.open !== open || !r || r.status !== 200) return;
-    const c = r.body as ChatJson;
+    if (this.ui.open !== open) return;
+    const opening = this.opening;
+    if (first) this.opening = false;
+    // answers may cross: one asked for before what's drawn, or for another account, is let go
+    if (seq < this.chatDrawn || this.account !== account || !r || r.status !== 200) return;
+    this.chatDrawn = seq;
+    const was = this.chat;
+    const c = refreshed(was, r.body as ChatJson, this.olderRead);
+    this.sentAs = settled(was, c, this.sentAs);
+    this.unreadLine = unreadAt(this.unreadLine, c.unreadFrom, opening || !this.ctx.shown() || this.holdUnread === this.chatKey());
+    c.unreadFrom = this.unreadLine;
     this.chat = c;
     this.render();
-    if (first) this.placeOpened(c);
+    // its first draw, whichever read answered first (a refresh may overtake the one that opened it)
+    if (!was) this.placeOpened(c);
     this.seenOpen();
     this.aiFollow(c.ai ?? []);
   }
@@ -1568,50 +1638,92 @@ class PersonsTab {
   /** Scrolled to the top: older rows already read are drawn (a page more), else the engine's next older page. */
   private async older(): Promise<void> {
     const c = this.chat;
-    if (c && chatRows(c).length > this.shownRows) {
-      this.shownRows += CHAT_PAGE;
+    if (!c || this.olderBusy) return;
+    const rows = this.allRows(c);
+    const start = windowStart(rows, this.drawn);
+    if (start > 0) {
+      this.drawn = drawFrom(rows, this.drawn, start - CHAT_PAGE);
       this.render();
       return;
     }
     await this.fetchOlder();
   }
 
-  /** The engine's next older page of the open chat, drawn as it comes (the rows drawn grow by its rows). */
-  private async fetchOlder(): Promise<void> {
+  /** The engine's next older page of the open chat, a page of its rows drawn. One at a time: a second caller waits. */
+  private fetchOlder(): Promise<void> {
+    if (this.olderBusy) return this.olderBusy;
+    const busy = this.readOlder().finally(() => {
+      if (this.olderBusy !== busy) return; // another chat was opened meanwhile
+      this.olderBusy = null;
+      this.render();
+    });
+    this.olderBusy = busy;
+    return busy;
+  }
+
+  private async readOlder(): Promise<void> {
     const open = this.ui.open;
     const c = this.chat;
     const first = c?.messages[0];
     if (!open || !c || !first || !c.more) return;
     this.bus.c_loading = true;
     const r = await this.ctx.call("GET", `v1/persons/chat/${encodeURIComponent(open.id)}`, { section: open.section, before: first.id, ...(c.account ? { account: c.account.id } : {}) }).catch(() => null);
-    this.bus.c_loading = false;
-    if (!r || r.status !== 200 || this.chat !== c) return;
-    const page = r.body as { messages: ChatJson["messages"]; more: boolean };
-    const before = chatRows(c).length;
-    c.messages = [...page.messages, ...c.messages.filter((m) => !page.messages.some((x) => x.id === m.id))];
-    c.more = page.more && page.messages.length > 0;
-    this.shownRows = Math.max(this.shownRows, before) + Math.max(0, chatRows(c).length - before);
+    const cur = this.chat;
+    if (!r || r.status !== 200 || this.ui.open !== open || !cur) return;
+    // a live refresh may have come in meanwhile: the page goes over the chat as it is now
+    const next = withOlder(cur, first.id, r.body as { messages: ChatJson["messages"]; more: boolean });
+    if (!next) return;
+    this.olderRead = true;
+    this.chat = next;
+    const rows = this.allRows(next);
+    this.drawn = drawFrom(rows, this.drawn, windowStart(rows, this.drawn) - CHAT_PAGE);
     this.render();
   }
 
-  /** The row `id` (a reply's original, where the chat was left) is drawn, with a few above it: now, so it can be
-   *  scrolled to on the next frames. */
+  /** The row `id` (a reply's original, where the chat was left) is drawn, with a few above it, so it can be scrolled
+   *  to on the next frames. */
   private reveal(id: string): void {
     const c = this.chat;
     if (!c) return;
-    const need = shownFor(chatRows(c), id, this.shownRows);
-    if (need === this.shownRows) return;
-    this.shownRows = need;
-    this.draw();
+    const rows = this.allRows(c);
+    const i = rows.findIndex((r) => r.id === id);
+    if (i < 0) return;
+    // not let go again before it's scrolled to
+    if (this.trimTimer) clearTimeout(this.trimTimer);
+    this.trimTimer = null;
+    if (i >= windowStart(rows, this.drawn)) return;
+    this.drawn = drawFrom(rows, this.drawn, i - 8);
+    this.render();
   }
 
+  /** Where the chat on screen was when the tab left the screen. */
+  private leftAt: { key: string; id: string; off: number } | null = null;
+
   /** The tab left the screen: a chat scrolled far up goes back to its newest rows, so coming back (Slint builds the
-   *  whole page again) is quick. */
+   *  whole page again) is quick; then it's put back where it was (`comeBack`). */
   private trim(): void {
-    if (this.shownRows <= CHAT_PAGE) return;
     this.keepPlace();
-    this.shownRows = CHAT_PAGE;
+    const p = this.places.get(this.chatKey());
+    this.leftAt = p && !p.end && this.chat ? { key: this.chatKey(), id: p.id, off: p.off } : null;
+    if (this.drawn.length <= CHAT_PAGE) return;
+    this.drawn = [];
     this.render();
+  }
+
+  /** The tab is on screen again, its page built anew (at the chat's end): back where the chat was. */
+  private comeBack(): void {
+    const at = this.leftAt;
+    this.leftAt = null;
+    if (at && at.key === this.chatKey()) this.place(at);
+  }
+
+  /** The conversation goes to its end and stays there (a message was sent), and its unread line goes. */
+  private toEnd(): void {
+    this.unreadLine = null;
+    if (this.chat) this.chat.unreadFrom = null;
+    this.bus.place_id = "";
+    this.bus.jump_id = "";
+    this.bus.c_end_rev = (Number(this.bus.c_end_rev) || 0) + 1;
   }
 
   /** Older pages read at most while looking for a replied-to message (Discord's are 50 messages each). */
@@ -1634,15 +1746,15 @@ class PersonsTab {
       const n = c.messages.length;
       await this.fetchOlder();
       loaded = true;
-      // a live refresh may swap the chat meanwhile: go on with the new one; a page that brought nothing ends it
-      if (this.chat === c && c.messages.length === n) break;
+      // a page that brought nothing ends it
+      if (this.chat?.messages[0]?.id === c.messages[0]?.id && this.chat?.messages.length === n) break;
     }
     if (this.chatKey() !== key) return;
     if (!has()) return this.setToast("Original message not available");
     // read before but not drawn yet (older than the rows drawn): drawn now, jumped to on the next frames
-    const drawn = this.shownRows;
+    const top = this.drawn[0];
     this.reveal(target);
-    if (this.shownRows !== drawn) loaded = true;
+    if (this.drawn[0] !== top) loaded = true;
     // rows of a page just read exist once Slint has laid them out: jump on its next frames
     if (loaded) setTimeout(() => this.chatKey() === key && this.flash(target), 80);
     else this.flash(target);
@@ -1652,6 +1764,7 @@ class PersonsTab {
   private flash(id: string): void {
     const b = this.bus;
     b.flash_id = id;
+    b.place_id = "";
     b.jump_id = id;
     b.jump_rev = (Number(b.jump_rev) || 0) + 1;
     if (this.flashTimer) clearTimeout(this.flashTimer);
@@ -1659,6 +1772,8 @@ class PersonsTab {
     this.flashTimer = setTimeout(() => {
       this.flashTimer = null;
       if (b.flash_id === id) b.flash_id = "";
+      // jumped: a row that takes this id later doesn't jump again
+      if (b.jump_id === id) b.jump_id = "";
     }, 400);
   }
 
@@ -1678,6 +1793,7 @@ class PersonsTab {
       this.draftsChanged();
       this.forwarded = null;
       this.aiFiles = [];
+      this.toEnd();
       this.render();
       const r = await this.api("POST", `chat/${encodeURIComponent(open.id)}/ai`, { section: open.section || this.chat?.account?.section || "stores", text, account: this.chat?.account?.id, ...(fwd ? { forward: fwd.id } : {}), ...(paths.length ? { paths } : {}) });
       if (r.status !== 200) {
@@ -1717,6 +1833,7 @@ class PersonsTab {
     if (subject && this.bus.c_need_subject) body.subject = subject;
     this.replyTo = null;
     this.bus.subject = "";
+    this.toEnd();
     this.render();
     const r = await this.api("POST", `chat/${encodeURIComponent(open.id)}/send`, body);
     if (r.status !== 200 || r.body.ok === false) this.setToast(String(r.body.error ?? "Not sent"));

@@ -32,6 +32,64 @@ export function syncRows<T>(model: Rows<T>, next: readonly T[], same: (a: T, b: 
   else if (to > from) model.splice(pre + both, 0, ...next.slice(pre + both, pre + to));
 }
 
+/** The positions (in `seq`) of a longest rising run of its numbers; those under 0 are left out. */
+function rising(seq: readonly number[]): Set<number> {
+  const ends: number[] = []; // the position each run of that length ends at, its number the lowest possible
+  const from = new Array<number>(seq.length).fill(-1);
+  seq.forEach((v, i) => {
+    if (v < 0) return;
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((seq[ends[mid]!] as number) < v) lo = mid + 1;
+      else hi = mid;
+    }
+    from[i] = lo > 0 ? ends[lo - 1]! : -1;
+    ends[lo] = i;
+  });
+  const out = new Set<number>();
+  for (let i = ends.at(-1) ?? -1; i >= 0; i = from[i]!) out.add(i);
+  return out;
+}
+
+/**
+ * `syncRows` by each row's key: a row that's still there keeps its place in the window (set only when it changed),
+ * wherever others come in or go. `syncRows` goes by place: with a row gone at the top and one new at the end, every
+ * row drawn becomes the next one. `keys` are the model's as this left them ([] for an empty model), kept by the caller.
+ */
+export function syncKeyed<T>(model: Rows<T>, keys: string[], next: readonly T[], nextKeys: readonly string[], same: (a: T, b: T) => boolean = (a, b) => a === b): void {
+  // a key that comes twice: the second is its own
+  const times = new Map<string, number>();
+  const want = nextKeys.map((k) => {
+    const n = times.get(k) ?? 0;
+    times.set(k, n + 1);
+    return n ? `${k}\0${n}` : k;
+  });
+  const place = new Map(want.map((k, i) => [k, i]));
+  const stay = rising(keys.map((k) => place.get(k) ?? -1));
+  for (let i = keys.length - 1; i >= 0; i--) {
+    if (stay.has(i)) continue;
+    let from = i;
+    while (from > 0 && !stay.has(from - 1)) from--;
+    model.remove(from, i - from + 1);
+    keys.splice(from, i - from + 1);
+    i = from;
+  }
+  for (let i = 0; i < want.length; i++) {
+    if (keys[i] === want[i]) {
+      const row = model.rowData(i);
+      if (row === undefined || !same(row, next[i] as T)) model.setRowData(i, next[i] as T);
+      continue;
+    }
+    let to = i + 1;
+    while (to < want.length && want[to] !== keys[i]) to++;
+    model.splice(i, 0, ...next.slice(i, to));
+    keys.splice(i, 0, ...want.slice(i, to));
+    i = to - 1;
+  }
+}
+
 /**
  * Two model rows hold the same values: plain data compared field by field, and pixel buffers (a decoded picture's
  * `data`, any typed array or ArrayBuffer) by identity only. Never serialises a row: a `JSON.stringify` of a row

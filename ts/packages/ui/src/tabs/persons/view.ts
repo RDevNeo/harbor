@@ -671,23 +671,17 @@ export function unreadLabel(c: ChatJson): string {
 }
 
 /**
- * The rows an open chat draws at first, and how many more each scroll to its top adds. Slint builds every drawn row
+ * The rows an open chat draws at first, and how many more each scroll to its top adds (chatwindow.ts). Slint builds every drawn row
  * (a bubble, its text measured twice), and opening a chat cost more than linearly in them: 400 rows froze the window
  * for seconds, on every chat switch and every return to the tab (rig/personsbench.ts). Older ones come in as it
  * scrolls up, from memory first, then from the engine.
  */
 export const CHAT_PAGE = 40;
 
-/** How many of the chat's newest rows to draw so the row `id` is drawn, a few rows below the top (`shown` if it already
- *  is, or when there's no such row). */
-export function shownFor(rows: readonly { id: string }[], id: string, shown: number): number {
-  const i = rows.findIndex((r) => r.id === id);
-  if (i < 0) return shown;
-  return Math.max(shown, Math.min(rows.length, rows.length - i + 8));
-}
-
-/** `gone`: routes of links' pictures that couldn't be had (hidden). */
-export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string> = new Set()): MsgRow[] {
+/** `gone`: routes of links' pictures that couldn't be had (hidden). `sent`: messages that were rows being sent (message
+ *  id → that row's id, chatwindow.ts `settled`): a row whose message is here isn't drawn beside it. */
+export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string> = new Set(), sent: ReadonlyMap<string, string> = new Map()): MsgRow[] {
+  const arrived = new Set(sent.values());
   type Item = { at: string; row: MsgRow };
   const items: Item[] = [];
   const blank = blankRow;
@@ -730,6 +724,7 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
   }
   for (const a of c.ai) items.push({ at: a.at, row: aiRow(a) });
   for (const o of c.outgoing) {
+    if (arrived.has(`o${o.key}`)) continue;
     const r = blank("out", `o${o.key}`);
     r.mine = true;
     r.text = o.text;
@@ -776,7 +771,8 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
     it.row.day = dayText;
     const t = at(it.at);
     if (it.row.kind === "msg" || it.row.kind === "out" || it.row.kind === "ai") {
-      it.row.first = !(prev && prev.kind === it.row.kind && prev.mine === it.row.mine && t - prevAt < 7 * 60_000);
+      // (one being sent joins mine as the message it becomes: its gap stays as it is)
+      it.row.first = !(prev && (prev.kind === "ai") === (it.row.kind === "ai") && prev.mine === it.row.mine && t - prevAt < 7 * 60_000);
       prev = it.row;
       prevAt = t;
     } else prev = null;

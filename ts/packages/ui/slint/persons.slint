@@ -258,6 +258,12 @@ export global PersonsBus {
     in-out property <bool> c-at-bottom: true;
     in-out property <string> c-top-id;
     in-out property <length> c-top-off;
+    // A message was sent: to the end (each bumps it). The row the pane holds in place while scrolled up, and a bump
+    // when it's gone from the chat (the pane picks another). `pane-up`: the pane was built (the tab came on screen).
+    in property <int> c-end-rev;
+    in-out property <string> c-held-id;
+    in property <int> c-hold-rev;
+    callback pane-up();
     in property <string> flash-id;
     in-out property <string> draft;
     in-out property <string> subject;
@@ -2216,7 +2222,11 @@ component MsgRow {
     in property <length> max-w;
     // A message new at the end while the chat is open fades in (~180 ms, WhatsApp's entry); rows drawn when it opens don't.
     in property <bool> enter;
-    property <bool> landed: !root.enter;
+    // (decided as the row is built: one already on screen never fades because its place from the end changed)
+    property <bool> landed: true;
+    init => {
+        root.landed = !root.enter;
+    }
     opacity: root.landed ? 1 : 0;
     animate opacity { duration: 180ms; easing: ease-out; }
     Timer {
@@ -2844,19 +2854,76 @@ component ChatPane inherits Rectangle {
     // scrolling, and the row at the top is kept in place when rows above it change.
     property <bool> live;
     property <bool> gliding;
-    property <length> glide-to;
     property <int> seen-upto;
     property <int> unseen: max(0, PersonsBus.c-arrived - root.seen-upto);
     property <string> top-id;
-    property <length> top-y;
+    property <length> top-off;
     property <string> top-day;
     property <bool> pill-on;
     property <int> pill-idle;
+    // Each jump and place is done once: a row that comes to have that id later (its message's row built again) must
+    // not do it again. That threw the chat back to an old message whenever one came in or was sent.
+    property <int> jumped;
+    property <int> placed;
+    // Scrolled up, one row (`held-id`) is kept where it is whatever changes above it. Only a move of the view picks
+    // it (`moves`; the row across the top answers, once for each): a change of the rows above brings another row to
+    // the top before the held one could be put back, and picking that one lost the place. It's held by its bottom
+    // edge when that's in sight (it may grow itself: a picture, a preview, its header), else by its top.
+    property <int> moves;
+    property <int> answered;
+    property <string> held-id;
+    property <bool> held-end;
+    property <length> held-at;
+    property <bool> held-new;
+    // where the end is: followed as it moves (a glide that kept a target of its own went back to a stale one)
+    pure function end-y() -> length {
+        return min(0px, sv.visible-height - sv.content-height);
+    }
+    pure function line(kind: string) -> bool {
+        return kind == "day" || kind == "unread" || kind == "subject";
+    }
     function glide-end() {
         root.at-bottom = true;
-        root.seen-upto = PersonsBus.c-arrived;
-        root.glide-to = min(0px, sv.visible-height - sv.content-height);
         root.gliding = true;
+        root.tell();
+    }
+    // to the end: gliding when it's near, at once from far up
+    function to-end() {
+        root.at-bottom = true;
+        if root.live && sv.content-y - root.end-y() < 2 * sv.visible-height {
+            root.gliding = true;
+        } else {
+            root.gliding = false;
+            sv.content-y = root.end-y();
+        }
+        root.tell();
+    }
+    // The row across the top answers a move: it's the chat's place, and the one held. A day, unread or subject line
+    // moves by itself: the message under it is held, which says where it is (`held-y` on the rows).
+    function take(i: int, id: string, kind: string, day: string, y: length, h: length) {
+        root.answered = root.moves;
+        root.top-id = id;
+        root.top-off = y + sv.content-y;
+        root.top-day = kind == "day" ? "" : day;
+        if !root.line(kind) {
+            root.held-id = id;
+            root.held-end = y + h + sv.content-y < sv.visible-height;
+            root.held-at = y + (root.held-end ? h : 0px);
+            root.held-new = false;
+        } else {
+            root.hold-next(!root.line(PersonsBus.msgs[i + 1].kind) ? PersonsBus.msgs[i + 1].id : !root.line(PersonsBus.msgs[i + 2].kind) ? PersonsBus.msgs[i + 2].id : PersonsBus.msgs[i + 3].id);
+        }
+        root.tell();
+    }
+    function hold-next(id: string) {
+        if root.held-id != id {
+            root.held-new = true;
+            root.held-id = id;
+        }
+    }
+    function moved() {
+        root.at-bottom = sv.content-y <= root.end-y() + 40px;
+        root.moves += 1;
         root.tell();
     }
     // where it is, for PersonsTab (it keeps each chat's place for when it's opened again)
@@ -2866,18 +2933,27 @@ component ChatPane inherits Rectangle {
         }
         PersonsBus.c-at-bottom = root.at-bottom;
         PersonsBus.c-top-id = root.top-id;
-        PersonsBus.c-top-off = root.top-y + sv.content-y;
+        PersonsBus.c-top-off = root.top-off;
+        PersonsBus.c-held-id = root.held-id;
+    }
+    property <int> end-rev: PersonsBus.c-end-rev;
+    changed end-rev => {
+        root.to-end();
+    }
+    property <int> hold-rev: PersonsBus.c-hold-rev;
+    changed hold-rev => {
+        root.moves += 1;
     }
     Timer {
         interval: 16ms;
         running: root.gliding;
         triggered => {
-            if abs(root.glide-to - sv.content-y) < 1px {
-                sv.content-y = root.glide-to;
+            if sv.content-y - root.end-y() < 1px {
+                sv.content-y = root.end-y();
                 root.gliding = false;
                 root.tell();
             } else {
-                sv.content-y = sv.content-y + (root.glide-to - sv.content-y) * 0.3;
+                sv.content-y = sv.content-y + (root.end-y() - sv.content-y) * 0.3;
             }
         }
     }
@@ -2899,6 +2975,7 @@ component ChatPane inherits Rectangle {
         root.at-bottom = true;
         root.gliding = false;
         root.top-id = "";
+        root.held-id = "";
         root.seen-upto = 0;
         root.pill-on = false;
         root.tell();
@@ -2930,6 +3007,11 @@ component ChatPane inherits Rectangle {
     property <length> composer-h;
     init => {
         root.composer-h = composer.height;
+        // built at its end; what was jumped to or placed before isn't again
+        root.jumped = PersonsBus.jump-rev;
+        root.placed = PersonsBus.place-rev;
+        PersonsBus.c-at-bottom = true;
+        PersonsBus.pane-up();
     }
     // Placed by hand, not in one VerticalLayout, for the same reason: a layout reads the composer's height directly.
     Rectangle {
@@ -3052,25 +3134,26 @@ component ChatPane inherits Rectangle {
                 property <length> last-h;
                 changed content-height => {
                     if root.at-bottom {
-                        // a message or two more at the end: the view glides down to it; a whole page at once
-                        if root.live && self.content-height > self.last-h && self.content-height - self.last-h < self.visible-height * 0.6 {
-                            root.glide-end();
-                        } else {
-                            self.content-y = min(0px, self.visible-height - self.content-height);
+                        // a message or two more at the end: the view glides down to it; a whole page, or less than
+                        // there was (older rows let go, one deleted): at once
+                        if root.live && self.content-height > self.last-h && self.content-y >= root.end-y() && self.content-y - root.end-y() < self.visible-height * 0.6 {
+                            root.gliding = true;
+                        } else if !root.gliding || self.content-y < root.end-y() || self.content-height < self.last-h {
+                            root.gliding = false;
+                            self.content-y = root.end-y();
                         }
                     }
                     self.last-h = self.content-height;
                 }
                 // the composer grew (a reply, a forward, a longer text): the newest message stays in sight
                 changed visible-height => {
-                    if root.at-bottom {
-                        self.content-y = min(0px, self.visible-height - self.content-height);
+                    if root.at-bottom && !root.gliding {
+                        self.content-y = root.end-y();
                     }
                 }
                 scrolled => {
                     root.gliding = false;
-                    root.at-bottom = self.content-y <= self.visible-height - self.content-height + 40px;
-                    root.tell();
+                    root.moved();
                     root.pill-idle = 0;
                     root.pill-on = true;
                     if self.content-y >= -2px && PersonsBus.c-more && !PersonsBus.c-loading {
@@ -3082,8 +3165,8 @@ component ChatPane inherits Rectangle {
                     padding-bottom: 8px;
                     spacing: 2px;
                     alignment: end;
-                    // older pages: the spinner on top while one loads (the rows on screen stay where they are)
-                    if PersonsBus.c-loading: HorizontalLayout {
+                    // (older pages': over the rows below, so it moves none of them)
+                    if PersonsBus.c-loading && PersonsBus.msgs.length == 0: HorizontalLayout {
                         alignment: center;
                         Spinner { }
                     }
@@ -3094,57 +3177,70 @@ component ChatPane inherits Rectangle {
                         horizontal-alignment: center;
                     }
                     for m[i] in PersonsBus.msgs: MsgRow {
-                        property <int> jump: m.id == PersonsBus.jump-id ? PersonsBus.jump-rev : 0;
-                        property <int> place: m.id == PersonsBus.place-id ? PersonsBus.place-rev : 0;
                         // the row across the view's top: the anchor kept while rows above it change, the pill's day.
                         // A handler on each row costs while a chat's rows are built (quadratic in them: ~9 s for 400,
                         // rig/personsbench.ts), so PersonsTab draws its newest rows only and more as it scrolls up.
-                        property <bool> at-top: self.y + sv.content-y <= 0px && self.y + self.height + sv.content-y > 0px;
+                        // (16px down, the padding over the first row: at the very top that one is it)
+                        property <bool> at-top: self.y + sv.content-y <= 16px && self.y + self.height + 2px + sv.content-y > 16px;
+                        // Placed (its rev), jumped to (its rev, negative), or across the top after the view moved
+                        // (1000000 and the move): one handler for the three, as each one costs on every row built.
+                        property <int> called: m.id == PersonsBus.place-id ? PersonsBus.place-rev : m.id == PersonsBus.jump-id ? -PersonsBus.jump-rev : self.at-top ? 1000000 + root.moves : 0;
                         m: m;
                         max-w: sv.max-w;
                         bleed: 16px;
                         enter: root.live && i >= PersonsBus.msgs.length - 3 && (m.kind == "msg" || m.kind == "out" || m.kind == "ai");
-                        // a reply's quote jumped here: the row comes into view at about 40% of the height
-                        changed jump => {
-                            if self.jump > 0 {
-                                root.at-bottom = false;
-                                sv.content-y = max(min(0px, sv.visible-height - sv.content-height), min(0px, sv.visible-height * 0.4 - self.y - self.height / 2));
-                                root.tell();
-                            }
-                        }
-                        // where the chat was left, or its unread line: at once
-                        changed place => {
-                            if self.place > 0 {
-                                root.gliding = false;
-                                root.at-bottom = false;
-                                sv.content-y = max(min(0px, sv.visible-height - sv.content-height), min(0px, PersonsBus.place-off - self.y));
-                                root.at-bottom = sv.content-y <= sv.visible-height - sv.content-height + 40px;
-                                root.top-id = m.id;
-                                root.top-y = self.y;
-                                root.tell();
-                            }
-                        }
-                        changed at-top => {
-                            if self.at-top {
-                                root.top-id = m.id;
-                                root.top-y = self.y;
-                                root.top-day = m.kind == "day" ? "" : m.day;
-                            }
-                        }
-                        // rows above the one at the top changed (an older page, pictures coming in): it stays put.
-                        // Watched on that row alone (every row's y moves while a chat is built); it becoming the top
-                        // row (top-y set to its y) moves nothing.
-                        property <length> anchor-y: m.id == root.top-id ? self.y : -1px;
-                        changed anchor-y => {
-                            if m.id == root.top-id && self.y != root.top-y {
-                                if !root.at-bottom && !root.gliding {
-                                    sv.content-y = max(min(0px, sv.visible-height - sv.content-height), min(0px, PersonsBus.c-top-off - self.y));
+                        changed called => {
+                            // (1000000 itself: across the top with no move yet, which isn't a place)
+                            if self.called >= 1000000 {
+                                if self.called - 1000000 > root.answered {
+                                    root.take(i, m.id, m.kind, m.day, self.y, self.height);
                                 }
-                                root.top-y = self.y;
+                            } else if self.called > root.placed {
+                                // where the chat was left, or its unread line: at once
+                                root.placed = self.called;
+                                root.gliding = false;
+                                sv.content-y = max(root.end-y(), min(0px, PersonsBus.place-off - self.y));
+                                root.moved();
+                                if self.at-top {
+                                    root.take(i, m.id, m.kind, m.day, self.y, self.height);
+                                }
+                            } else if -self.called > root.jumped {
+                                // a reply's quote jumped here: the row comes into view at about 40% of the height
+                                root.jumped = -self.called;
+                                root.gliding = false;
+                                sv.content-y = max(root.end-y(), min(0px, sv.visible-height * 0.4 - self.y - self.height / 2));
+                                root.moved();
+                                if self.at-top {
+                                    root.take(i, m.id, m.kind, m.day, self.y, self.height);
+                                }
+                            }
+                        }
+                        // Rows above the held one changed (an older page, a picture coming in, one deleted): the view
+                        // moves by as much. Watched on that row alone (every row's y moves while a chat is built).
+                        property <length> held-y: m.id == root.held-id ? self.y + (root.held-end ? self.height : 0px) : -1px;
+                        changed held-y => {
+                            if m.id != "" && m.id == root.held-id {
+                                if root.held-new {
+                                    root.held-new = false;
+                                    root.held-end = self.y + self.height + sv.content-y < sv.visible-height;
+                                } else if !root.at-bottom && !root.gliding {
+                                    sv.content-y = max(root.end-y(), min(0px, sv.content-y - (self.y + (root.held-end ? self.height : 0px) - root.held-at)));
+                                }
+                                root.held-at = self.y + (root.held-end ? self.height : 0px);
                             }
                         }
                     }
                 }
+            }
+            // an older page loading
+            if PersonsBus.c-loading && PersonsBus.msgs.length > 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: root.pill-on ? 36px : 8px;
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.bg100;
+                Spinner { }
             }
             // the day of what's at the top, floating there while it scrolls (WhatsApp's)
             if root.pill-on && root.top-day != "" && sv.content-y < -8px: Rectangle {
@@ -3215,9 +3311,6 @@ component ChatPane inherits Rectangle {
             x: 24px;
             y: composer.y - self.height;
         }
-    }
-    changed width => {
-        root.at-bottom = true;
     }
 }
 

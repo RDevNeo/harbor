@@ -458,8 +458,14 @@ final class PersonsChat {
         if (wasFirst) more = r.optBoolean("more");
         // Keep the older pages loaded before; the newest page replaces what it covers.
         long from = page.isEmpty() ? Long.MAX_VALUE : at(page.get(0));
+        // Nothing in common with them: there may be messages between the two, so they go rather than hide that gap.
+        java.util.Set<String> now = new java.util.HashSet<>();
+        for (JSONObject m : page) now.add(PersonsUi.s(m, "id"));
+        boolean meet = page.isEmpty();
+        for (JSONObject m : msgs) if (now.contains(PersonsUi.s(m, "id"))) { meet = true; break; }
+        if (!meet) more = r.optBoolean("more");
         Map<String, JSONObject> byId = new LinkedHashMap<>();
-        for (JSONObject m : msgs) if (at(m) < from) byId.put(PersonsUi.s(m, "id"), m);
+        if (meet) for (JSONObject m : msgs) if (at(m) < from) byId.put(PersonsUi.s(m, "id"), m);
         for (JSONObject m : page) byId.put(PersonsUi.s(m, "id"), m);
         msgs.clear();
         msgs.addAll(byId.values());
@@ -480,7 +486,8 @@ final class PersonsChat {
         if (loadingOlder || msgs.isEmpty() || p.hub == null) { if (done != null) done.accept(false); return; }
         loadingOlder = true;
         render();
-        String path = base() + query() + "&before=" + PersonsUi.enc(PersonsUi.s(msgs.get(0), "id"));
+        String before = PersonsUi.s(msgs.get(0), "id");
+        String path = base() + query() + "&before=" + PersonsUi.enc(before);
         Ui.pool.execute(() -> {
             JSONObject r = null;
             String err = null;
@@ -491,6 +498,10 @@ final class PersonsChat {
                 loadingOlder = false;
                 if (closed || a.isDestroyed()) return;
                 if (fr == null) { Ui.toast(a, fe); render(); if (done != null) done.accept(false); return; }
+                // The message it was asked before went meanwhile (a gap, another chat): the page isn't above what's here.
+                boolean still = false;
+                for (JSONObject m : msgs) if (before.equals(PersonsUi.s(m, "id"))) { still = true; break; }
+                if (!still) { render(); if (done != null) done.accept(false); return; }
                 more = fr.optBoolean("more");
                 Map<String, JSONObject> byId = new LinkedHashMap<>();
                 for (JSONObject m : PersonsHome.objs(PersonsUi.arr(fr, "messages"))) byId.put(PersonsUi.s(m, "id"), m);
@@ -764,20 +775,37 @@ final class PersonsChat {
         return v;
     }
 
+    /** A row the chat can be held by while it's drawn again: a message, an AI note, a site request's card. */
+    private static boolean holds(String key) {
+        return key.startsWith("m:") || key.startsWith("ai:") || key.startsWith("proposal:") || key.startsWith("proposing:");
+    }
+
     private void render() {
         rows.clear();
         boolean atBottom = !positioned || toBottom || stickEnd || (!holding() && ChatFlow.atEnd(sv, content, Ui.dp(80)));
         if (toBottom) stickEnd = true;
         boolean sent = toBottom;
         toBottom = false;
-        // What's at the top of the screen now and how far down: it stays there (older pages above, new ones below).
-        View anchor = null;
+        // The message at the top of the screen now and where it is: it stays there (older pages above, new ones
+        // below). By its key: its view may be built anew (a tick, a preview). Never "Load older" (its spinner takes
+        // its place as a page loads) nor a day, unread or subject line (it goes above older messages of its own):
+        // held by those, the chat jumped to the top of each older page. By its bottom edge when that's in sight
+        // (its own height may change), else by its top.
+        String anchor = "";
+        boolean anchorEnd = false;
         int anchorOff = 0;
         if (positioned && !atBottom) {
+            Map<View, String> keys = new java.util.IdentityHashMap<>();
+            for (Map.Entry<String, View> e : drawn.entrySet()) if (holds(e.getKey())) keys.put(e.getValue(), e.getKey());
             int y = sv.getScrollY();
             for (int i = 0; i < content.getChildCount(); i++) {
                 View c = content.getChildAt(i);
-                if (c.getBottom() > y) { anchor = c; anchorOff = c.getTop() - y; break; }
+                String k = keys.get(c);
+                if (k == null || c.getBottom() <= y) continue;
+                anchor = k;
+                anchorEnd = c.getBottom() < y + sv.getHeight();
+                anchorOff = (anchorEnd ? c.getBottom() : c.getTop()) - y;
+                break;
             }
         }
         String all = name() + "|" + maxW() + "|" + PersonsUi.arr(data, "accounts").length() + "|" + Ui.dark;
@@ -936,7 +964,8 @@ final class PersonsChat {
         boolean wasPositioned = positioned;
         boolean hasData = data != null || loadError != null;
         if (!wasPositioned && hasData) positioned = true;
-        View anchorV = anchor;
+        View anchorV = anchor.isEmpty() ? null : next.get(anchor);
+        boolean anchorE = anchorEnd;
         int anchorO = anchorOff;
         View unreadV = unreadLine;
         if (!atBottom && !arrived.isEmpty()) {
@@ -953,7 +982,7 @@ final class PersonsChat {
                 if (sent || end - sv.getScrollY() < sv.getHeight() * 2) sv.smoothScrollTo(0, end);
                 else sv.scrollTo(0, end);
             } else if (anchorV != null && anchorV.getParent() == content) {
-                sv.scrollTo(0, Math.max(0, anchorV.getTop() - anchorO));
+                sv.scrollTo(0, Math.max(0, (anchorE ? anchorV.getBottom() : anchorV.getTop()) - anchorO));
             }
             scrolled(false);
         });
