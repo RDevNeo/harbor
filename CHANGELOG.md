@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **The brands' real logos, and the account pill's chevron (PC and phone).** TikTok, Instagram, WhatsApp, YouTube,
+  Discord and Gmail (Twitch and X in Collector) are their official logos in their own colours wherever Hub draws one:
+  Instagram in its gradient, TikTok with its cyan and red edges (the note white on dark, black on light), YouTube's
+  white play on red. Before, Persons drew letters (D, M, I, W) and characters (▶ ♪ ◎), Collector outlines, and the
+  phone its own sketches; Persons' socials on the phone had a globe and Settings › Apps a plug. Where a mark is off or
+  not connected it stays one muted colour; Send message's Gmail shows Gmail's logo, an email contact keeps the mail
+  glyph. On the PC, the chevron of a Persons chat's account pill sits inside it with even gaps (so do Collector's Sort
+  and platform buttons' chevrons, a site request's file pills and the waiting captcha's Solve button).
 - **Collector: whether a lead already promotes a store (PC and phone).** Each lead is checked for a current
   partnership: coupon codes, referral links, Robux stores and "parceria com…" in the live bio, the links (link-in-bio
   pages too) and the videos of the last 60 days. A card shows "Partner: Rox Store" when one is found, or an outlined

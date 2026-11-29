@@ -102,7 +102,7 @@ public class Settings extends Base {
         appsHead.setVisibility(View.GONE);
         LinearLayout apps = card(col);
         apps.setVisibility(View.GONE);
-        LinearLayout gm = Ui.cardRow(this, Ui.I_PLUG, "Gmail", "…", Ui.FG, v -> {
+        LinearLayout gm = Ui.cardRow(this, new BrandMark("gmail", 0), "Gmail", "…", Ui.FG, v -> {
             Gmail.changed = this::gmailRow;
             Gmail.show(this, hub);
         });
@@ -116,7 +116,7 @@ public class Settings extends Base {
         // Discord (GET /v1/apps/discord; hidden on hubs without it): the desktop card's line.
         discordBox = Ui.col(this);
         discordBox.setVisibility(View.GONE);
-        LinearLayout dc = Ui.cardRow(this, Ui.I_PLUG, "Discord", "…", Ui.FG, v -> {
+        LinearLayout dc = Ui.cardRow(this, new BrandMark("discord", 0), "Discord", "…", Ui.FG, v -> {
             Discord.changed = this::discordRow;
             Discord.show(this, hub, hub.via());
         });
@@ -134,7 +134,7 @@ public class Settings extends Base {
         // WhatsApp (GET /v1/apps/whatsapp; hidden on hubs without it): the desktop card's line.
         whatsappBox = Ui.col(this);
         whatsappBox.setVisibility(View.GONE);
-        LinearLayout wa = Ui.cardRow(this, Ui.I_PLUG, "WhatsApp", "…", Ui.FG, v -> {
+        LinearLayout wa = Ui.cardRow(this, new BrandMark("whatsapp", 0), "WhatsApp", "…", Ui.FG, v -> {
             WhatsApp.changed = this::whatsappRow;
             WhatsApp.show(this, hub, hub.via());
         });

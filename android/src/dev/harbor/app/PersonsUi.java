@@ -12,7 +12,6 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -273,93 +272,9 @@ final class PersonsUi {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Simple coloured channel marks on a 24-unit grid: Discord's blurple face, Gmail's red M on an
-     *  envelope, WhatsApp's green bubble. */
-    static final class Channel extends Drawable {
-        private final String kind;
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        Channel(String kind) { this.kind = kind == null ? "" : kind; }
-
-        @Override public void draw(Canvas c) {
-            float s = Math.min(getBounds().width(), getBounds().height()) / 24f;
-            c.save();
-            c.translate(getBounds().left, getBounds().top);
-            c.scale(s, s);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            switch (kind) {
-                case "gmail": {
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(0xffffffff);
-                    c.drawRoundRect(new RectF(2, 5, 22, 19), 2.5f, 2.5f, p);
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(2.2f);
-                    p.setColor(0xffea4335);
-                    Path m = new Path();
-                    m.moveTo(3.5f, 18); m.lineTo(3.5f, 7); m.lineTo(12, 13.5f); m.lineTo(20.5f, 7); m.lineTo(20.5f, 18);
-                    c.drawPath(m, p);
-                    p.setStrokeWidth(1);
-                    p.setColor(0xffc5c5c5);
-                    c.drawRoundRect(new RectF(2, 5, 22, 19), 2.5f, 2.5f, p);
-                    break;
-                }
-                case "whatsapp": {
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(0xff25d366);
-                    c.drawCircle(12.5f, 11.5f, 9.5f, p);
-                    Path t = new Path();
-                    t.moveTo(3, 22); t.lineTo(4.6f, 15.5f); t.lineTo(9.5f, 19.8f); t.close();
-                    c.drawPath(t, p);
-                    // the handset, white
-                    p.setColor(0xffffffff);
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(2.4f);
-                    Path h = new Path();
-                    h.moveTo(9, 8); h.quadTo(8.5f, 12.5f, 12.5f, 15); h.quadTo(14.5f, 16.2f, 16.5f, 15);
-                    c.drawPath(h, p);
-                    break;
-                }
-                case "instagram": {
-                    // the camera: a pink rounded square, a white ring and its dot
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(0xffe1306c);
-                    c.drawRoundRect(new RectF(2, 2, 22, 22), 6, 6, p);
-                    p.setColor(0xffffffff);
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(2.2f);
-                    c.drawRoundRect(new RectF(6, 6, 18, 18), 4, 4, p);
-                    c.drawCircle(12, 12, 3, p);
-                    p.setStyle(Paint.Style.FILL);
-                    c.drawCircle(15.8f, 8.2f, 1, p);
-                    break;
-                }
-                default: { // discord
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(0xff5865f2);
-                    Path b = new Path();
-                    b.moveTo(5, 6); b.quadTo(9, 4, 10, 5); b.lineTo(14, 5); b.quadTo(15, 4, 19, 6);
-                    b.quadTo(23, 12, 22, 17); b.quadTo(20, 19.5f, 17, 20); b.lineTo(15.5f, 17.5f); b.lineTo(8.5f, 17.5f);
-                    b.lineTo(7, 20); b.quadTo(4, 19.5f, 2, 17); b.quadTo(1, 12, 5, 6); b.close();
-                    c.drawPath(b, p);
-                    p.setColor(0xffffffff);
-                    c.drawOval(new RectF(7, 10.3f, 10.4f, 14.2f), p);
-                    c.drawOval(new RectF(13.6f, 10.3f, 17, 14.2f), p);
-                }
-            }
-            c.restore();
-        }
-
-        @Override public void setAlpha(int a) { p.setAlpha(a); }
-        @Override public void setColorFilter(ColorFilter f) { p.setColorFilter(f); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
-    /** A channel mark, `size` dp. */
+    /** A channel's logo (BrandMark), `size` dp. */
     static View channel(Context c, String kind, float size) {
-        View v = new View(c);
-        v.setBackground(new Channel(kind));
-        v.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
+        View v = BrandMark.view(c, kind, size, 0);
         v.setContentDescription(kindLabel(kind));
         return v;
     }

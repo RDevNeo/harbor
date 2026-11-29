@@ -49,6 +49,7 @@ import widgets from "../slint/widgets.slint" with { type: "file" };
 import ds from "../slint/ds.slint" with { type: "file" };
 import dsTokens from "../slint/ds-tokens.slint" with { type: "file" };
 import dsList from "../slint/ds-list.slint" with { type: "file" };
+import brands from "../slint/brands.slint" with { type: "file" };
 import dsSurface from "../slint/ds-surface.slint" with { type: "file" };
 // Hub's tabs (tabs.slint) and each tab's own files (persons*.slint: the Persons port's; routine*.slint).
 import tabs from "../slint/tabs.slint" with { type: "file" };
@@ -100,6 +101,7 @@ export const FILES: Readonly<Record<string, string>> = {
   "ds.slint": ds,
   "ds-tokens.slint": dsTokens,
   "ds-list.slint": dsList,
+  "brands.slint": brands,
   "ds-surface.slint": dsSurface,
   "fonts/Geist-Regular.ttf": geistRegular,
   "fonts/Geist-Medium.ttf": geistMedium,

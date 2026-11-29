@@ -2,7 +2,7 @@
 // everyone, a person's chat (Discord, Gmail, WhatsApp) with the Person AI's bubbles, and the person panel. Driven by
 // packages/ui/src/tabs/persons/ui.ts through PersonsBus; data from the engine's v1/persons routes.
 // Built on Hub's design system (ds.slint, DESIGN.md): rows, heads, panels, dialogs and menus are the shared ones.
-import { Theme, Icons, Ds, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
+import { Theme, Icons, Ds, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
 import { MdBlock, MdBlockView, MdLink, Linked } from "markdown.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -2627,6 +2627,7 @@ component ChatPane inherits Rectangle {
                 background: acct-area.has-hover && PersonsBus.c-accounts ? Theme.gray-300 : Theme.gray-200;
                 al := HorizontalLayout {
                     x: 10px;
+                    width: self.preferred-width;
                     spacing: 6px;
                     VerticalLayout {
                         alignment: center;
@@ -2642,6 +2643,7 @@ component ChatPane inherits Rectangle {
                         vertical-alignment: center;
                     }
                     if PersonsBus.c-accounts: Glyph {
+                        width: Ds.icon-xs;
                         icon: Icons.down;
                         size: Ds.icon-xs;
                         color: Theme.subtle;
@@ -2975,6 +2977,7 @@ component SrFiles inherits HorizontalLayout {
         background: fa.has-hover ? Theme.gray-200 : transparent;
         fl := HorizontalLayout {
             x: 8px;
+            width: self.preferred-width;
             spacing: 4px;
             Glyph {
                 icon: Icons.file;
@@ -3656,16 +3659,10 @@ component Panel inherits PanelSurface {
                             height: 24px;
                             VerticalLayout {
                                 alignment: center;
-                                Rectangle {
-                                    width: 16px;
-                                    height: 16px;
-                                    border-radius: Ds.radius-sm;
-                                    background: s.platform == "YouTube" ? #ff0033 : s.platform == "TikTok" ? #111111 : s.platform == "Instagram" ? #d62976 : Theme.gray-500;
-                                    Text {
-                                        text: s.platform == "YouTube" ? "▶" : s.platform == "TikTok" ? "♪" : s.platform == "Instagram" ? "◎" : "↗";
-                                        font-size: 10px;
-                                        color: white;
-                                    }
+                                BrandMark {
+                                    kind: s.platform.to-lowercase();
+                                    size: 16px;
+                                    ink: Theme.subtle;
                                 }
                             }
                             Text {

@@ -131,8 +131,6 @@ final class CollectorCreator {
         }
 
         /** The brand mark's kind for a channel kind (Gmail is drawn as email). */
-        private static String mark(String k) { return "gmail".equals(k) ? "email" : k; }
-
         private JSONObject picked() {
             JSONArray chs = c == null ? null : c.optJSONArray("channels");
             for (int i = 0; chs != null && i < chs.length(); i++) {
@@ -220,7 +218,7 @@ final class CollectorCreator {
             LinearLayout tr = Ui.row(a);
             tr.setGravity(Gravity.CENTER_VERTICAL);
             tr.addView(label("To"), Ui.wrap());
-            tr.addView(pill(brand(a, mark(sk), 16, picked != null && picked.optBoolean("connected") ? brandColor(mark(sk)) : Ui.G600), picked == null ? "Pick where it goes" : kindLabel(sk), v -> pickDestination()), Ui.wrap());
+            tr.addView(pill(brand(a, sk, 16, picked != null && picked.optBoolean("connected") ? brandColor(sk) : Ui.G600, picked == null || !picked.optBoolean("connected")), picked == null ? "Pick where it goes" : kindLabel(sk), v -> pickDestination()), Ui.wrap());
             card.addView(tr, Ui.fill());
             to = Ui.input(a, em ? "their@email.com" : "whatsapp".equals(sk) ? "+55 11 91234-5678" : "discord".equals(sk) ? "Discord username or user ID" : "@handle", false);
             to.setInputType(em ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS : "whatsapp".equals(sk) ? InputType.TYPE_CLASS_PHONE : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -364,10 +362,10 @@ final class CollectorCreator {
                 if (ch == null) continue;
                 final String cid = ch.optString("id");
                 boolean ok = ch.optBoolean("connected"), on = cid.equals(channel());
-                String k = mark(ch.optString("kind"));
+                String k = ch.optString("kind");
                 String acc = ch.optString("account", "");
                 String under = ok ? ch.optString("conn") + (!acc.isEmpty() && !"null".equals(acc) ? " · " + acc : "") + (ch.optString("to").isEmpty() ? " · none yet: type it in To" : "") : ch.optString("why");
-                rows.add(sheetRow(brand(a, k, 16, ok ? brandColor(k) : Ui.G600), kindLabel(ch.optString("kind")), ch.optString("to"), under, ok ? Ui.G600 : Ui.AMBER, on, !ok));
+                rows.add(sheetRow(brand(a, k, 16, ok ? brandColor(k) : Ui.G600, !ok), kindLabel(ch.optString("kind")), ch.optString("to"), under, ok ? Ui.G600 : Ui.AMBER, on, !ok));
                 picks.add(on ? null : () -> load(template(), cid, true, true, ""));
             }
             sheet("Send through Persons › " + placeLabel(), rows, picks);
@@ -582,6 +580,7 @@ final class CollectorCreator {
             case "instagram": return 0xffe1306c;
             case "youtube": return 0xffff0000;
             case "tiktok": return 0xfffe2c55;
+            case "gmail": return 0xffea4335;
             case "twitch": return 0xff9146ff;
             case "x": return 0xffd7dbe0;
             default: return 0xff9aa4b2;
@@ -591,15 +590,12 @@ final class CollectorCreator {
     /** A colour at the CRM's tint (hex alpha 22). */
     static int tint(int color) { return (color & 0x00ffffff) | 0x22000000; }
 
-    /** A brand's mark, `size` dp: Discord and WhatsApp as Persons' channel marks, Instagram drawn, the rest glyphs. */
-    static View brand(Context c, String kind, float size, int color) {
-        if ("discord".equals(kind) || "whatsapp".equals(kind)) return PersonsUi.channel(c, kind, size);
-        if ("instagram".equals(kind)) {
-            View v = new View(c);
-            v.setBackground(new Instagram(color));
-            v.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
-            return v;
-        }
+    /** A brand's mark, `size` dp: its logo (BrandMark) in its own colours, or all in `color` when `mono`
+     *  (off, not connected); a mail or globe glyph in `color` for what has no logo. */
+    static View brand(Context c, String kind, float size, int color) { return brand(c, kind, size, color, false); }
+
+    static View brand(Context c, String kind, float size, int color, boolean mono) {
+        if (BrandMark.has(kind)) return BrandMark.view(c, kind, size, mono ? color : 0);
         TextView t = Ui.icon(c, "email".equals(kind) ? I_MAIL : Ui.I_GLOBE, size, color);
         t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
         return t;
@@ -630,31 +626,6 @@ final class CollectorCreator {
             h.lineTo(12, 19);
             h.lineTo(5, 12);
             c.drawPath(h, p);
-            c.restore();
-        }
-        @Override public void setAlpha(int a) { p.setAlpha(a); }
-        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-    }
-
-    /** Lucide's Instagram (its font dropped it): a rounded square, the lens and the dot, stroked. */
-    static final class Instagram extends android.graphics.drawable.Drawable {
-        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        Instagram(int color) {
-            p.setColor(color);
-            p.setStyle(android.graphics.Paint.Style.STROKE);
-            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-        }
-        @Override public void draw(android.graphics.Canvas c) {
-            android.graphics.Rect b = getBounds();
-            float s = Math.min(b.width(), b.height()) / 24f;
-            c.save();
-            c.translate(b.left, b.top);
-            c.scale(s, s);
-            p.setStrokeWidth(2);
-            c.drawRoundRect(new android.graphics.RectF(2, 2, 22, 22), 5, 5, p);
-            c.drawCircle(12, 12, 4, p);
-            c.drawPoint(17.5f, 6.5f, p);
             c.restore();
         }
         @Override public void setAlpha(int a) { p.setAlpha(a); }
@@ -1076,7 +1047,7 @@ final class CollectorCreator {
                 boolean on = k.equals(kind);
                 android.widget.FrameLayout b = new android.widget.FrameLayout(a);
                 b.setBackground(Ui.press(on ? tint(brandColor(k)) : Ui.G100, on ? Ui.G700 : 0, 10));
-                View m = brand(a, k, 18, on ? brandColor(k) : Ui.G600);
+                View m = brand(a, k, 18, on ? brandColor(k) : Ui.G600, !on);
                 if (!on) m.setAlpha(0.6f);
                 b.addView(m, new android.widget.FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER));
                 b.setContentDescription(reachLabel(k));

@@ -219,7 +219,7 @@ export function reachState(d: DetailView, kind: ReachKind, text: string): { erro
 /** Send message's destinations (the composer's To menu), from the compose answer (pure: tested): the brand for each
  *  Persons › Creators channel, who they are there, and the account it goes from or why it can't. */
 export const DEST_META: Record<string, { glyph: string; color: string; app: string; hint: string }> = {
-  gmail: { glyph: "email", color: "#9aa4b2", app: "Gmail", hint: "their@email.com" },
+  gmail: { glyph: "gmail", color: "#EA4335", app: "Gmail", hint: "their@email.com" },
   whatsapp: { glyph: "whatsapp", color: "#25D366", app: "WhatsApp", hint: "+55 11 91234-5678" },
   discord: { glyph: "discord", color: "#5865F2", app: "Discord", hint: "Discord username or user ID" },
   instagram: { glyph: "instagram", color: "#E1306C", app: "Instagram", hint: "@handle" },

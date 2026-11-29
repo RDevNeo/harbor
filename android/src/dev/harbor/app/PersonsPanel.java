@@ -282,7 +282,8 @@ final class PersonsPanel {
         LinearLayout c = Ui.card(a);
         String url = PersonsUi.s(so, "url"), platform = PersonsUi.s(so, "platform"), handle = PersonsUi.s(so, "handle");
         String title = platform.isEmpty() ? url : Character.toUpperCase(platform.charAt(0)) + platform.substring(1);
-        LinearLayout head = Ui.cardRow(a, Ui.I_GLOBE, title, handle.isEmpty() ? url : (handle.startsWith("@") ? handle : "@" + handle), Ui.FG,
+        String brand = platform.toLowerCase(java.util.Locale.ROOT);
+        LinearLayout head = Ui.cardRow(a, BrandMark.has(brand) ? new BrandMark(brand, 0) : Ui.I_GLOBE, title, handle.isEmpty() ? url : (handle.startsWith("@") ? handle : "@" + handle), Ui.FG,
                 url.isEmpty() ? null : v -> Ui.openUrl(a, url));
         head.setMinimumHeight(Ui.dp(52));
         if (!url.isEmpty()) head.addView(Ui.icon(a, Ui.I_EXTERNAL, 16, Ui.G600), new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));

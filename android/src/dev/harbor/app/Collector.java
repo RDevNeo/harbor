@@ -868,58 +868,9 @@ public class Collector extends Base {
         return w;
     }
 
-    /** A platform's mark in its brand colour: YouTube's and TikTok's drawn (the icon font has neither), Instagram's. */
+    /** A platform's logo in its own colours (a globe for one without). */
     static View platMark(android.content.Context c, String kind, float size) {
-        int color = CollectorCreator.brandColor(kind);
-        if ("instagram".equals(kind)) return CollectorCreator.brand(c, kind, size, color);
-        View v = new View(c);
-        v.setBackground(new PlatMark(kind, color));
-        v.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
-        return v;
-    }
-
-    /** Lucide's youtube (stroked, the play triangle filled) and a simple TikTok note, on a 24-unit grid. */
-    static final class PlatMark extends android.graphics.drawable.Drawable {
-        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final String kind;
-        PlatMark(String kind, int color) {
-            this.kind = kind;
-            p.setColor(color);
-            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-        }
-        @Override public void draw(android.graphics.Canvas c) {
-            android.graphics.Rect b = getBounds();
-            float s = Math.min(b.width(), b.height()) / 24f;
-            c.save();
-            c.translate(b.left, b.top);
-            c.scale(s, s);
-            if ("youtube".equals(kind)) {
-                p.setStyle(android.graphics.Paint.Style.STROKE);
-                p.setStrokeWidth(2);
-                c.drawRoundRect(new android.graphics.RectF(2.5f, 5f, 21.5f, 19f), 4, 4, p);
-                android.graphics.Path t = new android.graphics.Path();
-                t.moveTo(10, 9);
-                t.lineTo(15, 12);
-                t.lineTo(10, 15);
-                t.close();
-                p.setStyle(android.graphics.Paint.Style.FILL);
-                c.drawPath(t, p);
-            } else {
-                p.setStyle(android.graphics.Paint.Style.STROKE);
-                p.setStrokeWidth(3.2f);
-                c.drawCircle(9.5f, 16.5f, 4.2f, p);
-                android.graphics.Path n = new android.graphics.Path();
-                n.moveTo(13.7f, 16.5f);
-                n.lineTo(13.7f, 2.5f);
-                n.quadTo(15f, 7.5f, 20.5f, 7.8f);
-                c.drawPath(n, p);
-            }
-            c.restore();
-        }
-        @Override public void setAlpha(int a) { p.setAlpha(a); }
-        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        return CollectorCreator.brand(c, kind, size, CollectorCreator.brandColor(kind));
     }
 
     // ---------- the lists' Sort and "Show only — platforms" (the SpokPay CRM's creator column menus) ----------
@@ -1489,7 +1440,7 @@ public class Collector extends Base {
                 boolean on = k.equals(pick[0]);
                 android.widget.FrameLayout b = new android.widget.FrameLayout(this);
                 b.setBackground(Ui.press(on ? CollectorCreator.tint(CollectorCreator.brandColor(k)) : Ui.G100, on ? Ui.G700 : 0, 10));
-                View m = CollectorCreator.brand(this, k, 18, on ? CollectorCreator.brandColor(k) : Ui.G600);
+                View m = CollectorCreator.brand(this, k, 18, on ? CollectorCreator.brandColor(k) : Ui.G600, !on);
                 if (!on) m.setAlpha(0.6f);
                 b.addView(m, new android.widget.FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER));
                 b.setContentDescription(CollectorCreator.reachLabel(k));

@@ -98,7 +98,7 @@ final class Discord {
                 Ui.margins(Ui.fill(), 6, 0, 6, 12));
 
         LinearLayout c = s.card();
-        LinearLayout state = Ui.cardRow(a, Ui.I_PLUG, "Discord on " + where, summary(r), Ui.FG, null);
+        LinearLayout state = Ui.cardRow(a, new BrandMark("discord", 0), "Discord on " + where, summary(r), Ui.FG, null);
         TextView sub = sub(state);
         if (sub != null) sub.setTextColor(toneColor(tone(r)));
         Ui.wrapSub(state, 4);

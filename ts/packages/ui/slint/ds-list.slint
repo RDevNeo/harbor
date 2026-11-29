@@ -345,26 +345,6 @@ export component Avatar {
     }
 }
 
-/** Where a conversation runs, as a small coloured letter mark: Discord, Gmail, WhatsApp, Instagram. */
-export component ChannelMark {
-    in property <string> kind;
-    in property <length> size: 12px;
-    width: kind == "" ? 0px : size;
-    height: size;
-    if root.kind != "": Rectangle {
-        border-radius: root.kind == "whatsapp" ? root.size / 2 : root.kind == "instagram" ? root.size * 0.3 : 3px;
-        background: root.kind == "discord" ? #5865f2 : root.kind == "gmail" ? #ea4335 : root.kind == "instagram" ? #e1306c : #25d366;
-        Text {
-            text: root.kind == "discord" ? "D" : root.kind == "gmail" ? "M" : root.kind == "instagram" ? "I" : "W";
-            font-size: root.size * 0.62;
-            font-weight: 700;
-            color: white;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-}
-
 /** The one list row (DESIGN.md "List row"): [fold chevron] lead mark, title and its marks (children), a second line,
  *  and on the right an unread pill and a meta text ("13m ago", a count). Hover and selected fill the same accent.
  *  Projects' sidebar rows (sidebar.slint) keep their own drag and hover buttons on these metrics. */

@@ -13,6 +13,7 @@ metrics, and the shared parts were extended only where they needed more (avatars
 | Sizes, type, states | `slint/ds-tokens.slint` (`Ds`) | `Ds.java` (constants) |
 | Base widgets | `slint/widgets.slint` (Btn, Input, SearchField, PopoverFrame, MenuItem, Badge, Card, Empty, Toggle…) | `Ui.java` (text, icon, button, input, card, cardRow, listRow…) |
 | List parts | `slint/ds-list.slint` | `Ds.java` |
+| Brand logos | `slint/brands.slint` (BrandMark, ChannelMark) | `BrandMark.java` (paths in `BrandPaths.java`) |
 | Surfaces, controls | `slint/ds-surface.slint` | `Ds.java` |
 | One import | `slint/ds.slint` re-exports all of the above | `Ds` + `Ui` |
 
@@ -56,6 +57,12 @@ A new shared need goes into `ds-*.slint` / `Ds.java` first and is then used by t
   and descriptions · 14 body (row titles, buttons, inputs) · 15 card titles · 20 page and dialog titles (600, −0.4) ·
   24 big numbers. Fonts: Geist, Geist Mono for numbers that line up, Lucide for icons.
 - **Icons**: 12 (row marks), 14 (row and menu glyphs), 16 (buttons), 24 (empty states).
+- **Brand marks**: TikTok, Instagram, WhatsApp, YouTube, Discord, Gmail, Twitch and X are always their real logo, never
+  a letter, a character or a lookalike, drawn only by **BrandMark** (simple-icons' paths, centred in a square, the
+  shape kept, no tile behind it unless the place has its tint). In its own colours: YouTube red with a white play,
+  Instagram's gradient, TikTok's note (white on dark, black on light) over its cyan and red copies. `mono` + `ink` (the
+  phone: an ink) is the one-colour version for off, disabled or not connected. "email" is the mail glyph, anything
+  else a globe. **ChannelMark** is BrandMark for a conversation's channel (nothing for an unknown one).
 - **Rows**: 32 one line, 34 head row, 46 two lines. Lead column: chevron 0..22, lead mark at 22 (8 without a fold),
   title at 46 (32). Indent 16px per level.
 - **Frames**: sidebar 256px (Persons and Routine take Projects' resizable width, so the header's buttons line up),
@@ -102,7 +109,7 @@ Per tab:
   term (14px) with the platform's 14px brand mark, a 13px subtle line and the early stop's reason in amber or red,
   20px under each row, the row accent on hover; a run opened: ghost "‹ History", the term at 20px/600, its line,
   then its leads. A lead is a bordered card (radius 8): 44px Avatar, name, platform
-  Tag, handle, the short profile link, their way of contact (the best one's 12px brand mark in its colour and
+  Tag, handle, the short profile link, their way of contact (the best one's 12px brand mark in its colours and
   its value, the others' 11px marks on 18px hover squares, "+N", a "+" square; or "Add contact" in gray-700; either turns
   into the four channel squares (28px, Reach's style), an Input with Save / Cancel), the 3 newest videos as 64×48 thumbnails (a click opens one, the title is its tip), Restrict / Unrestrict and
   Send (ghost-muted sm Btns); a lead with a partnership has a 16px mark after the handle (radius 4, 10.5px: found in blue-900 on its 12% tint, possible gray-900 in a hairline; nothing otherwise; the phone: under the contact line); a lead with a Reach shows its icon after the handle (24px, the brand's mark on its tint).

@@ -206,7 +206,7 @@ describe("collector lead detail", () => {
       ],
     } as Compose;
     const r = destRows(c);
-    expect(r.map((x) => [x.kind, x.to, x.on, x.available])).toEqual([["email", "a@b.co", false, true], ["whatsapp", "", false, true], ["discord", "123456789012345678", true, true], ["instagram", "@ana", false, false]]);
+    expect(r.map((x) => [x.kind, x.to, x.on, x.available])).toEqual([["gmail", "a@b.co", false, true], ["whatsapp", "", false, true], ["discord", "123456789012345678", true, true], ["instagram", "@ana", false, false]]);
     expect(r.map((x) => x.via)).toEqual(["Creators Gmail · igor@spokpay.com", "Creators WhatsApp · none yet: type it in To", "Creators Discord · spokpay", "Persons › Creators has no Instagram: add one there (Creators › Connections)."]);
   });
 });

@@ -148,6 +148,7 @@ export component CaptchaPill inherits Rectangle {
     drop-shadow-color: black.with-alpha(0.3);
     row := HorizontalLayout {
         x: 12px;
+        width: self.preferred-width;
         spacing: 8px;
         alignment: center;
         Text {
