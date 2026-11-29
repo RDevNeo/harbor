@@ -320,6 +320,9 @@ export interface ListData {
 
 export type { PatchChipData };
 
+/** asks.slint `AskCardRow`: `how` with its links. */
+export type AskRow = Omit<AskCardData, "how"> & { how: { text: slint.StyledText; plain: string; links: MdLinkData[]; weight: number } };
+
 /** composer.slint `WorkChip` / `WorkBarData`: the footer under the composer. */
 export interface WorkChip {
   shown: boolean;
@@ -745,8 +748,9 @@ export interface AppWindow extends slint.ComponentHandle {
   trust: () => void;
   patch_chips: slint.Model<PatchChipData>;
   patch_chip: (i: number, x: number, y: number) => void;
-  asks: slint.Model<AskCardData>;
-  ask_answer: (id: string, pick: number, value: string) => void;
+  asks: slint.Model<AskRow>;
+  ask_answer: (id: string, pick: number, value: string, keep: string) => boolean;
+  ask_link: (url: string) => void;
   mentions: slint.Model<{ head: string; snippet: string; tip: string; note: string; hint: string; focus: boolean }>;
   note_edited: (i: number, text: string) => void;
   note_key: (e: KeyEvent) => boolean;

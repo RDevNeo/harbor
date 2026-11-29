@@ -743,11 +743,12 @@ the desktop shows nothing:
   its lead writes to it). What else wakes a chat (a process, a sub-agent's report, a wake-up, a
   webhook) doesn't end it; asking again makes a new one that counts.
   Draw an amber dot and `text` ("Waiting · 2 processes · wake 14:30"), not while `working`.
-- `asks: [{id, text, reason, at_ms, passed}]` (Hub; older ones send none): the key requests shown in
+- `asks: [{id, kind, text, reason, at_ms, passed}]` (Hub; older ones send none): the key requests shown in
   the chat, a lead's sub-agents' too. `passed`: its chat moved on (above), so `wait.keys` leaves it
   out. Draw each as a card with **Deny** (**Dismiss** when `passed`) →
   `POST /v1/chats/{id}/dismiss_ask {"ask": id}` → `{"ok": true}` (`404` when it's gone): the agent is
-  told no, or nothing when `passed`. Keys are allowed on the PC, never on the phone. `at_ms` of a
+  told no, or nothing when `passed`. Keys are entered and allowed on the PC, never on the phone: say
+  so on the card (`kind` `value`: a key to enter). `at_ms` of a
   request from before Hub kept its time is when Hub first saw it.
 - `limit: {text, can_cancel}`: the usage-limit line (clock icon, `text`), with **Continue now**
   (`POST /v1/chats/{id}/continue`) and, when `can_cancel`, **Cancel** (`POST /v1/chats/{id}/cancel_limit`).
@@ -2782,7 +2783,8 @@ Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hi
   "spans": [{"kind": "minutes", "minutes", "label"} | {"kind": "not", "label"}]}]}`: the cards of
   request_secret (`value`), request_secret_access (`use`) and write_secret_to_env (`env`, no spans)
   waiting on this PC. A change of a chat's cards puts the chat in `changed_chats`.
-- `POST /v1/secrets/asks/{id}` with `{"value", "span"?}` (value; span `{"kind":"not"}` saves it
+- `POST /v1/secrets/asks/{id}` with `{"value", "span"?, "keep"?: "hub"|"env"|"both"}` (value; `keep` default `both`, `env` only
+  writes the .env file named, with no use to allow; span `{"kind":"not"}` saves it
   with no use), `{"span"?}` (use; default the minutes asked), `{}` (env: write it) or
   `{"deny": true}` or `{"dismiss": true}` (as `dismiss_ask` above) → `{"ok": true}`; `400 {error}` (a value under 4 characters, a bad span or .env
   file), `404` when it's answered already. The agent gets a `[secret NAME]` message.

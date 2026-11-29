@@ -1262,7 +1262,7 @@ public class Chat extends Base implements Images.Gallery {
                 why.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 card.addView(why, Ui.margins(Ui.fill(), 0, 6, 0, 0));
             }
-            card.addView(Ui.text(this, passed ? "Asked earlier. The chat has moved on and doesn't wait for it." : "Answer it in Hub on the PC.", 13, Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 8));
+            card.addView(Ui.text(this, (passed ? "Asked earlier; the chat has moved on. " : "") + ("value".equals(k.optString("kind")) ? "The key can only be entered in Hub on the PC, not on the phone." : "Answer it in Hub on the PC."), 13, Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 8));
             card.addView(small(passed ? "Dismiss" : "Deny", () -> dismissAsk(id)), Ui.wrap());
             status.addView(card, Ui.margins(Ui.fill(), 0, 4, 0, 4));
         }

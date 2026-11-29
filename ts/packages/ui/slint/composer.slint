@@ -530,7 +530,8 @@ export component Composer {
     in property <[PatchChip]> patch-chips;
     callback patch-chip(int, length, length);
     in property <[AskCardRow]> asks;
-    callback ask-answer(string, int, string);
+    callback ask-answer(string, int, string, string) -> bool;
+    callback ask-link(string);
     in property <WorkBarData> bar;
     in property <[MentionChip]> mentions;
     callback remove-mention(int);
@@ -681,8 +682,11 @@ export component Composer {
         }
         for a in root.asks: AskCard {
             ask: a;
-            answer(id, pick, value) => {
-                root.ask-answer(id, pick, value);
+            answer(id, pick, value, keep) => {
+                return root.ask-answer(id, pick, value, keep);
+            }
+            link(u) => {
+                root.ask-link(u);
             }
         }
         if root.patch-chips.length > 0: HorizontalLayout {

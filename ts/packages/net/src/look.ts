@@ -66,6 +66,9 @@ export function noticeLook(c: Extract<Card, { kind: "notice" }>, role: CaptchaRo
     return { glyph, text: c.text, expandable: false, markdown: false, url: null, captcha: role.role };
   }
   const detail = c.detail !== "" && !c.detail.startsWith("http");
+  // A key request or its answer: one line of history. The card over the composer is where it's answered, so its
+  // reason ("Paste it here") doesn't open under this.
+  if (c.icon === "key") return { glyph: GLYPHS.LOCK, text: c.text, expandable: false, markdown: false, url: null, captcha: null };
   return { glyph: noticeGlyph(c.icon), text: c.text, expandable: c.url === null && detail, markdown: c.markdown, url: c.url, captcha: null };
 }
 

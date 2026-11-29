@@ -9,7 +9,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 - **A forgotten key request no longer keeps a chat "Waiting", and key requests have a card (PC and phone).** Hub had
   no card for an agent's key request, so it couldn't be answered and its chat said "Waiting · key" for good. The PC
   now shows a card over the composer (a lead's chat shows its sub-agents' too): allow it for the time asked or less,
-  type and save a new key, write it to the .env file, or Deny. The phone shows the request with Deny; keys are still
+  write a key to the .env file, or Deny. A new key has a masked field, how to get it with links that open, where it
+  goes (Hub, the .env file the agent named, or both; only the .env file: not among Hub's keys) and how long the chat
+  may use it, or Save only. A failed save says why on the card and keeps what was typed, which is only ever in that
+  field, and goes from it once saved. The request's line in the chat no longer opens, so the card is the place to act. The phone shows the request with Deny; keys are still
   allowed only on the PC. A request counts as waiting until it's answered, or until the user writes to the chat that
   asked (for a sub-agent: until its lead writes to it). A process, a sub-agent's report, a wake-up or a webhook doesn't
   end it, as the agent may still be blocked, and asking again makes a new request that counts. A request its chat moved

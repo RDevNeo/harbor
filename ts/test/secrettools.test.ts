@@ -209,7 +209,10 @@ test("cards_asked_before_hub_kept_their_time_are_placed_once_from_the_transcript
 test("a_card's_buttons_and_a_copy's_cards", () => {
   const ask: secrets.Ask = { id: "a", chat: 1, kind: "value", names: ["API_KEY"], reason: "r", agent: "lead", minutes: 15, how_to_get: "", env_file: "", env_var: "", at: 1, passed: false };
   expect(askCard(ask)).toMatchObject({ title: "The agent asks for API_KEY", go: "Save and allow 15 min", alt: "5 min", alt2: "Save only", no: "Deny", muted: false });
-  expect(askAnswer(ask, 2, "v")).toEqual({ value: "v", span: { kind: "not" } });
+  expect(askAnswer(ask, 2, "v")).toEqual({ value: "v", keep: "hub", span: { kind: "not" } });
+  expect(askAnswer({ ...ask, env_file: ".env" }, 0, "v", "env")).toEqual({ value: "v", keep: "env" });
+  // Asked for hours: every choice, Save only among them; one the chat moved on from can still be filled in.
+  expect(askCard({ ...ask, minutes: 240, passed: true, env_file: ".env" }, "No room")).toMatchObject({ kind: "value", env: ".env", error: "No room", go: "Save and allow 4 h", alt: "5 min", alt2: "1 h", alt3: "Save only", no: "Dismiss" });
   expect(askCard({ ...ask, kind: "use", minutes: 60, passed: true })).toMatchObject({ go: "Allow 1 h", alt: "5 min", alt2: "", no: "Dismiss", muted: true });
   expect(askAnswer({ ...ask, kind: "use", minutes: 60 }, 0, "")).toEqual({ span: { kind: "minutes", minutes: 60 } });
   expect(askAnswer({ ...ask, kind: "env" }, 0, "")).toEqual({});
@@ -217,6 +220,45 @@ test("a_card's_buttons_and_a_copy's_cards", () => {
   // Another PC's chat: read and dismissed here, answered there.
   expect(copyCards({ asks: [{ id: "a", text: "The agent asks for X", reason: "r", at_ms: 1, passed: false }] }, "Tower")).toMatchObject([{ id: "a", kind: "", go: "", no: "Deny", note: "Answer it in Hub on Tower." }]);
   expect(copyCards(null, "Tower")).toEqual([]);
+});
+
+test("a_new_key_goes_where_the_user_picks_and_a_failed_save_keeps_its_card", async () => {
+  const lead = h.store.createChat(blankChat({ title: "Where", account: "claude", role: "lead", name: "lead", repoId: repo }));
+  h.engine.reload();
+  const start = h.engine.startTurn;
+  const said: string[] = [];
+  h.engine.startTurn = ((_: number, prompt: string) => void said.push(prompt)) as typeof start;
+  try {
+    const open = () => secrets.loadAsks(h.store).filter((a) => a.chat === lead.id);
+    const ask = async (name: string): Promise<string> => {
+      await h.engine.tool(lead.id, "request_secret", { name, reason: "r", env_file: ".env.where" });
+      return open().at(-1)?.id ?? "";
+    };
+    const file = join(root, "home", "proj", ".env.where");
+    const has = (name: string): boolean => secrets.names().some((s) => s.name === name);
+    // Passed by a message of the user's: still filled in. Only the .env file: not among Hub's keys.
+    let id = await ask("ONLY_ENV");
+    secrets.passAsks(h.store, lead.id);
+    expect(h.answerAsk(id, { value: "dummy_env_1", keep: "env" })).toBe("");
+    expect([readFileSync(file, "utf8"), has("ONLY_ENV")]).toEqual(["ONLY_ENV=dummy_env_1\n", false]);
+    id = await ask("ONLY_HUB");
+    expect(h.answerAsk(id, { value: "dummy_hub_1", keep: "hub", span: { kind: "not" } })).toBe("");
+    expect([readFileSync(file, "utf8").includes("ONLY_HUB"), has("ONLY_HUB")]).toEqual([false, true]);
+    // A file that can't be written: nothing is saved, the card stays and nobody is told anything.
+    id = await ask("NO_FILE");
+    rmSync(file);
+    mkdirSync(file);
+    const before = said.length;
+    const error = h.answerAsk(id, { value: "dummy_bad_1", keep: "both" });
+    expect(error).toContain("isn't a file");
+    expect(error).not.toContain("dummy_bad_1");
+    expect([has("NO_FILE"), open().map((a) => a.id), said.length]).toEqual([false, [id], before]);
+    expect(h.answerAsk(id, { dismiss: true })).toBe("");
+    expect(said.join()).not.toContain("dummy_");
+    expect(JSON.stringify(h.store.items(lead.id))).not.toContain("dummy_");
+  } finally {
+    h.engine.startTurn = start;
+  }
 });
 
 test("patches_to_trust_and_the_team's_actions", async () => {

@@ -74,7 +74,7 @@ export function waitJson(engine: Engine, id: number, nowMs: number, asks?: reado
 
 /** PROTOCOL.md `asks`: the key requests shown in the chat (a lead's: its sub-agents' too), without anything to grant. */
 export function asksJson(engine: Engine, id: number): Json {
-  return secrets.teamAsks(secrets.loadAsks(engine.store), engine.chats, id).map((a) => ({ id: a.id, text: secrets.askTitle(a), reason: a.reason, at_ms: a.at * 1000, passed: a.passed }));
+  return secrets.teamAsks(secrets.loadAsks(engine.store), engine.chats, id).map((a) => ({ id: a.id, kind: a.kind, text: secrets.askTitle(a), reason: a.reason, at_ms: a.at * 1000, passed: a.passed }));
 }
 
 /** api.rs `api_status`. */

@@ -9,7 +9,7 @@ import { type Account, chatpr, git, type Kind, memory, patches, providers, recap
 import { ByteLru, type Chat, dataDir, githead, hot, type Item, limits, malloc, now, parseAccess, pins, repoDir, secrets, sidebartree } from "@harbor/store";
 import { accountOn, chatOwner, AUTO_DEVICE, isChatLink, isSharedId, kindLabel, RESUME_TEXT, type SharedAccount, sharedTarget, sharedTip, type ChatLinkWorld, chatLinkTarget, clearDeviceTransfers, openChatLink, deviceCanSend, deviceDownloadsDir, deviceHumanSize, deviceIsImage, type DeviceSendEnv, type DeviceSendKind, deviceSend, type DeviceTransfer, FileBrowser, isPhoneDevice, type PairedDevice, sendMenuNote, spawnLocal, transferStatus } from "@harbor/net";
 import * as cardsModule from "./cards.ts";
-import { EARLIER, earlier, forget, newOpened, type Opened, PAGE, trim } from "./cards.ts";
+import { EARLIER, earlier, forget, newOpened, type Opened, PAGE, trim, userText } from "./cards.ts";
 import { WarmChats } from "./logic/warmchats.ts";
 import { syncRows } from "./modelsync.ts";
 import { byteAt, charAt, ComposerMenus, type MenuContext, pressOf, resumeKind, transcriptKey } from "./composer.ts";
@@ -72,7 +72,7 @@ import { emptyText, Favorites, type PickerLook, type PickerState, pickerRows, ra
 import { runLoop } from "./loop.ts";
 import { scripted } from "./script.ts";
 import { parseMode, pinnedMode, toggledMode, token } from "./theme.ts";
-import { type AgentRow, type AppWindow, blankStatus, noPixels, type HookRow, type ProcItem, type ModelRow, type PinRow, type ProjectPopRow, type RailItem, type StripRow, type WakeRow, type CardData, type MdBlockData, type ComposerState, type KeyEvent, loadWindow, type MenuEntry, type SurfaceTab, type PopItem, type SideRow, type StatusData, type DeviceRow, type TransferRow, type FileRow, type ListRow, type FileItem, type WorkChip, type WorkBarData } from "./window.ts";
+import { type AgentRow, type AskRow, type AppWindow, blankStatus, noPixels, type HookRow, type ProcItem, type ModelRow, type PinRow, type ProjectPopRow, type RailItem, type StripRow, type WakeRow, type CardData, type MdBlockData, type ComposerState, type KeyEvent, loadWindow, type MenuEntry, type SurfaceTab, type PopItem, type SideRow, type StatusData, type DeviceRow, type TransferRow, type FileRow, type ListRow, type FileItem, type WorkChip, type WorkBarData } from "./window.ts";
 
 /** The transcript's cards, swapped by dev hot reload (hotdev.ts). */
 const transcript = hot.unit("cards", "packages/ui/src/cards.ts", cardsModule);
@@ -442,7 +442,9 @@ export class Shell {
   });
   /** The open chat's patches: the chips over the composer and their list panels (patchbar.ts). */
   readonly patchBar: PatchBar;
-  private readonly asks = new slint.ArrayModel<AskCardData>([]);
+  private readonly asks = new slint.ArrayModel<AskRow>([]);
+  /** Why a key request's last answer didn't go, by its id. */
+  private readonly askErrors = new Map<string, string>();
   private readonly patchChips = new slint.ArrayModel<PatchChipData>([]);
   private readonly listRows = { right: new slint.ArrayModel<ListRow>([]), bottom: new slint.ArrayModel<ListRow>([]) };
   private readonly prs: chatpr.ChatPrs;
@@ -806,7 +808,8 @@ export class Shell {
     w.bottom_file_transfers = this.fileTransfers.bottom;
     w.files_act = (d, a, i) => this.filesAct(d === "right" ? "right" : "bottom", a, i);
     w.asks = this.asks;
-    w.ask_answer = (id, pick, value) => this.answerAsk(id, pick, value);
+    w.ask_answer = (id, pick, value, keep) => this.answerAsk(id, pick, value, keep);
+    w.ask_link = (url) => this.openExternal(url);
     w.patch_chips = this.patchChips;
     w.patch_chip = (i, x, y) => this.patchBar.click(i, x, y);
     w.right_list_rows = this.listRows.right;
@@ -2776,18 +2779,21 @@ export class Shell {
     const c = this.view === "chat" ? this.data.chat(this.chatId) : undefined;
     let cards: AskCardData[] = [];
     if (c !== undefined && c.home !== "") cards = copyCards(this.meshChat.copyStatus(c), this.meshChat.homeName(c));
-    else if (c !== undefined) cards = secrets.teamAsks(secrets.loadAsks(this.data.store), this.engine.chats, c.id).map(askCard);
-    sync(this.asks, cards, sameJson);
+    else if (c !== undefined) cards = secrets.teamAsks(secrets.loadAsks(this.data.store), this.engine.chats, c.id).map((a) => askCard(a, this.askErrors.get(a.id) ?? ""));
+    // Its links (how to get the key) open on a click.
+    sync(this.asks, cards.map((a): AskRow => ({ ...a, how: { ...userText([{ kind: "plain", text: a.how === "" ? "" : `How to get it: ${a.how}` }]), weight: 1 } })), (a, b) => JSON.stringify({ ...a, how: a.how.plain }) === JSON.stringify({ ...b, how: b.how.plain }));
   }
 
-  private answerAsk(id: string, pick: number, value: string): void {
-    if (this.meshChat.dismissAsk(this.data.chat(this.chatId), id)) return;
+  /** A card's button: true when it was answered (the card clears the key typed), else the card says why it wasn't. */
+  private answerAsk(id: string, pick: number, value: string, keep: string): boolean {
+    if (this.meshChat.dismissAsk(this.data.chat(this.chatId), id)) return false;
     const ask = secrets.loadAsks(this.data.store).find((a) => a.id === id);
-    if (ask !== undefined) {
-      const error = this.hub.answerAsk?.(id, askAnswer(ask, pick, value)) ?? "";
-      if (error !== "") this.toast(error);
-    }
-    this.refreshAll();
+    const error = ask === undefined ? "" : (this.hub.answerAsk?.(id, askAnswer(ask, pick, value, keep)) ?? "Hub's engine isn't running.");
+    if (error === "") this.askErrors.delete(id);
+    else this.askErrors.set(id, error);
+    // Once the click is over: its card may go.
+    setTimeout(() => this.refreshAll(), 0);
+    return error === "";
   }
 
   private refreshComposer(): void {

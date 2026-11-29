@@ -624,7 +624,8 @@ export component AppWindow inherits Window {
     in property <[PatchChip]> patch-chips;
     callback patch-chip(int, length, length);
     in property <[AskCardRow]> asks;
-    callback ask-answer(string, int, string);
+    callback ask-answer(string, int, string, string) -> bool;
+    callback ask-link(string);
     in property <[MentionChip]> mentions;
     callback remove-mention(int);
     callback note-edited(int, string);
@@ -1507,8 +1508,11 @@ export component AppWindow inherits Window {
                                     root.patch-chip(i, x, y);
                                 }
                                 asks: root.asks;
-                                ask-answer(id, pick, value) => {
-                                    root.ask-answer(id, pick, value);
+                                ask-answer(id, pick, value, keep) => {
+                                    return root.ask-answer(id, pick, value, keep);
+                                }
+                                ask-link(u) => {
+                                    root.ask-link(u);
                                 }
                                 bar: root.work-bar;
                                 mentions: root.mentions;

@@ -144,7 +144,7 @@ export class SecretTools {
           secrets.envPath(this.h.engine().chatCwd(me), file);
         }
         this.ask(me, { kind: "value", names: [n], reason, minutes: secrets.askedMinutes((a as Rec | null)?.minutes), how_to_get: str(a, "how_to_get"), env_file: file, env_var: envVar });
-        return `Asked the user for ${n}. You'll get a [secret ${n}] message when they answer; you never see the value.`;
+        return `Asked the user for ${n}: a card with a field for it shows over the composer in Hub on their PC (a phone can't enter it). Never ask for it in the chat. You'll get a [secret ${n}] message when they answer; you never see the value.`;
       }
       case "request_secret_access": {
         const names = [...new Set(list(a, "names").map((n) => secrets.envName(n) ?? n))];
@@ -206,6 +206,7 @@ export class SecretTools {
 
   /**
    * The user's answer to a card: {value, span} (request_secret; span {kind:"not"} saves it with no use),
+   * with `keep`: "hub", "env" (only the .env file it named: not among Hub's keys, so no use to allow) or "both", the default;
    * {span} (request_secret_access), {} (write_secret_to_env), {deny: true} or
    * {dismiss: true}: the card goes; an agent still blocked on it is told no, one that moved on isn't woken for it.
    * An Error's message is for the user.
@@ -259,8 +260,19 @@ export class SecretTools {
     if (ask.kind === "value") {
       const value = typeof body.value === "string" ? body.value : "";
       if ([...value.trim()].length < secrets.MIN_LEN) throw new Error(`The key needs at least ${secrets.MIN_LEN} characters.`);
+      const keep = body.keep ?? "both";
+      if (keep !== "hub" && keep !== "env" && keep !== "both") throw new Error("keep: 'hub', 'env' or 'both'");
+      if (keep === "env" && ask.env_file === "") throw new Error("This request names no .env file.");
+      if (keep === "env") return done(`[secret ${names}] The user didn't save ${names} in Hub.${toEnv(value.trim())}`);
+      // A file that can't be written is refused before anything is saved.
+      if (keep === "both" && ask.env_file !== "" && chat !== undefined) secrets.envPath(e.chatCwd(chat), ask.env_file);
       const n = secrets.save(ask.names[0] ?? "", value, ask.reason, this.path);
-      const env = toEnv(value.trim());
+      let env = "";
+      try {
+        if (keep === "both") env = toEnv(value.trim());
+      } catch (x) {
+        throw new Error(`Saved in Hub, but not in ${ask.env_file}: ${x instanceof Error ? x.message : String(x)}`);
+      }
       return done(`[secret ${n}] The user saved ${n} in Hub.${env}${grantFor(span ?? secrets.minutesSpan(ask.minutes))}`);
     }
     if (ask.kind === "use") {

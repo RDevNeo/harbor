@@ -1,18 +1,22 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Btn, Glyph, Input, Variant } from "widgets.slint";
+import { Linked, MdCell } from "markdown.slint";
 
 // A key request waiting for the user (logic/askcards.ts).
 export struct AskCardRow {
     id: string,
     title: string,
     reason: string,
-    how: string,
+    how: MdCell,
+    error: string,
+    env: string,
     note: string,
     kind: string,
     go: string,
     alt: string,
     alt2: string,
+    alt3: string,
     no: string,
     muted: bool,
 }
@@ -20,12 +24,22 @@ export struct AskCardRow {
 // Over the composer, like its notices: the request, what it's for and its answers. Amber while the agent waits for it.
 export component AskCard inherits Rectangle {
     in property <AskCardRow> ask;
-    // The card's id, its answer (0 the primary one, 1, 2; -1 Deny or Dismiss) and the key typed.
-    callback answer(string, int, string);
+    // The card's id, its answer (0 the primary one, 1 to 3; -1 Deny or Dismiss), the key typed and where it's kept
+    // ("hub", "env", "both"): true when it went. The key typed is only ever in the field: cleared then, kept on an error.
+    callback answer(string, int, string, string) -> bool;
+    callback link(string);
+    property <string> keep: "both";
+    property <bool> env-only: ask.env != "" && keep == "env";
+    function go(pick: int) {
+        if root.answer(root.ask.id, pick, pick < 0 ? "" : value.text, root.ask.env == "" ? "hub" : root.keep) {
+            value.text = "";
+        }
+    }
     // Another request in this card's place (another chat opened): the key typed for the last one never goes to it.
     property <string> id: ask.id;
     changed id => {
         value.text = "";
+        root.keep = "both";
     }
     property <bool> ready: ask.kind != "value" || value.text != "";
     background: ask.muted ? Theme.bg200 : Theme.amber-100;
@@ -65,11 +79,13 @@ export component AskCard inherits Rectangle {
                 color: Theme.gray-900;
                 wrap: word-wrap;
             }
-            if root.ask.how != "": Text {
-                text: "How to get it: " + root.ask.how;
-                font-size: 13px;
-                color: Theme.gray-900;
-                wrap: word-wrap;
+            if root.ask.how.plain != "": Linked {
+                cell: root.ask.how;
+                size: 13px;
+                ink: Theme.gray-900;
+                link(u) => {
+                    root.link(u);
+                }
             }
             value := Input {
                 visible: root.ask.kind == "value";
@@ -77,8 +93,26 @@ export component AskCard inherits Rectangle {
                 password: true;
                 hint: "Paste the key";
             }
+            if root.ask.error != "": Text {
+                text: root.ask.error;
+                font-size: 13px;
+                color: Theme.red-900;
+                wrap: word-wrap;
+            }
+            if root.ask.env != "": HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                for k in [{ id: "both", text: "Hub and " + root.ask.env }, { id: "hub", text: "Hub only" }, { id: "env", text: root.ask.env + " only" }]: Btn {
+                    text: k.text;
+                    size: xs;
+                    variant: root.keep == k.id ? Variant.secondary : Variant.ghost-muted;
+                    clicked => {
+                        root.keep = k.id;
+                    }
+                }
+            }
             Text {
-                text: root.ask.note;
+                text: root.env-only ? "Not saved in Hub. A .env file is plain text: the agent's own tools can read it." : root.ask.note;
                 font-size: 12px;
                 color: Theme.subtle;
                 wrap: word-wrap;
@@ -88,28 +122,36 @@ export component AskCard inherits Rectangle {
                 spacing: 6px;
                 padding-top: 2px;
                 if root.ask.go != "": Btn {
-                    text: root.ask.go;
+                    text: root.env-only ? "Write to " + root.ask.env : root.ask.go;
                     size: xs;
                     variant: root.ask.muted ? Variant.outline : Variant.primary;
                     enabled: root.ready;
                     clicked => {
-                        root.answer(root.ask.id, 0, value.text);
+                        root.go(0);
                     }
                 }
-                if root.ask.alt != "": Btn {
+                if root.ask.alt != "" && !root.env-only: Btn {
                     text: root.ask.alt;
                     size: xs;
                     enabled: root.ready;
                     clicked => {
-                        root.answer(root.ask.id, 1, value.text);
+                        root.go(1);
                     }
                 }
-                if root.ask.alt2 != "": Btn {
+                if root.ask.alt2 != "" && !root.env-only: Btn {
                     text: root.ask.alt2;
                     size: xs;
                     enabled: root.ready;
                     clicked => {
-                        root.answer(root.ask.id, 2, value.text);
+                        root.go(2);
+                    }
+                }
+                if root.ask.alt3 != "" && !root.env-only: Btn {
+                    text: root.ask.alt3;
+                    size: xs;
+                    enabled: root.ready;
+                    clicked => {
+                        root.go(3);
                     }
                 }
                 Btn {
@@ -117,7 +159,7 @@ export component AskCard inherits Rectangle {
                     size: xs;
                     variant: Variant.ghost-muted;
                     clicked => {
-                        root.answer(root.ask.id, -1, "");
+                        root.go(-1);
                     }
                 }
             }
