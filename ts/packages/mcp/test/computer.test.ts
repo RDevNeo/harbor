@@ -207,14 +207,17 @@ describe("the gate", () => {
 
   test("other PCs' chats only from PCs of the same account, never another person's", async () => {
     const asked: string[] = [];
-    setHost({ sameAccount: (id) => (asked.push(id), id === "pc-mine"), started: () => {} });
-    const r = await served({ id: "pc-theirs", name: "mac" }, { action: "left_click", coordinate: [1, 1] });
+    setHost({ sameAccount: (id) => (asked.push(id), id === "key-mine"), started: () => {} });
+    const r = await served({ id: "pc-mine", name: "mac", fp: "key-theirs" }, { action: "left_click", coordinate: [1, 1] });
     expect(r.ok).toBe(false);
     expect(r.content[0]).toMatchObject({ text: expect.stringContaining("same account") });
-    expect(asked).toEqual(["pc-theirs"]);
+    expect(asked).toEqual(["key-theirs"]);
+    // No key: refused without asking.
+    expect((await served({ id: "pc-mine", name: "mac", fp: "" }, { action: "screenshot" })).ok).toBe(false);
+    expect(asked.length).toBe(1);
     // No host (no account known): refused too.
     setHost(null);
-    expect((await served({ id: "pc-mine", name: "mac" }, { action: "screenshot" })).ok).toBe(false);
+    expect((await served({ id: "pc-mine", name: "mac", fp: "key-mine" }, { action: "screenshot" })).ok).toBe(false);
   });
 });
 

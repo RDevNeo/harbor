@@ -746,7 +746,8 @@ the desktop shows nothing:
   the chat, a lead's sub-agents' too. `passed`: its chat moved on (above), so `wait.keys` leaves it
   out. Draw each as a card with **Deny** (**Dismiss** when `passed`) →
   `POST /v1/chats/{id}/dismiss_ask {"ask": id}` → `{"ok": true}` (`404` when it's gone): the agent is
-  told no, or nothing when `passed`. Keys are entered and allowed on the PC, never on the phone: say
+  told no, or nothing when `passed`. The app doesn't offer entering or allowing keys (the API does, for
+  the owner's phone: `/v1/secrets/asks`): say
   so on the card (`kind` `value`: a key to enter). `at_ms` of a
   request from before Hub kept its time is when Hub first saw it.
 - `limit: {text, can_cancel}`: the usage-limit line (clock icon, `text`), with **Continue now**
@@ -983,6 +984,12 @@ when the message is gone (it started or was removed):
 
 ### `PATCH /v1/chats/{id}`
 
+Only the owner of the chat's PC changes `account`, `access`, `device` and `fast`, on that PC or with their own phone
+connected to it; the same for `pin`, `use_other`, `continue_on`, `run_on` and a project's `pin_account`. Anyone else,
+and any call another PC forwards, gets 403. They may send back values that don't change, and set the `model` and
+`effort` of a chat they made there. A guest's turn runs with at most what their level allows when it starts, which can
+be less than the chat's `access`.
+
 `{"title"?: "…", "settled"?: true, "account"?, "model"?, "effort"?, "access"?, "device"?, "fast"?}`
 → `{"ok": true, "chat": {…the chat as in /v1/state…}}`.
 
@@ -1216,6 +1223,9 @@ aren't sent.
 home PC is older, the hub answers `409` with that reason itself). A finished chat (and
 its sub-agents) moves to another PC of the mesh and goes on there: its home changes, its `gid`
 stays. Both calls about a copy are forwarded to its home PC, which decides.
+`move_pc` and `POST /v1/projects/move` are for the PC's owner (there, or on their phone connected to it) and the
+owner's own PCs; anyone else gets `403`. A chat a guest's limits apply to, or with a sub-agent they apply to, doesn't
+move: `why` says so.
 
 `GET …/move_targets` → `{"why": "…"|null, "targets": [{"id", "name", "why": "…"|null}]}`: the
 other PCs of the mesh, each with why the chat can't go there now (`null`: it can). The top `why`
@@ -1888,6 +1898,8 @@ Settings › People and memory, as the desktop's Settings › Devices shows it (
 account's full name and Harbor's GitHub sign-in) and whether a chat driven from this PC that runs
 on another PC takes this PC's instructions and memory (`send_context`). `PATCH` takes any of
 `owner`, `github`, `send_context` and answers like `GET`. Older hubs answer `404`: hide the row.
+Only the PC itself and its owner's phones (signed in to its account, or paired with it) may `PATCH`
+(Hub; anyone else, and any call another PC forwards: `403 {error}`).
 
 From 0.45 (shared files, `src/machines.rs`): each other PC in `pcs` has `share` (`off`, `read`,
 `edit` or `full`: what chats running on that PC may do with this PC's files, shell and GitHub)
@@ -2694,6 +2706,12 @@ source keep it in `~/.local/share/harbor/` (Settings › Phones › Download).
 
 Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hides what uses them).
 
+- `/v1/secrets/…` and `/v1/apps/…` answer only the PC itself and its owner's phones, connected to it (signed in
+  to its account, or paired with it): Hub answers anyone else, and any call another PC forwards, `403 {error}`.
+  The owner's phone may answer a request here in every way below (the app doesn't offer it: its cards have
+  Deny alone). A chat's `status.asks` says only that a key is asked for (`text` "A key is asked for", no
+  `reason`) to anyone else and to other PCs, whose card's Deny is `dismiss_ask` (the one answer another PC
+  forwards). While a chat is limited (someone else's PC or phone writes there) its agent has none of these tools.
 - `GET /v1/secrets/asks[?chat=ID|gid]` → `{"asks": [{"id", "chat", "kind": "value"|"use"|"env",
   "names": [..], "reason", "agent", "minutes", "how_to_get", "env_file", "env_var", "passed",
   "spans": [{"kind": "minutes", "minutes", "label"} | {"kind": "not", "label"}]}]}`: the cards of
@@ -2711,7 +2729,8 @@ Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hi
   `POST /v1/chats/{id}/patches/{id}/trust {"trust": bool}` → `{"ok": true}` (`409` blocked, `404`
   changed: look again). `POST /v1/chats/{id}/patches/buttons/{bid}` → `{"ok": true, "text"}`: a
   command runs in the chat's folder for 10 s at most (`text`: what it printed; `409 {error}` when
-  it failed), a message is sent to the chat.
+  it failed), a message is sent to the chat. `trust`, and the button of a command, are the PC's owner's alone, on that
+  PC or their phone connected to it (`403`).
 - A lead's team: `GET /v1/chats/{id}/team` has `actions` (`stop_process`, `cancel_wakeup`,
   `wake_now`, `delete_webhook`, `settle_agent`; none for a team on another PC).
   `POST /v1/chats/{id}/team/processes/{pid}/stop`, `POST …/team/wakeups/{wid}/cancel` (or `DELETE

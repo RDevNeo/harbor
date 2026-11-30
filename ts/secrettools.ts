@@ -118,6 +118,9 @@ export class SecretTools {
   }
 
   private async call(me: Chat, name: string, a: unknown): Promise<string> {
+    // A guest's chat (someone else's PC or phone writes there) has none of this PC's person's keys, nor the names of
+    // them, not even one allowed here before: that holds again once the chat is theirs.
+    if (this.h.engine().limitOf(me) !== null) throw new Error("This PC's keys are its owner's, so they're off in this chat while someone else's PC or phone writes here");
     const at = this.now();
     const saved = secrets.names(this.path);
     const grants = secrets.loadGrants(this.h.store);

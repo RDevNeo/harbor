@@ -73,6 +73,7 @@ export const KEYS: readonly (readonly [string, Class])[] = [
   ["share_github", D],
   ["ctx_memory", D],
   ["ctx_guests", D],
+  ["guest_origins", D],
   ["move_pc", D],
   // Run anywhere: the PC a chat of another PC was picked to run on (failover.ts runsOnKey), this PC's own choice.
   ["runs_on:", D],

@@ -596,6 +596,9 @@ export interface MoveChat {
   /** The parent chat's gid. */
   parent: string | null;
   name: string;
+  /** Always false: a limited chat doesn't move. The target limits a chat that doesn't say so (an older Hub's); it can't
+   *  make unlimited what the target limits. */
+  limited: false;
   /** The transcript's items as the database writes them. */
   items: Json;
 }
@@ -780,7 +783,10 @@ export interface MoveTargetApp {
   worktree: WorktreeEnv;
   removeWorktree(repo: string, dir: string): Promise<void>;
   /** Makes the received chats this PC's own; returns gid -> id here. */
-  take(peer: string, chats: unknown[], repo: number | null, account: string, worktree: string | null, body: unknown): Map<string, number>;
+  take(peer: string, chats: unknown[], repo: number | null, account: string, worktree: string | null, body: unknown, fp: string): Map<string, number>;
+  /** Whether `peer`, whose connection has key `fp`, is the owner's own PC, as Hub tells it. Another's chats come without
+   *  their sessions (one could name any session here), worktree or chosen folder, and limited. */
+  ownPc(peer: string, fp: string): boolean;
   now?: () => number;
   /** What this PC lets `peer`'s chats do here (machines levels); absent: full. */
   shareLevel?(peer: string): string;
@@ -789,7 +795,7 @@ export interface MoveTargetApp {
 }
 
 /** The project and account the chat would get here, or why it can't come. */
-export async function movePlan(app: MoveTargetApp, body: unknown, peer = ""): Promise<{ repo: number | null; account: string }> {
+export async function movePlan(app: MoveTargetApp, body: unknown, peer = "", own = false): Promise<{ repo: number | null; account: string }> {
   const me = app.meName();
   const b = obj(body);
   const wanted = str(b.account) ?? "";
@@ -816,6 +822,7 @@ export async function movePlan(app: MoveTargetApp, body: unknown, peer = ""): Pr
   if (p === null || p === undefined) return { repo: null, account };
   const s = (k: string) => str(obj(p)[k]) ?? "";
   const at = s("at");
+  if (!own && (at !== "" || isObject(b.worktree))) throw new Error(`${me} takes ${at !== "" ? "projects" : "a chat with its own worktree"} only from its owner's own PCs`);
   // A project move's chats go to the folder the move put the project in.
   const repo = at !== "" ? (app.repoAt?.(at) ?? null) : matchProject(await app.candidates(), s("remote"), s("folder"), s("name"));
   if (repo === null && at !== "") throw new Error(`${me} has no project at ${tildeOf(app.home, at)}`);
@@ -836,7 +843,7 @@ function idsJson(m: Map<string, number>): Json {
 }
 
 /** `POST /mesh/v1/adopt/check` from the chat's home: whether this PC owns it already (an answer that got lost), is taking it now, or could take it. */
-export async function moveCheck(app: MoveTargetApp, peer: string, body: unknown): Promise<Reply> {
+export async function moveCheck(app: MoveTargetApp, peer: string, body: unknown, fp = ""): Promise<Reply> {
   const b = obj(body);
   const gid = str(b.gid) ?? "";
   if (gid === "") return err(400, "no chat");
@@ -847,7 +854,7 @@ export async function moveCheck(app: MoveTargetApp, peer: string, body: unknown)
   const c = app.chatOf(gid);
   if (c && c.home !== peer) return ok({ ok: false, owns: false, why: `this chat belongs to ${c.homeName} here, not to you` });
   try {
-    const { repo, account } = await movePlan(app, body, peer);
+    const { repo, account } = await movePlan(app, body, peer, app.ownPc(peer, fp));
     const project = repo === null ? null : (app.repo(repo)?.name ?? null);
     const acc = app.accounts().find((a) => a.id === account)?.short ?? account;
     return ok({ ok: true, owns: false, project, account: acc });
@@ -857,7 +864,7 @@ export async function moveCheck(app: MoveTargetApp, peer: string, body: unknown)
 }
 
 /** `POST /mesh/v1/adopt` from the chat's home: takes the chat, or says why not. `device` is the caller's id. */
-export async function moveAdopt(app: MoveTargetApp, device: string, body: unknown): Promise<Reply> {
+export async function moveAdopt(app: MoveTargetApp, device: string, body: unknown, fp = ""): Promise<Reply> {
   const b = obj(body);
   const now = app.now ?? Date.now;
   const gid = str(b.gid) ?? "";
@@ -869,9 +876,10 @@ export async function moveAdopt(app: MoveTargetApp, device: string, body: unknow
   if (now() > deadline) return err(409, "the call came too late");
   const existing = app.chatOf(gid);
   if (existing && existing.home !== device) return err(409, `this chat belongs to ${existing.homeName} here, not to you`);
+  const own = app.ownPc(device, fp);
   let plan;
   try {
-    plan = await movePlan(app, body, device);
+    plan = await movePlan(app, body, device, own);
   } catch (e) {
     return err(409, e instanceof Error ? e.message : String(e));
   }
@@ -886,6 +894,11 @@ export async function moveAdopt(app: MoveTargetApp, device: string, body: unknow
   }
   const chats = arr(obj(payload).chats);
   if (str(obj(chats[0]).gid) !== gid) return err(400, "the upload is another chat");
+  // What comes along is the caller's too: never a chat of this PC's or another's.
+  for (const c of chats) {
+    const x = app.chatOf(str(obj(c).gid) ?? "");
+    if (x && x.home !== device) return err(409, `a chat that comes along belongs to ${x.home === "" ? app.meName() : x.homeName} here, not to you`);
+  }
   // Every file and its place, checked before anything is written.
   const uploads = [payloadPath];
   const sessions: [string, [string, string][]][] = [];
@@ -916,7 +929,7 @@ export async function moveAdopt(app: MoveTargetApp, device: string, body: unknow
     if (branch !== undefined && branch !== "" && repoPath !== null) wt = await fetchWorktree(app.worktree, repoPath, branch, wtSpec?.[1] ?? "", wtHere);
     const cwd = wt ?? repoPath ?? app.home;
     const dir = sessionDir(app.home, config, cwd);
-    for (const [sid, files] of sessions) {
+    for (const [sid, files] of own ? sessions : []) {
       try {
         placeSessionFiles(dir, sid, files);
       } catch (e) {
@@ -936,7 +949,7 @@ export async function moveAdopt(app: MoveTargetApp, device: string, body: unknow
     if (wt !== null && repoPath !== null) void app.removeWorktree(repoPath, wt).catch(() => undefined);
     return err(409, "it took too long");
   }
-  return ok({ ok: true, ids: idsJson(app.take(device, chats, plan.repo, plan.account, wt, body)) });
+  return ok({ ok: true, ids: idsJson(app.take(device, chats, plan.repo, plan.account, wt, body, fp)) });
 }
 
 /** The notice a chat gets on the PC that took it: "Moved here from <from>" and its detail. */
@@ -961,7 +974,7 @@ export function movedHereDetail(i: {
 }
 
 /** A received chat (one entry of `move.json`) as the fields a chat here gets. */
-export function receivedChat(m: unknown): { gid: string; auto_placed: boolean; title: string; session_id: string; started: boolean; model: string; effort: string; access: string; settled: boolean; retired: boolean; role: string; session_kind: string; parent: string | null; name: string; items: unknown } {
+export function receivedChat(m: unknown): { gid: string; auto_placed: boolean; title: string; session_id: string; started: boolean; model: string; effort: string; access: string; settled: boolean; retired: boolean; role: string; session_kind: string; parent: string | null; name: string; limited: boolean; items: unknown } {
   const o = obj(m);
   const s = (k: string) => str(o[k]) ?? "";
   return {
@@ -979,6 +992,8 @@ export function receivedChat(m: unknown): { gid: string; auto_placed: boolean; t
     session_kind: (str(o.session_kind) ?? "").toLowerCase(),
     parent: str(o.parent),
     name: s("name"),
+    // Only "false" is not limited: not said, or said in another way, is.
+    limited: o.limited !== false,
     items: o.items,
   };
 }

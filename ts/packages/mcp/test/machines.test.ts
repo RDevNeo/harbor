@@ -196,6 +196,17 @@ describe("the machines server", () => {
     expect(plan.map((t) => t.name)).toEqual(["list", "read", "glob", "grep"]);
   });
 
+  test("a guest's turn doesn't use this PC's GitHub login through it", async () => {
+    setHub({ me: () => ({ id: "pc:a", name: "desk" }) as never, peers: () => [], versions: () => "" });
+    try {
+      const r = result(await mcp(grant, root, 5, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "github", arguments: { args: ["auth", "status"] } } }, false));
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r.content)).toContain("off in this chat");
+    } finally {
+      setHub(null);
+    }
+  });
+
   test("without a mesh nothing runs", async () => {
     const r = await ask(grant, "tools/call", { name: "list", arguments: {} });
     expect(result(r)).toEqual({ content: [{ type: "text", text: "Hub's mesh isn't running" }], isError: true });

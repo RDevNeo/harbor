@@ -24,7 +24,7 @@ import { actions, cardMedia, groups, project, type Media, type Shown } from "./v
 import { captchaRoles, SOLVE_CAPTCHA } from "./captchanote.ts";
 import { cardLook } from "./look.ts";
 import { pcOwner, phoneDev, type Viewer } from "./senders.ts";
-import { guestAccess, guestJson } from "./guest.ts";
+import { guestAccess, guestJson, hideAsks } from "./guest.ts";
 import { RESUME_TEXT, resumeNow } from "./resume.ts";
 
 const CLIP = 16 << 10;
@@ -46,7 +46,7 @@ const utcOffset = (at: number): number => -new Date(at * 1000).getTimezoneOffset
 /** `@harbor/agents`' Engine as far as the phone routes use it. */
 export interface PhoneEngine {
   /** Context another app handed this chat with its link (agents linkcontext.ts): null when kept, else why not. */
-  linkContext?(id: number, text: unknown, src: { app: { label: string; pkg: string } | null; from: string }): string | null;
+  linkContext?(id: number, text: unknown, src: { app: { label: string; pkg: string } | null; from: string }, by?: SentBy | null): string | null;
   running(id: number): boolean;
   runningSince(id: number): number | null;
   transcript(id: number): { items: Item[] };
@@ -62,7 +62,7 @@ export interface PhoneEngine {
   reload(): void;
   queuePromote(id: number, qid: number): boolean;
   queueMove(id: number, qid: number, to: number): boolean;
-  queueUpdate(id: number, qid: number, text: string | null, mentions: Mention[] | null, editing: string | null): boolean;
+  queueUpdate(id: number, qid: number, text: string | null, mentions: Mention[] | null, editing: string | null, from?: SentBy | null): boolean;
   queueRemove(id: number, qid: number): boolean;
   queueResume(id: number): void;
   /** The session recap (always null now: removed) and the suggested next message shown under the chat (recap.rs). */
@@ -239,8 +239,16 @@ export interface PhoneDeps {
   /** Someone else's phone here (guest.ts): the level that applies to a phone signed in as `account` (null: this PC's
    *  owner's, or one from before accounts: no limit), and the owner's name; absent: no limit. */
   guest?: { level(account: string): string | null; owner(): string };
+  /** `from` just made a chat here; whether they may set a chat's model and effort (meshturns.ts). */
+  made?(id: number, from: SentBy): void;
+  tunes?(c: Chat, from: SentBy): boolean;
   /** The account this PC is signed in to ("" none): a phone signed in to another one is someone else's (`othersPhone`). */
   selfAccount?: () => string;
+  /** Whether a call made here is this PC's owner's (guest.ts `ownersCall`); absent: by `selfAccount` alone. */
+  owners?: (call: Call) => boolean;
+  /** Whether what `from` writes is limited here, its chats a guest's without this PC's sign-ins (meshturns.ts); absent:
+   *  someone else's phone's only. */
+  limits?: (from: SentBy) => boolean;
 }
 
 /** runon.ts's Auto for the phone's calls. */
@@ -466,6 +474,8 @@ export function cardJson(s: Shown, rev: number, find: (t: string) => Media[], ch
 }
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+const NOT_PASSED_ON = "This PC doesn't change another PC's chats for someone else's PC: send it to that chat's PC itself";
 
 export class PhoneRoutes {
   private revs = new Map<string, [bigint, number][]>();
@@ -941,12 +951,12 @@ export class PhoneRoutes {
   /** POST /v1/chats/{id}/context `{text, app: {label, package} | null, from}`: the chat shows it folded and the
    *  agent gets it with the user's next message (agents linkcontext.ts); it starts nothing. 400 with why when the
    *  text is empty or over 4 KB. */
-  private linkContext(c: Chat, body: Record<string, unknown>): Reply {
+  private linkContext(c: Chat, body: Record<string, unknown>, by: SentBy | null): Reply {
     const e = this.d.engine;
     if (!e?.linkContext) return err(503, "agents aren't available in this build");
     const a = body.app;
     const app = typeof a === "object" && a !== null && !Array.isArray(a) ? { label: String((a as Record<string, unknown>).label ?? ""), pkg: String((a as Record<string, unknown>).package ?? "") } : null;
-    const why = e.linkContext(c.id, body.text, { app, from: typeof body.from === "string" ? body.from : "" });
+    const why = e.linkContext(c.id, body.text, { app, from: typeof body.from === "string" ? body.from : "" }, by);
     if (why !== null) return err(why === "no such chat" ? 404 : 400, why);
     this.d.hub.touch(c.id, true);
     return ok({ ok: true });
@@ -961,7 +971,8 @@ export class PhoneRoutes {
     return { title: t.title, chat, missing: t.missing };
   }
 
-  items(c: Chat, since: number, viewer: Viewer | null = null, global = false): Json {
+  /** `owners`: the caller is this PC's owner (else the status names no key asked for, `hideAsks`). */
+  items(c: Chat, since: number, viewer: Viewer | null = null, global = false, owners = true): Json {
     const hub = this.d.hub;
     const items: Item[] = this.d.engine && c.home === "" ? this.d.engine.transcript(c.id).items : this.d.store.items(c.id);
     if (this.d.engine?.opened(c.id)) hub.bump();
@@ -1013,7 +1024,7 @@ export class PhoneRoutes {
         if (v.kind === "forked_from" && global && typeof v.chat === "number") v.chat = this.d.store.chat(v.chat)?.gid ?? v.chat;
         return v;
       });
-    return { rev: hub.rev(), count: items.length, running: this.running(c), queued: this.queuedCount(c), typing: this.typing(c.id), draft: this.draft(c.id), status: this.status(c.id), items: out };
+    return { rev: hub.rev(), count: items.length, running: this.running(c), queued: this.queuedCount(c), typing: this.typing(c.id), draft: this.draft(c.id), status: owners ? this.status(c.id) : hideAsks(this.status(c.id)), items: out };
   }
 
   /** api.rs `api_route` for the calls this build answers. */
@@ -1021,16 +1032,15 @@ export class PhoneRoutes {
     const p = call.path;
     const m = call.method;
     const body = obj(call.body);
-    // The owner's own phone, forwarded by another PC it fell back to: written by this PC's person, so it runs with this
-    // PC's own context, not the forwarding PC's (whose owner is someone else).
-    const ownPhone = call.from !== undefined && this.ownersPhone(call.from.via, call.from.acct ?? "");
-    const by = call.from && !ownPhone ? { peer: call.from.peer, name: call.from.name, ctx: call.from.ctx } : null;
     const sender = call.from ? call.from.sender || call.from.name : this.d.hub.callerLabel(call.token, call.device);
     const device = call.from?.device ?? "";
     // Who wrote it and on what: a phone here, else as the forwarding PC says (older PCs: unknown).
     const who: Who = call.from
       ? { who: call.from.who, via: call.from.via, dev: call.from.dev, account: call.from.acct ?? "", pc: call.from.via === "pc" ? call.from.peer : "" }
       : { who: this.d.hub.callerWho(call.token), via: "phone", dev: phoneDev(this.d.hub.groupOf(call.token)), account: this.d.hub.callerAccount(call.token), pc: "" };
+    const by = this.sentBy(call);
+    // A new chat can't change fast mode, which is every chat's here: only its owner does.
+    if (m === "POST" && p.length === 2 && p[1] === "chats" && !this.isOwners(call)) delete body.fast;
     if (m === "GET" && p.length === 2 && p[1] === "state") return ok(this.state(deviceId(call.token), call.global, call.from ? "" : who.account));
     if (m === "GET" && p.length === 2 && p[1] === "chat_link") return ok(this.chatLink(query(call, "url") ?? "", call.global));
     // The Projects tab's count (the phone's tab bar): chats whose turn ended unseen, not opened since (their dots).
@@ -1048,17 +1058,21 @@ export class PhoneRoutes {
     // A chat syncing (its newest version on its way, handed on or taken over): no change races the sync.
     const syncing = changesSync(m, p) ? (this.d.syncing?.(found.id) ?? null) : null;
     if (syncing !== null) return syncingReply(syncing);
+    if (m === "PATCH" && p.length === 3 && !this.isOwners(call)) {
+      const denied = this.settingsDenied(c, body, by);
+      if (denied !== null) return denied;
+    }
     // Context another app handed the phone with this chat's link: kept on the chat's own PC, for its next message.
     if (m === "POST" && p.length === 4 && p[3] === "context") {
-      if (found.home === "") return this.linkContext(found, body);
+      if (found.home === "") return this.linkContext(found, body, by);
       if (!this.d.hub.mesh.on || this.d.hub.mesh.peer(found.home)?.online !== true) return err(503, `${this.d.hub.mesh.nameOf(found.home)} is offline`);
-      return this.forward(found, m, p, body, sender, call.global, who);
+      return this.forward(found, m, p, body, sender, call.global, who, by);
     }
     // A send the phone repeats (it never got the answer) is answered, not run again; a copy's
     // send goes on to its home PC with the same client id, which does the same there.
     if (m === "POST" && p.length === 4 && p[3] === "send") {
       const key = sendKey(c.gid === "" ? String(c.id) : c.gid, body);
-      const run = () => (found.home !== "" ? this.forward(found, m, p, body, sender, call.global, who) : this.send(found, body, sender, device, by, who));
+      const run = () => (found.home !== "" ? this.forward(found, m, p, body, sender, call.global, who, by) : this.send(found, body, sender, device, by, who));
       if (key !== null) return this.sends.run(key, run);
     }
     // Run anywhere: another of the account's PCs takes this chat (only a PC of the mesh asks; never phones).
@@ -1066,7 +1080,8 @@ export class PhoneRoutes {
       if (!call.from) return err(403, "only another PC takes a chat over");
       if (c.home !== "") return err(409, "this chat runs on another PC now");
       if (!this.d.handoff) return err(404, "no such call");
-      return this.d.handoff(c, typeof body.to === "string" ? body.to : call.from.peer);
+      if (typeof body.to === "string" && body.to !== call.from.peer) return err(403, "a PC takes a chat over only for itself");
+      return this.d.handoff(c, call.from.peer);
     }
     if (c.home !== "" && forHome(m, p)) {
       // Its PC is off: a message goes on through failover (in `forward`); any other change makes the chat this PC's
@@ -1075,10 +1090,11 @@ export class PhoneRoutes {
       const sending = m === "POST" && p.length === 4 && p[3] === "send";
       // A key request is its PC's: dismissing it never takes the chat over.
       const dismissing = m === "POST" && p.length === 4 && p[3] === "dismiss_ask";
-      if (!off || sending || dismissing || !this.d.failover?.adopt) return this.forward(c, m, p, body, sender, call.global, who);
+      if (!off || sending || dismissing || !this.d.failover?.adopt) return this.forward(c, m, p, body, sender, call.global, who, by);
       if (m === "POST" && p.length === 4 && p[3] === "stop") return ok({ ok: true, returned: [], held: false });
       // Someone else's phone doesn't make another PC's chat this PC's (it would run with this PC's owner's account).
       if (m !== "GET" && this.othersPhone(who)) return err(503, this.notForOthers(c));
+      if (m !== "GET" && this.limited(by) !== null) return err(403, NOT_PASSED_ON);
       // A question (the PCs it can move to, its slash commands…) is answered here without taking it.
       if (m !== "GET") {
         const own = this.d.failover.adopt(c);
@@ -1088,7 +1104,7 @@ export class PhoneRoutes {
     }
     if (m === "GET" && p.length === 4 && p[3] === "items") {
       const since = Number(call.query.find(([k]) => k === "since")?.[1] ?? "0");
-      return ok(this.items(c, Number.isFinite(since) ? since : 0, call.from ? null : this.viewer(c, call.token, call.device), call.global));
+      return ok(this.items(c, Number.isFinite(since) ? since : 0, call.from ? null : this.viewer(c, call.token, call.device), call.global, this.isOwners(call)));
     }
     if (m === "POST" && p.length === 4 && p[3] === "send") return this.send(c, body, sender, device, by, who);
     if (m === "GET" && p.length === 4 && p[3] === "move_targets") return this.d.move ? ok(await this.d.move.targetsJson(c.id)) : err(404, "no such call");
@@ -1102,7 +1118,7 @@ export class PhoneRoutes {
       this.d.hub.touch(c.id, true);
       return ok({ ok: true, returned, held: e.held(c.id) });
     }
-    if (p[3] === "queue" || (m === "POST" && p.length === 4 && p[3] === "resume")) return this.queue(c, m, p, body, call.device);
+    if (p[3] === "queue" || (m === "POST" && p.length === 4 && p[3] === "resume")) return this.queue(c, m, p, body, call.device, by);
     if (m === "PATCH" && p.length === 3) {
       const title = typeof body.title === "string" ? body.title.trim() : null;
       if (title === "") return err(400, "empty title");
@@ -1146,6 +1162,8 @@ export class PhoneRoutes {
         try {
           const r = checkRun(c, body, accounts, allowedAccounts(c, accounts), (k) => rs.modelsFor(k), rs.devices());
           if (r) [n, fast] = [r.chat, r.fast];
+          // (a setting that only followed another)
+          if (!this.isOwners(call) && (n.account !== c.account || n.access !== c.access || n.device !== c.device)) return this.ownersSettings();
         } catch (e) {
           if (isRunError(e)) return err(e.status, e.error);
           throw e;
@@ -1203,8 +1221,22 @@ export class PhoneRoutes {
     return (await this.d.more?.(call, c)) ?? err(404, "no such call");
   }
 
+  /** How a chat runs (its account, access, PC and fast mode, model and effort) is its PC's owner's to change, on that PC
+   *  or their phone connected to it: whoever else asks (a call another PC forwards is never theirs) may only set the
+   *  model and effort of a chat they made here. Null: nothing it may not. */
+  private settingsDenied(c: Chat, body: Record<string, unknown>, by: SentBy | null): Reply | null {
+    const asks = (k: string, now: unknown): boolean => body[k] !== undefined && body[k] !== null && body[k] !== now;
+    if (asks("account", c.account) || asks("access", c.access) || asks("device", c.device) || asks("fast", this.d.catalog?.fast())) return this.ownersSettings();
+    if (!asks("model", c.model) && !asks("effort", c.effort)) return null;
+    return c.home === "" && by !== null && this.d.tunes?.(c, by) === true ? null : this.ownersSettings();
+  }
+
+  private ownersSettings(): Reply {
+    return err(403, "How a chat runs (its account, access, PC, model and fast mode) is changed only on its own PC and its owner's phones connected to it");
+  }
+
   /** api.rs `api_route`'s queue ops (queue.rs). */
-  private queue(c: Chat, m: string, p: string[], body: Record<string, unknown>, device: string): Reply {
+  private queue(c: Chat, m: string, p: string[], body: Record<string, unknown>, device: string, by: SentBy | null): Reply {
     const e = this.d.engine;
     if (!e) return err(503, "agents aren't available in this build");
     if (p[3] === "resume") {
@@ -1223,7 +1255,7 @@ export class PhoneRoutes {
       const text = typeof body.text === "string" ? body.text.trim() : null;
       const mentions = Array.isArray(body.mentions) ? body.mentions.map((x) => mention(typeof x === "object" && x !== null ? (x as Partial<Mention>) : {})) : null;
       const editing = body.editing === true ? device || "Phone" : body.editing === false ? "" : null;
-      done = e.queueUpdate(c.id, q, text, mentions, editing);
+      done = e.queueUpdate(c.id, q, text, mentions, editing, by);
     } else if (m === "DELETE" && p.length === 5) done = e.queueRemove(c.id, q);
     else return err(404, "no such queue action");
     return done ? ok({ ok: true }) : gone;
@@ -1268,6 +1300,8 @@ export class PhoneRoutes {
     if (nothingToSend(said, files.length, mentions.length)) return err(400, "nothing to send");
     if (c.retired) return err(409, "this agent was retired");
     if (!e) return err(503, "agents aren't available in this build");
+    // Kept for where the chat ends up, it would go there from this PC, or come back as its person's.
+    if (this.limited(from) !== null && (this.d.catalog?.movingTo?.(c) ?? null) !== null) return err(409, "this chat is being moved to another PC: try again in a moment");
     const before = e.queued(c.id).filter((q) => q.intent === "").length;
     const running = e.running(c.id);
     const mode = body.mode === "steer" ? "steer" : "queue";
@@ -1342,6 +1376,35 @@ export class PhoneRoutes {
     return who.via === "phone" && who.account !== "" && me !== "" && who.account !== me;
   }
 
+  /** Who a call is from when it isn't this PC's own person: another PC that forwards it, or someone else's phone. */
+  sentBy(call: Call): SentBy | null {
+    if (call.from !== undefined) {
+      // The owner's own phone, forwarded by another PC it fell back to: written by this PC's person, so it runs with this
+      // PC's own context, not the forwarding PC's (whose owner is someone else).
+      if (this.ownersPhone(call.from.via, call.from.acct ?? "")) return null;
+      return { peer: call.from.peer, name: call.from.name, ctx: call.from.ctx, ...(call.from.fp ? { fp: call.from.fp } : {}) };
+    }
+    // Someone else's phone connected here: a guest's, as it would be through a PC of theirs, with no context of its own.
+    const account = this.d.hub.callerAccount(call.token);
+    const name = this.d.hub.callerWho(call.token);
+    const own = this.d.owners?.(call) ?? !this.othersPhone({ who: name, via: "phone", dev: "", account, pc: "" });
+    return own ? null : { peer: `phone:${account}`, name: name === "" ? "someone else's phone" : `${name}'s phone`, ctx: null, phone: true, acct: account };
+  }
+
+  /** A call of this PC's owner's, made here: never one another PC forwards. */
+  isOwners(call: Call): boolean {
+    return call.from === undefined && this.sentBy(call) === null;
+  }
+
+  /** `sentBy`, when what it writes is limited here: what it starts here is a guest's. */
+  guestOf(call: Call): SentBy | null {
+    return this.limited(this.sentBy(call));
+  }
+
+  private limited(by: SentBy | null): SentBy | null {
+    return by !== null && (by.phone === true || (this.d.limits?.(by) ?? false)) ? by : null;
+  }
+
   /** A forwarded message written on this PC's owner's own phone (it reached another PC first). */
   private ownersPhone(via: SentVia | null, account: string): boolean {
     const me = this.d.selfAccount?.() ?? "";
@@ -1397,6 +1460,7 @@ export class PhoneRoutes {
       body = { ...body, account: t.account, device: t.pc, shared_account: true };
       if (t.pc === "") return this.createAt(body, sender, global, from, who);
       const peer = this.d.hub.mesh.peer(t.pc);
+      if (from?.phone !== true && this.limited(from) !== null) return err(403, NOT_PASSED_ON);
       if (peer === null) return err(409, "that PC isn't in the mesh anymore");
       return this.createOnPeer(peer, body, sender, global, who);
     }
@@ -1422,6 +1486,7 @@ export class PhoneRoutes {
 
   private async createAt(body: Record<string, unknown>, sender: string, global: boolean, from: SentBy | null, who: Who): Promise<Reply> {
     const peer = this.d.hub.mesh.on && typeof body.device === "string" ? this.d.hub.mesh.peer(body.device) : null;
+    if (peer !== null && from?.phone !== true && this.limited(from) !== null) return err(403, NOT_PASSED_ON);
     if (peer !== null) return this.createOnPeer(peer, body, sender, global, who);
     const found = this.createRepo(body);
     if (!("repo" in found)) return found;
@@ -1430,10 +1495,11 @@ export class PhoneRoutes {
     // asked for on a device with files of its own; here, or on a device working in this PC's files, it would only
     // fail with "isn't on this PC".
     // (Not for a chat another PC asked for: it picked this one.)
-    const there = repo === null || from !== null ? null : this.folderPeer(repo, typeof body.device === "string" ? body.device : "");
+    const pc = from !== null && from.phone !== true;
+    const there = repo === null || pc ? null : this.folderPeer(repo, typeof body.device === "string" ? body.device : "");
     if (there !== null) return this.createOnPeer(there, { ...body, project_id: repo, device: "" }, sender, global, who);
     // Its folder's PC is off: the chat starts on a PC that has the project or can clone it (failover.ts), or not now.
-    const fo = repo === null || from !== null || (typeof body.device === "string" && body.device !== "") ? null : (this.d.failover?.draft(repo) ?? null);
+    const fo = repo === null || pc || (typeof body.device === "string" && body.device !== "") ? null : (this.d.failover?.draft(repo) ?? null);
     if (fo !== null && fo.to === null) return err(409, fo.line);
     const foPeer = fo !== null && fo.to !== null && fo.to !== "" ? this.d.hub.mesh.peer(fo.to) : null;
     if (foPeer !== null) return this.createOnPeer(foPeer, { ...body, project_id: repo, device: "", failover_off: fo?.off ?? "" }, sender, global, who);
@@ -1470,14 +1536,14 @@ export class PhoneRoutes {
     if (cat && effort !== "" && !cat.efforts(kind).some((e) => e[0] === effort)) return err(400, `${kind} has no effort ${effort}`);
     let access = s("access", "full");
     // Another PC's chat on one of this PC's accounts does at most what this PC's owner lets that PC's chats do here.
-    if (from !== null && body.shared_account === true) {
+    if (from !== null && from.phone !== true && body.shared_account === true) {
       const me = this.d.hub.mesh.me.name === "" ? hostname() : this.d.hub.mesh.me.name;
       const r = sharedAccess(this.d.shareLevel?.(from.peer) ?? "full", access, (cat?.access(kind) ?? []).map((a) => a[0]), { me, kind: kind.toLowerCase() });
       if ("why" in r) return err(403, r.why);
       access = r.access;
     }
     // Someone else's phone: at most what this PC's owner lets that person's chats do here (guest.ts).
-    const guest = from === null ? (this.d.guest?.level(who.account) ?? null) : null;
+    const guest = from === null || from.phone === true ? (this.d.guest?.level(who.account) ?? null) : null;
     if (guest !== null) {
       const me = this.d.hub.mesh.me.name === "" ? hostname() : this.d.hub.mesh.me.name;
       const r = guestAccess(guest, access, cat ? cat.access(kind).map((a) => a[0]) : ["plan", "edits", "full"], { me, owner: this.d.guest?.owner() ?? "" });
@@ -1505,7 +1571,7 @@ export class PhoneRoutes {
         const mc = this.chats().find((x) => x.id === m);
         // The main chat of a project shared with you is its owner's, a copy here: the message goes to its home PC.
         if (mc && mc.home !== "" && (text !== "" || files.length > 0)) {
-          const r = await this.forward(mc, "POST", ["v1", "chats", String(mc.id), "send"], { text, files: body.files ?? [] }, sender, global, who);
+          const r = await this.forward(mc, "POST", ["v1", "chats", String(mc.id), "send"], { text, files: body.files ?? [] }, sender, global, who, from);
           if (r.status >= 300) return r;
         } else if (mc && (text !== "" || files.length > 0)) await this.send(mc, { text, files: body.files ?? [] }, sender, "", from, who);
         return ok({ id: global ? (mc?.gid ?? "") : m, gid: mc?.gid ?? "" });
@@ -1519,6 +1585,7 @@ export class PhoneRoutes {
     const title = typeof body.title === "string" ? [...body.title.trim()].slice(0, 80).join("") : "";
     if (title !== "") c = { ...c, title };
     this.d.store.saveChat(c);
+    if (from !== null) this.d.made?.(c.id, from);
     // Someone else's chat with no project goes in their workspace, not this PC's (the sidebar's workspace filter).
     const ws = repo === null ? (this.d.placeNew?.({ account: who.account, pc: who.pc }) ?? "") : "";
     if (ws !== "") this.d.store.setChatWorkspace(c.id, ws);
@@ -1547,8 +1614,13 @@ export class PhoneRoutes {
   }
 
   /** mesh.rs `mesh_proxy`: a call about a copy, made at its home PC and answered with this PC's ids. */
-  private async forward(c: Chat, method: string, p: string[], body: Record<string, unknown>, sender: string, global: boolean, who: Who): Promise<Reply> {
+  private async forward(c: Chat, method: string, p: string[], body: Record<string, unknown>, sender: string, global: boolean, who: Who, by: SentBy | null = null): Promise<Reply> {
     const peer = this.d.hub.mesh.peer(c.home);
+    // A guest PC's change goes to the chat's PC from that PC itself: passed on from here, it would be this PC's there.
+    // What it may ask of this PC is to run the chat here, as the guest's.
+    const guest = this.limited(by);
+    const me = this.d.hub.mesh.me.id;
+    if (guest !== null && guest.phone !== true && method !== "GET" && body.failover_to !== me && body.claim_to !== me) return err(403, NOT_PASSED_ON);
     // Someone else's phone (a workspace mate's that fell back to this PC): their chat never moves here or on to another
     // PC for it, where it would run with that PC's owner's account, instructions, memory and sign-ins. It says so; the
     // phone keeps the message to send again.
@@ -1559,14 +1631,15 @@ export class PhoneRoutes {
       const files = (Array.isArray(body.files) ? body.files : []).map((f) => (this.d.uploadsDir && typeof f === "string" ? resolveUpload(this.d.uploadsDir, f) : null)).filter((x): x is string => x !== null);
       const to = typeof body.failover_to === "string" ? body.failover_to : null;
       const { failover_to: _, ...rest } = body;
-      return this.d.failover.send(c, { text: typeof body.text === "string" ? body.text : "", files, mentions: Array.isArray(body.mentions) ? body.mentions : [] }, to, (own) => this.send(own, rest, sender, "", null, who));
+      return this.d.failover.send(c, { text: typeof body.text === "string" ? body.text : "", files, mentions: Array.isArray(body.mentions) ? body.mentions : [] }, to, (own) => this.send(own, rest, sender, "", guest, who));
     }
     // Run anywhere: another PC sent the message here to run it here (picked in its Runs on).
     if (method === "POST" && p.length === 4 && p[3] === "send" && typeof body.claim_to === "string" && body.claim_to === this.d.hub.mesh.me.id && this.d.failover?.claim && !others) {
       const { claim_to: _c, ...rest } = body;
       const files = (Array.isArray(body.files) ? body.files : []).map((f) => (this.d.uploadsDir && typeof f === "string" ? resolveUpload(this.d.uploadsDir, f) : null)).filter((x): x is string => x !== null);
-      const r = await this.d.failover.claim(c, { text: typeof body.text === "string" ? body.text : "", files, mentions: Array.isArray(body.mentions) ? body.mentions : [] }, (own) => this.send(own, rest, sender, "", null, who));
+      const r = await this.d.failover.claim(c, { text: typeof body.text === "string" ? body.text : "", files, mentions: Array.isArray(body.mentions) ? body.mentions : [] }, (own) => this.send(own, rest, sender, "", guest, who));
       if (r !== null) return r;
+      if (guest !== null && guest.phone !== true) return err(403, NOT_PASSED_ON);
       delete body.claim_to;
     }
     if (!peer?.online || !this.d.mesh) return err(409, `${this.d.hub.mesh.nameOf(c.home)} is off`);

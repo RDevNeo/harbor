@@ -16,7 +16,8 @@ export const ROUTINE_PREFIX = 'schedule-fixer:'
 export const EXPORT_APP = 'schedule-fixer'
 export const PACKED_PREFIX = 'SFX1:'
 const DATA_KEY = `${ROUTINE_PREFIX}data`
-const SKIP = new Set([`${ROUTINE_PREFIX}harbor-token`, `${ROUTINE_PREFIX}harbor-pair-asked`])
+/** This PC's alone: an import never brings or removes them. The last two are which Hub chat is the Coach, and what its messages logged. */
+const SKIP = new Set([`${ROUTINE_PREFIX}harbor-token`, `${ROUTINE_PREFIX}harbor-pair-asked`, `${ROUTINE_PREFIX}coach-hub`, `${ROUTINE_PREFIX}coach-actions`])
 const MAX_BYTES = 50 * 1024 * 1024
 export const TRANSFER_URL = 'https://creators-hub-snowy.vercel.app/api/transfer'
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'

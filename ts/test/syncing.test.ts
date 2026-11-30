@@ -202,6 +202,8 @@ function pc(svc: ReturnType<typeof service>, name: string, fp: string, id: strin
   });
   const failover = new Failover({
     store,
+    arrived: () => undefined,
+    regid: (c, gid) => store.setGid(c.id, gid),
     engine: () => p.engine,
     hub,
     mesh: () => null,

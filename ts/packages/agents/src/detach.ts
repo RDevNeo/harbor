@@ -625,11 +625,11 @@ export async function run(args: readonly string[]): Promise<void> {
   // A chat commanded from another PC: the account's login comes in as a token, read here so it
   // stays out of cmd.json, and this PC's sign-ins may be off.
   const signedIn = varOf(GUEST_APPS) !== "0";
+  delete env[GUEST_APPS];
   let lent: string | null = null;
   const login = varOf(GUEST_LOGIN);
   if (login !== undefined) {
     delete env[GUEST_LOGIN];
-    delete env[GUEST_APPS];
     const acct = login !== "" ? login : null;
     const overlay = varOf("CLAUDE_CONFIG_DIR");
     const t = token(acct);

@@ -61,6 +61,8 @@ export interface Grant {
   commands: boolean;
   workspace: string[];
   machines: unknown;
+  /** false: a guest's turn. What the bridge starts for it gets none of this PC's sign-ins. */
+  signed_in?: boolean;
 }
 
 /** The bridge (mcp package): serves grants on a local port. */
@@ -100,9 +102,10 @@ export interface Workspace {
 export interface Servers {
   /** Claude Code's `--mcp-config` file for a turn; returns its path. With `lazy`, stdio servers go on the turn's bridge grant (`servers`) and the file names their URLs (`base` + name): they start only when a tool is called. */
   claudeConfig(chatId: number, extra: [string, unknown][], apps: boolean, lazy?: { servers: Record<string, unknown>; base: string } | null): string | Promise<string>;
-  claudeServers(extra: [string, unknown] | null): Record<string, unknown> | Promise<Record<string, unknown>>;
+  /** `apps` false: a guest's turn, without Hub's apps. */
+  claudeServers(extra: [string, unknown] | null, apps: boolean): Record<string, unknown> | Promise<Record<string, unknown>>;
   /** Codex's `-c` overrides for a turn: the local servers that are on, the signed-in apps and `extra` (Harbor's team server). With `lazy`, stdio servers go on the turn's bridge grant and Codex gets their URLs (`base` + name, the token from the environment variable `tokenVar`). */
-  codexArgs(chatId: number, extra: [string, unknown][], lazy?: { servers: Record<string, unknown>; base: string; tokenVar: string } | null): string[] | Promise<string[]>;
+  codexArgs(chatId: number, extra: [string, unknown][], lazy: { servers: Record<string, unknown>; base: string; tokenVar: string } | null, apps: boolean): string[] | Promise<string[]>;
   machinesName: string;
   /** Harbor's own apps' servers (Gmail, Discord, WhatsApp): served by Harbor itself, unlike the user's servers and the third-party apps'. */
   ownApps?: readonly string[];
@@ -232,7 +235,9 @@ function teamMcpEntry(t: Team, chatId: number): unknown {
 export interface Context {
   /** A chat commanded from another PC: the overlay profile (`CLAUDE_CONFIG_DIR`). Local Claude turns only. */
   overlay: string | null;
-  /** With an overlay: this PC's GitHub and app sign-ins stay on. */
+  /** A chat commanded from another PC, on any CLI and any device. */
+  guest: boolean;
+  /** For a guest: this PC's GitHub and app sign-ins stay on. */
   signedIn: boolean;
   /** Told to the agent (who is who, whose chat it is). */
   note: string;
@@ -240,7 +245,7 @@ export interface Context {
   machines: unknown;
 }
 
-export const ownContext = (): Context => ({ overlay: null, signedIn: false, note: "", machines: null });
+export const ownContext = (): Context => ({ overlay: null, guest: false, signedIn: false, note: "", machines: null });
 
 /** Where a remote turn runs (remote.rs); Claude Code only. */
 export interface RemoteSpec {
@@ -342,8 +347,11 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
   if (overlay !== null) {
     cmd.env.set("CLAUDE_CONFIG_DIR", overlay);
     cmd.env.set(detach.GUEST_LOGIN, a.configDir ?? "");
-    if (!spec.context.signedIn) cmd.env.set(detach.GUEST_APPS, "0");
   }
+  // This PC's sign-ins (the apps, GitHub), the same for every CLI: a guest's turn only has them when its context says so.
+  const apps = !(spec.context.guest || spec.context.overlay !== null) || spec.context.signedIn;
+  if (!apps) cmd.env.set(detach.GUEST_APPS, "0");
+  const limit: Pick<Grant, "signed_in"> = apps ? {} : { signed_in: false };
   const images = spec.files.filter(isImage);
   const others = spec.files.filter((f) => !isImage(f));
   const all = spec.files;
@@ -380,24 +388,25 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
           args.push(`--disallowedTools=${w.replaced}`);
           note = `${note}\n\n${w.note(ws, spec.cwd)}`.trim();
         }
+        // Hub: the other PCs through hub-machines (hubmachines.ts), not the mesh's machines. Not for a guest's turn: it
+        // acts as this PC's person there. Nor then the mesh's in its place, which has the same name.
+        const hm = spec.remote ? null : hubMachines.entry();
         if (spec.context.note !== "") note = `${note}\n\n${spec.context.note}`.trim();
+        if (hm !== null && !apps) note = `${note}\n\nThe machines tools are off in this chat: they act as this PC's owner on the other PCs.`.trim();
         if (spec.team) args.push("--append-system-prompt", note === "" ? spec.team.system : `${spec.team.system}\n\n${note}`);
         else if (note !== "") args.push("--append-system-prompt", note);
         // Only Harbor's servers: not the user's global, project or claude.ai ones.
         const harbor: [string, unknown] | null = spec.team ? ["hub", teamMcpEntry(spec.team, spec.chatId)] : null;
         if (!spec.remote) {
-          const apps = overlay === null || spec.context.signedIn;
           const extra: [string, unknown][] = harbor ? [harbor] : [];
           // A grant of its own on the bridge: every PC's files (machines.rs), and the stdio servers, which then start only when a tool is called.
           const br = integrations.bridge;
-          const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers: {}, commands: false, workspace: [], machines: isNull(spec.context.machines) ? null : spec.context.machines };
+          const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers: {}, commands: false, workspace: [], machines: isNull(spec.context.machines) ? null : spec.context.machines, ...limit };
           const port = br ? await br.grant(g) : null;
           // Claude expands the variable in its config's URLs; the runner sets it (to its relay's port, relay.ts).
           const via = port === null ? "" : relayed(cmd, br, port);
-          // Hub: the other PCs through hub-machines (hubmachines.ts), not the mesh's machines.
-          const hm = hubMachines.entry();
           if (hm !== null) {
-            extra.push([hubMachines.NAME, hm]);
+            if (apps) extra.push([hubMachines.NAME, hm]);
             g.machines = null;
           } else if (port !== null && g.machines !== null) extra.push([sv.machinesName, { type: "http", url: `http://127.0.0.1:${via}/${g.token}/${sv.machinesName}` }]);
           const lazy = port === null ? null : { servers: g.servers, base: `http://127.0.0.1:${via}/${g.token}/` };
@@ -411,8 +420,8 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
           }
         } else {
           const r = spec.remote;
-          const servers: Record<string, unknown> = r.bridge ? await sv.claudeServers(harbor) : harbor ? { [harbor[0]]: harbor[1] } : {};
-          const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers, commands: r.commands && spec.access !== "plan", workspace: ws, machines: spec.context.machines };
+          const servers: Record<string, unknown> = r.bridge ? await sv.claudeServers(harbor, apps) : harbor ? { [harbor[0]]: harbor[1] } : {};
+          const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers, commands: r.commands && spec.access !== "plan", workspace: ws, machines: spec.context.machines, ...limit };
           // The config holds the grant's token: it goes on stdin, not on a command line.
           args.push("--strict-mcp-config", "--mcp-config", MCP_CONFIG_ARG);
           remoteMcp = compact(bridgeOrThrow().remoteConfig(g, remotePort));
@@ -447,13 +456,13 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
       if (spec.fast) args.push("-c", 'service_tier="priority"');
       // Like a local Claude turn: the stdio servers go on a grant of the turn's own and start only when a tool is called. Codex's config is on its command line, so the URLs carry no token: it comes from the environment.
       const extra: [string, unknown][] = spec.team ? [["hub", teamMcpEntry(spec.team, spec.chatId)]] : [];
-      const hm = hubMachines.entry();
+      const hm = apps ? hubMachines.entry() : null;
       if (hm !== null) extra.push([hubMachines.NAME, hm]);
       const br = integrations.bridge;
-      const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers: {}, commands: false, workspace: [], machines: null };
+      const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers: {}, commands: false, workspace: [], machines: null, ...limit };
       const port = br ? await br.grant(g) : null;
       const lazy = port === null ? null : { servers: g.servers, base: `http://127.0.0.1:${relayed(cmd, br, port)}/`, tokenVar: BRIDGE_TOKEN };
-      args.push(...(await sv.codexArgs(spec.chatId, extra, lazy)));
+      args.push(...(await sv.codexArgs(spec.chatId, extra, lazy, apps)));
       if (port !== null) {
         if (Object.keys(g.servers).length > 0) {
           grant = g;
@@ -508,6 +517,8 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
     ssh.env.set("PATH", childPath());
     // For the runner's error if the device can't be reached (it isn't passed on to ssh).
     ssh.env.set(detach.DEVICE, r.name);
+    // ssh itself: the user's ssh config may pass variables on to the device.
+    if (!apps) ssh.env.set(detach.GUEST_APPS, "0");
     return { cmd: ssh, stdin, grant };
   }
   return { cmd, stdin, grant };
@@ -566,9 +577,9 @@ function rustDebug(s: string): string {
   return `${out}"`;
 }
 
-/** bridge.json: the grant as serde writes the struct (fields in order, server names sorted). */
+/** bridge.json: the grant as serde writes the struct (fields in order, server names sorted), and a guest's limit, which holds when Hub serves the turn again after a restart. */
 export function grantJson(g: Grant): string {
-  return JSON.stringify({ token: g.token, chat_id: g.chat_id, cwd: g.cwd, servers: JSON.parse(compact(g.servers)) as unknown, commands: g.commands, workspace: g.workspace, machines: g.machines ?? null });
+  return JSON.stringify({ token: g.token, chat_id: g.chat_id, cwd: g.cwd, servers: JSON.parse(compact(g.servers)) as unknown, commands: g.commands, workspace: g.workspace, machines: g.machines ?? null, ...(g.signed_in === undefined ? {} : { signed_in: g.signed_in }) });
 }
 
 export function savedGrant(dir: string): Grant | undefined {
@@ -584,7 +595,9 @@ export function savedGrant(dir: string): Grant | undefined {
   const servers = obj(at(v, "servers"));
   const commands = bool(at(v, "commands"));
   if (token === undefined || chat === undefined || cwd === undefined || !servers || commands === undefined) return undefined;
-  return { token, chat_id: chat, cwd, servers, commands, workspace: arr(at(v, "workspace")).filter((x): x is string => typeof x === "string"), machines: at(v, "machines") };
+  // Anything but true there is a limit, as the bridge reads it.
+  const limit = "signed_in" in (obj(v) ?? {}) && at(v, "signed_in") !== true ? { signed_in: false } : {};
+  return { token, chat_id: chat, cwd, servers, commands, workspace: arr(at(v, "workspace")).filter((x): x is string => typeof x === "string"), machines: at(v, "machines"), ...limit };
 }
 
 /** Gets each event with the turn it came from: the first ones can come before `start` or `reattach` returns it

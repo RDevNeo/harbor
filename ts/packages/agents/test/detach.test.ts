@@ -229,6 +229,26 @@ test("a_guest_turns_commands_run_as_its_account", async () => {
   expect(out).not.toContain("sk-ant-");
 });
 
+test("a guest's turn on any CLI gets this PC's sign-ins off, and its agent doesn't see the marker", async () => {
+  const asked: boolean[] = [];
+  const was = detach.setAgentEnv((signedIn) => {
+    asked.push(signedIn);
+    return [["FAKE_APP_TOKEN", signedIn ? "made-up" : null]];
+  });
+  try {
+    for (const [name, env] of [["8-1", [[detach.GUEST_APPS, "0"]]], ["8-2", []]] as const) {
+      const dir = join(fresh(`guest-apps-${name}`), name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "cmd.json"), compact({ program: "sh", args: ["-c", 'echo "${FAKE_APP_TOKEN-none} ${HARBOR_GUEST_APPS-none}"'], env, input: false, agent_env: true }));
+      await detach.run([dir]);
+      expect(readFileSync(join(dir, "out"), "utf8")).toBe(name === "8-1" ? "none none\n" : "made-up none\n");
+    }
+  } finally {
+    detach.setAgentEnv(was);
+  }
+  expect(asked).toEqual([false, true]);
+});
+
 test("a_stopped_guest_turn_gives_its_login_back", () => {
   const root = fresh("guest-stop");
   const creds = join(root, ".credentials.json");

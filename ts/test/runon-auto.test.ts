@@ -25,10 +25,10 @@ const SLOW = 60_000;
 
 const claude: [string, string, string][] = [["claude", "Claude", "claude"]];
 
-function rig(o: { peers: Peer[]; here: number | null; mesh?: boolean; devices?: [RemoteHost, boolean | null][]; running?: Set<number> }) {
+function rig(o: { peers: Peer[]; here: number | null; mesh?: boolean; devices?: [RemoteHost, boolean | null][]; running?: Set<number>; limited?: Set<number> }) {
   const deps = {
     store,
-    engine: { chat: (id: number) => store.chat(id), allSubsOf: () => [], running: (id: number) => o.running?.has(id) ?? false, changed: () => {} },
+    engine: { chat: (id: number) => store.chat(id), allSubsOf: () => [], running: (id: number) => o.running?.has(id) ?? false, changed: () => {}, limitOf: (c: { id: number }) => (o.limited?.has(c.id) ? { key: "", guest: null } : null) },
     mover: { movingTo: () => null },
     remotes: { devices: () => o.devices ?? [], tailnetCached: () => null },
     meshOn: () => o.mesh ?? true,
@@ -206,6 +206,14 @@ describe("Runs on › Auto (runon.ts)", () => {
     run.markAuto("g-manual", "");
     await run.relocate(c.id, "pc:a").catch(() => "");
     expect(store.get("auto_pc:g-manual")).toBe("");
+  }, SLOW);
+
+  test("a limited chat moves nowhere, picked or by Auto", async () => {
+    const c = store.createChat(blankChat({ title: "g", role: "lead", name: "lead", account: "claude", started: true, gid: "g-limited" }));
+    const { run } = rig({ here: 2048, peers: [peer("pc:a", "laptop", 12_595, { moves: true })], limited: new Set([c.id]) });
+    expect(run.why(c.id, "pc:a")).toContain("someone else's PC or phone");
+    expect(run.relocate(c.id, "pc:a")).rejects.toThrow("someone else's PC or phone");
+    expect(store.chat(c.id)).toMatchObject({ home: "", device: "" });
   }, SLOW);
 
   test("a chat another PC's Auto moved here says Auto → this PC, on the desktop and the phone alike", () => {

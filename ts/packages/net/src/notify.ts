@@ -3,6 +3,7 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { ALIVE_WAIT_MS } from "./api.ts";
+import { personal } from "./guest.ts";
 import { now as unixNow, type Kv } from "./kv.ts";
 import { Ordered, wire, type Json } from "./wire.ts";
 import { PassThrough } from "node:stream";
@@ -347,7 +348,7 @@ export class Notes {
    *  go back through that PC). */
   ownSince(since: number): [Note[], number] {
     const [all, last] = this.since(since);
-    return [all.filter((n) => n.from === "" && n.kind !== "pc" && n.kind !== "person" && !n.key.startsWith("seen:person:")), last];
+    return [all.filter((n) => n.from === "" && n.kind !== "pc" && !personal(n)), last];
   }
 
   /** Notes another PC of the mesh had (`from` its name): kept for phones, never shown here. */

@@ -117,6 +117,9 @@ function pc(name: string): Pc {
       execFileSync("git", ["-C", repo, "worktree", "remove", "--force", d]);
     },
     reindex: () => undefined,
+    ownPc: () => true,
+    limited: () => false,
+    arrived: () => undefined,
   });
   const scratch = join(root, "scratch");
   const project = new ProjectMove({ store, movepc: move, mesh, forward: async () => ({ status: 200, body: {} }), home, scratch, running: (id) => engine.running(id), icon: () => null, touch: () => undefined, sleep: () => Bun.sleep(2), pieceBytes: 64_000 });

@@ -122,6 +122,10 @@ test("every turn gets the machines server while the mesh has other PCs, on this 
     expect(guest?.machines).toMatchObject({ commander: "pc-2", memory_id: "m-1" });
     expect(guest?.overlay).toContain("guests");
     expect(guest?.note).toContain("commanded from another PC");
+    // Not while something of theirs may still run; then it's this PC's again.
+    h.engine.host.adopt?.(lead.id, null);
+    expect(ctx(lead, false)?.overlay).toContain("guests");
+    h.engine.host.limitSettled?.(lead.id);
     h.engine.host.adopt?.(lead.id, null);
     expect(ctx(lead, false)?.overlay ?? null).toBeNull();
   } finally {

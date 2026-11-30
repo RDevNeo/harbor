@@ -21,6 +21,7 @@ import {
   type Request,
 } from "./http.ts";
 import { APP_INBOX, deviceId, draftFileOf, POLL, safeName, type Hub, type Level, type PhoneClaims, type Via } from "./hub.ts";
+import { personal } from "./guest.ts";
 import { canon, isLoopback, parseIp } from "./ip.ts";
 import { now } from "./kv.ts";
 import { accept, legacy, privateIp, scopeKey, Throttle, type Conn, type Identity } from "./tls.ts";
@@ -43,6 +44,12 @@ export interface Call {
   token: string;
   device: string;
   global: boolean;
+  /** Made by this PC itself: its window, its control socket (the owner's only) or a tab. Set only where those calls are
+   *  made (hub.ts), never from anything a phone or another PC sends; not there, a call came from elsewhere. What only
+   *  this PC may do asks for this, never for an empty token: a forwarded call has none either. */
+  local?: true;
+  /** A mesh call's PC, by the TLS key its connection showed (mesh.ts). */
+  fp?: string;
   /** A call another PC forwarded (`/mesh/v1/call`): that PC, its context and who wrote there. */
   from?: CallFrom;
 }
@@ -50,6 +57,8 @@ export interface Call {
 export interface CallFrom {
   peer: string;
   name: string;
+  /** Its TLS key, as its connection showed it ("" not known): unlike its id, not something it says. */
+  fp?: string;
   ctx: unknown;
   sender: string;
   device: string;
@@ -89,6 +98,8 @@ export interface ApiDeps {
   uploadsDir: string;
   /** The app's routes (api.rs `api_route`), for every call not served here. */
   route: (call: Call) => Promise<Reply>;
+  /** Whether a phone's call is this PC's owner's (guest.ts `ownersCall`). Without it none is: no personal notes. */
+  owners?: (call: { token: string }) => boolean;
   account: Account | null;
   /** Hub's pairing (hubpair.ts): `POST /v1/pair {code, name}` from a phone's own key, with no token yet. */
   pair?: (code: string, fp: string, name: string) => { ok: true; token: string; pc: Json } | { ok: false; error: string };
@@ -624,7 +635,8 @@ export class Api {
     if (since !== null && notes) {
       const wait = typeof body.wait_ms === "number" && Number.isInteger(body.wait_ms) && body.wait_ms >= 0 ? Math.min(body.wait_ms, ALIVE_WAIT_MS) : 0;
       const [list, last] = since === 0 ? [[], notes.last()] : await notes.wait(since, wait);
-      out.notes = list as Json[];
+      // Whose phone it is as it's answered: it may have been removed while it waited.
+      out.notes = (list as Json[]).filter((n) => !personal(obj(n)) || (this.d.owners?.({ token }) ?? false));
       out.last = last;
     }
     return out;

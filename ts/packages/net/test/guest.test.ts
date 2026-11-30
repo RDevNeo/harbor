@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { guestAccess, guestJson, guestLevel } from "../src/guest.ts";
+import { guestAccess, guestJson, guestLevel, senderLevel, sendersAccess, ownersCall } from "../src/guest.ts";
 
 const pcs = [
   { id: "ts:igor-win", owner: "u_igor" },
@@ -50,4 +50,50 @@ describe("guest: someone else's phone on this PC", () => {
     expect(guestAccess("read", "full", ["full"], who)).toEqual({ why: "Fagner lets your chats only read on mac, and this account runs with full access only" });
     expect("why" in guestAccess("off", "plan", all, who)).toBe(true);
   });
+});
+
+describe("whose a call is (the tabs' routes)", () => {
+  const tokens = [
+    { token: "owner", fp: "f1", account: "u_owner" },
+    { token: "mate", fp: "f2", account: "u_mate" },
+    { token: "paired", fp: "f3", account: "hub:f3" },
+    { token: "posing", fp: "f4", account: "hub:f3" },
+    { token: "old", fp: "", account: "" },
+  ];
+  const mine = (token: string, over: { me?: string; paired?: string[]; from?: unknown; local?: true } = {}): boolean =>
+    ownersCall({ token, ...(over.local ? { local: over.local } : {}), ...("from" in over ? { from: over.from } : {}) }, { tokens, me: over.me ?? "u_owner", paired: (fp) => (over.paired ?? ["f3"]).includes(fp) });
+
+  test("this PC's own, its account's phones, and phones paired with it", () => {
+    expect(mine("", { local: true })).toBe(true);
+    for (const t of ["owner", "paired", "old"]) expect([t, mine(t)]).toEqual([t, true]);
+  });
+
+  test("nobody else's, nor what can't be told", () => {
+    for (const t of ["", "mate", "posing", "unknown"]) expect([t, mine(t)]).toEqual([t, false]);
+    expect(mine("paired", { paired: [] })).toBe(false);
+    expect(mine("owner", { me: "" })).toBe(false);
+    expect(mine("mate", { me: "" })).toBe(false);
+  });
+
+  test("never one another PC forwards, with or without a token", () => {
+    for (const t of ["", "owner", "paired"]) for (const from of [{ peer: "pc:b" }, null]) {
+      expect(mine(t, { from })).toBe(false);
+      expect(mine(t, { from, local: true })).toBe(false);
+    }
+  });
+});
+
+test("a sender's level: a PC's is its key's, never one it says; not known, the lowest set here", () => {
+  const pcs = [{ id: "pc:a", owner: "u_a", fp: "ka" }, { id: "pc:b", owner: "u_b", fp: "kb" }, { id: "pc:b2", owner: "u_b", fp: "kb2" }, { id: "pc:twice", owner: "u_b", fp: "ka" }];
+  const levels: Record<string, string> = { "pc:a": "full", "pc:b": "read", "pc:b2": "edit", "pc:twice": "edit" };
+  const at = (by: Parameters<typeof senderLevel>[0], set = Object.values(levels)) => senderLevel(by, { me: "u_me", pcs, levelOf: (pc) => levels[pc] ?? "full", set });
+  expect([at({ fp: "kb" }), at({ fp: "kb2" })]).toEqual(["read", "edit"]);
+  expect(at({ fp: "ka" })).toBe("edit");
+  // A phone's: the most any of that person's PCs gets.
+  expect([at({ phone: "u_b" }), at({ phone: "u_none" })]).toEqual(["edit", "full"]);
+  for (const by of [null, { fp: "" }, { fp: "not listed" }, { phone: "" }]) expect([at(by), at(by, []), at(by, ["full", "off"])]).toEqual(["read", "full", "off"]);
+  const choices = ["full", "edits", "plan"];
+  const access = (l: string[], asked: string, c = choices) => sendersAccess(l, asked, c, { me: "pc", owner: "Ana" });
+  expect([access(["full", "edit"], "full"), access(["full", "edit"], "plan"), access(["full"], "full")]).toEqual([{ access: "edits" }, { access: "plan" }, { access: "full" }]);
+  for (const r of [access(["full", "off"], "plan"), access([], "plan"), access(["made up"], "plan"), access(["read"], "full", ["full"])]) expect(r).toHaveProperty("why");
 });

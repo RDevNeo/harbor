@@ -39,6 +39,72 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   the background profile refresh. Saved usernames, the import and matching people Hub already knows stay.
 
 ### Fixed
+- **If Hub can't read a chat's saved limits, the chat is limited.** One that can't be read limits only its chat; if
+  Hub can't tell which chats they're for, every chat on this PC is limited. To take a chat back, write in it, then
+  write again once that ends. New chats, a first install and a normal update aren't affected.
+- **Moving chats and projects between PCs keeps a guest's limits.** A limited chat, or one with a limited sub-agent,
+  can't move to another PC or device, or be handed on, and its project stays too. Hub says which: write in it once
+  their work has ended, then move it. Only this PC's owner and their own PCs can have its chats and projects moved. A
+  chat from a PC that isn't yours comes limited until you write in it, in a new session with the conversation so far;
+  one with its own worktree doesn't come. Projects come only from your own PCs. A chat from your own PC on an older
+  Hub, or one taken over from a PC that's off, also starts limited until you write in it. A chat that comes here can
+  never replace another, and a limit stays when Hub gives a chat a new id. Which PCs are yours is told as before. Hub
+  needs no phone update for this.
+- **Computer use is never for a guest's chat, and another PC is known by its key.** While someone else's PC or phone
+  writes in a chat, it and its sub-agents can't see or use a screen, on this PC or another, checked on each use.
+  Another PC's chats use this screen only if the account service lists that PC's key as your account's, and only
+  yours. If one of your PCs is refused, sign in to Hub on it with this PC's account. This PC's own chats are unchanged.
+- **Patches are trusted, and their command buttons run, only by this PC's owner.** That's on this PC or the owner's own
+  phones connected to it, not through another PC. Other people still see a chat's patches and can use the buttons that
+  open a page or send a message. Nothing to update on the phone.
+- **How a chat runs is its PC's owner's to change, and a guest's turn never does more than their level allows.** A
+  chat's access, account, PC and fast mode, and a project's account, change only on the chat's own PC and its owner's
+  own phones connected to it. Someone else may set only the model and effort, and only in a chat they made here.
+  Through another PC, your own too, the rest is refused: change it on the chat's own PC. What Settings › Workspace lets
+  someone do is now checked each time a turn of theirs starts, also for the processes, sub-agents and chats it starts.
+  The lowest level counts when several people write, or when Hub can't tell whose PC it is. With "Nothing", their
+  messages run no turn, and the chat says why. Your own turns keep the chat's access. Nothing to update on the phone.
+- **The apps' accounts and agents' key requests are the owner's alone.** Gmail, Discord and WhatsApp accounts are seen
+  and changed, and key requests seen and answered, only on this PC or the owner's own phones connected to it. Other
+  PCs see that a chat asks for a key, not which one or why, and can only say no. While someone else's PC or phone
+  writes in a chat, its agent has no keys, not even one allowed there before. Signing in to Google from your phone
+  works as before. (The entry below says keys are allowed only on the PC. That's the phone app's cards, which only
+  have Deny; the phone API can also allow them, only for the owner's own phones.)
+- **Who this PC's owner is and what each PC may do here are changed only on this PC or the owner's own phones.**
+  That's their name and GitHub login, what's shared with each PC, and whether instructions go along. Other people's
+  phones are told only the owner can. Through another PC it's refused, and the message says to do it on this one.
+- **What someone else's PC or phone starts here keeps its limits.** A chat they write to is limited, as before, and so
+  is all it starts or wakes: chats it opens, sub-agents, forks, wake-ups, processes and webhooks. That's saved, so it
+  holds after a restart. Their messages wait for a turn of their own, and a turn with several people's messages is
+  limited. Writing in the chat takes it back, once their work has ended; until then your message is limited too, and
+  the chat says so. Their chats reach only their own team and other chats of the same verified person, never yours. Their
+  webhooks go only to the chat that made them, and this PC doesn't pass their changes on to another one. Other people's
+  phones now count too: no app sign-ins or memory of yours, and the same access levels as before. Your own chats and
+  how people join a shared chat are unchanged. Chats made before this stay as they were. Nothing to update on the phone.
+- **A chat commanded from someone else's PC doesn't get the `machines` tools where hub-machines is installed.** They
+  act as this PC's owner on the other PCs, so they're off wherever this PC's app sign-ins are, for its sub-agents too.
+  Claude is told so. This PC's own chats keep them. The same on Linux, macOS and Windows.
+- **Notifications of people's messages (Persons) go only to this PC's owner's phones.** The rule is the same as for
+  the Persons tab: phones signed in to this PC's account or paired with it. Other phones keep the notifications of
+  chats. Nothing to update on the phone.
+- **Pairing a phone is started, listed and undone only on this PC.** That's in its window or with `hub pair`. Hub now
+  goes by where a request really came from, for pairing and for Persons, Routine and Collector. Phones use a pairing
+  code as before, and those already paired stay paired.
+- **Routine: the Coach is always the same chat.** It's now known by its permanent id, not by a title or project name,
+  so renaming or moving it, or another chat called Coach, changes nothing. The Coach you have is kept, with its
+  messages. If Hub can't tell which chat it was, the Coach says so and picks none: the old chat, if it still exists,
+  stays in Projects, and your next message starts one new chat. Two messages at once, a failed send or a restart don't
+  make a second one. If more than one project is called creators, Hub asks you to keep that name on one before making
+  a new Coach chat. An import keeps this PC's Coach. The same on the PC and the phone, with nothing to update there.
+- **Persons, Routine and Collector answer only this PC's owner.** That's its own window, and phones signed in to this
+  PC's account or paired with it. Other people's phones and other PCs are told only the owner can use them here. If
+  your own phone says so, sign in on it with the PC's account, or pair it (`hub pair`). Other people's phones keep
+  their access to chats and projects. Nothing to update on the phone.
+- **A chat commanded from someone else's PC has the same limits on every CLI and device.** When this PC's app sign-ins
+  are off for such a chat, they're now off wherever it runs: with Claude, Codex or OpenCode, on this PC or on an SSH
+  device, and in the commands and servers Hub runs for it. It gets none of Hub's apps (connected or not) and not the
+  user's own Discord server. Its other servers stay, and on an SSH device its agent is told the apps are off. This
+  PC's own chats are unchanged. The same on Linux, macOS and Windows.
 - **Persons: someone saved by Discord username gets their chat, and Add person keeps their socials (PC and phone).**
   Saving a username now finds its user ID at once (exact match only, the section's Discord first; up to 4 s, and the
   person is saved either way). Found later, on connecting or after a friend request or DM, the ID is added without

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { type Account, type Engine, git, providers, Work } from "./packages/agents/src/index.ts";
+import { type Account, type Engine, git, providers, type SentBy, Work } from "./packages/agents/src/index.ts";
 import { bridge, connect, type ghapi, type ghmesh, ghwire, hookcert, machines, mcp, prs, version } from "./packages/mcp/src/index.ts";
 import {
   blocks,
@@ -34,6 +34,8 @@ export interface ServicesOptions {
   /** The new-chat composer's picks (account, model, effort), which Fix and Merge threads start from. */
   composer: () => { account: string; model: string; effort: string };
   accounts: () => readonly Account[];
+  /** Who a call is from when that's a guest, whose work here is limited (net's `PhoneRoutes.guestOf`). */
+  guestOf?: (call: Call) => SentBy | null;
   /** The first port the webhook listener tries; false: none, and no public webhook address either (ts/run.sh's offline mode). */
   hookPort?: number | false;
   /** This PC's Harbor update info and the phone app it serves, for the agents' version list. */
@@ -110,9 +112,11 @@ function hostPort(o: ServicesOptions, work: Work, slugs: Slugs, src: OwnerSource
       return o.accounts().filter((x) => x.kind === a.kind && x.bin !== null).length > 1 ? providers.short(a) : a.kind;
     },
     ctx: () => outgoingCtx(o.store, { home: env.HOME ?? homedir(), dataDir: env.XDG_DATA_HOME ?? "", hostname: hostname() }, src, null),
-    agentThread: async (global, start) => {
+    isGuest: (call) => (o.guestOf?.(call as Call) ?? null) !== null,
+    agentThread: async (global, start, call) => {
       const composer = o.composer();
-      const chat: Chat | null = start.kind === "merge" ? work.mergePr(start.project, start.pr, start.extra, composer) : work.fixIssue(start.project, start.issue, start.extra, composer);
+      const by = o.guestOf?.(call as Call) ?? null;
+      const chat: Chat | null = start.kind === "merge" ? work.mergePr(start.project, start.pr, start.extra, composer, by) : work.fixIssue(start.project, start.issue, start.extra, composer, by);
       if (!chat) return err(409, "no account to run the agent with");
       return { status: 200, body: global ? { id: chat.gid } : { id: chat.id, gid: chat.gid } };
     },
@@ -150,7 +154,7 @@ export async function startServices(o: ServicesOptions): Promise<Services> {
       const [m, v, a] = call.path;
       if (m !== "mesh" || v !== "v1") return null;
       if (a === "share" && call.method === "GET") return Promise.resolve({ status: 200, body: machines.serveShare(call.device).body as Json });
-      if (a === "tool" && call.method === "POST") return machines.serveTool(call.device, call.body).then((r) => ({ status: r.status, body: r.body as Json }));
+      if (a === "tool" && call.method === "POST") return machines.serveTool(call.device, call.body, call.fp ?? "").then((r) => ({ status: r.status, body: r.body as Json }));
       if (a === "issues") return asReply(gh.handle(call));
       return null;
     },

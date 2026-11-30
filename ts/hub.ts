@@ -50,7 +50,14 @@ import {
   directoryPcOwner,
   directoryPcWorkspaces,
   guestLevel,
+  hideAsks,
+  guestSignedIn,
+  localCall,
+  movesOut,
+  ownersCall,
+  ownersOnly,
   personWorkspace,
+  senderLevel,
   scopeHas,
   scopeHasDevice,
   isFound,
@@ -161,7 +168,7 @@ import { chatCloud, cloudLog } from "./cloudsync.ts";
 import { carrySource, ContinueHere } from "./continuehere.ts";
 import { desktop } from "./packages/os/src/index.ts";
 
-export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
+export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree" | "limitAccess" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
 
 export interface HubOptions {
   /** What peers and phones compare (advertised: older ones read only the first three numbers). */
@@ -763,6 +770,18 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       elsewhere: hub.elsewhere,
     });
   };
+  /** The account of the PC with this TLS key, as the account service lists it: a key it lists for two is nobody's. */
+  const accountOfKey = (fp: string): string => {
+    const d = account.directory();
+    const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
+    return fp !== "" && of.size === 1 ? ([...of][0] ?? "") : "";
+  };
+  /** Whether PC `peer`, whose connection has key `fp`, is the owner's own, where no message says: by the GitHub name it
+   *  gave this PC when asked at that key (the same rule as a message's, `guestSignedIn`). */
+  const ownPc = (peer: string, fp: string): boolean => {
+    const p = hub.mesh.peer(peer);
+    return p !== null && fp !== "" && p.fp === fp && guestSignedIn(p, githubOf(store, owners));
+  };
   const meshTurns = new MeshTurns({
     store,
     env: { dataDir: dataDir(env) },
@@ -776,6 +795,13 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       return p ? { online: p.online, dest: dest(p) } : null;
     },
     notice: (id, text) => engine?.notice(id, "users", text, GUEST_NOTICE),
+    // As the account service lists the PC with this key: a key it lists for two accounts is nobody's.
+    accountOf: (fp) => accountOfKey(fp),
+    levelOf: (by) => {
+      const d = account.directory();
+      return senderLevel(by, { me: account.account()?.id ?? "", pcs: [...d.workspaces.flatMap((w) => w.pcs), ...d.peers], levelOf: (pc) => machines.levelFor(store, pc), set: [...machines.levels(store).values()] });
+    },
+    owner: () => account.account()?.name ?? "",
   });
   const detectNow = (): void => {
     if (!engine || profile.running || !(profileFull || profile.want)) return;
@@ -814,7 +840,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     forks: (chat) => engine?.forksOf(chat) ?? [],
     queued: (chat) => engine?.queuedCount(chat) ?? 0,
     pr: prOf,
-    status: (chat) => phone.status(chat),
+    // (other PCs' copies, and whoever looks at them there, aren't told which keys are asked for)
+    status: (chat) => hideAsks(phone.status(chat)),
     worktree: (c) => {
       const w = engine?.worktreeOf(c) ?? null;
       return w === null ? null : basename(w);
@@ -824,7 +851,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     live: (chat) => {
       if (!engine) return null;
       const since = engine.runningSince(chat);
-      return since === null ? null : { running: true, sinceMs: since, queued: engine.queued(chat).length, status: phone.status(chat) };
+      return since === null ? null : { running: true, sinceMs: since, queued: engine.queued(chat).length, status: hideAsks(phone.status(chat)) };
     },
     store,
     hub,
@@ -937,6 +964,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     refresh: () => cloud.refresh(),
     carryNow: (hid, limitMs) => cloud.carryNow(hid, limitMs),
     syncing,
+    arrived: (c, from) => meshTurns.arrived(c, { peer: from, fp: hub.mesh.peer(from)?.fp ?? "", name: hub.mesh.nameOf(from) }),
+    regid: (c, gid) => meshTurns.regid(c, () => store.setGid(c.id, gid)),
   });
   ramMeter.start();
   const mesh = new Mesh({
@@ -1111,6 +1140,10 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       owner: () => account.account()?.name ?? "",
     },
     selfAccount: () => account.account()?.id ?? "",
+    owners: (call) => ownersOwn(call),
+    limits: (from) => meshTurns.limitsSender(from),
+    made: (id, from) => meshTurns.made(id, from),
+    tunes: (c, from) => meshTurns.tunes(c, from),
     projectPlace: (repo) => projectClones.place(repo),
     projectIcon: (repo) => projectIcons.hash(repo),
     store,
@@ -1193,13 +1226,13 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     if (!engine) throw new Error("the engine isn't started");
     return engine;
   };
-  // Computer use: always on here; another PC's chats only from PCs signed in to this PC's account (the directory's
-  // owner of that mesh id). A notification when an agent starts using the screen, and calls for another PC's screen
+  // Computer use: always on here, but in a guest's chat; another PC's chats only from PCs signed in to this PC's account
+  // (the directory's owner of their connection's key). A notification when an agent starts using the screen, and calls for another PC's screen
   // through the mesh.
   computer.setHost({
-    sameAccount: (peer) => {
+    sameAccount: (fp) => {
       const me = account.account()?.id ?? "";
-      return me !== "" && directoryPcOwner(account.directory(), peer) === me;
+      return me !== "" && accountOfKey(fp) === me;
     },
     started: (who, here) =>
       eng().host.notify?.(
@@ -1255,6 +1288,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     quietUnread: (id) => tabChats.some((w) => w.quiet(String(id))),
     turnContext: (chat, remote) => meshTurns.context(chat, remote),
     adopt: (id, from) => meshTurns.adopt(id, from),
+    ...meshTurns.hooks(),
     moving: (chat) => (move?.movingTo(chat) ?? null) !== null,
     hold: (chat, text, files, mentions) => move?.hold(chat, text, files, mentions) ?? false,
     prepare: (chat, prompt, files) => continueHere.prepare(chat, prompt, files),
@@ -1326,6 +1360,9 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     reindex: () => replica.reload(),
     adoptOff: (c) => (hub.mesh.on && hub.mesh.peer(c.home)?.online === true ? null : failover.adopt(c)),
     forget: (chat) => live.host.forgetWorkspace?.(chat),
+    ownPc,
+    limited: (c) => live.limitOf(c) !== null,
+    arrived: (c, from) => meshTurns.arrived(c, { ...from, name: hub.mesh.nameOf(from.peer) }),
     shareLevel: (peer) => machines.levelFor(store, peer),
     accessOf: (kind) => {
       const k = providers.kindOf(kindLabel(kind));
@@ -1413,7 +1450,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
   });
   receiver.load();
-  mesh.d.project = { route: (peer, sub, body) => receiver.route(peer, sub, body), piece: (peer, m, st, seq, data) => receiver.piece(peer, m, st, seq, data) };
+  // A project can't be limited as a chat can (its own chats here use its files and settings): only from the owner's own PCs.
+  const notOwn = err(403, "This PC takes projects only from its owner's own PCs. A chat can still be moved here: it runs with a guest's limits");
+  mesh.d.project = {
+    route: async (peer, sub, body, fp) => (ownPc(peer, fp) ? receiver.route(peer, sub, body) : notOwn),
+    piece: async (peer, m, st, seq, data, fp) => (ownPc(peer, fp) ? receiver.piece(peer, m, st, seq, data) : notOwn),
+  };
   const runOn = new RunOn({
     store,
     engine: live,
@@ -1447,7 +1489,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   phone.d.syncing = (id) => syncing.why(id);
   phone.d.move = { targetsJson: (chat) => mover.targetsJson(chat), movePc: (chat, pc, want) => mover.movePc(chat, pc, false, want ?? null) };
   phone.d.engine = {
-    linkContext: (id, text, src) => live.linkContext(id, text, src),
+    linkContext: (id, text, src, by) => live.linkContext(id, text, src, by),
     running: (id) => live.running(id),
     runningSince: (id) => live.runningSince(id),
     transcript: (id) => live.transcript(id),
@@ -1467,7 +1509,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     queuePromote: (id, q) => live.queuePromote(id, q),
     queueMove: (id, q, to) => live.queueMove(id, q, to),
-    queueUpdate: (id, q, text, mentions, editing) => live.queueUpdate(id, q, text, mentions, editing),
+    queueUpdate: (id, q, text, mentions, editing, from) => live.queueUpdate(id, q, text, mentions, editing, from),
     queueRemove: (id, q) => live.queueRemove(id, q),
     queueResume: (id) => live.queueResume(id),
     recap: (id) => live.recaps.shownFor(id),
@@ -1513,9 +1555,15 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     notifier.post("pc", `providers:${hub.mesh.me.id}`, text, "", "", false);
     providerPopup(text);
   });
+  /** This PC's owner's calls: the tabs' routes, and their phones' notifications of people's messages. */
+  const ownersOwn = (call: Pick<Call, "token" | "local" | "from">): boolean => ownersCall(call, { tokens: hub.tokens, me: account.account()?.id ?? "", paired: (fp) => pairing.byKey(fp) !== null });
   const route = async (call: Call): Promise<Reply> => {
     const updated = await updateRoute(o.updater ?? null, call, store);
     if (updated !== null) return updated;
+    if (ownersOnly(call) && !ownersOwn(call))
+      return err(403, call.from !== undefined ? `Not through another PC: only ${hub.mesh.me.name || hostname()} itself and its owner's own phones can do this` : `Only ${hub.mesh.me.name || hostname()} and its owner's own phones can do this`);
+    if (movesOut(call) && !ownersOwn(call) && !(call.from !== undefined && ownPc(call.from.peer, call.from.fp ?? "")))
+      return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can move its chats and projects to another PC, on it, their own phones or their own PCs`);
     const at = `${call.method} ${call.path.join("/")}`;
     if (at === "GET v1/voice") return ok(JSON.parse(JSON.stringify(dictate.status(hub.mesh.me.name))));
     if (at === "PUT v1/voice/settings") {
@@ -1526,9 +1574,10 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       dictate.setWords({ ...(typeof b.commands === "boolean" ? { commands: b.commands } : {}), ...(Array.isArray(b.dictionary) ? { dict: dictwords.parse(b.dictionary) } : {}) }, true);
       return ok(JSON.parse(JSON.stringify(dictate.status(hub.mesh.me.name))));
     }
-    // Hub's pairing: a code for `hub pair` (the control socket and the window only, never a phone's call).
+    // Hub's pairing: a code for `hub pair`, the paired phones and removing one, all for this PC alone (its window and
+    // control socket), and whatever is added here. A phone uses its code at POST /v1/pair (api.ts).
+    if (/^v1\/pair(\/|$)/.test(call.path.join("/")) && !localCall(call)) return err(403, "only on this PC");
     if (at === "POST v1/pair/start" || at === "GET v1/pair/devices" || at === "POST v1/pair/revoke") {
-      if (call.token !== "") return err(403, "only on this PC");
       if (at === "GET v1/pair/devices") return ok(asJson({ devices: pairing.devices().map((d) => ({ fp: d.fp, name: d.name, created: d.created })) }));
       if (at === "POST v1/pair/revoke") {
         const b = typeof call.body === "object" && call.body !== null ? (call.body as Record<string, unknown>) : {};
@@ -1542,7 +1591,11 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       const b = typeof call.body === "object" && call.body !== null && !Array.isArray(call.body) ? (call.body as Record<string, unknown>) : {};
       return ok({ text: await dictate.cleanupText(typeof b.text === "string" ? b.text : "") });
     }
-    // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes.
+    // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes. They are this PC's owner's alone (guest.ts):
+    // a new tab's routes are too, with nothing for it to do.
+    if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
+      if (!ownersOwn(call)) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
+    }
     for (const t of TAB_ENGINES) {
       const r = await t.route(call);
       if (r !== null) return r;
@@ -1552,7 +1605,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   phoneRoute = route;
   // Hub's tabs start once the routes they may call exist (a tab's failure is logged, never the hub's).
   const callHere = (method: string, path: string, query: Record<string, string> = {}, body: unknown = null): Promise<Reply> =>
-    route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false });
+    route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false, local: true });
   for (const t of TAB_ENGINES) {
     const dir = join(dataDir(env), t.id);
     try {
@@ -1589,6 +1642,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     id: () => id,
     uploadsDir,
     route,
+    owners: ownersOwn,
     account: hubPhoneAuth(pairing.auth(), STANDALONE ? null : account.phoneAuth()),
     pair: (code, fp, name) => {
       const r = pairing.pair(code, fp, name);
@@ -1630,7 +1684,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     reached: (ip) => portmap.reached(ip),
     env,
   });
-  services = await startServices({ store, hub, mesh, engine: live, version: o.version, env, versionsOwn: () => ({ update: versionsOwn().update, served: versionsOwn().served }), account, composer: () => catalog.defaults(), accounts: () => accounts, ...(offline ? { hookPort: false as const } : o.hookPort === undefined ? {} : { hookPort: o.hookPort }) });
+  services = await startServices({ store, hub, mesh, guestOf: (call) => phone.guestOf(call), engine: live, version: o.version, env, versionsOwn: () => ({ update: versionsOwn().update, served: versionsOwn().served }), account, composer: () => catalog.defaults(), accounts: () => accounts, ...(offline ? { hookPort: false as const } : o.hookPort === undefined ? {} : { hookPort: o.hookPort }) });
   if (!offline) void funnel.check();
   // HARBOR_OFFLINE_LISTEN=1 (a check of an offline copy, e.g. Person Hub's engine check): the phone API listens
   // anyway (on HARBOR_LISTEN), with no mesh.
@@ -1766,7 +1820,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     services,
     projectPlace: (repo) => projectClones.place(repo),
-    call: (method, path, query = {}, body = null) => route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false }),
+    call: (method, path, query = {}, body = null) => route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false, local: true }),
     transcribe: (wav, query = {}) => transcribeHere(wav, Object.entries(query), "hub api"),
     newWorktree: {
       make: (repo, base, about) => newWorktree.make(repo, base, about),

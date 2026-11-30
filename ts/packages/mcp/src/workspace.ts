@@ -235,14 +235,15 @@ const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jp
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-export async function call(cwd: string, chatId: number, name: string, a: unknown): Promise<Called> {
+/** `signedIn` false: its shell runs without this PC's sign-ins (a guest's turn). */
+export async function call(cwd: string, chatId: number, name: string, a: unknown, signedIn = true): Promise<Called> {
   const path = (k: string): string | undefined => {
     const p = argStr(a, k);
     return p === undefined ? undefined : resolve(cwd, p);
   };
   switch (name) {
     case "bash":
-      return bash(cwd, chatId, a);
+      return bash(cwd, chatId, a, signedIn);
     case "read": {
       const p = path("file_path");
       if (p === undefined) return text(false, "file_path is required");
@@ -376,7 +377,7 @@ function agentPathEnv(): Record<string, string> {
   return env;
 }
 
-async function bash(cwd: string, chatId: number, a: unknown): Promise<Called> {
+async function bash(cwd: string, chatId: number, a: unknown, signedIn: boolean): Promise<Called> {
   const command = argStr(a, "command");
   if (command === undefined || command.trim() === "") return text(false, "command is required");
   const kept = CWDS.get(chatId);
@@ -390,7 +391,7 @@ async function bash(cwd: string, chatId: number, a: unknown): Promise<Called> {
     } catch {
       return text(false, `cannot create ${log}`);
     }
-    const child = await shellCommand(`exec 2>&1\n${command}`, here, ["ignore", fd, fd]);
+    const child = await shellCommand(`exec 2>&1\n${command}`, here, ["ignore", fd, fd], signedIn);
     const failed = await new Promise<Error | null>((res) => {
       child.once("spawn", () => res(null));
       child.once("error", res);
@@ -407,7 +408,7 @@ async function bash(cwd: string, chatId: number, a: unknown): Promise<Called> {
   const file = platform() === "win32" ? pwd.replaceAll("\\", "/") : pwd;
   const script = `trap '${where} >| ${shQuote(file)} 2>/dev/null' EXIT\nexec 2>&1\n${command}`;
   const ms = Math.min(600_000, Math.max(1000, argUint(a, "timeout") ?? 120_000));
-  const r = await shell(script, here, ms);
+  const r = await shell(script, here, ms, signedIn);
   try {
     const d = readFileSync(pwd, "utf8").replace(/\n+$/, "");
     if (isDir(d)) CWDS.set(chatId, d);

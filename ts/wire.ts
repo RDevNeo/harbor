@@ -12,8 +12,8 @@ export function wire(): void {
   agent.integrate({
     servers: {
       claudeConfig: (chat, extra, apps, lazy) => mcp.claudeConfig(chat, extra as Extra, apps, lazy as mcp.Lazy | null | undefined),
-      claudeServers: (extra) => mcp.claudeServers(extra === null ? undefined : (extra as Extra[number])),
-      codexArgs: (chat, extra, lazy) => mcp.codexArgs(chat, extra as Extra, lazy as mcp.CodexLazy | null | undefined),
+      claudeServers: (extra, apps) => mcp.claudeServers(extra === null ? undefined : (extra as Extra[number]), apps),
+      codexArgs: (chat, extra, lazy, apps) => mcp.codexArgs(chat, extra as Extra, lazy as mcp.CodexLazy | null, apps),
       machinesName: machines.NAME,
       ownApps: apps.APPS.filter((a) => a.mcp.kind === "harbor").map((a) => a.id),
     },

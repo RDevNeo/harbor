@@ -67,13 +67,14 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       e.transcript(target.id).items.push({ kind: "message", from, to: target.name, text });
       e.persist(target.id);
       const busy = e.turns.has(target.id);
-      e.trigger(target.id, `[message from ${from}] ${text}`, true);
+      e.trigger(target.id, `[message from ${from}] ${text}`, true, e.told(target.id, me.id));
       return busy
         ? `Delivered to ${target.name}. It is busy; it will see it with read_messages or right after its turn.`
         : `Delivered to ${target.name}; it is working on it now.`;
     }
     case "start_process": {
-      if (me.access !== "full") throw new Error(`start_process needs full access; this chat is ${accessLabel("Claude", me.access)}`);
+      const access = accessOf(e, me);
+      if (access !== "full") throw new Error(`start_process needs full access; this chat is ${accessLabel("Claude", access)}`);
       const name = [...arg(a, "name")].filter((c) => /^[\p{L}\p{N}_-]$/u.test(c)).slice(0, 32).join("");
       const cmd = arg(a, "command");
       if (name === "" || cmd === "") throw new Error("name and command are required");
@@ -84,6 +85,7 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       const c = arg(a, "cwd");
       const cwd = c === "" ? base : isAbsolute(c) ? c : join(base, c);
       const p = await procs.spawn(e.store, { name, cmd, cwd, repoId, lead: leadId, owner: me.id }, (ev) => e.onProcEvent(ev));
+      e.origins.set("proc", p.id, e.originOf(me));
       e.procs = e.procs.filter((x) => !(x.lead === leadId && x.name === name));
       e.dropEnded(leadId, name);
       e.procs.push(p);
@@ -117,8 +119,10 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       return list.length === 0 ? "No processes." : list.join("\n");
     }
     case "read_messages": {
-      const q = [...(e.pending.get(me.id) ?? []), ...e.takeMessages(me.id)];
-      e.pending.delete(me.id);
+      // What waits may be a guest's, which an owner's running turn doesn't take in: it's the next turn's.
+      const pending = e.mayRead(me.id) ? (e.pending.get(me.id) ?? []) : [];
+      const q = [...pending, ...e.takeMessages(me.id)];
+      if (pending.length > 0) e.pending.delete(me.id);
       return q.length === 0 ? "No new messages." : q.join("\n\n");
     }
   }
@@ -134,10 +138,9 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       return chats.map((c) => `- id ${c.id} ${oc.quoted(c.title)}${c.id === me.id ? " (this chat)" : ""} [${statusWords(e, c)}] ${e.chatLink(c)}${queuedLine(e, me, c)}`).join("\n");
     }
     case "find_chats": {
-      const who = commander(e, me);
       const hits = oc.matching(e.chats, arg(a, "query"), (c) => {
         const l = c.role === "sub" ? (c.parent === null ? undefined : e.chat(c.parent)) : c;
-        return l !== undefined && commander(e, l) === who;
+        return l !== undefined && sees(e, me, l) && sees(e, me, c);
       });
       if (hits.length === 0) return "No chat matches. Try fewer or other words.";
       return hits
@@ -236,6 +239,7 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       const reason = arg(a, "reason");
       const at = now() + Math.trunc(minutes * 60);
       const id = e.store.addTimer(leadId, at, reason);
+      e.origins.set("timer", id, e.originOf(me));
       e.timers.push({ id, chatId: leadId, at, reason });
       e.changed(leadId);
       return `Snoozed until ${team.localHm(at)} (in ${team.until(at)}). End your turn now; you will get a [wake] message.`;
@@ -251,16 +255,18 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
       const name = [...arg(a, "name")].filter((c) => /^[\p{L}\p{N}_-]$/u.test(c)).slice(0, 32).join("");
       if (name === "") throw new Error("name is empty");
       const repo = project();
-      if (e.webhooks.some((w) => w.repoId === repo && w.name === name)) throw new Error(`webhook '${name}' already exists; use list_webhooks`);
+      if (e.webhooks.some((w) => w.repoId === repo && w.name === name)) throw new Error(`webhook '${name}' already exists; use ${e.limitOf(me) === null ? "list_webhooks" : "another name"}`);
       const token = randomHex(20);
       e.store.addWebhook(repo, name, token, arg(a, "description"));
       e.webhooks = e.store.webhooks();
+      const made = e.webhooks.find((w) => w.token === token);
+      if (made) e.origins.set("hook", made.id, e.originOf(me));
       const [local, pub] = e.hookUrl(token);
       if (pub !== null) return `Webhook '${name}' created.\nPublic URL: ${pub}\n(Local: ${local})`;
       return `Webhook '${name}' created, but the public URL is not enabled yet. Only this machine can reach it: ${local}\nTell the user to turn on public webhooks in Hub › Settings › Webhooks; the URL will then be https://<this PC's public name>/hooks/${token}.`;
     }
     case "list_webhooks": {
-      const list = e.webhooks.filter((w) => w.repoId === repoId).map((w) => {
+      const list = e.webhooks.filter((w) => w.repoId === repoId && usesHook(e, me, w.id)).map((w) => {
         const [local, pub] = e.hookUrl(w.token);
         return `- ${w.name} (${w.hits} calls): ${pub ?? local}`;
       });
@@ -269,8 +275,9 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
     case "delete_webhook": {
       const name = arg(a, "name");
       const repo = project();
-      const w = e.webhooks.find((x) => x.repoId === repo && x.name === name);
+      const w = e.webhooks.find((x) => x.repoId === repo && x.name === name && usesHook(e, me, x.id));
       if (!w) throw new Error("no such webhook");
+      e.origins.set("hook", w.id, null);
       e.store.deleteWebhook(w.id);
       e.webhooks = e.store.webhooks();
       return `Deleted webhook '${name}'.`;
@@ -279,8 +286,28 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
   throw new Error(`unknown tool '${tool}'`);
 }
 
-export function commander(e: Engine, c: Chat): string {
-  return e.host.commander?.(c) ?? "";
+/**
+ * Whether `me`'s agent may see and message chat `c`. This PC's own chats: all. A guest's: its own team, and chats of the
+ * same person when Hub could verify who that is; never this PC's own or another guest's.
+ */
+export function sees(e: Engine, me: Chat, c: Chat): boolean {
+  const mine = e.limitOf(me);
+  if (mine === null || c.id === me.id || (e.leadFor(me) !== null && e.leadFor(me) === e.leadFor(c))) return true;
+  const theirs = e.limitOf(c);
+  return mine.key !== "" && theirs !== null && theirs.key === mine.key;
+}
+
+/** What chat `me`'s agent may do now, and so at most what it starts. */
+function accessOf(e: Engine, me: Chat): Chat["access"] {
+  const access = e.accessNow(me);
+  if (access === null) throw new Error("this PC's owner doesn't let this chat run here");
+  return access as Chat["access"];
+}
+
+/** Whether `me`'s agent may use a webhook (its address reaches the chat it goes to): a guest's, only its own chat's. */
+function usesHook(e: Engine, me: Chat, hook: number): boolean {
+  if (e.limitOf(me) === null) return true;
+  return e.origins.get("hook", hook)?.chat === me.gid;
 }
 
 export function homeName(e: Engine, c: Chat): string {
@@ -289,8 +316,7 @@ export function homeName(e: Engine, c: Chat): string {
 
 /** This PC's chats of `repo` that `me` may see and message: leads run here, for the same person. */
 export function chatsFor(e: Engine, me: Chat, repo: number | null): Chat[] {
-  const who = commander(e, me);
-  return e.chats.filter((c) => c.role === "lead" && c.repoId === repo && c.home === "" && commander(e, c) === who).sort((x, y) => y.updated - x.updated);
+  return e.chats.filter((c) => c.role === "lead" && c.repoId === repo && c.home === "" && sees(e, me, c)).sort((x, y) => y.updated - x.updated);
 }
 
 /** The project a tool call names (`project`), or the calling chat's. */
@@ -354,6 +380,7 @@ export async function openChat(e: Engine, me: Chat, a: unknown): Promise<string>
   e.autoTurns.set(repo ?? 0, q);
   if (q.length >= team.AUTO_TURNS_PER_HOUR) throw new Error("too many automatic turns in this project in the last hour: ask the user instead");
   q.push(t);
+  if (elsewhere && e.limitOf(me) !== null) throw new Error("this chat is commanded from another PC: it opens chats only on this one");
   if (elsewhere) {
     if (!e.host.openElsewhere) throw new Error(`no PC named '${machine}'. PCs: ${homeName(e, me)}`);
     return e.host.openElsewhere(me, machine, a);
@@ -366,7 +393,8 @@ export async function openChat(e: Engine, me: Chat, a: unknown): Promise<string>
   const same = account === me.account;
   const model = arg(a, "model") || (same ? me.model : "");
   const effort = arg(a, "effort") || (same ? me.effort : "");
-  const fresh = e.newThread(repo, prompt, { account, model, effort, access: me.access, device: acc.kind === "Claude" ? me.device : "" });
+  const fresh = e.newThread(repo, prompt, { account, model, effort, access: accessOf(e, me), device: acc.kind === "Claude" ? me.device : "" });
+  e.born(fresh, me);
   if (title !== "") fresh.title = title;
   e.notice(fresh.id, "chat", oc.openedBy(me.title), `${oc.LINK}${me.gid}`);
   e.notice(me.id, "chat", `Opened ${oc.quoted(fresh.title)}`, `${oc.LINK}${fresh.gid}`);
@@ -380,10 +408,10 @@ export async function openChat(e: Engine, me: Chat, a: unknown): Promise<string>
 /** A lead chat of this PC `me` may message (by id or title), for message_chat and unqueue_message. */
 function chatTarget(e: Engine, me: Chat, which: string): Chat {
   const target = oc.findChat(
-    e.chats.filter((c) => c.role === "lead" && c.home === ""),
+    e.chats.filter((c) => c.role === "lead" && c.home === "" && sees(e, me, c)),
     which,
   );
-  if (!target || commander(e, target) !== commander(e, me)) throw new Error(`no chat '${which}'. Use list_chats.`);
+  if (!target) throw new Error(`no chat '${which}'. Use list_chats.`);
   return target;
 }
 
@@ -474,8 +502,9 @@ export async function spawnAgent(e: Engine, me: Chat, leadId: number, a: unknown
   const accountId = acc.id;
   if (acc.bin === null) throw new Error(`${acc.kind} is not installed`);
   const model = arg(a, "model") || (acc.kind === "Claude" ? me.model : "");
-  const access = team.subAccess(me.access, acc.kind);
-  if (access === null) throw new Error(`${acc.kind} has no ${accessLabel("Claude", me.access)} access; pick another account`);
+  const mine = accessOf(e, me);
+  const access = team.subAccess(mine, acc.kind);
+  if (access === null) throw new Error(`${acc.kind} has no ${accessLabel("Claude", mine)} access; pick another account`);
   const pre = acc.kind === "Claude";
   const title = [...(arg(a, "title") || (task.split("\n")[0] ?? ""))].slice(0, 80).join("");
   // Its own worktree and branch, so agents working in parallel don't collide in one folder: made before the agent, which starts in it.
@@ -508,6 +537,7 @@ export async function spawnAgent(e: Engine, me: Chat, leadId: number, a: unknown
     retired: false,
   });
   e.chats.push(chat);
+  e.born(chat, me);
   if (made !== null) {
     e.store.set(`worktree:${chat.id}`, made.dir);
     e.notice(chat.id, "worktree", `Working in its own worktree · ${basename(made.dir)} on branch ${made.branch} (from ${made.base})`, `Folder: ${made.dir}`);

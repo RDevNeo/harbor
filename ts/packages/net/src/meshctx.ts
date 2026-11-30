@@ -1,3 +1,4 @@
+import type { LimitedBy } from "./guest.ts";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -236,6 +237,18 @@ export interface Guest {
   memory_id: string;
   /** It sent no instructions or memory (turned off there, or a Harbor before 0.44). */
   off: boolean;
+  /** Who it is, as this PC could check (meshturns.ts `who`); "" or not there when it couldn't, or for several at once. */
+  who?: string;
+  /** Something of theirs waits or runs: this PC's person takes the chat back only once it's done. Not there (kept by an
+   *  earlier Hub): it may. */
+  open?: boolean;
+  /** The chat's permanent id: its row id may be another chat's later. */
+  gid?: string;
+  /** Whose work is in it since its person last had it: their levels bound its turns (guest.ts `senderLevel`). Not there
+   *  or empty (kept by an earlier Hub): not known. */
+  by?: LimitedBy[];
+  /** `who` made the chat: theirs to set its model and effort. */
+  made?: boolean;
 }
 
 function sameGuest(a: Guest, b: Guest): boolean {
@@ -378,29 +391,58 @@ function guestJson(g: Guest): Ordered {
     ["github", g.github],
     ["memory_id", g.memory_id],
     ["off", g.off],
+    ...(g.who === undefined ? [] : [["who", g.who] as [string, Json]]),
+    ...(g.open === undefined ? [] : [["open", g.open] as [string, Json]]),
+    ...(g.gid === undefined ? [] : [["gid", g.gid] as [string, Json]]),
+    ...(g.by === undefined ? [] : [["by", g.by.map((x): Json => ({ ...x }))] as [string, Json]]),
+    ...(g.made === true ? [["made", true] as [string, Json]] : []),
   ]);
 }
 
 /** The chats commanded from other PCs, as saved. */
-export function loadGuests(kv: Kv): Map<number, Guest> {
-  const out = new Map<number, Guest>();
+/** One of a guest's `by` as kept; unreadable: a PC not known. */
+export function senderOf(v: unknown): LimitedBy {
+  if (isObject(v) && typeof v.phone === "string") return { phone: v.phone };
+  return { fp: isObject(v) && typeof v.fp === "string" ? v.fp : "" };
+}
+
+/** A guest whose record can't be read: nobody's, so limited. */
+export const unreadGuest = (): Guest => ({ peer: "unknown", name: "another PC", owner: "", github: "", memory_id: "", off: true, who: "", by: [] });
+
+/** The chats' guests as saved. One that can't be read is nobody's (`unreadGuest`). `lost`: there were some that can't be
+ *  told apart, so any chat there is may be a guest's. Nothing saved: none. */
+export function loadGuests(kv: Kv): { guests: Map<number, Guest>; lost: boolean } {
+  const guests = new Map<number, Guest>();
   const t = kv.get(GUESTS_KEY);
-  if (t === null) return out;
+  if (t === null) return { guests, lost: false };
+  let v: unknown;
   try {
-    const v: unknown = JSON.parse(t);
-    if (!isObject(v)) return out;
-    for (const [id, g] of Object.entries(v)) {
-      if (!isObject(g) || typeof g.peer !== "string" || typeof g.name !== "string" || !/^-?\d+$/.test(id)) return new Map();
-      // serde: a field that is there must have its type.
-      const s = (k: string): string | null => (g[k] === undefined ? "" : typeof g[k] === "string" ? (g[k] as string) : null);
-      const [owner, github, memoryId] = [s("owner"), s("github"), s("memory_id")];
-      if (owner === null || github === null || memoryId === null || (g.off !== undefined && typeof g.off !== "boolean")) return new Map();
-      out.set(Number(id), { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true });
-    }
+    v = JSON.parse(t);
   } catch {
-    return new Map();
+    return { guests, lost: true };
   }
-  return out;
+  if (!isObject(v)) return { guests, lost: true };
+  let lost = false;
+  for (const [id, g] of Object.entries(v)) {
+    if (/^-?\d+$/.test(id)) guests.set(Number(id), savedGuest(g) ?? unreadGuest());
+    else lost = true;
+  }
+  return { guests, lost };
+}
+
+function savedGuest(g: unknown): Guest | null {
+  if (!isObject(g) || typeof g.peer !== "string" || typeof g.name !== "string") return null;
+  // serde: a field that is there must have its type.
+  const s = (k: string): string | null => (g[k] === undefined ? "" : typeof g[k] === "string" ? (g[k] as string) : null);
+  const [owner, github, memoryId] = [s("owner"), s("github"), s("memory_id")];
+  if (owner === null || github === null || memoryId === null || (g.off !== undefined && typeof g.off !== "boolean")) return null;
+  const guest: Guest = { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true };
+  if (typeof g.who === "string") guest.who = g.who;
+  if (typeof g.open === "boolean") guest.open = g.open;
+  if (typeof g.gid === "string") guest.gid = g.gid;
+  if (g.made === true) guest.made = true;
+  if (Array.isArray(g.by)) guest.by = g.by.map(senderOf);
+  return guest;
 }
 
 export function saveGuests(kv: Kv, guests: ReadonlyMap<number, Guest>): void {
@@ -409,13 +451,15 @@ export function saveGuests(kv: Kv, guests: ReadonlyMap<number, Guest>): void {
 }
 
 /** Told to a guest turn's agent: whose chat it is and what that means here. */
-export function guestNote(g: Guest, me: string, signedIn: boolean): string {
+export function guestNote(g: Guest, me: string, signedIn: boolean, remote = false): string {
   const who = g.owner === "" ? `the person at '${g.name}'` : `${g.owner} (at '${g.name}')`;
   let s = `This chat is commanded from another PC of the user's Hub mesh: you work for ${who}, not for the owner of '${me}', the PC you run on. `;
   if (g.off) s += `'${g.name}' sent no user instructions or memory, so none are loaded; '${me}'s own aren't either. `;
   else s += `The user instructions, auto-memory and settings loaded are theirs, sent by Hub from '${g.name}'; memory you save goes back there. `;
   s += `'${me}' only lends its compute, files and tools: paths are '${me}' paths.`;
-  if (!signedIn) s += ` '${me}'s GitHub and app sign-ins belong to its owner, so they are off in this chat (gh is signed out).`;
+  // On an SSH device gh is that device's own: only what comes from this PC is off.
+  if (!signedIn && remote) s += ` '${me}'s app sign-ins belong to its owner, so its apps, and its GitHub login in commands run on it, are off in this chat.`;
+  else if (!signedIn) s += ` '${me}'s GitHub and app sign-ins belong to its owner, so they are off in this chat (gh is signed out).`;
   return s;
 }
 
@@ -714,12 +758,17 @@ export function guestOf(guests: ReadonlyMap<number, Guest>, chat: { id: number; 
   return guests.get(chat.id) ?? (chat.parent === null ? null : (guests.get(chat.parent) ?? null));
 }
 
-/** The guest part of a turn's context (`remote`: it runs on an SSH device): the note, the overlay and whether this PC's sign-ins stay on. */
-export function guestTurn(a: { env: Pick<CtxEnv, "dataDir">; guest: Guest; me: string; hostGithub: string; remote: boolean; note: string }): { note: string; overlay: string | null; signedIn: boolean } {
+/** Whether this PC's sign-ins stay on for a guest (its person is taken for this PC's): else its chats are limited. */
+export function guestSignedIn(g: Pick<Guest, "github">, hostGithub: string): boolean {
+  return g.github !== "" && g.github.toLowerCase() === hostGithub.toLowerCase();
+}
+
+/** The guest part of a turn's context (`remote`: it runs on an SSH device, with no overlay): that it is one, the note, the overlay and whether this PC's sign-ins stay on (wherever it runs). */
+export function guestTurn(a: { env: Pick<CtxEnv, "dataDir">; guest: Guest; me: string; hostGithub: string; remote: boolean; note: string }): { guest: true; note: string; overlay: string | null; signedIn: boolean } {
   const g = a.guest;
-  const same = g.github !== "" && g.github.toLowerCase() === a.hostGithub.toLowerCase();
-  const note = `${guestNote(g, a.me, same || a.remote)}\n\n${a.note}`.trim();
-  return a.remote ? { note, overlay: null, signedIn: false } : { note, overlay: overlay(a.env, g.peer), signedIn: same };
+  const same = guestSignedIn(g, a.hostGithub);
+  const note = `${guestNote(g, a.me, same, a.remote)}\n\n${a.note}`.trim();
+  return { guest: true, note, overlay: a.remote ? null : overlay(a.env, g.peer), signedIn: same };
 }
 
 /** `PATCH /v1/people` hooks: what the body can ask beyond the kv writes. */

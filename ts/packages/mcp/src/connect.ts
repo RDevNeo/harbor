@@ -25,14 +25,16 @@ export function deliverHook(engine: Engine, h: Hook, ensureLead?: (repo: number)
   }
   engine.store.hitWebhook(wh.id);
   engine.webhooks = engine.store.webhooks();
-  const lead = engine.mainChat(wh.repoId) ?? engine.leadOf(wh.repoId) ?? ensureLead?.(wh.repoId);
+  // One a guest's chat made goes to that chat alone, limited, never to the project's main one.
+  const from = engine.origins.get("hook", wh.id);
+  const lead = from !== null ? engine.chats.find((c) => c.gid !== "" && c.gid === from.chat && !c.retired)?.id : (engine.mainChat(wh.repoId) ?? engine.leadOf(wh.repoId) ?? ensureLead?.(wh.repoId));
   if (lead === undefined || lead === null) return false;
   const headers = h.headers.map(([k, v]) => `${k}: ${v}`).join("\n");
   const body = team.clip(h.body, 8000);
   const event = h.headers.find(([k]) => k.endsWith("-event"))?.[1];
   engine.notice(lead, "webhook", `Webhook ${wh.name}${event === undefined ? "" : ` · ${event}`}`, `${h.method} ${wh.name}\n${headers}\n\n${body}`);
   const request = team.untrusted("webhook request", `${headers}\n\nBody:\n${body}`);
-  engine.trigger(lead, `[webhook ${wh.name}] ${h.method} request received.\n${request}`, true);
+  engine.trigger(lead, `[webhook ${wh.name}] ${h.method} request received.\n${request}`, true, from?.by ?? null);
   return true;
 }
 

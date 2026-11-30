@@ -247,12 +247,16 @@ function mcpServer(a: (typeof APPS)[number], tok: string): Json {
   }
 }
 
-export async function claudeServers(extra?: [string, Json]): Promise<Record<string, Json>> {
+/**
+ * The local servers that are on and the signed-in apps. `apps` false (a chat commanded from another PC): none of Hub's
+ * apps, connected or not, nor a local server for the same service (the user's own Discord one: it acts as them too).
+ */
+export async function claudeServers(extra?: [string, Json], apps = true): Promise<Record<string, Json>> {
   const m: Record<string, Json> = {};
   for (const { local, def } of locals()) {
-    if (def && !isOff(local.id) && !shadowed(local.id)) m[def[0]] = def[1];
+    if (def && !isOff(local.id) && !shadowed(local.id) && (apps || app(local.id) === undefined)) m[def[0]] = def[1];
   }
-  for (const a of APPS) {
+  for (const a of apps ? APPS : []) {
     const tok = await token(a.id);
     if (tok === undefined) continue;
     m[a.id] = mcpServer(a, tok);
@@ -288,11 +292,8 @@ function lazyable(v: Json, apps: boolean): boolean {
  * on, the signed-in apps and `extra` (Harbor's team server). Written 0600, since it holds tokens.
  */
 export async function claudeConfig(chatId: number, extra: [string, Json][], apps: boolean, lazy?: Lazy | null): Promise<string> {
-  const m = await claudeServers();
+  const m = await claudeServers(undefined, apps);
   for (const [k, v] of extra) m[k] = v;
-  if (!apps) {
-    for (const k of Object.keys(m)) if (app(k) !== undefined && signedIn(k)) delete m[k];
-  }
   // Harbor's own apps learn their chat: Discord shows a captcha its call hits in this chat.
   for (const [k, v] of Object.entries(m)) {
     if (app(k)?.mcp.kind === "harbor" && typeof v === "object" && v !== null && !Array.isArray(v)) m[k] = { ...v, env: { HARBOR_CHAT_ID: String(chatId) } };
@@ -411,12 +412,14 @@ function codexTwin(name: string, taken: ReadonlySet<string>): string | null {
  * the signed-in apps and `extra` (the team server) added. All in one `mcp_servers={…}`: Codex splits a dotted key at
  * every dot (`mcp_servers."Roblox Studio".enabled` names no server), and a later `mcp_servers=` replaces an earlier one.
  * With `lazy`, stdio servers go on the turn's bridge grant and start only when a tool is called, as for Claude.
+ * `apps` false (a chat commanded from another PC): the limits of `claudeServers`, and only Hub's team server goes
+ * through the bridge (`lazyable`); Codex starts the local ones itself, without this PC's sign-ins.
  */
-export async function codexArgs(chatId = 0, extra: [string, Json][] = [], lazy?: CodexLazy | null): Promise<string[]> {
+export async function codexArgs(chatId = 0, extra: [string, Json][] = [], lazy?: CodexLazy | null, apps = true): Promise<string[]> {
   const user = codexServers();
   const m: Record<string, Json> = {};
   const signed: [(typeof APPS)[number], string][] = [];
-  for (const a of APPS) {
+  for (const a of apps ? APPS : []) {
     const tok = await token(a.id);
     if (tok !== undefined) signed.push([a, tok]);
   }
@@ -425,11 +428,11 @@ export async function codexArgs(chatId = 0, extra: [string, Json][] = [], lazy?:
   const url = (name: string, keep: Record<string, Json> = {}): Json => (lazy ? { ...keep, url: `${lazy.base}${urlEncode(name)}`, bearer_token_env_var: lazy.tokenVar, enabled: true } : {});
   for (const k of user.names) {
     const l = localFor(k);
-    if (!(l && !isOff(l.id) && !shadowed(l.id))) {
+    if (!(l && !isOff(l.id) && !shadowed(l.id) && (apps || app(l.id) === undefined))) {
       m[k] = { enabled: false };
       continue;
     }
-    const lz = lazy ? codexLazyable(user.defs?.[k]) : null;
+    const lz = lazy && apps ? codexLazyable(user.defs?.[k]) : null;
     const twin = lz ? codexTwin(k, taken) : null;
     if (!lazy || !lz || twin === null || tomlValue(lz.keep) === null) continue;
     taken.add(twin);
@@ -439,7 +442,7 @@ export async function codexArgs(chatId = 0, extra: [string, Json][] = [], lazy?:
   }
   const stdio = (k: string, v: Json): void => {
     // The bridge serves it unless the user's own entry of that name is a stdio one (a URL can't go on it).
-    if (lazy && !userStdio(k) && isObject(v) && typeof v.command === "string") {
+    if (lazy && !userStdio(k) && isObject(v) && typeof v.command === "string" && (apps || lazyable(v, false))) {
       lazy.servers[k] = v;
       m[k] = url(k);
       return;

@@ -279,7 +279,7 @@ describe("command lines per provider", () => {
   });
 
   test("a guest turn runs in its overlay with the account's login named for the runner", async () => {
-    const { cmd } = await agent.build(spec({ account: claude({ configDir: "/x/.claude2" }), context: { overlay: "/g/pc-b", signedIn: false, note: "who is who", machines: null } }));
+    const { cmd } = await agent.build(spec({ account: claude({ configDir: "/x/.claude2" }), context: { overlay: "/g/pc-b", guest: true, signedIn: false, note: "who is who", machines: null } }));
     expect(cmd.env.get("CLAUDE_CONFIG_DIR")).toBe("/g/pc-b");
     expect(cmd.env.get("HARBOR_GUEST_LOGIN")).toBe("/x/.claude2");
     expect(cmd.env.get("HARBOR_GUEST_APPS")).toBe("0");
@@ -420,5 +420,14 @@ test("a saved grant reads back from bridge.json", () => {
   const dir = join(base, "grant");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "bridge.json"), text);
+  expect(agent.savedGrant(dir)).toEqual(g);
+  // A guest's limit is kept; anything but true there is one.
+  const guest = agent.grantJson({ ...g, signed_in: false });
+  expect(guest).toBe(text.replace('"machines":null}', '"machines":null,"signed_in":false}'));
+  for (const v of ["false", "null", '"yes"', "0"]) {
+    writeFileSync(join(dir, "bridge.json"), guest.replace('"signed_in":false', `"signed_in":${v}`));
+    expect([v, agent.savedGrant(dir)]).toEqual([v, { ...g, signed_in: false }]);
+  }
+  writeFileSync(join(dir, "bridge.json"), guest.replace('"signed_in":false', '"signed_in":true'));
   expect(agent.savedGrant(dir)).toEqual(g);
 });
