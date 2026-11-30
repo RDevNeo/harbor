@@ -468,19 +468,20 @@ seed.close();
 // This tree's version: the app compares it with its own.
 const version = (JSON.parse(await Bun.file(join(import.meta.dirname, "../package.json")).text()) as { version: string }).version;
 const h = await startHub({ version, hookPort: false });
-// Settings › Connections' made-up statuses and sign-ins (the registry above): a Discord of yours at its sign-in page, a
-// Gmail Google signed out, an Instagram whose session ended, the rest ready; WhatsApp's Add shows a made-up code.
+// Settings › Connections' made-up statuses and sign-ins (the registry above): a Discord of yours at its sign-in page and a
+// Gmail Google signed out (both hidden), an Instagram whose session ended, the rest ready; WhatsApp's Add shows a made-up code.
 {
-  const RIG_STATUS: Record<string, { ready: boolean; note: string; host?: string; live: boolean }> = {
-    acc_rig_d3: { ready: false, note: "Not signed in yet: Sign in", host: "login", live: true },
-    acc_rig_g2: { ready: false, note: "Google signed this session out: connect Gmail again", live: true },
+  const RIG_STATUS: Record<string, { ready: boolean; note: string; host?: string; live: boolean; signedOut?: boolean }> = {
+    // (signed out: no card on the PC or the phone; Add signs them in again)
+    acc_rig_d3: { ready: false, note: "Sign in on the MacBook", host: "login", live: true, signedOut: true },
+    acc_rig_g2: { ready: false, note: "Google signed this session out: connect Gmail again", live: true, signedOut: true },
     acc_rig_i1: { ready: false, note: "Instagram ended this session: paste a new one", live: true },
   };
   const svc = (await import("../tabs/persons/engine.ts")).personsService() as unknown as Record<string, unknown> | null;
   if (svc) {
     const adds = new Map<string, number>();
     Object.assign(svc, {
-      statusOf: async (a: { id: string }) => RIG_STATUS[a.id] ?? { ready: true, note: "", live: true },
+      statusOf: async (a: { id: string }) => RIG_STATUS[a.id] ?? { ready: true, note: "", live: true, signedOut: false },
       signOutKeepChats: async () => {},
       connect: () => {},
       setSession: async () => {},

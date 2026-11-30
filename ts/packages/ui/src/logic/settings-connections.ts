@@ -5,6 +5,10 @@
 // named by itself "discord2", "discord3"…, then its sign-in straight away). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
 // Collector), not here; Hub's AI may use them all.
 //
+// A Discord, Gmail or WhatsApp that's signed out has no card (the user's choice): it stays in Hub and in its places, and
+// Add signs it in again, as the same account (Discord: your own one at its sign-in page instead of a new instance; Gmail
+// and WhatsApp: Persons hands the new sign-in to it).
+//
 // Discord's sign-in shows the code alone, big (the hub crops Discord's page to it), renewed every 30 s while that
 // Discord is at its sign-in page (Discord's code expires), for 10 minutes at most, and only while the panel is open. A
 // captcha is shown on the MacBook only when the user taps for it, on that account's own instance; it's hidden there again
@@ -83,11 +87,11 @@ export interface ConnectionsHost {
   changed(): void;
 }
 
-/** How a kind is added, said only while there's none of it. */
+/** Said only while a kind has no card (one that's signed out has none: Add signs it in again). */
 export const ADD: Record<Kind, string> = {
-  discord: "None yet. Add makes one on the MacBook.",
-  gmail: "None yet.",
-  whatsapp: "None yet.",
+  discord: "None signed in. Add signs in yours that's signed out on the MacBook, or makes a new one.",
+  gmail: "None signed in.",
+  whatsapp: "None signed in.",
   instagram: "None yet.",
 };
 

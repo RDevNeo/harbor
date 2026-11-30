@@ -113,7 +113,7 @@ test("one card per login: the brand, the login whole, a status and its action on
   const text = JSON.stringify(b);
   for (const gone of ["Someone else", "This PC", "Used in", "Rename", "Use in", "AI access", "Projects and Coach", "acc_g1"]) expect(text).not.toContain(gone);
   // how to add: only for a kind with none
-  expect(b.filter((x) => x.kind === "copy").map((x) => x.text).slice(1)).toEqual(["None yet."]);
+  expect(b.filter((x) => x.kind === "copy").map((x) => x.text).slice(1)).toEqual(["None signed in."]);
 });
 
 test("Remove: one question saying what happens, then the hub signs out and removes; a list that changed is asked again", async () => {

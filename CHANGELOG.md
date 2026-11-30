@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **A signed-out Discord, Gmail or WhatsApp isn't shown in Settings › Connections** (the PC and the phone). It stays in
+  Hub and in the places that use it (a section's composer still says it isn't signed in), and Add brings the same
+  account back: Discord's Add opens the sign-in of your own Discord that's signed out on the MacBook instead of making a
+  new one; a Gmail or WhatsApp added again that is an account Hub has, signed out (or taken off with Remove), hands its
+  new session to that account's own sign-in, so its chats, places and read marks are as they were (the old session file
+  is kept beside it as `.signed-out-<time>`). A WhatsApp that's still connected is refused as before. Instagram keeps
+  its card and Paste session…. Someone else's Discord comes back once it's signed in on the MacBook.
 - **Settings › Connections on the phone looks like the PC's.** Under "Connections" a card per kind (Discord, Gmail,
   WhatsApp, Instagram), its head with Add, then one row per login: the brand's logo, the whole login (it wraps, never
   cut), why it isn't ready and its one action only when it isn't, and Remove, which asks the PC's one question (what

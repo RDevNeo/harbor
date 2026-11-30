@@ -69,6 +69,11 @@ The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL
   it, why not and its `action` only when not ready. A card's Remove (`cardRemoval`, `Center.removeCard`) asks one
   question saying what happens, signs out its sign-ins on this PC (never Discord's), then removes every account of it;
   the same `expect` sum is checked again.
+- **Signed out** (`status().signedOut`: Discord at its sign-in page, a sign-in here that says so; not one connecting or
+  away): a Discord, Gmail or WhatsApp has no card (`HIDE_SIGNED_OUT`), on the PC and the phone. It isn't removed, and
+  Add signs the same account in again: Discord's Add opens your own signed-out one's sign-in (no new instance); Persons
+  hands an added Gmail or WhatsApp that is an account Hub has, signed out, to that account's own sign-in (`handOver`:
+  both stopped, the session moved, the old one kept beside it, the added runtime dropped, the account restored).
 - **The phone's section** (`phoneScreen`, `phoneDo`) is the same cards: a head per kind with Add, a row per login with
   its status and one action only when not ready, and Remove with the card's one question (`cardRemoval` `detail` under
   "Remove <login>?") and the same `expect` sum, checked again. What a phone can't do says where: Discord's Add and Sign in

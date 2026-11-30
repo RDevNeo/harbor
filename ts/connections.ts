@@ -25,7 +25,7 @@ export interface ConnectionsPersons {
   registry: Registry;
   sections(): { id: string; name: string }[];
   stores(): { id: string; name: string }[];
-  status(a: Account): Promise<{ ready: boolean; note: string; host?: string; live?: boolean }>;
+  status(a: Account): Promise<{ ready: boolean; note: string; host?: string; live?: boolean; signedOut?: boolean }>;
   change(fn: (r: Registry) => void): Promise<void>;
   /** Discord's sign-in page as a picture (your own account, at its sign-in page only). */
   signInPicture(account: string): Promise<{ data: string; mime: string }>;
@@ -74,7 +74,7 @@ export const projectPlace = (repo: number): Place => ({ type: "project", id: Str
 
 export class Connections {
   /** How each account was when last asked (its sign-in may be on another PC): the page draws from it at once. */
-  private statuses = new Map<string, { ready: boolean; note: string; action: CardAction }>();
+  private statuses = new Map<string, { ready: boolean; note: string; action: CardAction; signedOut: boolean }>();
   private listeners = new Set<() => void>();
   private asking: Promise<void> | null = null;
   private asked = 0;
@@ -128,9 +128,9 @@ export class Connections {
       let changed = false;
       for (const a of p.registry.accounts()) {
         const got = await p.status(a).catch((e: unknown) => ({ ready: false, note: e instanceof Error ? e.message : String(e) }));
-        const s = { ready: got.ready, note: got.note, action: actionFor(a, got) };
+        const s = { ready: got.ready, note: got.note, action: actionFor(a, got), signedOut: "signedOut" in got && got.signedOut === true };
         const was = this.statuses.get(a.id);
-        if (was?.ready !== s.ready || was.note !== s.note || was.action !== s.action) changed = true;
+        if (was?.ready !== s.ready || was.note !== s.note || was.action !== s.action || was.signedOut !== s.signedOut) changed = true;
         this.statuses.set(a.id, s);
       }
       if (changed) this.told();
@@ -236,10 +236,13 @@ export class Connections {
     return this.ownDiscord(account).discordHide(account);
   }
 
-  /** A new Discord of yours: a new Discord Host instance on the MacBook, then its sign-in. */
+  /** A new Discord of yours: a new Discord Host instance on the MacBook, then its sign-in. One of yours that's signed out
+   *  (its card hidden) is signed in again instead: the same account, no new instance. */
   async addDiscord(name?: string): Promise<string> {
     const p = this.d.persons();
     if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const back = name ? undefined : p.registry.accounts("discord").find((a) => !a.removed && isMine(a) && this.statuses.get(a.id)?.action === "signin");
+    if (back) return back.id;
     const account = await p.addDiscord(name);
     this.told();
     return account;
@@ -403,7 +406,7 @@ export class Connections {
     if (kind === "whatsapp") return { kind: "do", act: "conn_add:whatsapp" };
     if (kind === "instagram") return { kind: "form", act: "conn_add:instagram", title: "Add Instagram", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true };
     if (kind === "gmail") return { kind: "info", title: "Add Gmail from your PC", text: "Google's sign-in for Hub opens in your PC's browser: Settings › Connections › Gmail › Add, on the PC." };
-    return { kind: "info", title: "Add Discord from your PC", text: `On your PC: Settings › Connections › Discord › Add. Hub makes a new Discord on the MacBook and shows its code there. ${DISCORD_SCAN}` };
+    return { kind: "info", title: "Add Discord from your PC", text: `On your PC: Settings › Connections › Discord › Add. It shows the code of your Discord on the MacBook (one that's signed out, or a new one). ${DISCORD_SCAN}` };
   }
 
   /** The phone's add has been looked at: given up when no phone looks for a while (it left the screen). */

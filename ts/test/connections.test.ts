@@ -280,3 +280,54 @@ test("a Discord's sign-in, its captcha's window and Remove it: only your own acc
   await c.discordSignIn(mine);
   expect(asked).toEqual([`show ${mine}`, `hide ${mine}`, `look ${mine}`]);
 });
+
+test("signed out: a Discord, Gmail or WhatsApp has no card on the PC or the phone (Instagram keeps its); Discord's Add signs yours in again", async () => {
+  const reg = new Registry(null);
+  registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana"), host(9003, "300000000000000003", "bia"), { ...host(9002, "200000000000000002", "fagner"), owner: { who: "person" as const, name: "Fagner" } }] });
+  reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" });
+  reg.sawIdentity("creators-gmail-aa", { value: "out@example.com" });
+  reg.addRuntime({ id: "personal-whatsapp-bb", kind: "whatsapp", type: "local", host: "", instance: null, secret: "persons/y" });
+  reg.sawIdentity("personal-whatsapp-bb", { value: "5521900000000", username: "+5521900000000" });
+  reg.addRuntime({ id: "personal-instagram-cc", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/z" });
+  const bia = reg.byIdentity("discord", "300000000000000003")!.id;
+  const fagner = reg.byIdentity("discord", "200000000000000002")!.id;
+  const ana = reg.byIdentity("discord", "100000000000000001")!.id;
+  const made: string[] = [];
+  const c = new Connections({
+    persons: () => ({
+      registry: reg,
+      sections: () => [{ id: "stores", name: "Stores" }],
+      stores: () => [],
+      // ana ready; bia (yours) and fagner at the sign-in page; the Gmail and WhatsApp signed out; Instagram's session ended
+      status: async (a: Account) => (a.id === ana ? { ready: true, note: "" } : a.kind === "discord" ? { ready: false, note: "Sign in on the MacBook", host: "login", signedOut: true } : { ready: false, note: "Signed out", live: true, signedOut: true }),
+      change: async (fn) => fn(reg),
+      signInPicture: async () => ({ data: "", mime: "" }),
+      connect: () => {},
+      setSession: async () => {},
+      signOut: async () => {},
+      addAccount: async () => "x",
+      addState: () => ({ status: "gone", qr: null, error: "", login: "" }),
+      cancelAdd: async () => {},
+      addDiscord: async () => (made.push("new instance"), "acc_new"),
+      discordSignIn: async () => ({ state: "login" as const, note: "", captcha: false, user: null, done: false, refused: "", removable: false }),
+      discordShow: async () => {},
+      discordHide: async () => {},
+      removeNewDiscord: async () => {},
+    }),
+    projects: () => [],
+    collector: false,
+    coach: false,
+    pcName: (id) => id,
+  });
+  await c.refresh(true);
+  expect(c.view()!.kinds.map((k) => `${k.kind}:${k.cards.map((x) => x.login).join(",")}`)).toEqual(["discord:@ana", "gmail:", "whatsapp:", "instagram:Instagram account"]);
+  // still in Hub, and still where they're used
+  expect(reg.account(bia)?.removed).toBeUndefined();
+  expect(c.view()!.kinds[1]!.accounts.map((a) => a.name)).toContain("out@example.com");
+  const phone = (await c.phoneScreen())!.sections.flatMap((x) => x.rows).filter((r) => r.kind === "login").map((r) => r.title);
+  expect(phone).toEqual(["@ana", "Instagram account"]);
+  // Discord's Add: your own signed-out one signs in again (no new instance); Fagner's is never signed in from here
+  expect(await c.addDiscord()).toBe(bia);
+  expect(made).toEqual([]);
+  void fagner;
+});

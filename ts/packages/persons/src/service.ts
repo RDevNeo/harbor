@@ -4,8 +4,8 @@
 // queue, and refreshes profiles and photos in the background. Every change bumps `rev`.
 import { randomBytes } from "node:crypto";
 import { addPending, connectionsDir, cropSignInPicture, DiscordHosts, dropPending, hostClash, hostFailure, INSTANCE_NAME, isMine, machinesFile, noteOf, readMachine, Registry, readHosts, readRegistry, registerHosts, runSetup, setupRemote, setupSsh, pinPending, type Account, type HostClient, type HostSignIn, type HostStatus, type Place as UsePlace, type Runtime, type SetupResult, type SignInLook } from "@harbor/connections";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, storeChats, validPeer, type ChatRef } from "./model/accounts.ts";
 import { freshIncoming, type IncomingLine } from "./incoming.ts";
 import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
@@ -22,7 +22,7 @@ import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversat
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
-import { localRuntime, metasOf, openRegistry, renameSeen, writeMirror } from "./connmigrate.ts";
+import { localRuntime, metasOf, openRegistry, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, personsDir } from "./store.ts";
 
 export interface Outgoing {
@@ -199,6 +199,10 @@ export class PersonsService {
   private spareStates = new Map<string, ConnState>();
   /** Added sign-ins that turned out to be an account Hub has already: taken off again, and why. */
   private refusedAdds = new Map<string, string>();
+  /** Added sign-ins that were an account Hub had, signed out: their session went into that account's own sign-in (its
+   *  chats, places and read marks kept), and who it is. */
+  private handedOver = new Map<string, string>();
+  private handing = new Set<string>();
   private addingDiscord = false;
   /** Nothing may be saved over a registry that couldn't be read. */
   private registryBroken = false;
@@ -402,6 +406,16 @@ export class PersonsService {
     if (this.stopped || !this.spares.has(id)) return;
     const kind = this.registry.runtime(id)?.kind;
     const a = this.registry.accountOf(id);
+    if (st.status === "connected" && st.me && a && !a.identity && (kind === "gmail" || kind === "whatsapp")) {
+      // the same login as an account Hub has, signed out: this sign-in brings that one back (the same account)
+      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : st.me.id.toLowerCase();
+      const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value.toLowerCase() === value));
+      const back = same ? this.signedOutRuntime(same.id) : null;
+      if (back) {
+        if (!this.handing.has(id)) void this.handOver(id, back, kind, kind === "whatsapp" ? `+${same!.identity!.value}` : same!.identity!.value);
+        return;
+      }
+    }
     if (st.status === "connected" && st.me && a && !a.identity && (kind === "whatsapp" || kind === "instagram")) {
       const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : st.me.id;
       const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value === value));
@@ -426,6 +440,62 @@ export class PersonsService {
       return st;
     }
     return { ...st, status: "signed-out", gateway: "down", error: "It's signed in to another account than before, so it isn't used" };
+  }
+
+  /** That account's sign-in on this PC that isn't signed in now (signed out, or not running: removed, or used nowhere),
+   *  to be signed in again; null when it has none (one that's connected or signing in is left alone). */
+  private signedOutRuntime(account: string): string | null {
+    for (const r of this.registry.runtimes(account)) {
+      if (r.type !== "local" || r.host !== "" || r.kind === "discord") continue;
+      const st = this.view(r.id)?.state ?? this.spareStates.get(r.id);
+      if (!st || (st.status !== "connected" && st.status !== "signing-in")) return r.id;
+    }
+    return null;
+  }
+
+  /**
+   * An added sign-in that's an account Hub has, signed out: both stop (nothing signed out), the new session takes the old
+   * one's place in that account's own sign-in (what was there kept beside it as `.signed-out-<time>`), the added one goes,
+   * the account comes back on Hub's list if it was taken off, and its sign-in starts again: its places, chats and read
+   * marks are as they were. Never two runs of one session at once.
+   */
+  private async handOver(id: string, to: string, kind: "gmail" | "whatsapp", who: string): Promise<void> {
+    this.handing.add(id);
+    try {
+      const target = this.registry.accountOf(to);
+      if (!target) throw new Error("that account is gone");
+      const added = this.spares.get(id);
+      this.spares.delete(id);
+      this.spareStates.delete(id);
+      await added?.stop().catch(() => {});
+      const wasUsed = this.conns.has(to);
+      const old = this.conns.get(to) ?? this.spares.get(to);
+      this.conns.delete(to);
+      this.spares.delete(to);
+      this.spareStates.delete(to);
+      await old?.stop().catch(() => {});
+      const from = join(this.dir, sessionPath(kind, id));
+      const into = join(this.dir, sessionPath(kind, to));
+      if (!existsSync(from)) throw new Error("the new sign-in left no session");
+      if (existsSync(into)) renameSync(into, `${into}.signed-out-${Date.now()}`);
+      mkdirSync(dirname(into), { recursive: true, mode: 0o700 });
+      renameSync(from, into);
+      await this.changeConnections((r) => {
+        r.dropRuntime(id);
+        if (r.account(target.id)?.removed) r.restoreAccount(target.id);
+      });
+      // a section's sign-in starts again here; a spare's by syncConnections (it's no longer among the spares)
+      const m = wasUsed ? this.metas.find((x) => x.id === to) : undefined;
+      if (m && !this.conns.has(to)) this.open(m);
+      this.handedOver.set(id, who);
+      this.log("added sign-in brought back the account Hub had", kind, id, "->", to);
+    } catch (e) {
+      this.refusedAdds.set(id, `${who} couldn't be signed in again: ${errText(e)}`);
+      this.log("added sign-in not handed over", kind, id, errText(e));
+    } finally {
+      this.handing.delete(id);
+      this.changed(false);
+    }
   }
 
   /** An added sign-in that's an account Hub has already: WhatsApp's new link is unlinked (only it: a linked device of its
@@ -972,17 +1042,19 @@ export class PersonsService {
 
   /** How an account is now, wherever it's used (Settings › Connections): `host` is Discord Host's state, `live` whether a
    *  section runs one of its sign-ins here (so Connect and a pasted session can reach it). */
-  async statusOf(a: Account): Promise<{ ready: boolean; note: string; host?: HostStatus["state"]; live: boolean }> {
+  async statusOf(a: Account): Promise<{ ready: boolean; note: string; host?: HostStatus["state"]; live: boolean; signedOut: boolean }> {
     const v = this.views().find((x) => x.account === a.id);
     // a sign-in no section uses, running here all the same
     const spare = v ? undefined : this.registry.runtimes(a.id).find((r) => this.spares.has(r.id));
     if (spare) {
       const st = this.spareStates.get(spare.id);
       const up = st?.status === "connected";
-      return { ready: up, note: up ? "" : (st?.error ?? (st?.status === "signing-in" ? "Signing in…" : "Signed out")), live: true };
+      return { ready: up, note: up ? "" : (st?.error ?? (st?.status === "signing-in" ? "Signing in…" : "Signed out")), live: true, signedOut: st?.status === "signed-out" };
     }
     const s = await this.accountStatus(a, v);
-    return { ready: s.ready, note: s.note, ...(s.host ? { host: s.host } : {}), live: v !== undefined };
+    // signed out for sure: Discord at its sign-in page, a sign-in here that says so (not one that's connecting or away)
+    const signedOut = a.kind === "discord" ? s.host === "login" : v?.state.status === "signed-out";
+    return { ready: s.ready, note: s.note, ...(s.host ? { host: s.host } : {}), live: v !== undefined, signedOut };
   }
 
   /** A change of the registry from Settings › Connections: checked there, then made as the sections' own are. */
@@ -1162,6 +1234,9 @@ export class PersonsService {
   addState(id: string): AddState {
     const refused = this.refusedAdds.get(id);
     if (refused) return { status: "refused", qr: null, error: refused, login: "" };
+    const back = this.handedOver.get(id);
+    if (back !== undefined) return { status: "connected", qr: null, error: "", login: back };
+    if (this.handing.has(id)) return { status: "signing-in", qr: null, error: "", login: "" };
     const a = this.registry.accountOf(id);
     const st = this.spareStates.get(id) ?? this.slices.get(id)?.state;
     if (!a || !st) return { status: "gone", qr: null, error: "", login: "" };

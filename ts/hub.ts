@@ -612,8 +612,11 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     const a = accounts.find((x) => x.id === id);
     return a ? providers.short(a) : undefined;
   };
-  // Settings › Connections: the accounts and where they're used, over Persons' registry (connections.ts).
-  const connections = new Connections({
+  // Settings › Connections: the accounts and where they're used, over Persons' registry (connections.ts). Screenshots:
+  // HARBOR_FAKE_CONNECTIONS=rig shows made-up accounts instead (ts/rig/connections-fixture.ts; nothing signs in).
+  const fixture = "./rig/connections-fixture.ts";
+  const fakeConnections = env.HARBOR_FAKE_CONNECTIONS === "rig" ? await ((await import(fixture)) as { fakeConnections(): Promise<Connections> }).fakeConnections() : null;
+  const connections = fakeConnections ?? new Connections({
     persons: () => {
       const s = personsService();
       if (!s?.data) return null;

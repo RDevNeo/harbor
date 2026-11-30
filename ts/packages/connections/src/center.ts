@@ -75,8 +75,9 @@ export interface CenterView {
 
 export interface CenterFacts {
   places: CenterPlace[];
-  /** How an account is now, from what runs it, and what its card offers then. */
-  status(a: Account): { ready: boolean; note: string; action?: CardAction };
+  /** How an account is now, from what runs it, and what its card offers then. `signedOut`: known to be signed out (not
+   *  connecting, not away), so a Discord, Gmail or WhatsApp of it has no card (Add signs it in again). */
+  status(a: Account): { ready: boolean; note: string; action?: CardAction; signedOut?: boolean };
   /** A PC's name by its id ("" this PC). */
   pcName?(id: string): string;
   /** Whether the AI's own Gmail is that address with the same Google client: signing it out ends the AI's too. */
@@ -142,12 +143,18 @@ export const loginOf = (a: Account): string => {
 /** The same real login: the kind and the identity the provider gave (an address in any case). */
 export const loginKey = (a: Account): string => (a.identity?.value ? `${a.kind}:${a.identity.value.toLowerCase()}` : `id:${a.id}`);
 
-/** The page's cards: one per login, in the registry's order. Ready only when every sign-in of it is. */
+/** Kinds whose signed-out logins aren't shown (the user's choice): they come back with Add. Instagram's stay, with its
+ *  Paste session…. */
+export const HIDE_SIGNED_OUT: readonly Kind[] = ["discord", "gmail", "whatsapp"];
+
+/** The page's cards: one per login, in the registry's order. Ready only when every sign-in of it is. A Discord, Gmail or
+ *  WhatsApp known to be signed out has none: it stays in the registry and in its places, and Add signs it in again. */
 export function cardsOf(reg: Registry, kind: Kind, f: Pick<CenterFacts, "status">): CenterCard[] {
   const out = new Map<string, CenterCard>();
   for (const a of reg.data.accounts) {
     if (a.kind !== kind || a.removed) continue;
     const st = f.status(a);
+    if (st.signedOut && HIDE_SIGNED_OUT.includes(kind)) continue;
     const key = loginKey(a);
     const c = out.get(key);
     if (!c) {

@@ -155,7 +155,7 @@ test("Add Gmail: Persons' own sign-in with no section; it runs as a spare, is pi
   expect(r.s.registry.accountOf(id)!.identity!.value).toBe("made.up@example.com");
   // in no section: nothing of it in Persons' connections
   expect(r.s.views().map((v) => v.id)).not.toContain(id);
-  expect(await r.s.statusOf(r.s.registry.accountOf(id)!)).toEqual({ ready: true, note: "", live: true });
+  expect(await r.s.statusOf(r.s.registry.accountOf(id)!)).toEqual({ ready: true, note: "", live: true, signedOut: false });
   expect(r.s.gmailAgentAccounts()).toEqual(["made.up@example.com"]);
   expect(await r.s.gmailAgentToken("made.up@example.com")).toBe("made-up-access-token");
   // a section uses it now: the spare stopped before the section's own one started, never two at once
@@ -321,4 +321,67 @@ test("Add Discord that can't be made: the script's reason said, nothing in the f
   await r.s.addDiscord("cat");
   await expect(r.s.addDiscord("cat")).rejects.toThrow("called cat already");
   expect(r.setups).toEqual(["create cat on Test-Mac"]);
+});
+
+test("Add of a Gmail that's signed out brings that same account back: its session moves into the old sign-in, its place stays", async () => {
+  const r = await rig();
+  const dir = (r.s as unknown as { dir: string }).dir;
+  const me = (id: string) => ({ id, username: id, globalName: null, avatar: null, avatarUrl: "" });
+  const first = await r.s.addAccount("gmail");
+  await until(() => r.of(first)[0]?.calls.includes("connect"), "connect");
+  r.of(first)[0]!.set({ status: "connected", me: me("out@example.com"), gateway: "up" });
+  const account = r.s.registry.accountOf(first)!.id;
+  await r.s.addUse("creators", account);
+  await until(() => r.of(first).length === 2 && r.of(first)[1]!.running, "the section's");
+  // Google signed it out: its session file says so
+  writeFileSync(join(dir, `gmail-account-${first}.json`), "old session");
+  r.of(first)[1]!.set({ status: "signed-out", me: null, gateway: "down" });
+  expect((await r.s.statusOf(r.s.registry.account(account)!)).signedOut).toBe(true);
+  // Add again, the same address (another case): the new sign-in's session goes into the old one's place
+  const again = await r.s.addAccount("gmail");
+  await until(() => r.of(again)[0]?.calls.includes("connect"), "connect");
+  writeFileSync(join(dir, `gmail-account-${again}.json`), "new session");
+  r.of(again)[0]!.set({ status: "connected", me: me("Out@Example.com"), gateway: "up" });
+  await until(() => r.s.addState(again).status === "connected", "handed over");
+  expect(r.s.addState(again).login).toBe("out@example.com");
+  expect(r.s.registry.runtime(again)).toBeUndefined();
+  expect(r.s.registry.accounts("gmail").map((a) => a.id)).toEqual([account]);
+  expect(r.s.registry.usesIn({ type: "persons", id: "creators" }).map((u) => u.runtime)).toEqual([first]);
+  expect(readFileSync(join(dir, `gmail-account-${first}.json`), "utf8")).toBe("new session");
+  const { readdirSync } = await import("node:fs");
+  expect(readdirSync(dir).filter((f) => f.startsWith(`gmail-account-${first}.json.signed-out-`)).map((f) => readFileSync(join(dir, f), "utf8"))).toEqual(["old session"]);
+  // the added one stopped first, then the section's own sign-in started again (never two at once)
+  await until(() => r.of(first).length === 3 && r.of(first)[2]!.running, "started again");
+  expect(r.of(again)[0]!.running).toBe(false);
+  expect(r.of(first)[1]!.running).toBe(false);
+});
+
+test("Add of a WhatsApp taken off Hub brings the same account back (its old sign-in, on Hub's list again); one that's connected is still refused", async () => {
+  const r = await rig();
+  const dir = (r.s as unknown as { dir: string }).dir;
+  const me = { id: "x", username: "+5521900000000", globalName: null, avatar: null, avatarUrl: "" };
+  const first = await r.s.addAccount("whatsapp");
+  await until(() => r.of(first)[0]?.calls.includes("connect"), "connect");
+  r.of(first)[0]!.set({ status: "connected", me, gateway: "up" });
+  const account = r.s.registry.accountOf(first)!.id;
+  // a second link while it's connected: refused, as before
+  const dup = await r.s.addAccount("whatsapp");
+  await until(() => r.of(dup)[0]?.calls.includes("connect"), "connect");
+  r.of(dup)[0]!.set({ status: "connected", me, gateway: "up" });
+  await until(() => r.s.addState(dup).status === "refused", "refused");
+  // Remove signed it out and took it off Hub
+  await r.s.signOutKeepChats(first);
+  await r.s.changeRegistry((g) => g.removeAccount(account));
+  const again = await r.s.addAccount("whatsapp");
+  await until(() => r.of(again)[0]?.calls.includes("connect"), "connect");
+  mkdirSync(join(dir, `whatsapp-${again}`, "auth"), { recursive: true });
+  writeFileSync(join(dir, `whatsapp-${again}`, "auth", "creds.json"), "{}");
+  r.of(again)[0]!.set({ status: "connected", me, gateway: "up" });
+  await until(() => r.s.addState(again).status === "connected", "handed over");
+  expect(r.s.addState(again).login).toBe("+5521900000000");
+  expect(r.s.registry.account(account)?.removed).toBeUndefined();
+  expect(r.s.registry.runtime(again)).toBeUndefined();
+  expect(statSync(join(dir, `whatsapp-${first}`, "auth", "creds.json")).isFile()).toBe(true);
+  // used nowhere: its old sign-in runs again as a spare
+  await until(() => r.of(first).some((c, i) => i > 0 && c.running), "started again");
 });
