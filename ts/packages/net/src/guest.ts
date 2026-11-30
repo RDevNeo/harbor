@@ -57,4 +57,31 @@ export function guestAccess(level: string, asked: string, choices: readonly stri
   return { why: `${ownerOf(who.owner, who.me)} lets your chats only ${level === "read" ? "read" : "edit files"} on ${who.me}, and this account runs with full access only` };
 }
 
+/** What says whose a call is. */
+export interface CallOwner {
+  /** The phones this PC knows, by the handle a checked sign-in or pairing gave them (hub.ts `tokens`). */
+  tokens: readonly { token: string; fp: string; account: string }[];
+  /** The account this PC is signed in to, "" for none. */
+  me: string;
+  /** Whether the phone with this key is paired with this PC now (hubpair.ts). */
+  paired: (fp: string) => boolean;
+}
+
+/**
+ * Whether a call is this PC's owner's: its window and control socket, or a phone of theirs (signed in to this PC's
+ * account, paired with this PC, or paired before accounts). Hub's tabs (Persons, Routine, Collector) answer only these.
+ * A call another PC forwards never is: it comes with no token of its own, who wrote it is only what that PC says, and
+ * nothing in Hub forwards a tab's calls.
+ */
+export function ownersCall(call: { token: string; from?: unknown }, o: CallOwner): boolean {
+  if (call.from !== undefined) return false;
+  if (call.token === "") return true;
+  const t = o.tokens.find((x) => x.token === call.token);
+  if (t === undefined) return false;
+  if (t.account === "") return true;
+  // A paired phone has no account: its key is its name (hubpair.ts `admit`, `byKey`).
+  if (t.account.startsWith("hub:")) return t.account === `hub:${t.fp}` && o.paired(t.fp);
+  return o.me !== "" && t.account === o.me;
+}
+
 const ownerOf = (owner: string, me: string): string => (owner === "" ? `${me}'s owner` : owner);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { guestAccess, guestJson, guestLevel } from "../src/guest.ts";
+import { guestAccess, guestJson, guestLevel, ownersCall } from "../src/guest.ts";
 
 const pcs = [
   { id: "ts:igor-win", owner: "u_igor" },
@@ -49,5 +49,32 @@ describe("guest: someone else's phone on this PC", () => {
     expect(guestAccess("edit", "plan", all, who)).toEqual({ access: "plan" });
     expect(guestAccess("read", "full", ["full"], who)).toEqual({ why: "Fagner lets your chats only read on mac, and this account runs with full access only" });
     expect("why" in guestAccess("off", "plan", all, who)).toBe(true);
+  });
+});
+
+describe("whose a call is (the tabs' routes)", () => {
+  const tokens = [
+    { token: "owner", fp: "f1", account: "u_owner" },
+    { token: "mate", fp: "f2", account: "u_mate" },
+    { token: "paired", fp: "f3", account: "hub:f3" },
+    { token: "posing", fp: "f4", account: "hub:f3" },
+    { token: "old", fp: "", account: "" },
+  ];
+  const mine = (token: string, over: { me?: string; paired?: string[]; from?: unknown } = {}): boolean =>
+    ownersCall("from" in over ? { token, from: over.from } : { token }, { tokens, me: over.me ?? "u_owner", paired: (fp) => (over.paired ?? ["f3"]).includes(fp) });
+
+  test("this PC's own, its account's phones, and phones paired with it", () => {
+    for (const t of ["", "owner", "paired", "old"]) expect([t, mine(t)]).toEqual([t, true]);
+  });
+
+  test("nobody else's, nor what can't be told", () => {
+    for (const t of ["mate", "posing", "unknown"]) expect([t, mine(t)]).toEqual([t, false]);
+    expect(mine("paired", { paired: [] })).toBe(false);
+    expect(mine("owner", { me: "" })).toBe(false);
+    expect(mine("mate", { me: "" })).toBe(false);
+  });
+
+  test("never one another PC forwards, with or without a token", () => {
+    for (const t of ["", "owner", "paired"]) for (const from of [{ peer: "pc:b" }, null]) expect(mine(t, { from })).toBe(false);
   });
 });

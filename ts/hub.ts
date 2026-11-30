@@ -50,6 +50,7 @@ import {
   directoryPcOwner,
   directoryPcWorkspaces,
   guestLevel,
+  ownersCall,
   personWorkspace,
   scopeHas,
   scopeHasDevice,
@@ -1542,7 +1543,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       const b = typeof call.body === "object" && call.body !== null && !Array.isArray(call.body) ? (call.body as Record<string, unknown>) : {};
       return ok({ text: await dictate.cleanupText(typeof b.text === "string" ? b.text : "") });
     }
-    // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes.
+    // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes. They are this PC's owner's alone (guest.ts):
+    // a new tab's routes are too, with nothing for it to do.
+    if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
+      const mine = ownersCall(call, { tokens: hub.tokens, me: account.account()?.id ?? "", paired: (fp) => pairing.byKey(fp) !== null });
+      if (!mine) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
+    }
     for (const t of TAB_ENGINES) {
       const r = await t.route(call);
       if (r !== null) return r;

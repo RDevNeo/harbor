@@ -6,6 +6,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Persons, Routine and Collector answer only this PC's owner.** That's its own window, and phones signed in to this
+  PC's account or paired with it. Other people's phones and other PCs are told only the owner can use them here. If
+  your own phone says so, sign in on it with the PC's account, or pair it (`hub pair`). Other people's phones keep
+  their access to chats and projects. Nothing to update on the phone.
 - **A chat commanded from someone else's PC has the same limits on every CLI and device.** When this PC's app sign-ins
   are off for such a chat, they're now off wherever it runs: with Claude, Codex or OpenCode, on this PC or on an SSH
   device, and in the commands and servers Hub runs for it. It gets none of Hub's apps (connected or not) and not the
