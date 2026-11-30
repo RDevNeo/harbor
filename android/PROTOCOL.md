@@ -1374,10 +1374,12 @@ project is gone.
 ### Connections: `GET /v1/connections`, `POST /v1/connections/{id}/…`
 
 Hub's accounts (Discord, Gmail, WhatsApp, Instagram) and where each is used. Only this PC and its owner's own phones
-connected to it call these; anyone else, and any call another PC forwards, gets `403`. Nothing here signs in or out, and
-no chat gets an account's tools from them.
+connected to it call these; anyone else, and any call another PC forwards, gets `403`. Nothing here signs in or out
+(the PC's own page signs a removed login out: see below). Hub's AI may use every account; there's no setting for it.
 
-- `GET /v1/connections` → `{rev, kinds: [{kind, title, accounts: [account]}], removed: [account], ai: {on: false, why}}`.
+- `GET /v1/connections` → `{rev, kinds: [{kind, title, accounts: [account], cards: [card]}], removed: [account]}` (no
+  `ai` since 0.next). A `card` is the PC page's one login: `{key, kind, login, ids, ready, status, action}`, every
+  account with the same verified identity in one (`action`: `signin`, `reconnect`, `session` or "").
   An account is `{id, kind, name, label, identity, username, owner, mine, ready, status, where, uses: [{place, name,
   group, default}], can: [{place, name, group, why}], removed}`. `place` is `{type, id}`: `persons` (a section), `store`,
   `collector`, `project` (this PC's project id) or `coach`. `can` lists the places it isn't used in yet, `why` saying why
@@ -1391,8 +1393,10 @@ no chat gets an account's tools from them.
 
 The phone gets the same as a section of `POST /v1/ui/settings` (owner's phones only): one row per account (a `multi`
 for Use in…, act `conn_uses:<id>`), one to remove it (`do` `conn_remove:<id>` with `value` the `expect` and the text as
-its confirmation), a `pick` for a place's default where it uses two or more of a kind (`conn_default:<type>:<id>`, value
-the account id), and AI access Off. Renaming isn't there: the app has no text field for a screen yet.
+its confirmation), and a `pick` for a place's default where it uses two or more of a kind (`conn_default:<type>:<id>`,
+value the account id). Renaming isn't there: the app has no text field for a screen yet. The phone's Remove still takes an
+account off Hub's list only; the PC's page signs a login out (Gmail revoked, WhatsApp unlinked, Instagram's session
+forgotten; Discord stays signed in on the MacBook), its chats kept.
 
 ### Merged worktrees settings (0.154): `GET`/`PUT /v1/worktrees/settings`
 
@@ -2068,7 +2072,8 @@ expired start: `409 {"error": "…"}`.
 
 ### Discord: `GET /v1/apps/discord`
 
-AI's Discord tools are off, for every account (`"off": true`). The phone shows `card.text` (Settings › Apps row and
+AI's Discord tools use every Discord account through the MacBook's Discord Host; `"off": true` says there's nothing to
+sign in or out here. The phone shows `card.text` (Settings › Apps row and
 sheet; `tone` 0 plain, 1 blue, 2 amber). Nothing signs in or out of Discord here, and no captcha shows: that's all done
 in Discord's own window on the MacBook. `account`, `qr` and `captcha` are always null and `signin.active` false (older
 phone apps read them). Every `POST /v1/apps/discord/…` answers `409` with the reason. Discord accounts are chosen in

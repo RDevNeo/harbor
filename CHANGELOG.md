@@ -5,6 +5,26 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 
 ## [Unreleased]
 
+### Changed
+- **Settings › Connections on the PC is one simple card per login.** By kind (Discord, Gmail, WhatsApp, Instagram): the
+  brand's logo, the login (the Discord username, the address, the number), why it isn't ready only when it isn't, with
+  what to do (Discord: Sign in, your own account, as a picture to scan; Gmail and WhatsApp: Reconnect; Instagram: Paste
+  session…), and Remove. The same login signed in to twice is one card. No owners, ids, places, Rename, Use in… or AI
+  section: which account a place uses is chosen in that place's own menu. The name is never cut, and the page scrolls to
+  its end. The phone's Connections screen is as it was.
+- **Remove signs the login out.** Gmail: revoked at Google and forgotten here (the AI's Gmail of that address too, when
+  it uses the same Google client: the confirmation says so). WhatsApp: unlinked and its session gone. Instagram: its
+  session forgotten. Each one's chats stay readable. One question says what will happen, and it's checked again when
+  done. Discord: Hub stops using it, and Discord Host on the MacBook stays signed in (Fagner's on purpose; yours because
+  Discord Host has no sign-out Hub can call).
+- **Hub's AI uses every account, with no switch.** The AI's Discord tools are on again, through Discord Host, for every
+  Discord account: yours unless a call names another (`account`: its username), never another one instead, and each
+  answer says which account it used. On someone else's account a message goes only to one person, checked to be the
+  direct chat with them, and nothing is edited, deleted, joined or marked read. Pacing, the check of who's signed in
+  before each write, no resending, no captchas, sign-ins or file paths outside the chat's folder stay. The AI's Gmail also
+  reaches Persons' Gmail logins, through Persons' own sign-in (no token moves). Guests' and limited chats still get no
+  account tools. The AI-access settings and grants are gone. WhatsApp: the AI's own WhatsApp stays as it is.
+
 ### Added
 - **Settings › Connections (PC and phone).** Every account Hub has, by kind: who it is, whose (yours or Fagner's), how
   it is, where it's signed in, and where it's used. Use in… picks the places for each: Persons' sections and stores,
