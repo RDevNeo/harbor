@@ -84,9 +84,9 @@ const fay = { name: "Fay", discordUsername: ".fay_test", storeIds: ["s1"] };
 
 it("a leading dot stays in the username, and only exact, unique names match", () => {
   expect(cleanUsername(" @.fay_test ")).toBe(".fay_test");
-  expect(normalizeQuery("@.fay_test")).toBe(".fay_test");
+  expect(normalizeQuery("@.Fay_test")).toBe(".fay_test");
   expect(rankUsers([user("1", "fay_test"), user(FAY, ".fay_test")], ".fay_test").map((u) => u.id)).toEqual([FAY]);
-  expect(exactUser([user("1", "fay_test"), user(FAY, ".fay_test")], "@.fay_test")?.id).toBe(FAY);
+  expect(exactUser([user("1", "fay_test"), user(FAY, ".fay_test")], "@.FAY_TEST")?.id).toBe(FAY);
   expect(exactUser([user("1", "ana", { bot: true }), user("2", "ana", { discriminator: "1234" })], "ana")).toBeNull();
   expect(exactUser([user("1", "ana"), user("2", "ana")], "ana")).toBeNull();
 });
@@ -95,7 +95,7 @@ describe("adding someone by username", () => {
   it("already known: the person and their chat have the channel at once, with no search", async () => {
     const { call, fake, order } = await setup();
     fake("stores").seen = [user("999999999999999999", ".fay_test2"), user(FAY, ".fay_test", { globalName: "Fay A" })];
-    const r = await call("POST", "people", { ...fay, discordUsername: "@.fay_test", socials: ["tiktok.com/@faytestvids", "https://youtube.com/@fay"] });
+    const r = await call("POST", "people", { ...fay, discordUsername: "@.FaY_tEst", socials: ["tiktok.com/@faytestvids", "https://youtube.com/@fay"] });
     expect(r.body.person).toMatchObject({ discordId: FAY, discordUsername: ".fay_test", displayName: "Fay A", name: "Fay", socials: ["https://www.tiktok.com/@faytestvids", "https://www.youtube.com/@fay"] });
     expect(order).toEqual([]);
     const chat = (await call("GET", `chat/${r.body.person.id}`)).body;

@@ -75,9 +75,10 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
 - **Files** go through the same session into a private folder on that PC, removed after their one call, on any error,
   when the session ends, or by the next relay if one was killed.
 - **`DiscordHosts.client(account)`** gives that account's one `HostClient`: `status`, `read`, `write`, `can(tool)`. Writes
-  go one at a time and are never retried. `hostFailure(e).unsure` means it may have been done: say so, don't resend.
+  go one at a time and are never retried. A message to one person says who (`to`; always, on someone else's account): right
+  before it, the relay checks that the channel is the direct chat with them, then who's signed in. `hostFailure(e).unsure` means it may have been done: say so, don't resend.
 - **Someone else's account** (`owner` isn't `me`) is limited to `SHARED`, because another program uses the same page.
-  No opening DMs, no marking read, no sign-in picture.
+  No opening DMs, no marking read, no editing or deleting, no sign-in picture.
 - **Pacing** (`src/pace.ts`): one log per real account (kind + pinned identity) in `<connections>/pace/`, shared by
   everything. A place is saved before the call. If the log can't be read or written, nothing is sent.
 

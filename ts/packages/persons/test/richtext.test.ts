@@ -7,7 +7,7 @@ import { preview } from "../src/model/conversation.ts";
 import { cleanName, formatStamp, mentionLabel, messageText, plainText, richText, withMentions } from "../src/model/richtext.ts";
 import type { MentionRef } from "../src/model/types.ts";
 
-const ME = "266027924501692416";
+const ME = "100000000000000001";
 const ANA = "111111111111111111";
 const refs: MentionRef[] = [
   { kind: "user", id: ME, name: "Igor", me: true },

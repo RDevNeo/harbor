@@ -515,7 +515,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
         const r = await hc().write(
           "discord_send",
           { channelId: cid, ...(text ? { content: text } : {}), ...(replyTo && core.isSnowflake(replyTo) ? { replyToMessageId: replyTo } : {}) },
-          { pace: files.length ? "upload" : "send", ...(files.length ? { files: files.map((f) => ({ name: f.name, data: f.data })) } : {}) },
+          { pace: files.length ? "upload" : "send", to: peer, ...(files.length ? { files: files.map((f) => ({ name: f.name, data: f.data })) } : {}) },
         );
         if (inbox.field(r, "ok") !== true) return { ok: false, error: UNSURE, unsure: true };
       } catch (e) {

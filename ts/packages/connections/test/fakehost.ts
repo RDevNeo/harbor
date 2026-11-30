@@ -21,12 +21,16 @@ export class FakeHost {
   page = "app";
   captcha = false;
   calls: Seen[] = [];
+  /** How often the DMs were looked at. */
+  looks = 0;
   routes: string[] = [];
   /** Auth headers and Host headers as they came. */
   auth = new Set<string>();
   hostHeaders = new Set<string>();
   answer: (name: string, args: Record<string, unknown>) => unknown = () => ({ ok: true });
   afterCall: (() => void) | null = null;
+  /** The DMs there are (a send's recipient is looked up in them); null: `answer` says. */
+  dms: { channelId: string; kind: string; recipients: { id: string }[] }[] | null = null;
   private server: ReturnType<typeof Bun.serve>;
 
   constructor(user: FakeHost["user"]) {
@@ -42,6 +46,10 @@ export class FakeHost {
         if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return Response.json({ error: "Missing or wrong bearer token." }, { status: 401 });
         if (new URL(req.url).pathname === "/status") return Response.json({ name: "discord-host", ready: !!this.user, user: this.user, page: this.user ? this.page : "login", window: "hidden", captcha: this.captcha, problem: null });
         const { name, args } = (await req.json()) as { name: string; args: Record<string, unknown> };
+        if (name === "discord_dms" && this.dms) {
+          this.looks++;
+          return Response.json({ ok: true, result: { dms: this.dms } });
+        }
         const paths = Array.isArray(args.files) ? (args.files as string[]) : [];
         this.calls.push({ name, args, files: paths.map((path) => ({ path, text: readFileSync(path, "utf8") })) });
         try {

@@ -10,8 +10,8 @@ export const READS = ["discord_dms", "discord_unread", "discord_history", "disco
 /** Tools that change something. */
 export const WRITES = ["discord_send", "discord_edit", "discord_delete", "discord_react", "discord_ack", "discord_dm_open", "discord_organize", "discord_join", "discord_leave", "discord_mute_guild"] as const;
 /** All another person's instance is used for: its own program shares the page, so nothing here opens a channel in it
- *  for good (dm_open) or marks anything read (ack). */
-export const SHARED = ["discord_dms", "discord_unread", "discord_history", "discord_find_user", "discord_member", "discord_waitForMessage", "discord_send", "discord_edit", "discord_delete"] as const;
+ *  for good (dm_open) or marks anything read (ack). Each send there must say who it goes to. */
+export const SHARED = ["discord_dms", "discord_unread", "discord_history", "discord_find_user", "discord_member", "discord_waitForMessage", "discord_send"] as const;
 /** Without a channelId these take whichever channel the page has open: never. */
 export const NEED_CHANNEL = ["discord_history", "discord_search", "discord_stats", "discord_pins", "discord_threads", "discord_resolveMessage", "discord_attachment", "discord_send", "discord_edit", "discord_delete", "discord_react", "discord_ack"] as const;
 
@@ -119,6 +119,16 @@ function put(m) {
   return {};
 }
 
+/** The channel is the one-to-one DM with that person, by Discord's own list (nothing is asked of Discord, opened or read). */
+async function checkRecipient(h, channelId, to, job) {
+  let r;
+  try { r = await request(h, "POST", "/call", { name: "discord_dms", args: { limit: 100 } }, 30000, job); } catch (e) { throw new Refused(e.message, e.code); }
+  const list = r.ok === true && r.result && Array.isArray(r.result.dms) ? r.result.dms : [];
+  const dm = list.find((d) => d && d.channelId === channelId);
+  const who = dm && dm.kind === "dm" && Array.isArray(dm.recipients) && dm.recipients.length === 1 && dm.recipients[0] ? String(dm.recipients[0].id) : "";
+  if (who !== to) throw new Refused("That chat isn't a direct one with them, so nothing was sent.", "recipient");
+}
+
 async function call(m, job) {
   const h = hostOf(m.host), tool = String(m.tool || "");
   if (!READS.includes(tool) && !WRITES.includes(tool)) throw new Refused("Hub doesn't use that tool.", "tool");
@@ -132,6 +142,14 @@ async function call(m, job) {
     a.files = u.files.map((f) => f.path);
   }
   const ms = Math.max(1000, Math.min(20 * 60000, Number(m.ms) || 90000));
+  if (tool === "discord_send" && (m.to !== undefined || h.shared)) {
+    const to = String(m.to || "");
+    if (!/^\d{15,21}$/.test(to)) throw new Refused("Who it goes to must be said.", "args");
+    check(h, await status(h));
+    await checkRecipient(h, a.channelId, to, job);
+    if (job.stopped) throw new Refused("Stopped.", "stopped");
+  }
+  // who's signed in, with nothing else between this and the call
   check(h, await status(h));
   if (job.stopped) throw new Refused("Stopped.", "stopped");
   let r;

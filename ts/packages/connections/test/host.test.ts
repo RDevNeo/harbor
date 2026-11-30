@@ -194,7 +194,7 @@ test("the relay refuses what Hub never does, whoever asks", async () => {
 test("someone else's account: nothing that moves its page or marks it read, no sign-in picture", async () => {
   const { host, c } = setup(ANA, false);
   expect(c.shared).toBe(true);
-  for (const tool of ["discord_dm_open", "discord_ack", "discord_join", "discord_react", "discord_leave"]) {
+  for (const tool of ["discord_dm_open", "discord_ack", "discord_join", "discord_react", "discord_leave", "discord_edit", "discord_delete"]) {
     expect(c.can(tool)).toBe(false);
     expect((await fails(c.write(tool, { channelId: CH }, { pace: "change" }))).error).toContain("doesn't use that tool");
   }
@@ -283,4 +283,43 @@ test("discord-hosts.json: only what it lists, and never the refused port", () =>
   for (const bad of [{ port: 8795 }, { port: 80 }, { tokenFile: "/etc/passwd" }, { tokenFile: ".config/../x/token" }, { user: { id: "1", username: "a" } }, { owner: null }, { owner: { who: "unknown" } }]) expect(() => parseHosts(file(entry(bad)))).toThrow();
   expect(() => parseHosts(file(entry(), entry()))).toThrow("alike");
   expect(new HostError("x", "offline")).toBeInstanceOf(Error);
+});
+
+test("a send checks on the MacBook that the channel is the direct chat with that person, then who's signed in", async () => {
+  const TO = "400000000000000004";
+  const dm = (channelId: string, ...ids: string[]) => ({ channelId, kind: ids.length > 1 ? "group" : "dm", recipients: ids.map((id) => ({ id })) });
+  for (const mine of [true, false]) {
+    const { host, c } = setup(ANA, mine);
+    const send = (to?: string) => c.write("discord_send", { channelId: CH, content: "hi" }, { pace: "react", ...(to ? { to } : {}) });
+    for (const dms of [[], [dm(CH, BOB.id)], [dm(CH, TO, BOB.id)], [{ ...dm(CH, TO), kind: "group" }], [dm("300000000000000009", TO)]]) {
+      host.dms = dms;
+      expect(await fails(send(TO))).toEqual({ error: "That chat isn't a direct one with them, so nothing was sent.", unsure: false, state: null });
+    }
+    expect((await fails(send("not an id"))).unsure).toBe(false);
+    // on someone else's account, who it goes to must always be said
+    if (!mine) expect((await fails(send())).error).toContain("must be said");
+    expect(host.calls).toEqual([]);
+    host.dms = [dm(CH, TO)];
+    host.routes.length = 0;
+    expect(await send(TO)).toEqual({ ok: true });
+    // Hub's own look, the relay's, the DMs, who's signed in again, and only then the send
+    expect(host.routes).toEqual(["GET /status", "GET /status", "POST /call", "GET /status", "POST /call"]);
+    expect(host.calls.map((x) => [x.name, x.args.channelId])).toEqual([["discord_send", CH]]);
+  }
+});
+
+test("the list that names the recipient can't be read, or the account changes meanwhile: nothing is sent, and that's sure", async () => {
+  const TO = "400000000000000004";
+  const { host, c } = setup();
+  host.answer = (name) => {
+    if (name === "discord_dms") throw new Error("not now");
+    return { ok: true };
+  };
+  expect((await fails(c.write("discord_send", { channelId: CH, content: "x" }, { pace: "react", to: TO }))).unsure).toBe(false);
+  host.answer = (name) => {
+    if (name === "discord_dms") host.user = BOB;
+    return { dms: [{ channelId: CH, kind: "dm", recipients: [{ id: TO }] }] };
+  };
+  expect(await fails(c.write("discord_send", { channelId: CH, content: "x" }, { pace: "react", to: TO }))).toMatchObject({ unsure: false, state: "wrong" });
+  expect(host.calls.map((x) => x.name)).toEqual(["discord_dms", "discord_dms"]);
 });

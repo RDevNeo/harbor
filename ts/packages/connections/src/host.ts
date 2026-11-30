@@ -13,6 +13,8 @@ import { READS, SHARED } from "./relay.ts";
 const CALL_MS = 90_000;
 /** Answers come this much later than the relay's own limit at most. */
 const SLACK_MS = 10_000;
+/** The relay's look at who the chat is with, before a send, takes this long at most. */
+const RECIPIENT_MS = 45_000;
 /** The slowest upload still waited for. */
 const SLOWEST_BYTES_PER_S = 250_000;
 /** Between two reads of Discord's API (Headquarters' READ_GAP_MS). */
@@ -124,10 +126,10 @@ export class HostClient {
     }
   }
 
-  private async call(tool: string, args: Record<string, unknown>, o: HostCall & { upload?: string; now?: boolean }): Promise<Record<string, unknown>> {
+  private async call(tool: string, args: Record<string, unknown>, o: HostCall & { upload?: string; now?: boolean; to?: string }): Promise<Record<string, unknown>> {
     const ms = o.ms ?? CALL_MS;
     try {
-      return await this.channel.request({ op: "call", host: this.key, tool, args, ms, ...(o.upload ? { upload: o.upload } : {}) }, { ms: ms + SLACK_MS, now: o.now ?? false, ...(o.signal ? { signal: o.signal } : {}) });
+      return await this.channel.request({ op: "call", host: this.key, tool, args, ms, ...(o.upload ? { upload: o.upload } : {}), ...(o.to ? { to: o.to } : {}) }, { ms: ms + (o.to ? RECIPIENT_MS : 0) + SLACK_MS, now: o.now ?? false, ...(o.signal ? { signal: o.signal } : {}) });
     } catch (e) {
       const f = hostFailure(e);
       if (f.state) this.tell(f.state);
@@ -154,16 +156,17 @@ export class HostClient {
 
   /**
    * A tool that changes something: one at a time, after its place in the account's log is taken, with the account
-   * checked right before it (here and on the MacBook). Never made again by itself. `paced: true` in an answer is
+   * checked right before it (here and on the MacBook). `to` (a message to one person, always on someone else's account):
+   * the MacBook checks that the channel is the direct chat with them too. Never made again by itself. `paced: true` in an answer is
    * Discord Host's own limit: nothing was done.
    */
-  write(tool: string, args: Record<string, unknown>, o: HostCall & { pace: PaceKind; files?: HostFile[] }): Promise<unknown> {
+  write(tool: string, args: Record<string, unknown>, o: HostCall & { pace: PaceKind; files?: HostFile[]; to?: string }): Promise<unknown> {
     const run = this.writes.then(() => this.writeNow(tool, args, o));
     this.writes = run.catch(() => {});
     return run;
   }
 
-  private async writeNow(tool: string, args: Record<string, unknown>, o: HostCall & { pace: PaceKind; files?: HostFile[] }): Promise<unknown> {
+  private async writeNow(tool: string, args: Record<string, unknown>, o: HostCall & { pace: PaceKind; files?: HostFile[]; to?: string }): Promise<unknown> {
     const giveBack = await this.pace.reserve(o.pace);
     let upload: string | undefined;
     try {
