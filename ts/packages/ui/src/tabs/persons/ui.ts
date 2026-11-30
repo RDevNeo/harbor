@@ -21,6 +21,8 @@ import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
+import { splitBlox } from "../../../../persons/src/storecards.ts";
+import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
@@ -1056,6 +1058,23 @@ class PersonsTab {
     b.emoji_query = "";
   }
 
+  /** The Blox Survivors game's icon (bundled, 64×64 RGBA); null until read, or if it can't be. */
+  private bloxPx: Pixels | null | undefined;
+  private bloxIcon(): Pixels | null {
+    if (this.bloxPx === undefined) {
+      this.bloxPx = null;
+      void Bun.file(bloxIconFile)
+        .bytes()
+        .then((bytes) => {
+          const side = Math.sqrt(bytes.length / 4);
+          if (!Number.isInteger(side)) return;
+          this.bloxPx = { width: side, height: side, data: new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
+          this.render();
+        }, () => {});
+    }
+    return this.bloxPx;
+  }
+
   /** A picture from the web (a Discord emoji), through the engine's picture cache; null until it's here. */
   private urlPic(url: string, cap: number): Pixels | null {
     const f = this.attachPaths.get(url);
@@ -1428,12 +1447,17 @@ class PersonsTab {
     b.p_has_avatar = !!px;
     const p = d.person;
     b.p_sub = [p.discordUsername ? `@${p.discordUsername}` : "", p.email ?? ""].filter(Boolean).join(" · ");
-    const stores = d.storeCards ?? [];
+    // their Blox Survivors partnership isn't a store: a tab under the first store's card, or a card of its own with no store
+    const { stores, blox } = splitBlox(d.storeCards ?? []);
     const fold = stores.length > STORES_SHOWN && this.storesAll !== p.id;
-    b.p_stores = (fold ? stores.slice(0, STORES_SHOWN) : stores).map((s) => {
-      const logo = s.iconUrl ? this.urlPic(s.iconUrl, 96) : null;
+    const card = (s: StoreCardJson) => {
+      const logo = s.kind === "blox" ? this.bloxIcon() : s.iconUrl ? this.urlPic(s.iconUrl, 96) : null;
       return { name: s.name, sub: s.sub, url: s.url, state: s.state === "frozen" ? "Frozen" : s.state === "closed" ? "Closed" : "", initials: s.initials, logo: logo ?? NO_PX, has_logo: !!logo };
-    });
+    };
+    const shown = (fold ? stores.slice(0, STORES_SHOWN) : stores).map(card);
+    b.p_blox_attached = !!blox && shown.length > 0;
+    b.p_blox = blox ? card(blox) : { name: "", sub: "", url: "", state: "", initials: "", logo: NO_PX, has_logo: false };
+    b.p_stores = blox && !shown.length ? [card(blox)] : shown;
     b.p_stores_total = stores.length;
     b.p_stores_more = fold;
     b.p_socials = d.socials.map((s) => ({

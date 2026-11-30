@@ -210,4 +210,13 @@ describe("Edit person's store fields", () => {
     expect(bloxCard(person())).toEqual([]);
     expect(bloxCard(person({ bloxSurvivors: "https://bloxsurvivors.com/p/ana" }))).toEqual([{ kind: "blox", slug: "", name: "Blox Survivors", url: "https://bloxsurvivors.com/p/ana", sub: "bloxsurvivors.com/p/ana", state: "", iconUrl: null }]);
   });
+  it("the Blox Survivors card apart from the stores (not counted as one)", async () => {
+    const { splitBlox } = await import("../src/storecards.ts");
+    const a = { kind: "spokpay" as const, slug: "a" };
+    const x = { kind: "blox" as const, slug: "" };
+    expect(splitBlox([a, x])).toEqual({ stores: [a], blox: x });
+    expect(splitBlox([x])).toEqual({ stores: [], blox: x });
+    const old: { kind?: string; slug: string } = { slug: "old" };
+    expect(splitBlox([old])).toEqual({ stores: [old], blox: null });
+  });
 });

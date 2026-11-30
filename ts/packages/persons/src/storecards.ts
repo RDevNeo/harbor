@@ -92,6 +92,12 @@ export function storeCards(stores: readonly string[], crm: readonly OwnerStore[]
 export const bloxCard = (p: Pick<Person, "bloxSurvivors">): StoreCard[] =>
   p.bloxSurvivors ? [{ kind: "blox", slug: "", name: "Blox Survivors", url: p.bloxSurvivors, sub: bloxSub(p.bloxSurvivors), state: "", iconUrl: null }] : [];
 
+/** The SpokPay store cards and the Blox Survivors one apart: the panel hangs that one under the first store as a tab
+ *  (alone, a card of its own); it never counts as a store. */
+export function splitBlox<T extends { kind?: string }>(cards: readonly T[]): { stores: T[]; blox: T | null } {
+  return { stores: cards.filter((c) => c.kind !== "blox"), blox: cards.find((c) => c.kind === "blox") ?? null };
+}
+
 const CRM_TTL = 10 * 60_000;
 const INFO_TTL = 6 * 3_600_000;
 /** After a failed read (offline, rate limited…) SpokPay isn't asked again for this long. */

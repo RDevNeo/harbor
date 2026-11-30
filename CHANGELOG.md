@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons: Blox Survivors hangs under the store's card.** A person's Blox Survivors partnership is a smaller tab
+  attached below their (first) store's card, with the game's icon, the link without https:// and the open icon; it no
+  longer counts as a store (STORES (1)). With no store it is a card of its own.
 - **A signed-out Discord, Gmail or WhatsApp isn't shown in Settings › Connections** (the PC and the phone). It stays in
   Hub and in the places that use it (a section's composer still says it isn't signed in), and Add brings the same
   account back: Discord's Add opens the sign-in of your own Discord that's signed out on the MacBook instead of making a

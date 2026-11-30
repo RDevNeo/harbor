@@ -313,6 +313,8 @@ export global PersonsBus {
     in-out property <string> p-notes;
     in property <[PStoreCard]> p-stores; // the ones shown
     in property <int> p-stores-total;
+    in property <PStoreCard> p-blox; // their Blox Survivors partnership, as a tab under the first store
+    in property <bool> p-blox-attached; // p-blox shows (they have a store; else it is in p-stores as a card)
     in property <bool> p-stores-more; // some are folded: "Show all N"
     callback all-stores();
     in property <[PSocial]> p-socials;
@@ -4015,6 +4017,94 @@ component StoreCard inherits Rectangle {
     }
 }
 
+/** Their Blox Survivors partnership, hung under their store's card like a drawer's tab: narrower, its top on the
+ *  card's bottom edge, rounded below only. The game's icon, the link without https://; a click opens it. */
+component BloxTab inherits Rectangle {
+    in property <PStoreCard> s;
+    height: 32px;
+    border-bottom-left-radius: Ds.radius-md;
+    border-bottom-right-radius: Ds.radius-md;
+    border-width: 1px;
+    border-color: tab-area.has-hover ? Theme.gray-600 : Theme.border;
+    background: tab-area.has-hover ? Theme.gray-100 : Theme.bg200;
+    tab-area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            PersonsBus.open-url(root.s.url);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                background: Theme.gray-200;
+                clip: true;
+                if !root.s.has-logo: Text {
+                    text: root.s.initials;
+                    font-size: 9px;
+                    font-weight: 600;
+                    color: Theme.gray-900;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.s.has-logo: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.s.logo;
+                    image-fit: cover;
+                }
+            }
+        }
+        Text {
+            text: root.s.name;
+            font-size: Ds.t-xs;
+            color: Theme.fg;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.s.sub;
+            font-size: Ds.t-xs;
+            color: Theme.subtle;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Glyph {
+                icon: Icons.external;
+                size: 12px;
+                color: tab-area.has-hover ? Theme.fg : Theme.subtle;
+            }
+        }
+    }
+}
+
+/** A store's card with their Blox Survivors tab hanging under it (inset 16px each side, over the card's bottom border). */
+component StoreWithTab inherits Rectangle {
+    in property <PStoreCard> s;
+    in property <PStoreCard> tab;
+    height: 48px + 32px - 1px;
+    StoreCard {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        s: root.s;
+    }
+    BloxTab {
+        x: 16px;
+        y: 48px - 1px;
+        width: parent.width - 32px;
+        s: root.tab;
+    }
+}
+
 component Panel inherits PanelSurface {
     property <length> inner-w: self.width - 36px;
     VerticalLayout {
@@ -4191,8 +4281,15 @@ component Panel inherits PanelSurface {
                 // Their SpokPay stores: a click anywhere on a card opens the store's site
                 if PersonsBus.p-stores.length > 0: PanelSection {
                     title: PersonsBus.p-stores-total > 1 ? "STORES (" + PersonsBus.p-stores-total + ")" : "STORES";
-                    for s in PersonsBus.p-stores: StoreCard {
-                        s: s;
+                    // their Blox Survivors partnership hangs under the first store (with no store, p-stores has it as a card)
+                    for s[i] in PersonsBus.p-stores: VerticalLayout {
+                        if i != 0 || !PersonsBus.p-blox-attached: StoreCard {
+                            s: s;
+                        }
+                        if i == 0 && PersonsBus.p-blox-attached: StoreWithTab {
+                            s: s;
+                            tab: PersonsBus.p-blox;
+                        }
                     }
                     if PersonsBus.p-stores-more: HorizontalLayout {
                         alignment: start;
