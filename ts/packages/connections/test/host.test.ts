@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostFailure, HostError, Pace, paceFile, parseHosts, relayCommand, sshCommand, SHARED, type HostClient } from "../src/index.ts";
+import { hostFailure, HostError, Pace, paceFile, parseHosts, registerHosts, relayCommand, sshCommand, SHARED, type HostClient } from "../src/index.ts";
 import { ANA, BOB, FakeHost, rig, TOKEN, type Rig } from "./fakehost.ts";
 
 const CH = "300000000000000003";
@@ -339,4 +339,77 @@ test("the list that names the recipient can't be read, or the account changes me
   };
   expect(await fails(c.write("discord_send", { channelId: CH, content: "x" }, { pace: "react", to: TO }))).toMatchObject({ unsure: false, state: "wrong" });
   expect(host.calls.map((x) => x.name)).toEqual(["discord_dms", "discord_dms"]);
+});
+
+test("a pending instance (nobody pinned): its status, picture and window only; every tool refused, there and here", async () => {
+  const cat = new FakeHost(null);
+  const ana = new FakeHost(ANA);
+  const r = rig([{ host: ana, user: ANA, mine: true }]);
+  up.push(cat, ana, { stop: () => r.hosts.stop() });
+  mkdirSync(join(r.home, ".config/discord-host-cat"), { recursive: true });
+  writeFileSync(join(r.home, ".config/discord-host-cat/token"), `${TOKEN}\n`);
+  registerHosts(r.registry, { machine: "Test-Mac", hosts: [{ port: ana.port, tokenFile: ".config/host-0/token", user: { id: ANA.id, username: ANA.username }, name: "Ana", owner: { who: "me" } }], pending: [{ port: cat.port, tokenFile: ".config/discord-host-cat/token", made: "cat", owner: { who: "me" } }] });
+  const acc = r.registry.data.runtimes.find((x) => x.secret === ".config/discord-host-cat/token")!.account;
+  expect(r.registry.account(acc)).toMatchObject({ identity: null, owner: { who: "me" }, label: "Cat" });
+  // no client for tools: only its sign-in
+  expect(r.hosts.client(acc)).toBeNull();
+  const s = r.hosts.signIn(acc)!;
+  expect(await s.look()).toEqual({ state: "login", note: "Sign in on the MacBook", captcha: false, user: null });
+  await s.show();
+  await s.hide();
+  expect(cat.routes.filter((x) => x !== "GET /status")).toEqual(["POST /show", "POST /hide"]);
+  // the relay refuses a tool on it whatever asks
+  const ch = (r.hosts as unknown as { channels: Map<string, { request(m: object, o: object): Promise<unknown> }> }).channels.get("Test-Mac")!;
+  const rt = r.registry.runtimes(acc)[0]!.id;
+  const refused = await ch.request({ op: "call", host: rt, tool: "discord_dms", args: {} }, { ms: 5000 }).then(() => "called", (e: unknown) => hostFailure(e).error);
+  expect(refused).toBe("Sign in on the MacBook");
+  expect(cat.calls).toEqual([]);
+  // signed in there: who it is is said, nothing pinned by the look itself
+  cat.user = BOB;
+  expect((await s.look()).user).toEqual({ id: BOB.id, username: BOB.username });
+  expect(r.registry.account(acc)!.identity).toBeNull();
+  expect(ana.routes.filter((x) => x !== "GET /status")).toEqual([]);
+});
+
+test("someone else's instance: no window, no picture, no sign-in from Hub", async () => {
+  const bob = new FakeHost(BOB);
+  const r = rig([{ host: bob, user: BOB, mine: false }]);
+  up.push(bob, { stop: () => r.hosts.stop() });
+  expect(r.hosts.signIn(r.account(BOB.id))).toBeNull();
+  const ch = (r.hosts as unknown as { channels: Map<string, unknown> }).channels;
+  // (a client of its own, for what SHARED allows, starts the relay; asking it for the window is refused there too)
+  const c = r.hosts.client(r.account(BOB.id))!;
+  await c.status();
+  const relay = ch.get("Test-Mac") as { request(m: object, o: object): Promise<unknown> };
+  const rt = r.registry.runtimes(r.account(BOB.id))[0]!.id;
+  for (const op of ["show", "hide", "picture"]) expect(await relay.request({ op, host: rt }, { ms: 5000 }).then(() => "done", (e: unknown) => hostFailure(e).error)).not.toBe("done");
+  expect(bob.routes.filter((x) => x !== "GET /status")).toEqual([]);
+});
+
+test("discord-hosts.json: pending ones beside the hosts (an older Hub reads only those), written whole at 0600, pinned once", async () => {
+  const { mkdtempSync, statSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { addPending, dropPending, pinPending, readHosts, writeHosts } = await import("../src/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "hub-hosts-"));
+  writeHosts(dir, { machine: "Test-Mac", hosts: [{ port: 9001, tokenFile: ".config/a/token", user: { id: ANA.id, username: ANA.username }, name: "Ana", owner: { who: "me" } }], pending: [] });
+  const before = JSON.parse(readFileSync(join(dir, "discord-hosts.json"), "utf8")) as { hosts: unknown };
+  addPending(dir, { port: 8800, tokenFile: ".config/discord-host-cat/token", made: "cat", owner: { who: "me" } });
+  expect(statSync(join(dir, "discord-hosts.json")).mode & 0o777).toBe(0o600);
+  const raw = JSON.parse(readFileSync(join(dir, "discord-hosts.json"), "utf8")) as { hosts: unknown; pending: unknown[] };
+  expect(raw.hosts).toEqual(before.hosts);
+  expect(raw.pending).toHaveLength(1);
+  // clashes: its name, port or folder again
+  expect(() => addPending(dir, { port: 8800, tokenFile: ".config/discord-host-dan/token", made: "dan", owner: { who: "me" } })).toThrow("taken");
+  expect(() => addPending(dir, { port: 8801, tokenFile: ".config/discord-host-cat/token", made: "cat", owner: { who: "me" } })).toThrow("already");
+  expect(() => addPending(dir, { port: 8795, tokenFile: ".config/discord-host-eve/token", made: "eve", owner: { who: "me" } })).toThrow();
+  // a user already listed isn't pinned twice
+  expect(() => pinPending(dir, ".config/discord-host-cat/token", { id: ANA.id, username: ANA.username })).toThrow("in Hub already");
+  pinPending(dir, ".config/discord-host-cat/token", { id: BOB.id, username: BOB.username });
+  const f = readHosts(dir)!;
+  expect(f.pending).toEqual([]);
+  expect(f.hosts.at(-1)).toEqual({ port: 8800, tokenFile: ".config/discord-host-cat/token", user: { id: BOB.id, username: BOB.username }, name: "Cat", owner: { who: "me" }, made: "cat" });
+  // a host with a user is never dropped as pending
+  dropPending(dir, ".config/discord-host-cat/token");
+  expect(readHosts(dir)!.hosts).toHaveLength(2);
+  expect(() => parseHosts(JSON.stringify({ version: 1, machine: "M", hosts: [], pending: [{ port: 8800, tokenFile: ".config/x/token", made: "xx", owner: { who: "person", name: "P" } }] }))).toThrow("owner");
 });

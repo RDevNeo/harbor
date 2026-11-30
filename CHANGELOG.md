@@ -26,6 +26,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   account tools. The AI-access settings and grants are gone. WhatsApp: the AI's own WhatsApp stays as it is.
 
 ### Added
+- **Settings › Connections: Add, for each kind.** Discord, Gmail, WhatsApp and Instagram each have Add in their heading.
+  Gmail opens Google's page in the browser, WhatsApp shows its code to scan (Linked devices), Instagram takes the pasted
+  session: Persons' own sign-ins, with no section yet (each section's own menu adds it there; the AI may use it at once).
+  A WhatsApp number or Instagram account Hub has already is said and not added again (WhatsApp's new link is undone).
+  Discord asks for a name (lowercase letters and digits) and makes a new Discord Host instance on the MacBook with one
+  fixed, tested script over SSH, like the ones there (its own launchd agent, folders, token folder 700, log folder, a free
+  port, quiet), saying it uses about 0.7 GB and needs 1.5 GB free: it refuses anything in use, never touches the other
+  instances, and undoes itself if any step fails. Then its sign-in follows; the account signed in is pinned from Discord
+  Host's status, and one Hub has already is refused (Remove it from the MacBook takes the new one off again). The phone's
+  Connections screen is unchanged (the user's choice for now).
+- A sign-in that no Persons section uses (an added one, or one taken off its last section) keeps running here, signed in
+  and usable by the AI, with nothing of it shown in Persons; before, it stopped.
+
 - **Persons: Forward to <store owner>** in a site request message's menu (right after Forward to AI), named after the
   person linked to the store ("Forward to Yagas"): their own chat opens (the one their row in the list opens, e.g. their
   Discord DM in SpokPay), the message's words go under its draft and its pictures are attached there (once, however
@@ -93,6 +106,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   the background profile refresh. Saved usernames, the import and matching people Hub already knows stay.
 
 ### Fixed
+- **Discord's sign-in picture can be scanned.** It was the whole 1280x768 page, so the QR code was tiny, and it didn't
+  renew when Discord's code expired. Now it's the code alone, big on a white border (Settings › Connections and Persons'
+  Sign in dialog; the phone's Persons gets the same picture from the hub), taken again every 30 s while that Discord is
+  at its sign-in page, for 10 minutes at most and only while it's open, in memory only. A captcha is said, with "Show it
+  on the MacBook" (that account's own instance, only when tapped); once signed in, its window is hidden again.
+
 - **If Hub can't read a chat's saved limits, the chat is limited.** One that can't be read limits only its chat; if
   Hub can't tell which chats they're for, every chat on this PC is limited. To take a chat back, write in it, then
   write again once that ends. New chats, a first install and a normal update aren't affected.

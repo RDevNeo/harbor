@@ -1,9 +1,16 @@
 // Settings › Connections (the hub's connections.ts): one simple card per login, by kind: the brand's logo, the login as
 // the provider says it, why not and what to do only when it isn't ready, and Remove. The same login signed in to twice
-// is one card, and Remove takes off every one of them (Hub's list only: nothing is signed out). Which place uses which
-// account is chosen in that place's own menu (Persons' sections, stores, Collector), not here; Hub's AI may use them all.
+// is one card, and Remove takes off every one of them. Each kind's heading has Add: Gmail (Google's page in the
+// browser), WhatsApp (its code to scan), Instagram (the session pasted) and Discord (a new Discord Host on the MacBook,
+// then its sign-in). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
+// Collector), not here; Hub's AI may use them all.
+//
+// Discord's sign-in shows the code alone, big (the hub crops Discord's page to it), renewed every 30 s while that
+// Discord is at its sign-in page (Discord's code expires), for 10 minutes at most, and only while the panel is open. A
+// captcha is shown on the MacBook only when the user taps for it, on that account's own instance; it's hidden there again
+// once it's signed in. The pictures are kept in memory only.
 import type { BlockImage } from "./settings-blocks.ts";
-import { btn, copy, gap, list, picture, row, status, badge, title, type Block, type BlockRow, type BlockTab } from "./settings-blocks.ts";
+import { badge, btn, buttons, copy, field, form, gap, list, picture, qr, row, status, title, type Block, type BlockRow, type BlockTab } from "./settings-blocks.ts";
 
 export type Kind = "discord" | "gmail" | "whatsapp" | "instagram";
 
@@ -22,6 +29,25 @@ export interface CenterView {
   kinds: { kind: Kind; title: string; cards: CenterCard[] }[];
 }
 
+/** How an added sign-in goes (Persons' addState). */
+export interface AddState {
+  status: string;
+  qr: string | null;
+  error: string;
+  login: string;
+}
+
+/** How a Discord's sign-in goes (Persons' discordSignIn: its /status, and whether it's done). */
+export interface SignInState {
+  state: string;
+  note: string;
+  captcha: boolean;
+  done: boolean;
+  refused: string;
+  removable: boolean;
+  user: { id: string; username: string } | null;
+}
+
 /** What the page asks of the running hub. Changes are done there, then the page is drawn again (`changed`). */
 export interface ConnectionsHost {
   /** Null: Persons hasn't started yet. */
@@ -31,32 +57,59 @@ export interface ConnectionsHost {
   /** A card's Remove: its question and the sum the hub checks again. */
   removal(key: string): { expect: string; text: string };
   remove(key: string, expect: string): Promise<{ ok: true; said: string } | { ok: false; plan: { expect: string; text: string } }>;
-  /** Discord's sign-in page, as a picture to scan (your own account at its sign-in page only). */
-  picture(key: string): Promise<BlockImage>;
+  /** That Discord account's sign-in page, cropped to its QR code (your own account at its sign-in page only). */
+  picture(account: string): Promise<BlockImage>;
   /** Gmail or WhatsApp connected again. */
   reconnect(key: string): void;
   /** Instagram's session, pasted from a browser. */
   session(key: string, cookie: string): Promise<void>;
+  /** A new Gmail or WhatsApp sign-in (no section uses it yet): its id. */
+  add(kind: "gmail" | "whatsapp"): Promise<string>;
+  /** A new Instagram from a pasted session: who it is. */
+  addInstagram(cookie: string): Promise<string>;
+  addState(id: string): AddState;
+  /** Given up before it was done: taken off again. */
+  cancelAdd(id: string): Promise<void>;
+  /** A new Discord Host instance on the MacBook named so: its account, to sign in to next. */
+  addDiscord(name: string): Promise<string>;
+  discordSignIn(account: string): Promise<SignInState>;
+  /** That account's own Discord window on the MacBook, shown (a captcha) or hidden. */
+  discordShow(account: string): Promise<void>;
+  discordHide(account: string): Promise<void>;
+  /** A Discord Hub made that nobody signed in to: taken off the MacBook. */
+  removeNewDiscord(account: string): Promise<void>;
+  /** WhatsApp's code as a picture. */
+  qrImage(text: string): BlockImage;
   changed(): void;
 }
 
 /** How a kind is added, said only while there's none of it. */
 export const ADD: Record<Kind, string> = {
-  discord: "None yet. Discord accounts are set up on the MacBook's Discord Host.",
-  gmail: "None yet. Add one from a Persons section's + menu.",
-  whatsapp: "None yet. Add one from a Persons section's + menu.",
-  instagram: "None yet. Add one from a Persons section's + menu.",
+  discord: "None yet. Add makes one on the MacBook.",
+  gmail: "None yet.",
+  whatsapp: "None yet.",
+  instagram: "None yet.",
 };
 
 const ACTION: Record<Exclude<CenterCard["action"], "">, string> = { signin: "Sign in", reconnect: "Reconnect", session: "Paste session…" };
 
-/** The sign-in picture is taken off the page after this long. */
-export const PICTURE_MS = 90_000;
+/** How often the page looks again while something is being added or signed in to. */
+export const TICK_MS = 3000;
+/** Discord's sign-in picture is taken again this often while it's at its sign-in page (its code expires). */
+export const PICTURE_EVERY_MS = 30_000;
+/** And for this long at most. */
+export const SIGN_IN_MS = 10 * 60_000;
+
+export const DISCORD_MEMORY = "It runs as its own Discord Host on the MacBook and uses about 0.7 GB of its memory: it's made only when the MacBook has 1.5 GB free.";
+const PASTE_HOW = "In a browser signed in to that Instagram: DevTools (F12) › Application › Cookies › instagram.com; copy sessionid and ds_user_id. It stays on this PC.";
 
 export interface State {
   removing: { key: string; expect: string; text: string } | null;
   pasting: string | null;
-  picture: { key: string; image: BlockImage | null; at: number } | null;
+  /** Add under way: Discord's name form and its making, Gmail's or WhatsApp's sign-in, Instagram's paste. */
+  adding: { kind: Kind; step: "form" | "working" | "wait"; id: string; state: AddState | null } | null;
+  /** A Discord's sign-in panel. `fresh`: the account Add just made. */
+  signin: { account: string; fresh: boolean; image: BlockImage | null; shownAt: number; startedAt: number; look: SignInState | null; asked: boolean; error: string } | null;
   error: string;
   said: string;
 }
@@ -64,7 +117,8 @@ export interface State {
 function cardRow(c: CenterCard, s: State): BlockRow {
   const removing = s.removing?.key === c.key;
   const pasting = s.pasting === c.key;
-  const act = c.ready || !c.action || removing || pasting || s.picture?.key === c.key ? [] : [btn(`${c.action}:${c.key}`, ACTION[c.action], { variant: "outline" })];
+  const signing = !!s.signin && c.ids.includes(s.signin.account);
+  const act = c.ready || !c.action || removing || pasting || signing ? [] : [btn(`${c.action}:${c.key}`, ACTION[c.action], { variant: "outline" })];
   return row(c.login, {
     key: c.key,
     brand: c.kind,
@@ -81,6 +135,61 @@ function cardRow(c: CenterCard, s: State): BlockRow {
   });
 }
 
+/** Discord's sign-in, for one account: the code big, renewed; a captcha's button; a duplicate refused. */
+function signInBlocks(s: NonNullable<State["signin"]>): Block[] {
+  const out: Block[] = [gap(8)];
+  const look = s.look;
+  const close = btn("signin-close", s.fresh ? "Later" : "Done", { variant: "ghost" });
+  const removeIt = s.fresh && look?.removable ? [btn("signin-remove", "Remove it from the MacBook", { variant: "destructive" })] : [];
+  if (look?.refused) {
+    out.push(status(badge("Not added", "red"), look.refused));
+    out.push(gap(8), buttons([...removeIt, close]));
+    return out;
+  }
+  if (look?.captcha) {
+    out.push(status(badge("Captcha", "amber"), "Discord wants a captcha. Solve it in Discord's window on the MacBook."));
+    out.push(gap(8), buttons([btn("signin-show", s.asked ? "Shown on the MacBook" : "Show it on the MacBook", { variant: "primary", enabled: !s.asked }), close]));
+    return out;
+  }
+  if (s.error) out.push(status(badge("Not done", "red"), s.error), gap(8));
+  if (s.image)
+    out.push(
+      picture(
+        "In Discord on your phone: You › Scan QR code, scan this code, then confirm there. It's renewed every 30 seconds while it waits.",
+        s.image,
+        400,
+        [btn("signin-again", "Refresh", { variant: "outline" }), ...removeIt, close],
+      ),
+    );
+  else if (look && look.state !== "login" && look.state !== "loading") out.push(copy(look.note || "Discord isn't at its sign-in page.", 13), gap(8), buttons([...removeIt, close]));
+  else out.push(copy(look?.state === "loading" ? "Discord is starting on the MacBook…" : "Getting the code…", 13), gap(8), buttons([...removeIt, close]));
+  return out;
+}
+
+/** Add's panel under a kind's heading. */
+function addBlocks(k: Kind, s: State, host: ConnectionsHost): Block[] {
+  const a = s.adding;
+  if (!a || a.kind !== k) return [];
+  const cancel = btn("add-cancel", "Cancel", { variant: "ghost" });
+  if (k === "discord") {
+    if (a.step === "working") return [status(badge("Working", "gray"), "Making it on the MacBook: this takes a minute or two."), gap(12)];
+    return [
+      copy(`A new Discord account of yours. ${DISCORD_MEMORY}`, 13),
+      gap(8),
+      form("add-discord", [field("name", "Its name: lowercase letters and digits, like ana")], btn("add-discord", "Make it", { variant: "primary" }), { cancel, frame: "card" }),
+      gap(12),
+    ];
+  }
+  if (k === "instagram")
+    return [copy(PASTE_HOW, 12), gap(8), form("add-instagram", [field("cookie", "sessionid=…; ds_user_id=…", { mono: true, password: true, min: 10 })], btn("add-instagram", a.step === "working" ? "Connecting…" : "Connect", { variant: "primary", enabled: a.step !== "working" }), { cancel, frame: "card" }), gap(12)];
+  const st = a.state;
+  if (k === "whatsapp") {
+    if (st?.qr) return [qr("On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.", host.qrImage(st.qr), [cancel]), gap(12)];
+    return [status(badge("Linking", "gray"), st?.error ? st.error : "Getting a code…"), gap(8), buttons([cancel]), gap(12)];
+  }
+  return [status(badge("Signing in", "gray"), st?.error ? st.error : "Finish in your browser: Google asks which account, and what Hub may do."), gap(8), buttons([cancel]), gap(12)];
+}
+
 export function connectionsBlocks(host: ConnectionsHost, s: State): Block[] {
   const v = host.view();
   const out: Block[] = [copy("Your accounts in Hub. Hub's AI can use every one of them.", 14)];
@@ -91,42 +200,171 @@ export function connectionsBlocks(host: ConnectionsHost, s: State): Block[] {
     return out;
   }
   for (const k of v.kinds) {
-    out.push(title(k.title));
-    if (!k.cards.length) out.push(copy(ADD[k.kind], 13));
+    const busy = s.adding?.kind === k.kind || (k.kind === "discord" && !!s.signin?.fresh);
+    // (kept while its own Add is open, only greyed: the heading doesn't move)
+    out.push(title(k.title, 18, { buttons: [btn(`add:${k.kind}`, "Add", { variant: "outline", icon: "\ue13d", enabled: !busy })] }));
+    out.push(...addBlocks(k.kind, s, host));
+    // a new Discord's sign-in, before its card (it's the last one)
+    if (k.kind === "discord" && s.signin?.fresh) out.push(...signInBlocks(s.signin).slice(1), gap(12));
+    if (!k.cards.length && s.adding?.kind !== k.kind && !(k.kind === "discord" && s.signin?.fresh)) out.push(copy(ADD[k.kind], 13));
     k.cards.forEach((c, i) => {
       if (i > 0) out.push(gap(8));
       out.push(list([cardRow(c, s)], ""));
-      if (s.pasting === c.key) out.push(copy("In a browser signed in to that Instagram: DevTools (F12) › Application › Cookies › instagram.com; copy sessionid and ds_user_id. It stays on this PC.", 12, { before: 8 }));
-      const p = s.picture?.key === c.key ? s.picture : null;
-      if (p) {
-        out.push(gap(8));
-        out.push(
-          p.image
-            ? picture("In Discord on your phone: You › Scan QR code, then confirm there. Anything else Discord asks is done in its window on the MacBook.", p.image, 360, [btn(`signin:${c.key}`, "Refresh", { variant: "outline" }), btn("hide", "Done", { variant: "ghost" })])
-            : copy("Getting the picture…", 13),
-        );
-      }
+      if (s.pasting === c.key) out.push(copy(PASTE_HOW, 12, { before: 8 }));
+      if (s.signin && !s.signin.fresh && c.ids.includes(s.signin.account)) out.push(...signInBlocks(s.signin));
     });
   }
   return out;
 }
 
+export interface Clock {
+  now(): number;
+  every(f: () => void, ms: number): unknown;
+  stop(t: unknown): void;
+}
+
+const realClock: Clock = {
+  now: Date.now,
+  every: (f, ms) => {
+    const t = setInterval(f, ms);
+    (t as { unref?: () => void }).unref?.();
+    return t;
+  },
+  stop: (t) => clearInterval(t as ReturnType<typeof setInterval>),
+};
+
 /** The page's controls. Each change runs on the hub; its outcome is said at the top. */
-export function connectionsTab(host: ConnectionsHost, now: () => number = Date.now): BlockTab {
-  const s: State = { removing: null, pasting: null, picture: null, error: "", said: "" };
+export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}): BlockTab {
+  const c: Clock = { ...realClock, ...clock };
+  const s: State = { removing: null, pasting: null, adding: null, signin: null, error: "", said: "" };
   const fail = (e: unknown): string => (e instanceof Error ? e.message : String(e));
   const cards = (): CenterCard[] => host.view()?.kinds.flatMap((k) => k.cards) ?? [];
   const failed = (e: unknown): void => {
     s.error = fail(e);
     host.changed();
   };
-  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  let timer: unknown = null;
+  let drawn = 0;
+  let looking = false;
+  let fetching = false;
+
+  const stopTimer = (): void => {
+    if (timer !== null) c.stop(timer);
+    timer = null;
+  };
+  const closeSignIn = (): void => {
+    s.signin = null;
+    if (!s.adding) stopTimer();
+  };
+  const closeAdd = (): void => {
+    const a = s.adding;
+    s.adding = null;
+    if (a && a.id && (a.kind === "gmail" || a.kind === "whatsapp") && a.state?.status !== "connected") void host.cancelAdd(a.id).catch(() => {});
+    if (!s.signin) stopTimer();
+  };
+
+  /** Discord's code, taken again (only at its sign-in page, while the panel is open). */
+  const loadPicture = (): void => {
+    const si = s.signin;
+    if (!si || fetching) return;
+    fetching = true;
+    const was = si;
+    void host
+      .picture(si.account)
+      .then(
+        (image) => {
+          if (s.signin !== was) return;
+          was.image = image;
+          was.shownAt = c.now();
+          was.error = "";
+        },
+        (e: unknown) => {
+          if (s.signin === was) was.error = fail(e);
+        },
+      )
+      .finally(() => {
+        fetching = false;
+        host.changed();
+      });
+  };
+
+  /** One look: the added sign-in's state, the Discord's status (renewing its code, its captcha, done). */
+  const tick = (): void => {
+    // the page isn't on screen any more (another tab): it's closed, and nothing is asked
+    const before = drawn;
+    host.changed();
+    if (drawn === before) {
+      s.signin = null;
+      closeAdd();
+      stopTimer();
+      return;
+    }
+    const a = s.adding;
+    if (a && a.id && a.step === "wait") {
+      const st = host.addState(a.id);
+      a.state = st;
+      if (st.status === "connected") {
+        s.adding = null;
+        s.said = `${st.login || "It"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+      } else if (st.status === "refused" || st.status === "gone") {
+        s.adding = null;
+        s.error = st.error || "It was given up.";
+      }
+      if (!s.adding && !s.signin) stopTimer();
+      host.changed();
+    }
+    const si = s.signin;
+    if (!si || looking) return;
+    if (c.now() - si.startedAt > SIGN_IN_MS) {
+      s.signin = null;
+      s.error = "The sign-in took too long: press Sign in to start again.";
+      if (!s.adding) stopTimer();
+      host.changed();
+      return;
+    }
+    looking = true;
+    void host
+      .discordSignIn(si.account)
+      .then(
+        (look) => {
+          if (s.signin !== si) return;
+          si.look = look;
+          if (look.done) {
+            s.signin = null;
+            s.said = `Signed in as @${look.user?.username ?? "?"}.`;
+            // its window goes away again on the MacBook
+            void host.discordHide(si.account).catch(() => {});
+            if (!s.adding) stopTimer();
+            return;
+          }
+          if (look.refused || look.captcha) si.image = null;
+          // the code expires: a new picture every 30 s, only while it's at its sign-in page
+          else if (look.state === "login" && (!si.image || c.now() - si.shownAt >= PICTURE_EVERY_MS)) loadPicture();
+          else if (look.state !== "login") si.image = null;
+        },
+        (e: unknown) => {
+          if (s.signin === si) si.error = fail(e);
+        },
+      )
+      .finally(() => {
+        looking = false;
+        host.changed();
+      });
+  };
+  const startTimer = (): void => {
+    if (timer === null) timer = c.every(tick, TICK_MS);
+  };
+  const openSignIn = (account: string, fresh: boolean): void => {
+    const now = c.now();
+    s.signin = { account, fresh, image: null, shownAt: 0, startedAt: now, look: null, asked: false, error: "" };
+    startTimer();
+    tick();
+  };
+
   return {
     blocks: () => {
+      drawn++;
       host.refresh();
-      // the picture goes once that Discord is signed in (or isn't at its sign-in page), and after a while anyway
-      const p = s.picture;
-      if (p && (now() - p.at > PICTURE_MS || !cards().some((c) => c.key === p.key && c.action === "signin"))) s.picture = null;
       return connectionsBlocks(host, s);
     },
     pressed(key) {
@@ -135,7 +373,6 @@ export function connectionsTab(host: ConnectionsHost, now: () => number = Date.n
       s.error = "";
       s.said = "";
       if (verb === "cancel") [s.removing, s.pasting] = [null, null];
-      else if (verb === "hide") s.picture = null;
       else if (verb === "remove") {
         try {
           s.removing = { key: id, ...host.removal(id) };
@@ -165,24 +402,89 @@ export function connectionsTab(host: ConnectionsHost, now: () => number = Date.n
         }
       } else if (verb === "session") [s.pasting, s.removing] = [id, null];
       else if (verb === "signin") {
-        const at = now();
-        s.picture = { key: id, image: null, at };
-        void host.picture(id).then((image) => {
-          if (s.picture?.key !== id || s.picture.at !== at) return;
-          s.picture = { key: id, image, at: now() };
-          clearTimeout(hideTimer);
-          hideTimer = setTimeout(() => host.changed(), PICTURE_MS + 500);
-          host.changed();
-        }, (e: unknown) => {
-          if (s.picture?.key === id) s.picture = null;
+        const card = cards().find((x) => x.key === id);
+        if (card?.ids[0]) openSignIn(card.ids[0], false);
+      } else if (verb === "signin-again") loadPicture();
+      else if (verb === "signin-close") closeSignIn();
+      else if (verb === "signin-show" && s.signin?.look?.captcha) {
+        // only on the user's tap, on that account's own instance (the hub refuses anyone else's)
+        const si = s.signin;
+        si.asked = true;
+        void host.discordShow(si.account).then(() => host.changed(), (e: unknown) => {
+          si.asked = false;
           failed(e);
         });
-      }
+      } else if (verb === "signin-remove" && s.signin?.fresh) {
+        const account = s.signin.account;
+        s.said = "Removing it from the MacBook…";
+        void host.removeNewDiscord(account).then(() => {
+          if (s.signin?.account === account) closeSignIn();
+          s.said = "It's off the MacBook and off Hub.";
+          host.changed();
+        }, failed);
+      } else if (verb === "add") {
+        const kind = id as Kind;
+        if (s.adding) closeAdd();
+        s.pasting = null;
+        s.removing = null;
+        if (kind === "discord" || kind === "instagram") s.adding = { kind, step: "form", id: "", state: null };
+        else if (kind === "gmail" || kind === "whatsapp") {
+          const a: NonNullable<State["adding"]> = { kind, step: "wait", id: "", state: null };
+          s.adding = a;
+          void host.add(kind).then((runtime) => {
+            a.id = runtime;
+            if (s.adding !== a) void host.cancelAdd(runtime).catch(() => {});
+            else startTimer();
+            host.changed();
+          }, (e: unknown) => {
+            if (s.adding === a) s.adding = null;
+            failed(e);
+          });
+        }
+      } else if (verb === "add-cancel") closeAdd();
       host.changed();
     },
     toggled: () => {},
     edited: () => {},
     submitted(key, values) {
+      if (key === "add-discord") {
+        const name = (values[0] ?? "").trim();
+        if (!/^[a-z0-9]{2,20}$/.test(name)) return "2 to 20 lowercase letters and digits, like ana";
+        const a = s.adding;
+        if (!a || a.kind !== "discord") return "";
+        a.step = "working";
+        s.error = "";
+        s.said = "";
+        void host.addDiscord(name).then((account) => {
+          if (s.adding === a) s.adding = null;
+          openSignIn(account, true);
+          host.changed();
+        }, (e: unknown) => {
+          if (s.adding === a) a.step = "form";
+          failed(e);
+        });
+        host.changed();
+        return "";
+      }
+      if (key === "add-instagram") {
+        const cookie = (values[0] ?? "").trim();
+        if (!cookie) return "Paste sessionid=…; ds_user_id=…";
+        const a = s.adding;
+        if (!a || a.kind !== "instagram") return "";
+        a.step = "working";
+        s.error = "";
+        s.said = "";
+        void host.addInstagram(cookie).then((login) => {
+          if (s.adding === a) s.adding = null;
+          s.said = `${login || "Instagram"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+          host.changed();
+        }, (e: unknown) => {
+          if (s.adding === a) a.step = "form";
+          failed(e);
+        });
+        host.changed();
+        return "";
+      }
       if (!key.startsWith("save:")) return "";
       const id = key.slice(5);
       const cookie = (values[0] ?? "").trim();

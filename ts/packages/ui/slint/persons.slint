@@ -4692,7 +4692,7 @@ component FwdPicker inherits PopoverFrame {
 component Dialog inherits DialogFrame {
     title: PersonsBus.d-title;
     text: PersonsBus.d-text;
-    box-w: PersonsBus.dialog == "qr" ? 300px : PersonsBus.dialog == "signin" ? min(1000px, root.width - 48px) : PersonsBus.dialog == "person" || PersonsBus.dialog == "link" ? 512px : 448px;
+    box-w: PersonsBus.dialog == "qr" ? 300px : PersonsBus.dialog == "signin" ? 480px : PersonsBus.dialog == "person" || PersonsBus.dialog == "link" ? 512px : 448px;
     scrim-dismisses: PersonsBus.dialog != "fwd-project";
     dismiss => {
         PersonsBus.dialog-cancel();
@@ -4717,22 +4717,30 @@ component Dialog inherits DialogFrame {
             }
         }
     }
-    // Discord's sign-in page on the MacBook: its picture, big enough to scan
-    if PersonsBus.dialog == "signin": Rectangle {
-        height: self.width * 0.6;
-        background: Theme.gray-100;
-        border-radius: Ds.radius-lg;
-        clip: true;
-        if PersonsBus.has-qr: Image {
-            width: 100%;
-            height: 100%;
-            source: PersonsBus.qr;
-            image-fit: contain;
-        }
-        if !PersonsBus.has-qr: Text {
-            text: PersonsBus.d-wait;
-            color: Theme.gray-800;
-            font-size: Ds.t-sm;
+    // Discord's sign-in on the MacBook: its QR code alone (the hub crops the page to it, on white), big enough to scan
+    if PersonsBus.dialog == "signin": HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 400px;
+            height: 400px;
+            background: PersonsBus.has-qr ? white : Theme.gray-100;
+            border-radius: Ds.radius-lg;
+            clip: true;
+            if PersonsBus.has-qr: Image {
+                width: 100%;
+                height: 100%;
+                source: PersonsBus.qr;
+                image-fit: contain;
+                image-rendering: pixelated;
+            }
+            if !PersonsBus.has-qr: Text {
+                width: parent.width - 40px;
+                text: PersonsBus.d-wait;
+                color: Theme.gray-800;
+                font-size: Ds.t-sm;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
         }
     }
     if PersonsBus.dialog == "social": Input {

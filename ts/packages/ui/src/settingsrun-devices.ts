@@ -19,9 +19,18 @@ export interface SettingsRuntime {
     onChange(f: () => void): () => void;
     cardRemoval: ConnectionsHost["removal"];
     removeCard: ConnectionsHost["remove"];
-    signInPicture(key: string): Promise<{ data: string; mime: string }>;
+    signInPicture(account: string): Promise<{ data: string; mime: string }>;
     reconnect: ConnectionsHost["reconnect"];
     session: ConnectionsHost["session"];
+    add: ConnectionsHost["add"];
+    addInstagram: ConnectionsHost["addInstagram"];
+    addState: ConnectionsHost["addState"];
+    cancelAdd: ConnectionsHost["cancelAdd"];
+    addDiscord: ConnectionsHost["addDiscord"];
+    discordSignIn: ConnectionsHost["discordSignIn"];
+    discordShow: ConnectionsHost["discordShow"];
+    discordHide: ConnectionsHost["discordHide"];
+    removeNewDiscord: ConnectionsHost["removeNewDiscord"];
   };
 }
 

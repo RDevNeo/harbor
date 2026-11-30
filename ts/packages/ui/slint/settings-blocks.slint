@@ -654,13 +654,25 @@ component BlockView inherits VerticalLayout {
     if root.b.kind == "title": VerticalLayout {
         alignment: start;
         padding-top: root.b.height;
-        padding-bottom: 15px;
-        Text {
-            text: root.b.title;
-            font-size: 16px;
-            font-weight: 600;
-            letter-spacing: -0.32px;
-            color: Theme.fg;
+        padding-bottom: root.b.buttons.length > 0 ? 11px : 15px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.b.title;
+                font-size: 16px;
+                font-weight: 600;
+                letter-spacing: -0.32px;
+                color: Theme.fg;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // a section's own buttons on its right (Connections: each kind's Add)
+            for c in root.b.buttons: BBtn {
+                b: c;
+                clicked => {
+                    root.pressed(c.key);
+                }
+            }
         }
     }
     if root.b.kind == "gap": Rectangle {

@@ -214,6 +214,61 @@ export class HostClient {
   }
 }
 
+/** How the user's own instance is while it's signed in to (`HostSignIn.look`): its state, a captcha, who's there. */
+export interface SignInLook {
+  state: HostState;
+  note: string;
+  captcha: boolean;
+  /** Who /status says is signed in (null: nobody yet). */
+  user: { id: string; username: string } | null;
+}
+
+/**
+ * The user's own instance while it's signed in to, also one Hub just made (no user pinned yet): its status, the sign-in
+ * page's picture, and its window on that PC shown (a captcha, on the user's tap) or hidden again. Nothing else: no tool
+ * is called on it from here.
+ */
+export class HostSignIn {
+  constructor(
+    /** Who must be there (null: nobody pinned yet, so whoever signs in is said). */
+    readonly expect: { id: string; username: string } | null,
+    private readonly key: string,
+    private readonly channel: Channel,
+    private readonly gap: { at: number },
+  ) {}
+
+  /** GET /status there, nothing else. */
+  async look(now = true): Promise<SignInLook> {
+    try {
+      const r = (await this.channel.alive(this.key, now)).status as { ready?: boolean; page?: string; captcha?: boolean; user?: { id?: unknown; username?: unknown } | null };
+      const user = r.user && typeof r.user.id === "string" && typeof r.user.username === "string" ? { id: r.user.id, username: r.user.username } : null;
+      const captcha = r.captcha === true;
+      const state: HostState = user && this.expect && (user.id !== this.expect.id || user.username !== this.expect.username) ? "wrong" : captcha ? "captcha" : r.ready && user ? "ready" : r.page === "login" ? "login" : "loading";
+      return { state, note: NOTES[state], captcha, user };
+    } catch (e) {
+      const state = hostFailure(e).state ?? "offline";
+      return { state, note: NOTES[state], captcha: false, user: null };
+    }
+  }
+
+  /** The sign-in page's picture as Discord Host takes it (the whole page; qrcrop.ts finds the code in it). Never kept. */
+  async picture(): Promise<{ data: string; mime: string }> {
+    if (Date.now() - this.gap.at < PICTURE_GAP_MS) throw new Error("Wait a few seconds before the next picture");
+    this.gap.at = Date.now();
+    return (await this.channel.request({ op: "picture", host: this.key }, { ms: 45_000, now: true })).image as { data: string; mime: string };
+  }
+
+  /** Discord's window shown on that PC (POST /show), for a captcha: only when the user asks. */
+  async show(): Promise<void> {
+    await this.channel.request({ op: "show", host: this.key }, { ms: 20_000, now: true });
+  }
+
+  /** Hidden again (POST /hide), once it's signed in. */
+  async hide(): Promise<void> {
+    await this.channel.request({ op: "hide", host: this.key }, { ms: 20_000, now: true });
+  }
+}
+
 export interface HostsOptions {
   /** <hub data>/connections. */
   dir: string;
@@ -229,8 +284,17 @@ export interface HostsOptions {
 export class DiscordHosts {
   private readonly channels = new Map<string, Channel>();
   private readonly clients = new Map<string, { client: HostClient; made: string }>();
+  /** What each PC's relay was told at its start: when the accounts change, its session is started again. */
+  private readonly given = new Map<string, string>();
+  private readonly pictureGaps = new Map<string, { at: number }>();
 
   constructor(private readonly o: HostsOptions) {}
+
+  /** The account's instance, with or without a user pinned yet. */
+  private instanceOf(a: Account | undefined): Runtime | undefined {
+    if (!a || a.kind !== "discord" || a.removed) return undefined;
+    return this.o.registry.runtimes(a.id).find((r) => r.type === "discord-host" && !!r.instance && !!r.secret && !REFUSED_PORTS.includes(r.instance.port));
+  }
 
   private runtimeOf(a: Account | undefined): Runtime | undefined {
     if (!a || a.kind !== "discord" || !a.identity?.username) return undefined;
@@ -242,8 +306,20 @@ export class DiscordHosts {
     for (const a of this.o.registry.accounts("discord")) {
       const r = this.runtimeOf(a);
       if (r && r.host === machine) out[r.id] = { port: r.instance!.port, tokenFile: r.secret!, user: { id: a.identity!.value, username: a.identity!.username! }, shared: !isMine(a) };
+      // the user's own, not signed in to yet: only its status, picture and window (the relay refuses every tool)
+      const p = !a.identity && isMine(a) ? this.instanceOf(a) : undefined;
+      if (p && p.host === machine) out[p.id] = { port: p.instance!.port, tokenFile: p.secret!, user: null, shared: false };
     }
     return out;
+  }
+
+  /** The relay there was told of other accounts than there are now: its session starts again on the next request. */
+  private fresh(machine: string, c: Channel): void {
+    const was = this.given.get(machine);
+    if (was !== undefined && was !== JSON.stringify(this.relayHosts(machine))) {
+      this.given.delete(machine);
+      c.reset();
+    }
   }
 
   private channel(machine: string): Channel {
@@ -254,7 +330,11 @@ export class DiscordHosts {
           const m = readMachine(machinesFile(this.o.installDir), machine);
           return m.hosts.map((address) => sshCommand(m, address));
         },
-        hosts: () => this.relayHosts(machine),
+        hosts: () => {
+          const h = this.relayHosts(machine);
+          this.given.set(machine, JSON.stringify(h));
+          return h;
+        },
         ...(this.o.log ? { log: this.o.log } : {}),
         ...this.o.channel,
       });
@@ -274,10 +354,22 @@ export class DiscordHosts {
     if (have?.made === made) return have.client;
     const channel = this.channel(r.host);
     // (its relay was told about the accounts as they were)
-    if (have) channel.reset();
+    this.fresh(r.host, channel);
     const client = new HostClient(me, !isMine(a), r.id, channel, new Pace(paceFile(this.o.dir, "discord", me.id)), join(this.o.dir, "pace", `${r.id}.run.lock`));
     this.clients.set(a.id, { client, made });
     return client;
+  }
+
+  /** The user's own account's instance for its sign-in (also one with no user pinned yet); null for anyone else's. */
+  signIn(account: string): HostSignIn | null {
+    const a = this.o.registry.account(account);
+    const r = this.instanceOf(a);
+    if (!a || !r || !isMine(a)) return null;
+    const channel = this.channel(r.host);
+    this.fresh(r.host, channel);
+    let gap = this.pictureGaps.get(r.id);
+    if (!gap) this.pictureGaps.set(r.id, (gap = { at: 0 }));
+    return new HostSignIn(a.identity?.username ? { id: a.identity.value, username: a.identity.username } : null, r.id, channel, gap);
   }
 
   stop(): void {

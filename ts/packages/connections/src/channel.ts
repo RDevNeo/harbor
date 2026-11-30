@@ -10,7 +10,8 @@ import { relaySource } from "./relay.ts";
 export interface RelayHost {
   port: number;
   tokenFile: string;
-  user: { id: string; username: string };
+  /** Who must be signed in; null: the user's own instance, not signed in yet (only its status, picture and window). */
+  user: { id: string; username: string } | null;
   /** Another person's instance: used for less (relay.ts SHARED). */
   shared: boolean;
 }

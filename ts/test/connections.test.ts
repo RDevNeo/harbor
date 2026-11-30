@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { type Account, Registry, registerHosts } from "../packages/connections/src/index.ts";
 import { type Call } from "../packages/net/src/index.ts";
 import { Connections, projectPlace } from "../connections.ts";
+import type { AddState } from "../packages/persons/src/service.ts";
 
 const host = (port: number, id: string, username: string) => ({ port, tokenFile: `.config/h${port}/token`, user: { id, username }, name: username, owner: { who: "me" as const } });
 
@@ -13,6 +14,7 @@ function rig(o: { started?: boolean } = {}) {
   const ana = reg.byIdentity("discord", "100000000000000001")!.id;
   const changes: string[] = [];
   const asked: string[] = [];
+  const added: AddState = { status: "connected", qr: null, error: "", login: "ig.made.up" };
   let projects = [{ id: 3, name: "proj" }];
   const c = new Connections({
     persons: () =>
@@ -34,6 +36,14 @@ function rig(o: { started?: boolean } = {}) {
             connect: (connection: string) => void asked.push(`connect ${connection}`),
             setSession: async (connection: string, cookie: string) => void asked.push(`session ${connection} ${cookie}`),
             signOut: async (connection: string) => void asked.push(`sign out ${connection}`),
+            addAccount: async (kind: string) => (asked.push(`add ${kind}`), `added-${kind}-1`),
+            addState: (id: string) => (asked.push(`state ${id}`), added),
+            cancelAdd: async (id: string) => void asked.push(`cancel ${id}`),
+            addDiscord: async (name: string) => (asked.push(`add discord ${name}`), "acc_new"),
+            discordSignIn: async (account: string) => (asked.push(`look ${account}`), { state: "login" as const, note: "", captcha: false, user: null, done: false, refused: "", removable: false }),
+            discordShow: async (account: string) => void asked.push(`show ${account}`),
+            discordHide: async (account: string) => void asked.push(`hide ${account}`),
+            removeNewDiscord: async (account: string) => void asked.push(`remove new ${account}`),
           },
     projects: () => projects,
     collector: true,
@@ -44,7 +54,7 @@ function rig(o: { started?: boolean } = {}) {
   });
   const call = (method: string, path: string, body: unknown = null): Promise<{ status: number; body: unknown }> =>
     c.route({ method, path: path.split("/"), query: [], body, token: "", device: "", global: false } as Call).then((r) => r ?? { status: 0, body: null });
-  return { reg, ana, c, call, changes, asked, setProjects: (p: typeof projects) => (projects = p) };
+  return { reg, ana, c, call, changes, asked, added, setProjects: (p: typeof projects) => (projects = p) };
 }
 
 test("the places: the sections, the stores with an id that can be one, Collector, the projects and the Coach", () => {
@@ -142,8 +152,8 @@ test("the PC's cards: the action each one offers, done through Persons, and Remo
   // someone else's Discord at its sign-in page isn't signed in from here; your own is
   expect(cards).toEqual(["@ana:", "@fagner:", "@bia:signin", "made.up@example.com:reconnect", "Instagram account:session"]);
   const key = (login: string): string => v.kinds.flatMap((k) => k.cards).find((x) => x.login === login)!.key;
-  expect(await c.signInPicture(key("@bia"))).toEqual({ data: "AAAA", mime: "image/png" });
-  await expect(c.signInPicture(key("@fagner"))).rejects.toThrow("sign-in page");
+  expect(await c.signInPicture(reg.byIdentity("discord", "300000000000000003")!.id)).toEqual({ data: "AAAA", mime: "image/png" });
+  await expect(c.signInPicture(reg.byIdentity("discord", "200000000000000002")!.id)).rejects.toThrow("your own");
   c.reconnect(key("made.up@example.com"));
   await c.session(key("Instagram account"), "sessionid=x");
   expect(() => c.reconnect(key("@ana"))).toThrow("another way");
@@ -166,4 +176,44 @@ test("the PC's cards: the action each one offers, done through Persons, and Remo
   expect(reg.account(mail)?.removed).toBe(true);
   expect(reg.account(ig)?.removed).toBeUndefined();
   expect(reg.account(ana)?.removed).toBeUndefined();
+});
+
+test("Add: Gmail and WhatsApp through Persons' own sign-in, Instagram's session checked (nothing stays when it fails), a new Discord", async () => {
+  const { c, asked, added } = rig();
+  expect(await c.add("gmail")).toBe("added-gmail-1");
+  expect(await c.add("whatsapp")).toBe("added-whatsapp-1");
+  expect(c.addState("added-whatsapp-1").status).toBe("connected");
+  await c.cancelAdd("added-gmail-1");
+  expect(await c.addInstagram("sessionid=x; ds_user_id=1")).toBe("ig.made.up");
+  expect(asked).toEqual(["add gmail", "add whatsapp", "state added-whatsapp-1", "cancel added-gmail-1", "add instagram", "session added-instagram-1 sessionid=x; ds_user_id=1", "state added-instagram-1"]);
+  // one Hub has already: refused, said
+  asked.length = 0;
+  Object.assign(added, { status: "refused", error: "@ig.made.up is in Hub already, so it wasn't added again." });
+  await expect(c.addInstagram("sessionid=y; ds_user_id=1")).rejects.toThrow("in Hub already");
+  // a session Instagram doesn't take: the new account goes again
+  Object.assign(added, { status: "signed-out", error: "Instagram didn't take that session" });
+  asked.length = 0;
+  await expect(c.addInstagram("sessionid=z")).rejects.toThrow("didn't take");
+  expect(asked).toContain("cancel added-instagram-1");
+  expect(await c.addDiscord("cat")).toBe("acc_new");
+  // (Discord isn't added through add)
+  await expect(c.add("discord" as "gmail")).rejects.toThrow();
+});
+
+test("a Discord's sign-in, its captcha's window and Remove it: only your own account (owner me), never anyone else's", async () => {
+  const { reg, c, asked } = rig();
+  registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana"), { ...host(9002, "200000000000000002", "fagner"), owner: { who: "person" as const, name: "Fagner" } }, { ...host(9004, "400000000000000004", "unknown"), owner: { who: "person" as const, name: "Someone" } }] });
+  const mine = reg.byIdentity("discord", "100000000000000001")!.id;
+  for (const other of ["200000000000000002", "400000000000000004"]) {
+    const id = reg.byIdentity("discord", other)!.id;
+    await expect(c.discordShow(id)).rejects.toThrow("your own");
+    await expect(c.discordSignIn(id)).rejects.toThrow("your own");
+    await expect(c.removeNewDiscord(id)).rejects.toThrow("your own");
+  }
+  await expect(c.discordShow("acc_nobody")).rejects.toThrow("your own");
+  expect(asked).toEqual([]);
+  await c.discordShow(mine);
+  await c.discordHide(mine);
+  await c.discordSignIn(mine);
+  expect(asked).toEqual([`show ${mine}`, `hide ${mine}`, `look ${mine}`]);
 });

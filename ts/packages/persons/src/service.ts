@@ -3,7 +3,7 @@
 // connections (Discord, Gmail, WhatsApp), their conversations, presence, typing and the outgoing
 // queue, and refreshes profiles and photos in the background. Every change bumps `rev`.
 import { randomBytes } from "node:crypto";
-import { connectionsDir, DiscordHosts, hostFailure, isMine, noteOf, Registry, readHosts, readRegistry, registerHosts, type Account, type HostClient, type HostStatus, type Place as UsePlace, type Runtime } from "@harbor/connections";
+import { addPending, connectionsDir, cropSignInPicture, DiscordHosts, dropPending, hostClash, hostFailure, INSTANCE_NAME, isMine, machinesFile, noteOf, readMachine, Registry, readHosts, readRegistry, registerHosts, runSetup, setupRemote, setupSsh, pinPending, type Account, type HostClient, type HostSignIn, type HostStatus, type Place as UsePlace, type Runtime, type SetupResult, type SignInLook } from "@harbor/connections";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, storeChats, validPeer, type ChatRef } from "./model/accounts.ts";
@@ -147,7 +147,29 @@ export interface ServiceOptions {
   /** Where Hub is installed (hub-machines, which knows the MacBook, is beside it). */
   installDir?: string;
   /** Tests: the Discord accounts' clients. */
-  discord?: (registry: Registry) => Pick<DiscordHosts, "client" | "stop">;
+  discord?: (registry: Registry) => Pick<DiscordHosts, "client" | "stop" | "signIn">;
+  /** Tests: the MacBook's setup script for a new Discord Host instance (macsetup.ts), run another way. */
+  discordSetup?: (verb: "create" | "remove", name: string, machine: string) => Promise<SetupResult>;
+}
+
+/** How a sign-in added from Settings › Connections is going (`PersonsService.addState`). */
+export interface AddState {
+  status: ConnState["status"] | "refused" | "gone";
+  /** WhatsApp's code to scan while it links. */
+  qr: string | null;
+  error: string;
+  /** Who it signed in as, once it has. */
+  login: string;
+}
+
+/** A Discord's sign-in, as Settings › Connections follows it (`PersonsService.discordSignIn`). */
+export interface DiscordSignIn extends SignInLook {
+  /** Signed in, and the one expected (or, a new one, pinned now). */
+  done: boolean;
+  /** The account signed in there is one Hub has already: this one isn't added (no duplicate). */
+  refused: string;
+  /** Hub made that instance and nobody signed in yet: it may be taken off the MacBook again. */
+  removable: boolean;
 }
 
 const REFRESH_EVERY_MS = 30 * 60_000;
@@ -167,7 +189,17 @@ export class PersonsService {
   metas: ConnMeta[] = [];
   /** Hub's accounts and where they're used; what Persons shows as its connections is worked out from it. */
   registry = new Registry(null);
-  private discord: Pick<DiscordHosts, "client" | "stop"> | null = null;
+  private discord: Pick<DiscordHosts, "client" | "stop" | "signIn"> | null = null;
+  /** <hub data>/connections: the registry's folder, and discord-hosts.json's. */
+  private connDir = "";
+  /** Sign-ins no Persons section uses (added in Settings › Connections, or taken off their last section): they run
+   *  here all the same, so they sign in and the AI may use them, and nothing of theirs is shown in Persons. A sign-in is
+   *  either a section's connection or one of these, never both (syncNow stops one before the other starts). */
+  private spares = new Map<string, Connection>();
+  private spareStates = new Map<string, ConnState>();
+  /** Added sign-ins that turned out to be an account Hub has already: taken off again, and why. */
+  private refusedAdds = new Map<string, string>();
+  private addingDiscord = false;
   /** Nothing may be saved over a registry that couldn't be read. */
   private registryBroken = false;
   private conns = new Map<string, Connection>();
@@ -225,6 +257,7 @@ export class PersonsService {
       return;
     }
     for (const m of this.metas) this.open(m);
+    for (const r of this.spareRuntimes()) this.openSpare(r);
     this.retrack();
     this.registry.onChange(() => {
       void this.syncConnections();
@@ -238,6 +271,7 @@ export class PersonsService {
   /** The registry, and Persons' connections from it (migrated the first time: connmigrate.ts). */
   private openConnections(): void {
     const dir = this.o.connections ?? (this.dir === personsDir() ? connectionsDir() : join(this.dir, "connections"));
+    this.connDir = dir;
     try {
       if (this.o.offline) {
         // (the screenshot rig and previews: nothing is written) the registry as it is, read only, when there's one
@@ -297,12 +331,19 @@ export class PersonsService {
 
   /** Opens and stops what the registry changed, whoever changed it. Stopping signs nothing out and deletes nothing. */
   private async syncNow(): Promise<void> {
+    if (this.stopped) return;
     const metas = metasOf(this.registry);
-    if (this.stopped || JSON.stringify(metas) === JSON.stringify(this.metas)) return;
-    const gone = this.metas.filter((m) => !metas.some((x) => x.id === m.id));
-    const added = metas.filter((m) => !this.metas.some((x) => x.id === m.id));
-    this.metas = metas;
-    writeMirror(this.dir, metas);
+    const moved = JSON.stringify(metas) !== JSON.stringify(this.metas);
+    const gone = moved ? this.metas.filter((m) => !metas.some((x) => x.id === m.id)) : [];
+    const added = moved ? metas.filter((m) => !this.metas.some((x) => x.id === m.id)) : [];
+    if (moved) {
+      this.metas = metas;
+      writeMirror(this.dir, metas);
+    }
+    const spares = this.spareRuntimes();
+    const sparesGone = [...this.spares.keys()].filter((id) => !spares.some((r) => r.id === id));
+    const sparesAdded = spares.filter((r) => !this.spares.has(r.id));
+    if (!moved && !sparesGone.length && !sparesAdded.length) return;
     const stopping = gone.map((m) => {
       const c = this.conns.get(m.id);
       this.conns.delete(m.id);
@@ -310,6 +351,13 @@ export class PersonsService {
       this.ready.delete(m.id);
       return c?.stop().catch(() => {});
     });
+    for (const id of sparesGone) {
+      const c = this.spares.get(id);
+      this.spares.delete(id);
+      this.spareStates.delete(id);
+      stopping.push(c?.stop().catch(() => {}));
+    }
+    // (a sign-in moving between a section and the spares has stopped before it starts again)
     await Promise.all(stopping);
     if (this.stopped) return;
     for (const m of added) {
@@ -317,9 +365,82 @@ export class PersonsService {
       // (offline: nothing is started, as at start)
       if (!this.o.offline) this.open(m);
     }
-    this.trackedKey = "";
-    this.retrack();
+    for (const r of sparesAdded) this.openSpare(r);
+    if (moved) {
+      this.trackedKey = "";
+      this.retrack();
+    }
     this.changed(false);
+  }
+
+  /** This PC's sign-ins that no section uses, of accounts on Hub's list (Discord's run on the MacBook: never here). */
+  private spareRuntimes(): { id: string; kind: Exclude<ChannelKind, "discord"> }[] {
+    if (this.registryBroken) return [];
+    const used = new Set(this.metas.map((m) => m.id));
+    return this.registry.data.runtimes
+      .filter((r) => r.type === "local" && r.host === "" && r.kind !== "discord" && !used.has(r.id) && this.registry.account(r.account)?.removed !== true)
+      .map((r) => ({ id: r.id, kind: r.kind as Exclude<ChannelKind, "discord"> }));
+  }
+
+  /** A spare sign-in started from what's on disk: only its state is followed (who it is, pinned), none of its chats. */
+  private openSpare(r: { id: string; kind: ChannelKind }): void {
+    if (this.o.offline || this.spares.has(r.id)) return;
+    const conn = this.make({ id: r.id, kind: r.kind, section: "creators" }, (ev) => {
+      if (ev.type === "state") this.spareSaw(r.id, ev.state);
+    });
+    if (!conn) return;
+    this.spares.set(r.id, conn);
+    this.spareStates.set(r.id, conn.state());
+    void conn.start().then(
+      () => this.spareSaw(r.id, conn.state()),
+      (e) => this.log(`start ${r.id} failed`, errText(e)),
+    );
+  }
+
+  /** A spare's state: who it is pinned, or, the first time, refused when that's an account Hub has already. */
+  private spareSaw(id: string, st: ConnState): void {
+    if (this.stopped || !this.spares.has(id)) return;
+    const kind = this.registry.runtime(id)?.kind;
+    const a = this.registry.accountOf(id);
+    if (st.status === "connected" && st.me && a && !a.identity && (kind === "whatsapp" || kind === "instagram")) {
+      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : st.me.id;
+      const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value === value));
+      if (same) {
+        if (!this.refusedAdds.has(id)) void this.refuseAdd(id, kind, kind === "whatsapp" ? `+${same.identity!.value}` : `@${same.identity!.username ?? same.identity!.value}`);
+        return;
+      }
+    }
+    // pinned as a section's would be (pinned() reads a meta; a spare has the same kinds)
+    const got = st.status === "connected" && st.me && !this.registryBroken ? this.pinSpare(id, kind, st) : st;
+    this.spareStates.set(id, got);
+    this.changed(false);
+  }
+
+  private pinSpare(id: string, kind: ChannelKind | undefined, st: ConnState): ConnState {
+    const value = kind === "whatsapp" ? (st.me!.username.replace(/\D/g, "") || "") : kind === "gmail" ? st.me!.id.toLowerCase() : st.me!.id;
+    if (!value) return st;
+    try {
+      if (this.registry.sawIdentity(id, { value, username: st.me!.username || value })) return st;
+    } catch (e) {
+      this.log("identity not saved", id, errText(e));
+      return st;
+    }
+    return { ...st, status: "signed-out", gateway: "down", error: "It's signed in to another account than before, so it isn't used" };
+  }
+
+  /** An added sign-in that's an account Hub has already: WhatsApp's new link is unlinked (only it: a linked device of its
+   *  own), Instagram's pasted session is forgotten here without signing out (it's the same session as the one kept), and
+   *  the new account is taken off. */
+  private async refuseAdd(id: string, kind: ChannelKind, who: string): Promise<void> {
+    const c = this.spares.get(id);
+    this.refusedAdds.set(id, `${who} is in Hub already, so ${kind === "whatsapp" ? "the new link was undone" : "it wasn't added again"}.`);
+    this.log("added sign-in refused: already in Hub", kind, id);
+    try {
+      if (kind === "whatsapp" && c?.signOut) await c.signOut();
+    } catch (e) {
+      this.log("unlink failed", id, errText(e));
+    }
+    await this.changeConnections((r) => r.dropRuntime(id)).catch((e) => this.log("not dropped", id, errText(e)));
   }
 
   /** A connection's conversations from its cache file, without starting it (offline: the screenshot rig). */
@@ -342,7 +463,7 @@ export class PersonsService {
     for (const t of this.timers) clearTimeout(t);
     this.flush();
     this.file.close();
-    await Promise.all([...this.conns.values()].map((c) => c.stop().catch(() => {})));
+    await Promise.all([...this.conns.values(), ...this.spares.values()].map((c) => c.stop().catch(() => {})));
     this.discord?.stop();
   }
 
@@ -527,7 +648,7 @@ export class PersonsService {
   }
 
   /** A connection, not started. */
-  private make(m: ConnMeta): Connection | null {
+  private make(m: ConnMeta, emit?: (ev: ConnEvent) => void): Connection | null {
     const f = this.o.factories?.[m.kind];
     if (!f) return null;
     const a = m.kind === "discord" ? this.registry.accountOf(m.id) : undefined;
@@ -535,7 +656,7 @@ export class PersonsService {
       ...m,
       dir: this.dir,
       ...(a?.identity ? { discord: { me: { id: a.identity.value, username: a.identity.username ?? "", name: a.label ?? a.identity.username ?? "Discord" }, client: this.discord?.client(a.id) ?? null } } : {}),
-      emit: (ev) => this.onEvent(m.id, ev),
+      emit: emit ?? ((ev) => this.onEvent(m.id, ev)),
       log: (...a) => this.log(`${m.kind}[${m.id}]`, ...a),
       openExternal: (url) => this.o.openExternal?.(url),
       personName: (kind, value) => {
@@ -818,6 +939,12 @@ export class PersonsService {
       const host = v?.state.host;
       if (v && host) return { ready: host === "ready", note: v.state.error ?? "", host };
       const c = this.discord?.client(a.id);
+      // one Hub made that nobody signed in to yet: its status alone (its sign-in page is where it waits)
+      const pending = !c && !a.identity && isMine(a) ? this.discord?.signIn(a.id) : null;
+      if (pending) {
+        const look = await Promise.race([pending.look(false), sleep(1500).then(() => ({ state: "loading" as const, note: "Checking…" }))]);
+        return { ready: false, note: look.state === "login" ? "Not signed in yet: Sign in" : look.note, host: look.state };
+      }
       // (a list doesn't wait for a MacBook that's away)
       const s = c ? await Promise.race([c.status(), sleep(1500).then(() => c.last ?? { state: "loading" as const, note: "Checking…" })]) : { state: "setup" as const, note: noteOf("setup") };
       return { ready: s.state === "ready", note: s.note, host: s.state };
@@ -847,6 +974,13 @@ export class PersonsService {
    *  section runs one of its sign-ins here (so Connect and a pasted session can reach it). */
   async statusOf(a: Account): Promise<{ ready: boolean; note: string; host?: HostStatus["state"]; live: boolean }> {
     const v = this.views().find((x) => x.account === a.id);
+    // a sign-in no section uses, running here all the same
+    const spare = v ? undefined : this.registry.runtimes(a.id).find((r) => this.spares.has(r.id));
+    if (spare) {
+      const st = this.spareStates.get(spare.id);
+      const up = st?.status === "connected";
+      return { ready: up, note: up ? "" : (st?.error ?? (st?.status === "signing-in" ? "Signing in…" : "Signed out")), live: true };
+    }
     const s = await this.accountStatus(a, v);
     return { ready: s.ready, note: s.note, ...(s.host ? { host: s.host } : {}), live: v !== undefined };
   }
@@ -858,14 +992,171 @@ export class PersonsService {
 
   /** The sign-in page's picture (the user's own Discord account, at its sign-in page): given to whoever asked, kept nowhere. */
   async signInPicture(account: string): Promise<{ data: string; mime: string }> {
-    const a = this.registry.account(account);
-    const c = a && !a.removed && isMine(a) ? this.discord?.client(a.id) : null;
-    if (!c) throw new Error("Only your own account can be signed in from Hub");
+    const s = this.signInOf(account);
+    let page: { data: string; mime: string };
     try {
-      return await c.signInPicture();
+      page = await s.picture();
     } catch (e) {
       throw new Error(hostFailure(e).error);
     }
+    // the QR code alone, big on a white border (the whole page when it can't be found); in memory only
+    const { data, mime } = await cropSignInPicture(page).catch(() => ({ ...page, found: false }));
+    return { data, mime };
+  }
+
+  /** The user's own Discord's instance, for its sign-in (also one Hub just made, with nobody pinned yet). */
+  private signInOf(account: string): HostSignIn {
+    const a = this.registry.account(account);
+    const s = a && !a.removed && a.kind === "discord" && isMine(a) ? this.discord?.signIn(a.id) : null;
+    if (!s) throw new Error("Only your own account can be signed in from Hub");
+    return s;
+  }
+
+  /**
+   * How that Discord's sign-in goes (GET /status there, nothing else): done once it's ready and the one expected. One Hub
+   * just made has nobody pinned: whoever signs in there is pinned now, in the registry and in discord-hosts.json, unless
+   * that's an account Hub has already (then it's refused: no account twice).
+   */
+  async discordSignIn(account: string): Promise<DiscordSignIn> {
+    const s = this.signInOf(account);
+    const look = await s.look(true);
+    const a = this.registry.account(account)!;
+    const removable = !a.identity && this.pendingOf(account) !== null;
+    if (look.state !== "ready" || !look.user) return { ...look, done: false, refused: "", removable };
+    if (a.identity) return { ...look, done: look.user.id === a.identity.value, refused: "", removable: false };
+    const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === "discord" && x.identity?.value === look.user!.id);
+    const listed = readHosts(this.connDir)?.hosts.some((h) => h.user.id === look.user!.id);
+    if (same || listed) return { ...look, done: false, refused: `@${look.user.username} is in Hub already, so this new Discord isn't added. Sign it out in its window on the MacBook, or remove it.`, removable };
+    const r = this.registry.runtimes(a.id).find((x) => x.type === "discord-host");
+    if (!r?.secret) throw new Error("That Discord isn't set up here");
+    // the registry first: a stop between the two is finished by the next look (the file's entry is found by its token)
+    this.registry.sawIdentity(r.id, { value: look.user.id, username: look.user.username });
+    if (readHosts(this.connDir)?.pending.some((p) => p.tokenFile === r.secret)) pinPending(this.connDir, r.secret, look.user);
+    this.log("discord signed in", a.id, "pinned");
+    await this.syncConnections();
+    return { ...look, done: true, refused: "", removable: false };
+  }
+
+  /** Discord's window on the MacBook, for a captcha: your own account's instance only, on your tap. */
+  async discordShow(account: string): Promise<void> {
+    await this.signInOf(account).show().catch((e: unknown) => Promise.reject(new Error(hostFailure(e).error)));
+  }
+
+  /** Hidden again once it's signed in. */
+  async discordHide(account: string): Promise<void> {
+    await this.signInOf(account).hide().catch((e: unknown) => Promise.reject(new Error(hostFailure(e).error)));
+  }
+
+  /** The pending entry of an instance Hub made for that account (nobody signed in yet), null for any other. */
+  private pendingOf(account: string): { tokenFile: string; made: string } | null {
+    const r = this.registry.runtimes(account).find((x) => x.type === "discord-host");
+    const p = r?.secret ? readHosts(this.connDir)?.pending.find((x) => x.tokenFile === r.secret && r.host !== "") : undefined;
+    return p ? { tokenFile: p.tokenFile, made: p.made } : null;
+  }
+
+  /** The MacBook's setup script (macsetup.ts) over SSH, as the relay goes there. */
+  private async setup(verb: "create" | "remove", name: string, machine: string): Promise<SetupResult> {
+    if (this.o.discordSetup) return this.o.discordSetup(verb, name, machine);
+    const m = readMachine(machinesFile(this.o.installDir ?? ""), machine);
+    let last: SetupResult = { ok: false, step: "ssh", error: "The MacBook didn't answer." };
+    for (const address of m.hosts) {
+      last = await runSetup(setupSsh(m, address, setupRemote(verb, name)));
+      // (tried at the next address only when this one wasn't reached)
+      if (last.ok || last.step !== "ssh") return last;
+    }
+    return last;
+  }
+
+  /**
+   * A new Discord account of yours: a new Discord Host instance on the MacBook (the setup script, which checks the
+   * name, folders, port and free memory, and undoes itself on any failure), listed in discord-hosts.json as pending and
+   * in the registry as your account with nobody pinned yet. Its sign-in comes next (discordSignIn).
+   */
+  async addDiscord(name: string): Promise<string> {
+    if (!INSTANCE_NAME.test(name)) throw new Error("A name of 2 to 20 lowercase letters and digits");
+    if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
+    const f = readHosts(this.connDir);
+    if (!f) throw new Error("Discord Host isn't set up in Hub here (discord-hosts.json)");
+    const clash = hostClash(f, { made: name });
+    if (clash) throw new Error(clash);
+    if (this.addingDiscord) throw new Error("A new Discord is being made already");
+    this.addingDiscord = true;
+    try {
+      this.log("discord: making a new instance", name);
+      const r = await this.setup("create", name, f.machine);
+      if (!r.ok) throw new Error(r.error);
+      if (!("port" in r)) throw new Error("The MacBook didn't say where it is");
+      try {
+        const next = addPending(this.connDir, { port: r.port, tokenFile: r.tokenFile, made: name, owner: { who: "me" } });
+        registerHosts(this.registry, next);
+      } catch (e) {
+        // it can't be used: what the script made goes again
+        await this.setup("remove", name, f.machine).catch(() => {});
+        try {
+          dropPending(this.connDir, r.tokenFile);
+        } catch {
+          // (it wasn't written)
+        }
+        throw e;
+      }
+      const rt = this.registry.data.runtimes.find((x) => x.type === "discord-host" && x.secret === r.tokenFile && x.host === f.machine);
+      if (!rt) throw new Error("The new Discord isn't in Hub's list");
+      this.log("discord: new instance ready for its sign-in", name, rt.account);
+      return rt.account;
+    } finally {
+      this.addingDiscord = false;
+    }
+  }
+
+  /** A Discord Hub made and nobody signed in to (or one refused as a duplicate): taken off the MacBook, the file and Hub. */
+  async removeNewDiscord(account: string): Promise<void> {
+    const a = this.registry.account(account);
+    const p = a && !a.identity ? this.pendingOf(account) : null;
+    if (!a || !p) throw new Error("Only a Discord Hub made, not signed in yet, can be taken off the MacBook");
+    const f = readHosts(this.connDir);
+    if (!f) throw new Error("discord-hosts.json isn't here");
+    const r = await this.setup("remove", p.made, f.machine);
+    if (!r.ok) throw new Error(r.error);
+    dropPending(this.connDir, p.tokenFile);
+    const rt = this.registry.runtimes(account).find((x) => x.type === "discord-host");
+    await this.changeConnections((reg) => {
+      if (rt) reg.dropRuntime(rt.id);
+    });
+    this.log("discord: new instance removed", p.made);
+  }
+
+  /**
+   * An account added from Settings › Connections, used in no section yet (each section's own menu adds it there): its
+   * sign-in, Persons' own (Gmail: Google's page in the browser; WhatsApp: the code to scan; Instagram: the session,
+   * pasted next). It runs as a spare until a section uses it. Returns its sign-in's id.
+   */
+  async addAccount(kind: Exclude<ChannelKind, "discord">): Promise<string> {
+    if (!["gmail", "whatsapp", "instagram"].includes(kind)) throw new Error("Gmail, WhatsApp or Instagram");
+    if (!this.o.factories?.[kind]) throw new Error(`${KIND_LABEL[kind]} isn't available in this build`);
+    const id = `added-${kind}-${randomBytes(3).toString("hex")}`;
+    await this.changeConnections((r) => void r.addRuntime(localRuntime(kind, id)));
+    if (kind !== "instagram") this.connect(id);
+    this.log("account added", kind, id);
+    return id;
+  }
+
+  /** How an added sign-in is going: WhatsApp's code while it links, who it is once it's in, or why it was refused. */
+  addState(id: string): AddState {
+    const refused = this.refusedAdds.get(id);
+    if (refused) return { status: "refused", qr: null, error: refused, login: "" };
+    const a = this.registry.accountOf(id);
+    const st = this.spareStates.get(id) ?? this.slices.get(id)?.state;
+    if (!a || !st) return { status: "gone", qr: null, error: "", login: "" };
+    const who = !a.identity ? "" : a.kind === "whatsapp" ? `+${a.identity.value}` : a.kind === "gmail" ? a.identity.value : a.identity.username || a.identity.value;
+    return { status: st.status, qr: st.qr ?? null, error: st.error ?? "", login: who };
+  }
+
+  /** An added sign-in given up before it was done (the dialog closed): stopped, and its account taken off again. One that
+   *  signed in already stays. */
+  async cancelAdd(id: string): Promise<void> {
+    const a = this.registry.accountOf(id);
+    if (!a || a.identity || !this.spares.has(id)) return;
+    await this.changeConnections((r) => r.dropRuntime(id));
   }
 
   /** The Gmail addresses Persons has connected now, for Hub's AI (the `gmail` app reaches them over agent/gmail). */
@@ -875,6 +1166,10 @@ export class PersonsService {
       const a = v.kind === "gmail" && v.connected ? this.registry.account(v.account) : undefined;
       const addr = a?.identity?.value.toLowerCase();
       if (addr && !out.includes(addr) && this.conns.get(v.id)?.agentToken) out.push(addr);
+    }
+    for (const [id, c] of this.spares) {
+      const addr = c.kind === "gmail" && this.spareStates.get(id)?.status === "connected" ? this.registry.accountOf(id)?.identity?.value.toLowerCase() : undefined;
+      if (addr && !out.includes(addr) && c.agentToken) out.push(addr);
     }
     return out;
   }
@@ -888,6 +1183,8 @@ export class PersonsService {
       const c = this.conns.get(v.id);
       if (c?.agentToken) return c.agentToken();
     }
+    for (const [id, c] of this.spares)
+      if (c.kind === "gmail" && c.agentToken && this.spareStates.get(id)?.status === "connected" && this.registry.accountOf(id)?.identity?.value.toLowerCase() === want) return c.agentToken();
     throw new Error(`${address} isn't a Gmail connected in Hub's Persons`);
   }
 
@@ -898,7 +1195,15 @@ export class PersonsService {
 
   /** How that account's Discord is now (its status alone). */
   async discordStatus(account: string): Promise<HostStatus> {
-    return (await this.discord?.client(account)?.status(true)) ?? { state: "setup", note: noteOf("setup") };
+    const c = this.discord?.client(account);
+    if (c) return c.status(true);
+    // one Hub just made, nobody pinned yet: its sign-in's look (which pins whoever signs in, unless Hub has them already)
+    const a = this.registry.account(account);
+    if (a && !a.identity && isMine(a) && this.discord?.signIn(account)) {
+      const s = await this.discordSignIn(account);
+      return s.refused ? { state: "wrong", note: s.refused } : { state: s.done ? "ready" : s.state, note: s.note };
+    }
+    return { state: "setup", note: noteOf("setup") };
   }
 
   /** The connection a section uses: its default, or exactly `account`; throws why there's none. Never another one. */
@@ -920,6 +1225,12 @@ export class PersonsService {
 
   /** Instagram: the session pasted from a browser's cookies (sessionid=…; ds_user_id=…), checked before it's kept. */
   async setSession(id: string, cookie: string): Promise<ConnState> {
+    const spare = this.spares.get(id);
+    if (spare?.setSession) {
+      const st = await spare.setSession(cookie);
+      this.spareSaw(id, st);
+      return this.spareStates.get(id) ?? st;
+    }
     const c = this.conns.get(id);
     if (!c?.setSession) throw new Error("That connection takes no session");
     const st = await c.setSession(cookie);
@@ -1067,12 +1378,14 @@ export class PersonsService {
     const r = this.registry.runtime(id);
     if (!r || r.type !== "local") throw new Error("That sign-in isn't on this PC");
     if (r.kind === "discord") throw new Error("Hub doesn't sign Discord out: that's done in Discord on the MacBook");
-    const running = this.conns.get(r.id);
+    // (the one running it, a section's or a spare: never a second one over the same session)
+    const running = this.conns.get(r.id) ?? this.spares.get(r.id);
     const c = running ?? this.make({ id: r.id, kind: r.kind, section: "creators" } as ConnMeta);
     if (!c) throw new Error(`${KIND_LABEL[r.kind]} isn't available in this build`);
     try {
       const st = await (c.signOut ? c.signOut() : c.disconnect());
-      if (running) this.patch(r.id, (s) => ({ ...s, state: st }));
+      if (running && this.conns.has(r.id)) this.patch(r.id, (s) => ({ ...s, state: st }));
+      else if (running) this.spareStates.set(r.id, st);
     } finally {
       if (!running) await c.stop().catch(() => {});
     }
@@ -1091,10 +1404,13 @@ export class PersonsService {
   connect(id: string): void {
     const c = this.conns.get(id);
     if (c) void c.connect().then((st) => this.patch(id, (s) => ({ ...s, state: this.pinned(id, st) })), (e) => this.log("connect failed", errText(e)));
+    const spare = c ? undefined : this.spares.get(id);
+    if (spare) void spare.connect().then((st) => this.spareSaw(id, st), (e) => this.log("connect failed", errText(e)));
   }
 
   /** The sign-in dialog was closed: a WhatsApp link never made is removed (Person Hub's way). */
   async cancelSignIn(id: string): Promise<void> {
+    if (this.spares.has(id)) return this.cancelAdd(id);
     const c = this.conns.get(id);
     const v = this.view(id);
     if (!c || !v || v.state.status !== "signing-in") return;

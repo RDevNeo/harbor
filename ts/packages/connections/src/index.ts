@@ -1,7 +1,9 @@
 export * from "./registry.ts";
-export { parseHosts, readHosts, registerHosts, type HostEntry, type HostsFile } from "./hosts.ts";
-export { Channel, HostError, OFFLINE, readMachine, relayCommand, sshCommand, type ChannelOptions, type RelayHost } from "./channel.ts";
-export { DiscordHosts, HostClient, hostFailure, noteOf, READ_GAP_MS, type HostFile, type HostMe, type HostState, type HostStatus } from "./host.ts";
+export { addPending, dropPending, hostClash, hostsText, INSTANCE_NAME, instanceTitle, parseHosts, pinPending, readHosts, registerHosts, writeHosts, type HostEntry, type HostsFile, type PendingEntry } from "./hosts.ts";
+export { cropSignInPicture, findQr, QR_BORDER, QR_SIDE, type QrBox } from "./qrcrop.ts";
+export { Channel, HostError, machinesFile, OFFLINE, readMachine, relayCommand, sshCommand, type ChannelOptions, type Machine, type RelayHost } from "./channel.ts";
+export { INSTANCE_GB, KNOWN_PORTS, NEED_BYTES, PORT_RANGE, runSetup, SETUP_SCRIPT, setupRemote, setupSsh, type SetupResult } from "./macsetup.ts";
+export { DiscordHosts, HostClient, HostSignIn, hostFailure, noteOf, READ_GAP_MS, type HostFile, type HostMe, type HostState, type HostStatus, type SignInLook } from "./host.ts";
 export { DAY, Pace, paceFile, Paced, paceWait, type PaceKind } from "./pace.ts";
 export { NEED_CHANNEL, READS, SHARED, WRITES } from "./relay.ts";
 export { notPrepared } from "./prepared.ts";

@@ -31,7 +31,9 @@ interface Pixels {
   data: Uint8ClampedArray;
 }
 /** The sign-in page's picture is taken off the screen after this long. */
-const SIGN_IN_PICTURE_MS = 2 * 60_000;
+/** Discord's sign-in dialog renews its code this often while it waits, and gives up after the other. */
+const SIGN_IN_REFRESH_MS = 30_000;
+const SIGN_IN_PICTURE_MS = 10 * 60_000;
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 /** A video tile asks for its poster by itself up to this size (the engine downloads the video for it); a larger one once opened. */
 const POSTER_AUTO = 48 << 20;
@@ -2344,55 +2346,82 @@ class PersonsTab {
   }
 
   /**
-   * Discord's sign-in page on the MacBook, as a picture to scan with the phone: one picture when the user asks, held by
-   * this dialog alone and gone with it, after a while, when the tab is left, and once that Discord isn't at its sign-in
-   * page any more. Only its status is asked meanwhile.
+   * Discord's sign-in on the MacBook: its QR code alone, big on white (the hub crops Discord's page to it), held by this
+   * dialog alone and gone with it. Discord's code expires, so a new picture is taken every 30 s while that Discord is at
+   * its sign-in page, for 10 minutes at most, and only while the dialog is open. A captcha is said, and shown on the
+   * MacBook only when the user taps for it (that account's own instance); once signed in, its window is hidden again.
+   * Only its status is asked meanwhile.
    */
   private signInDialog(account: string): void {
     const b = this.bus;
+    const id = encodeURIComponent(account);
+    const opened = Date.now();
     let shownAt = 0;
-    let refreshed = false;
+    let state = "";
+    let shown = false;
     const clear = (): void => {
       b.has_qr = false;
       b.qr = NO_PX;
     };
     const load = async (): Promise<void> => {
-      clear();
-      b.d_wait = "Getting the picture…";
-      const r = await this.api("POST", `accounts/${encodeURIComponent(account)}/picture`);
-      if (b.dialog !== "signin" || this.dialogOk !== again) return;
-      if (r.body.ok !== true || typeof r.body.data !== "string") {
-        b.d_wait = "";
-        throw new Error(String(r.body.error ?? "There's no picture"));
-      }
+      const r = await this.api("POST", `accounts/${id}/picture`);
+      if (b.dialog !== "signin" || this.dialogOk !== ok) return;
+      if (r.body.ok !== true || typeof r.body.data !== "string") throw new Error(String(r.body.error ?? "There's no picture"));
       const sharp = await sharpLib();
       const { data, info } = await sharp(Buffer.from(r.body.data, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      if (b.dialog !== "signin" || this.dialogOk !== again) return;
+      if (b.dialog !== "signin" || this.dialogOk !== ok) return;
       b.qr = { width: info.width, height: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
       b.has_qr = true;
-      b.d_error = refreshed ? "Still expired? Hub can't reload Discord's page: sign in from Discord's window on the MacBook." : "";
+      b.d_error = "";
       shownAt = Date.now();
     };
-    const again = async (): Promise<void> => {
-      refreshed = true;
+    // the dialog's button: a new picture, or, while Discord wants a captcha, its window on the MacBook
+    const ok = async (): Promise<void> => {
+      if (state === "captcha") {
+        const r = await this.api("POST", `accounts/${id}/show`);
+        if (r.body.ok !== true) throw new Error(String(r.body.error ?? "It couldn't be shown"));
+        shown = true;
+        b.d_wait = "Discord's window is open on the MacBook: solve the captcha there.";
+        return;
+      }
       await load();
     };
-    this.openDialog("signin", "Sign in to Discord", "In Discord on your phone: You › Scan QR code, scan the code in this picture, then confirm there. If Discord asks for anything else, do it in its window on the MacBook.", "Refresh picture", again);
+    this.openDialog("signin", "Sign in to Discord", "In Discord on your phone: You › Scan QR code, scan this code, then confirm there. It's renewed every 30 seconds while it waits.", "Refresh picture", ok);
+    b.d_wait = "Getting the code…";
     let busy = false;
     const timer = setInterval(() => void (async () => {
       if (!this.ctx.shown()) return this.closeDialog();
-      if (shownAt && Date.now() - shownAt > SIGN_IN_PICTURE_MS) {
-        shownAt = 0;
+      if (Date.now() - opened > SIGN_IN_PICTURE_MS) {
+        clearInterval(timer);
         clear();
-        b.d_wait = "Refresh picture to see it again";
+        b.d_wait = "That took too long: close this and press Sign in again.";
+        return;
       }
       if (busy) return;
       busy = true;
-      const r = await this.api("GET", `accounts/${encodeURIComponent(account)}/status`).finally(() => (busy = false));
-      const state = String(r.body.state ?? "");
-      if (!state || state === "login" || b.dialog !== "signin" || this.dialogOk !== again) return;
-      this.closeDialog();
-      this.setToast(state === "ready" ? "Signed in" : String(r.body.note || "Discord isn't at its sign-in page"));
+      try {
+        const r = await this.api("GET", `accounts/${id}/status`);
+        if (b.dialog !== "signin" || this.dialogOk !== ok) return;
+        state = String(r.body.state ?? "");
+        if (state === "captcha") {
+          clear();
+          b.d_ok = "Show it on the MacBook";
+          if (!shown) b.d_wait = "Discord wants a captcha.";
+          return;
+        }
+        b.d_ok = "Refresh picture";
+        if (state === "login") {
+          // Discord's code expires: a new one every 30 s
+          if (!shownAt || Date.now() - shownAt >= SIGN_IN_REFRESH_MS) await load().catch((e: unknown) => void (b.d_error = e instanceof Error ? e.message : String(e)));
+          return;
+        }
+        if (!state || state === "loading") return;
+        this.closeDialog();
+        if (state === "ready") void this.api("POST", `accounts/${id}/hide`);
+        this.setToast(state === "ready" ? "Signed in" : String(r.body.note || "Discord isn't at its sign-in page"));
+      } finally {
+        busy = false;
+      }
     })(), 3000);
     this.dialogCancel = () => {
       clearInterval(timer);
@@ -2400,7 +2429,7 @@ class PersonsTab {
       b.d_wait = "";
     };
     void load().catch((e: unknown) => {
-      if (this.dialogOk === again) b.d_error = e instanceof Error ? e.message : String(e);
+      if (this.dialogOk === ok) b.d_error = e instanceof Error ? e.message : String(e);
     });
   }
 

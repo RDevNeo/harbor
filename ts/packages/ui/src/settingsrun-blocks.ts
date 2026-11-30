@@ -43,6 +43,8 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
   // Connections: the running hub's accounts; a window without one says Persons isn't there.
   const conn = runtime?.connections;
   conn?.onChange(() => refresh());
+  const { loadQr } = await import("./qr.ts");
+  const qrOf = await loadQr();
   const none = (): never => {
     throw new Error("Persons isn't running here");
   };
@@ -53,8 +55,9 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       refresh: () => void conn?.refresh(),
       removal: (key) => (conn ?? none()).cardRemoval(key),
       remove: async (key, e) => (conn ?? none()).removeCard(key, e),
-      picture: async (key) => {
-        const got = await (conn ?? none()).signInPicture(key);
+      picture: async (account) => {
+        // (cropped to the code by the hub, and kept only here, in memory, while it's shown)
+        const got = await (conn ?? none()).signInPicture(account);
         const { sharpLib } = await import("@harbor/media");
         const sharp = await sharpLib();
         const { data, info } = await sharp(Buffer.from(got.data, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -62,6 +65,16 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       },
       reconnect: (key) => (conn ?? none()).reconnect(key),
       session: async (key, cookie) => (conn ?? none()).session(key, cookie),
+      add: (kind) => (conn ?? none()).add(kind),
+      addInstagram: (cookie) => (conn ?? none()).addInstagram(cookie),
+      addState: (id) => (conn ?? none()).addState(id),
+      cancelAdd: (id) => (conn ?? none()).cancelAdd(id),
+      addDiscord: (name) => (conn ?? none()).addDiscord(name),
+      discordSignIn: (account) => (conn ?? none()).discordSignIn(account),
+      discordShow: (account) => (conn ?? none()).discordShow(account),
+      discordHide: (account) => (conn ?? none()).discordHide(account),
+      removeNewDiscord: (account) => (conn ?? none()).removeNewDiscord(account),
+      qrImage: (text) => qrOf(text),
       changed: () => refresh(),
     }),
   );

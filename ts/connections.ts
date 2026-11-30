@@ -6,6 +6,7 @@
 import { type Account, type CardAction, cardOf, cardRemoval, Center, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
 import { type Call, err, GLYPHS, type Json, ok, type Reply } from "./packages/net/src/index.ts";
 import { row, type Row, type Section } from "./packages/ui/src/logic/phoneui.ts";
+import type { AddState, DiscordSignIn } from "./packages/persons/src/service.ts";
 
 const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
 /** What a chat could use one day (Instagram has no tools). */
@@ -27,10 +28,21 @@ export interface ConnectionsPersons {
   setSession(connection: string, cookie: string): Promise<unknown>;
   /** One sign-in signed out with its provider and forgotten here, its chats kept (not Discord). */
   signOut(connection: string): Promise<void>;
+  /** A new Gmail, WhatsApp or Instagram sign-in that no section uses yet: its id (Persons runs it as a spare). */
+  addAccount(kind: "gmail" | "whatsapp" | "instagram"): Promise<string>;
+  addState(id: string): AddState;
+  cancelAdd(id: string): Promise<void>;
+  /** A new Discord Host instance on the MacBook (the setup script): its account, nobody signed in yet. */
+  addDiscord(name: string): Promise<string>;
+  discordSignIn(account: string): Promise<DiscordSignIn>;
+  discordShow(account: string): Promise<void>;
+  discordHide(account: string): Promise<void>;
+  removeNewDiscord(account: string): Promise<void>;
 }
 
 /** What a card offers for how its account is: only what can work from here. */
 export function actionFor(a: Account, s: { ready: boolean; host?: string; live?: boolean }): CardAction {
+  // (a Discord Hub just made has nobody signed in yet: its own sign-in page too)
   if (s.ready) return "";
   if (a.kind === "discord") return s.host === "login" && isMine(a) ? "signin" : "";
   if (!s.live) return "";
@@ -186,11 +198,94 @@ export class Connections {
     return { ids: card.ids.flatMap((id) => p.registry.runtimes(id).filter((r) => r.type === "local").map((r) => r.id)), p, kind: card.kind };
   }
 
-  /** Discord's sign-in picture for the card (your own account only; Persons refuses any other). */
-  signInPicture(key: string): Promise<{ data: string; mime: string }> {
-    const { card, p } = this.card(key);
-    if (card.kind !== "discord" || card.action !== "signin") return Promise.reject(new ConnectionError("Discord isn't at its sign-in page"));
-    return p.signInPicture(card.ids[0]!);
+  /** Your own Discord account (owner "me"), on Hub's list: anyone else's is refused here, and again by Persons. */
+  private ownDiscord(account: string): ConnectionsPersons {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const a = p.registry.account(account);
+    if (!a || a.removed || a.kind !== "discord" || !isMine(a)) throw new ConnectionError("Only your own Discord account is signed in from Hub");
+    return p;
+  }
+
+  /** That Discord account's sign-in page cropped to its QR code (your own account only; Persons refuses any other). */
+  async signInPicture(account: string): Promise<{ data: string; mime: string }> {
+    return this.ownDiscord(account).signInPicture(account);
+  }
+
+  /** How its sign-in goes: its /status, and done once it's the one expected (a new one: pinned then, unless it's an
+   *  account Hub has already). */
+  async discordSignIn(account: string): Promise<DiscordSignIn> {
+    return this.ownDiscord(account).discordSignIn(account).finally(() => void this.refresh(true));
+  }
+
+  /** Discord's window on the MacBook for a captcha: that account's own instance only, on the user's tap. */
+  async discordShow(account: string): Promise<void> {
+    return this.ownDiscord(account).discordShow(account);
+  }
+
+  async discordHide(account: string): Promise<void> {
+    return this.ownDiscord(account).discordHide(account);
+  }
+
+  /** A new Discord of yours: a new Discord Host instance on the MacBook, then its sign-in. */
+  async addDiscord(name: string): Promise<string> {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const account = await p.addDiscord(name);
+    this.told();
+    return account;
+  }
+
+  /** One Hub made that nobody signed in to: taken off the MacBook and off Hub. */
+  async removeNewDiscord(account: string): Promise<void> {
+    await this.ownDiscord(account).removeNewDiscord(account);
+    this.told();
+  }
+
+  /** A new Gmail or WhatsApp: Persons' own sign-in (Google's page in the browser, or WhatsApp's code). */
+  async add(kind: "gmail" | "whatsapp"): Promise<string> {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    if (kind !== "gmail" && kind !== "whatsapp") throw new ConnectionError("Gmail or WhatsApp");
+    const id = await p.addAccount(kind);
+    this.told();
+    return id;
+  }
+
+  addState(id: string): AddState {
+    const p = this.d.persons();
+    if (!p) return { status: "gone", qr: null, error: "Persons stopped", login: "" };
+    const st = p.addState(id);
+    if (st.status === "connected" || st.status === "refused") void this.refresh(true);
+    return st;
+  }
+
+  async cancelAdd(id: string): Promise<void> {
+    await this.d.persons()?.cancelAdd(id);
+    this.told();
+  }
+
+  /** A new Instagram from its pasted session (checked with Instagram first): who it is. Nothing stays when it fails. */
+  async addInstagram(cookie: string): Promise<string> {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const id = await p.addAccount("instagram");
+    try {
+      await p.setSession(id, cookie);
+    } catch (e) {
+      await p.cancelAdd(id).catch(() => {});
+      this.told();
+      throw e;
+    }
+    const st = p.addState(id);
+    if (st.status === "refused") throw new ConnectionError(st.error);
+    if (st.status !== "connected") {
+      await p.cancelAdd(id).catch(() => {});
+      this.told();
+      throw new ConnectionError(st.error || "Instagram didn't take that session");
+    }
+    await this.refresh(true);
+    return st.login;
   }
 
   /** Connect again (Gmail, WhatsApp): each of its sign-ins here. */

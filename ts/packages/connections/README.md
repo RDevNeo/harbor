@@ -78,7 +78,7 @@ The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL
 Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login and never calls Discord's API or gateway.
 
 - **Setup.** `<hub data>/connections/discord-hosts.json` (0600, no secrets) lists the instances. It isn't in the repo,
-  and Hub looks for no others. `user` must match **both** the id and the username. Each entry is matched to its account
+  and Hub looks for no others. Hub adds to it only through Settings › Connections' Add (below). `user` must match **both** the id and the username. Each entry is matched to its account
   by user id when Hub starts:
 
   ```json
@@ -87,6 +87,24 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
      "user": {"id": "100000000000000001", "username": "ana"}, "owner": {"who": "me"}}]}
   ```
 
+- **A new instance** (Settings › Connections › Discord › Add, `persons` `addDiscord`): the one fixed script in
+  `src/macsetup.ts`, over the same SSH as the relay (`/bin/bash -s -- create <name>`, the script on stdin; the name is 2
+  to 20 lowercase letters and digits, checked here and there). It follows the instances already there: launchd label
+  `ink.fagner.discord-host-<name>`, data "Discord Host <Name>", token folder `~/.config/discord-host-<name>` (700, the
+  token 600, made by Discord Host itself), its own log folder, `DISCORD_HOST_QUIET=1`, and the first free port from 8800
+  (one no agent file names and nothing listens on). It refuses a label, folder or port in use and the names of the
+  instances already there, starts nothing with less than 1.5 GB free and inactive memory (an instance takes about
+  0.7 GB), asks `GET /status` of its own new port only (8790, 8795 and 8797 are never tried), and on any failure removes
+  what it made and only that. It leaves a marker in its data folder: `remove <name>` takes off only an instance that has
+  it. The new instance goes into the file as `pending` (`{port, tokenFile, made, owner: me}`: an older Hub reads `hosts`
+  only) and into the registry as your account with no identity. Its sign-in (`HostSignIn`: `/status`, the picture,
+  `/show`, `/hide`; the relay refuses every tool on a pending instance) pins whoever signs in from `/status` (id and
+  username), first in the registry, then in the file (`pinPending`: it becomes a host with `user`), unless that account
+  is in the registry or the file already: then it's refused, and "Remove it from the MacBook" takes the new instance
+  off the MacBook, the file and Hub.
+- **Sign-in picture** (`src/qrcrop.ts`): Discord Host's screenshot is the whole page; Hub finds the QR code by its three
+  finder patterns and sends it alone, 360 px on a 40 px white border (the whole page when there's none). Kept in memory
+  only, never logged.
 - **Transport.** One SSH session per PC (hub-machines' user, addresses and key; only known host keys; no forwards, so
   nothing listens). It runs the relay, whose source is constant. Requests are JSON lines on stdin. For each call the relay
   reads the token there, checks who's signed in, and calls 127.0.0.1. It removes the token from anything it returns. It
@@ -100,6 +118,16 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
   No opening DMs, no marking read, no editing or deleting, no sign-in picture.
 - **Pacing** (`src/pace.ts`): one log per real account (kind + pinned identity) in `<connections>/pace/`, shared by
   everything. A place is saved before the call. If the log can't be read or written, nothing is sent.
+
+## Adding accounts (Settings › Connections)
+
+Each kind's heading has **Add**. Gmail, WhatsApp and Instagram use Persons' own sign-in (`addAccount`: Google's page in
+the browser, WhatsApp's code to scan, Instagram's pasted session), with no section: a local sign-in that no Persons
+section uses runs as a **spare** (it signs in, its identity is pinned, the AI may use it; nothing of its chats is shown,
+and it stops before a section's own connection of it starts, so one session never runs twice). A WhatsApp number or
+Instagram account Hub has already is refused: WhatsApp's new link alone is unlinked, Instagram's session is just
+forgotten (no sign-out: it's the same session), and the new account goes. A Gmail address twice is one card. Discord:
+see "A new instance" above. Which section uses a new account is still chosen in that section's own menu.
 
 ## AI
 

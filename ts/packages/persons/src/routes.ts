@@ -1530,7 +1530,7 @@ export class PersonsRoutes {
    * Hub's accounts and the sections that use them (API.md "Accounts"): `GET accounts?section&kind` lists a kind's, with
    * how each is; `POST accounts/use {section, account, instead?, runtime?}`, `accounts/unuse {section, account}` and
    * `accounts/default {section, account}` change what a section uses, and nothing else; `POST accounts/{id}/picture` is
-   * the sign-in page's picture and `GET accounts/{id}/status` how that account's Discord is now.
+   * the sign-in page's QR code, `accounts/{id}/show` and `/hide` your own Discord's window on the MacBook, and `GET accounts/{id}/status` how that account's Discord is now.
    */
   private async accounts(m: string, rest: string[], c: Call): Promise<Reply> {
     const b = obj(c.body);
@@ -1544,6 +1544,9 @@ export class PersonsRoutes {
     if (m !== "POST") return err(405, "GET or POST");
     try {
       if (rest[0] && rest[1] === "picture") return ok({ ok: true, ...(await this.s.signInPicture(decodeURIComponent(rest[0]))) });
+      // that account's own Discord window on the MacBook (a captcha; hidden again after the sign-in): yours only
+      if (rest[0] && rest[1] === "show") return (await this.s.discordShow(decodeURIComponent(rest[0])), ok({ ok: true }));
+      if (rest[0] && rest[1] === "hide") return (await this.s.discordHide(decodeURIComponent(rest[0])), ok({ ok: true }));
       const section = sectionOf(str(b.section));
       const account = str(b.account);
       if (!section || !account) return err(400, "section and account");

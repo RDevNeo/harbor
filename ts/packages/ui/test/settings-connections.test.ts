@@ -1,7 +1,7 @@
 // Settings › Connections on the PC (settings-connections.ts): one simple card per login, by kind, and what its buttons do.
 // A made-up hub; nothing signs in or out.
 import { expect, test } from "bun:test";
-import { type CenterCard, type CenterView, connectionsBlocks, connectionsTab, type ConnectionsHost, PICTURE_MS } from "../src/logic/settings-connections.ts";
+import { type AddState, type CenterCard, type CenterView, connectionsBlocks, connectionsTab, type ConnectionsHost, PICTURE_EVERY_MS, type SignInState, SIGN_IN_MS, TICK_MS } from "../src/logic/settings-connections.ts";
 
 const card = (over: Partial<CenterCard>): CenterCard => ({ key: "discord:100000000000000001", kind: "discord", login: "@ana", ids: ["acc_a"], ready: true, status: "", action: "", ...over });
 const PX = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
@@ -9,6 +9,11 @@ const PX = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 function fake(v: CenterView | null) {
   const log: string[] = [];
   let plan = { expect: "e1", text: "Remove made.up@example.com? This signs made.up@example.com out of Hub. Its chats stay in Hub." };
+  const look: SignInState = { state: "login", note: "", captcha: false, done: false, refused: "", removable: false, user: null };
+  const added: AddState = { status: "signing-in", qr: null, error: "", login: "" };
+  let tab: { blocks(): unknown } | null = null;
+  /** Whether the page is on screen: `changed` draws it again only then. */
+  const screen = { on: true };
   const host: ConnectionsHost = {
     view: () => v,
     refresh: () => log.push("refresh"),
@@ -21,12 +26,59 @@ function fake(v: CenterView | null) {
       }
       return { ok: true, said: "made.up@example.com is signed out and off Hub. Its chats stay." };
     },
-    picture: async (key) => (log.push(`picture ${key}`), PX),
+    picture: async (account) => (log.push(`picture ${account}`), PX),
     reconnect: (key) => void log.push(`reconnect ${key}`),
     session: async (key, cookie) => void log.push(`session ${key} ${cookie}`),
-    changed: () => log.push("changed"),
+    add: async (kind) => (log.push(`add ${kind}`), `added-${kind}-1`),
+    addInstagram: async (cookie) => {
+      log.push(`add instagram ${cookie}`);
+      if (!cookie.includes("ds_user_id")) throw new Error("Instagram didn't take that session");
+      return "ig.made.up";
+    },
+    addState: (id) => (log.push(`state ${id}`), { ...added }),
+    cancelAdd: async (id) => void log.push(`cancel ${id}`),
+    addDiscord: async (name) => {
+      log.push(`add discord ${name}`);
+      if (name === "full") throw new Error("The MacBook has 1.2 GB free; a new Discord needs 1.5 GB (it uses about 0.7 GB).");
+      return "acc_new";
+    },
+    discordSignIn: async (account) => (log.push(`look ${account}`), { ...look }),
+    discordShow: async (account) => void log.push(`show ${account}`),
+    discordHide: async (account) => void log.push(`hide ${account}`),
+    removeNewDiscord: async (account) => void log.push(`remove new ${account}`),
+    qrImage: (text) => (log.push(`qr ${text}`), PX),
+    changed: () => {
+      log.push("changed");
+      if (screen.on) tab?.blocks();
+    },
   };
-  return { host, log };
+  return { host, log, look, added, screen, bind: (t: { blocks(): unknown }) => (tab = t) };
+}
+
+/** A clock moved by hand: its interval runs when `run` is called. */
+function clock(start = 1000) {
+  const c = { at: start, fns: new Map<number, () => void>(), n: 0 };
+  return {
+    c,
+    opts: {
+      now: () => c.at,
+      every: (f: () => void) => {
+        c.fns.set(++c.n, f);
+        return c.n;
+      },
+      stop: (t: unknown) => void c.fns.delete(t as number),
+    },
+    /** Time goes on by `ms`, one tick each TICK_MS. */
+    async pass(ms: number) {
+      for (let t = 0; t < ms; t += TICK_MS) {
+        c.at += TICK_MS;
+        for (const f of [...c.fns.values()]) f();
+        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    },
+    running: () => c.fns.size > 0,
+  };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -38,7 +90,7 @@ const VIEW = (): CenterView => ({
     { kind: "instagram", title: "Instagram", cards: [card({ key: "id:acc_i", kind: "instagram", login: "Instagram account", ready: false, status: "Paste your Instagram session to connect", action: "session" })] },
   ],
 });
-const state = () => ({ removing: null, pasting: null, picture: null, error: "", said: "" });
+const state = () => ({ removing: null, pasting: null, adding: null, signin: null, error: "", said: "" });
 
 test("one card per login: the brand, the login whole, a status and its action only when not ready, and Remove; nothing else", () => {
   const { host } = fake(VIEW());
@@ -59,7 +111,7 @@ test("one card per login: the brand, the login whole, a status and its action on
   const text = JSON.stringify(b);
   for (const gone of ["Someone else", "This PC", "Used in", "Rename", "Use in", "AI access", "Projects and Coach", "acc_g1"]) expect(text).not.toContain(gone);
   // how to add: only for a kind with none
-  expect(b.filter((x) => x.kind === "copy").map((x) => x.text).slice(1)).toEqual(["None yet. Add one from a Persons section's + menu."]);
+  expect(b.filter((x) => x.kind === "copy").map((x) => x.text).slice(1)).toEqual(["None yet."]);
 });
 
 test("Remove: one question saying what happens, then the hub signs out and removes; a list that changed is asked again", async () => {
@@ -81,11 +133,15 @@ test("Remove: one question saying what happens, then the hub signs out and remov
   expect(row().edit).toEqual([]);
 });
 
-test("the actions: Reconnect, Instagram's session pasted, Discord's sign-in picture shown until signed in or a while", async () => {
-  const v = VIEW();
-  const { host, log } = fake(v);
-  let at = 1000;
-  const tab = connectionsTab(host, () => at);
+test("each kind's heading has Add", () => {
+  const { host } = fake(VIEW());
+  const b = connectionsBlocks(host, state());
+  expect(b.filter((x) => x.kind === "title").map((x) => x.buttons.map((y) => `${y.key}/${y.label}`).join())).toEqual(["add:discord/Add", "add:gmail/Add", "add:whatsapp/Add", "add:instagram/Add"]);
+});
+
+test("Reconnect and Instagram's session pasted, as before", async () => {
+  const { host, log } = fake(VIEW());
+  const tab = connectionsTab(host);
   tab.pressed("reconnect:gmail:made.up@example.com");
   expect(log).toContain("reconnect gmail:made.up@example.com");
   tab.pressed("session:id:acc_i");
@@ -95,18 +151,183 @@ test("the actions: Reconnect, Instagram's session pasted, Discord's sign-in pict
   expect(tab.submitted("save:id:acc_i", ["sessionid=x; ds_user_id=1"])).toBe("");
   await tick();
   expect(log).toContain("session id:acc_i sessionid=x; ds_user_id=1");
+});
+
+test("Discord's sign-in: the code alone, big, renewed every 30 s only while at the sign-in page; it stops when closed", async () => {
+  const f = fake(VIEW());
+  const k = clock();
+  const tab = connectionsTab(f.host, k.opts);
+  f.bind(tab);
   tab.pressed("signin:discord:2");
   await tick();
-  expect(log).toContain("picture discord:2");
-  expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(1);
-  at += PICTURE_MS + 1;
-  expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(0);
-  // signed in meanwhile: gone too
-  at = 1000;
-  tab.pressed("signin:discord:2");
   await tick();
-  v.kinds[0]!.cards[1] = card({ key: "discord:2", login: "@bia" });
+  const pictures = () => f.log.filter((l) => l.startsWith("picture")).length;
+  expect(pictures()).toBe(1);
+  const pic = tab.blocks().find((x) => x.kind === "picture")!;
+  expect(pic.height).toBeGreaterThanOrEqual(300);
+  await k.pass(PICTURE_EVERY_MS - TICK_MS);
+  expect(pictures()).toBe(1);
+  await k.pass(TICK_MS);
+  expect(pictures()).toBe(2);
+  await k.pass(PICTURE_EVERY_MS);
+  expect(pictures()).toBe(3);
+  // not at its sign-in page (loading): no new picture, and none shown
+  f.look.state = "loading";
+  await k.pass(PICTURE_EVERY_MS * 2);
+  expect(pictures()).toBe(3);
   expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(0);
+  f.look.state = "login";
+  await k.pass(TICK_MS);
+  expect(pictures()).toBe(4);
+  // Done: nothing more is asked
+  tab.pressed("signin-close");
+  expect(k.running()).toBe(false);
+  const looks = f.log.filter((l) => l.startsWith("look")).length;
+  await k.pass(PICTURE_EVERY_MS * 3);
+  expect(f.log.filter((l) => l.startsWith("look")).length).toBe(looks);
+  expect(pictures()).toBe(4);
+});
+
+test("Discord's sign-in stops once signed in (and hides its window), after 10 minutes, or when the page isn't shown", async () => {
+  {
+    const f = fake(VIEW());
+    const k = clock();
+    const tab = connectionsTab(f.host, k.opts);
+    f.bind(tab);
+    tab.pressed("signin:discord:2");
+    await k.pass(TICK_MS);
+    f.look.done = true;
+    f.look.state = "ready";
+    f.look.user = { id: "200000000000000002", username: "bia" };
+    await k.pass(TICK_MS);
+    expect(k.running()).toBe(false);
+    expect(f.log).toContain("hide acc_a");
+    expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("Signed in as @bia.");
+  }
+  {
+    const f = fake(VIEW());
+    const k = clock();
+    const tab = connectionsTab(f.host, k.opts);
+    f.bind(tab);
+    tab.pressed("signin:discord:2");
+    await k.pass(SIGN_IN_MS + TICK_MS);
+    expect(k.running()).toBe(false);
+    expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(0);
+    expect(f.log.filter((l) => l.startsWith("picture")).length).toBe(SIGN_IN_MS / PICTURE_EVERY_MS);
+  }
+  {
+    const f = fake(VIEW());
+    const k = clock();
+    const tab = connectionsTab(f.host, k.opts);
+    f.bind(tab);
+    tab.pressed("signin:discord:2");
+    await k.pass(TICK_MS);
+    f.screen.on = false;
+    await k.pass(TICK_MS);
+    expect(k.running()).toBe(false);
+    const n = f.log.length;
+    await k.pass(PICTURE_EVERY_MS * 2);
+    expect(f.log.length).toBe(n);
+  }
+});
+
+test("a captcha: said, and shown on the MacBook only when tapped, on that account's own instance", async () => {
+  const f = fake(VIEW());
+  const k = clock();
+  const tab = connectionsTab(f.host, k.opts);
+  f.bind(tab);
+  f.look.captcha = true;
+  f.look.state = "captcha";
+  tab.pressed("signin:discord:2");
+  await k.pass(TICK_MS);
+  const b = tab.blocks();
+  expect(b.find((x) => x.kind === "status")?.text).toBe("Discord wants a captcha. Solve it in Discord's window on the MacBook.");
+  expect(b.filter((x) => x.kind === "picture")).toHaveLength(0);
+  expect(f.log.filter((l) => l.startsWith("show"))).toEqual([]);
+  tab.pressed("signin-show");
+  await tick();
+  expect(f.log.filter((l) => l.startsWith("show"))).toEqual(["show acc_a"]);
+  expect(b.flatMap((x) => x.buttons).map((x) => x.label)).toContain("Show it on the MacBook");
+});
+
+test("Add Gmail and WhatsApp: Persons' own sign-in; WhatsApp's code shown; signed in, it's said; Cancel gives up a new one", async () => {
+  const f = fake(VIEW());
+  const k = clock();
+  const tab = connectionsTab(f.host, k.opts);
+  f.bind(tab);
+  tab.pressed("add:gmail");
+  await tick();
+  expect(f.log).toContain("add gmail");
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("Finish in your browser");
+  f.added.status = "connected";
+  f.added.login = "made.up@example.com";
+  await k.pass(TICK_MS);
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("made.up@example.com is in Hub now. Add it to a Persons section from that section's + menu.");
+  expect(k.running()).toBe(false);
+  // WhatsApp: its code, then given up
+  f.added.status = "signing-in";
+  f.added.qr = "2@made-up-pairing-code";
+  tab.pressed("add:whatsapp");
+  await tick();
+  await k.pass(TICK_MS);
+  expect(tab.blocks().find((x) => x.kind === "qr")?.text).toContain("Linked devices");
+  expect(f.log).toContain("qr 2@made-up-pairing-code");
+  tab.pressed("add-cancel");
+  await tick();
+  expect(f.log).toContain("cancel added-whatsapp-1");
+  expect(k.running()).toBe(false);
+  // a number Hub has already: said
+  tab.pressed("add:whatsapp");
+  await tick();
+  f.added.status = "refused";
+  f.added.error = "+5511987650001 is in Hub already, so the new link was undone.";
+  await k.pass(TICK_MS);
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("+5511987650001 is in Hub already, so the new link was undone.");
+});
+
+test("Add Instagram: the paste form, then who it is", async () => {
+  const f = fake(VIEW());
+  const tab = connectionsTab(f.host, clock().opts);
+  f.bind(tab);
+  tab.pressed("add:instagram");
+  const form = tab.blocks().find((x) => x.kind === "form")!;
+  expect(form.fields[0]).toMatchObject({ password: true });
+  expect(tab.submitted("add-instagram", [""])).toContain("Paste");
+  tab.submitted("add-instagram", ["sessionid=x"]);
+  await tick();
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("Instagram didn't take that session");
+  tab.submitted("add-instagram", ["sessionid=x; ds_user_id=1"]);
+  await tick();
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("ig.made.up is in Hub now");
+});
+
+test("Add Discord: a name, the memory it needs said; made, its sign-in follows; one Hub has already is refused, with Remove it", async () => {
+  const f = fake(VIEW());
+  const k = clock();
+  const tab = connectionsTab(f.host, k.opts);
+  f.bind(tab);
+  tab.pressed("add:discord");
+  const b = tab.blocks();
+  expect(b.find((x) => x.kind === "copy" && x.text.includes("0.7 GB"))?.text).toContain("1.5 GB free");
+  expect(tab.submitted("add-discord", ["Ana"])).toContain("lowercase");
+  expect(tab.submitted("add-discord", ["full"])).toBe("");
+  await tick();
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("1.2 GB free");
+  expect(tab.submitted("add-discord", ["cat"])).toBe("");
+  await tick();
+  await tick();
+  expect(f.log).toContain("add discord cat");
+  expect(f.log).toContain("look acc_new");
+  f.look.refused = "@ana is in Hub already, so this new Discord isn't added. Sign it out in its window on the MacBook, or remove it.";
+  f.look.removable = true;
+  await k.pass(TICK_MS);
+  const now = tab.blocks();
+  expect(now.find((x) => x.kind === "status")?.text).toContain("is in Hub already");
+  expect(now.flatMap((x) => x.buttons).map((x) => x.label)).toContain("Remove it from the MacBook");
+  tab.pressed("signin-remove");
+  await tick();
+  expect(f.log).toContain("remove new acc_new");
+  expect(k.running()).toBe(false);
 });
 
 test("before Persons has started: said, no cards", () => {

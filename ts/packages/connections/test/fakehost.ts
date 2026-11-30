@@ -20,6 +20,7 @@ export class FakeHost {
   user: { id: string; username: string; name: string } | null;
   page = "app";
   captcha = false;
+  window: "shown" | "hidden" = "hidden";
   calls: Seen[] = [];
   /** How often the DMs were looked at. */
   looks = 0;
@@ -44,7 +45,12 @@ export class FakeHost {
         this.auth.add(req.headers.get("authorization") ?? "");
         this.hostHeaders.add(req.headers.get("host") ?? "");
         if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return Response.json({ error: "Missing or wrong bearer token." }, { status: 401 });
-        if (new URL(req.url).pathname === "/status") return Response.json({ name: "discord-host", ready: !!this.user, user: this.user, page: this.user ? this.page : "login", window: "hidden", captcha: this.captcha, problem: null });
+        const path = new URL(req.url).pathname;
+        if (path === "/status") return Response.json({ name: "discord-host", ready: !!this.user, user: this.user, page: this.user ? this.page : "login", window: this.window, captcha: this.captcha, problem: null });
+        if (path === "/show" || path === "/hide") {
+          this.window = path === "/show" ? "shown" : "hidden";
+          return Response.json({ ok: true });
+        }
         const { name, args } = (await req.json()) as { name: string; args: Record<string, unknown> };
         if (name === "discord_dms" && this.dms) {
           this.looks++;

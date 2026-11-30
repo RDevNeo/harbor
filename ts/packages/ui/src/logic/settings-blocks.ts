@@ -177,8 +177,9 @@ const block = (kind: Block["kind"], p: Partial<Block>): Block => ({
   ...p,
 });
 
-/** A section's heading (pages.rs `section`): `top` is the space above it, 11 under the page's description and 18 elsewhere. */
-export const title = (text: string, top = 18): Block => block("title", { title: text, height: top });
+/** A section's heading (pages.rs `section`): `top` is the space above it, 11 under the page's description and 18 elsewhere.
+ *  `buttons` sit on its right (a kind's Add). */
+export const title = (text: string, top = 18, p: Partial<Block> = {}): Block => block("title", { title: text, height: top, ...p });
 
 export const copy = (text: string, size: Block["size"] = 14, p: Partial<Block> = {}): Block => block("copy", { text, size, ...p });
 

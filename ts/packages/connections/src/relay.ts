@@ -76,6 +76,7 @@ async function status(h) {
 }
 /** Who must be signed in is, and nothing there waits for a person; else why not, with nothing called. */
 function check(h, s) {
+  if (!h.user) throw new Refused("That Discord isn't signed in yet.", "login");
   if (s.user && (s.user.id !== h.user.id || s.user.username !== h.user.username)) throw new Refused("Discord on that PC is signed in to another account.", "wrong");
   if (s.captcha) throw new Refused("Discord wants a captcha.", "captcha");
   if (!s.ready || !s.user) throw new Refused(s.page === "login" ? "Discord is signed out on that PC." : "Discord is still loading on that PC.", s.page === "login" ? "login" : "loading");
@@ -174,13 +175,24 @@ async function picture(m) {
   return { image: { data: i.data, mime: i.mimeType } };
 }
 
+/** Discord's window on that PC, shown or hidden (a captcha, then after the sign-in): the user's own instance only. */
+async function showWindow(m, route) {
+  const h = hostOf(m.host);
+  if (h.shared) throw new Refused("Only your own Discord's window is shown from Hub.", "tool");
+  const r = await request(h, "POST", route, {}, 10000);
+  if (r.ok !== true) throw new Refused("Discord Host refused it.", "refused");
+  return {};
+}
+
 function hello(m) {
   if (hosts) throw new Refused("Already started.", "host");
   const given = {};
   for (const name of Object.keys(m.hosts || {})) {
     const h = m.hosts[name];
-    if (!Number.isInteger(h.port) || h.port < 1024 || h.port > 65535 || REFUSED.includes(h.port) || !/^\.config\/[\w-]+\/token$/.test(h.tokenFile) || !h.user || !h.user.id || !h.user.username) throw new Refused("A Discord instance isn't set up right.", "host");
-    given[name] = { port: h.port, tokenFile: h.tokenFile, user: { id: String(h.user.id), username: String(h.user.username) }, shared: h.shared !== false };
+    // (one not signed in yet has no user: it's the user's own, and only its status, picture and window are used)
+    const pending = h.user === null && h.shared === false;
+    if (!Number.isInteger(h.port) || h.port < 1024 || h.port > 65535 || REFUSED.includes(h.port) || !/^\.config\/[\w-]+\/token$/.test(h.tokenFile) || (!pending && (!h.user || !h.user.id || !h.user.username))) throw new Refused("A Discord instance isn't set up right.", "host");
+    given[name] = { port: h.port, tokenFile: h.tokenFile, user: pending ? null : { id: String(h.user.id), username: String(h.user.username) }, shared: h.shared !== false };
   }
   hosts = given;
   // what a relay that was killed left behind
@@ -207,6 +219,8 @@ async function handle(m) {
     else if (m.op === "drop") { dropUpload(String(m.upload)); out = {}; }
     else if (m.op === "call") { try { out = await call(m, job); } finally { if (m.upload !== undefined) dropUpload(String(m.upload)); } }
     else if (m.op === "picture") out = await picture(m);
+    else if (m.op === "show") out = await showWindow(m, "/show");
+    else if (m.op === "hide") out = await showWindow(m, "/hide");
     else if (m.op === "cancel") { const j = running.get(m.call); if (j) { j.stopped = true; if (j.abort) j.abort(); } out = {}; }
     else throw new Refused("No such request.", "op");
     say(Object.assign({ id: m.id, ok: true }, out));

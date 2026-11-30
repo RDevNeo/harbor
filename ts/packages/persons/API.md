@@ -182,9 +182,15 @@ Hub's accounts and which sections use them (packages/connections/README.md). Cho
   section only: it stays signed in, with its chats. `accounts/default { section, account }`. → `{ ok, error? }`
 - `GET /v1/persons/accounts/{id}/status` → `{ state, note }` (Discord: `ready`, `login`, `captcha`, `wrong`, `loading`,
   `down`, `offline` or `setup`). Only its status is asked.
-- `POST /v1/persons/accounts/{id}/picture` → `{ ok, data, mime }`: Discord's sign-in page as a picture, for the user's own
-  account only and only while it's at that page (checked before and after). Ask only when the user taps, never in a loop;
-  keep it in memory and drop it when its dialog closes. The phone doesn't ask: it can't scan its own screen.
+- `POST /v1/persons/accounts/{id}/picture` → `{ ok, data, mime }`: Discord's sign-in QR code, for the user's own account
+  only and only while it's at that page (checked before and after): Discord's page cropped to the code, big on a white
+  border (the whole page when no code is found). Discord's code expires: an open dialog may ask again every 30 s while
+  the status says `login`, for 10 minutes at most, and never once it's closed; keep it in memory and drop it with the
+  dialog. The phone doesn't ask: it can't scan its own screen. A Discord Hub just made (nobody pinned yet) is pinned by
+  `status` once someone signs in there, or answers `wrong` with why when that account is in Hub already.
+- `POST /v1/persons/accounts/{id}/show` and `/hide` → `{ ok }`: the user's own Discord's window on the MacBook (`POST
+  /show`, `/hide` of that account's instance only, never anyone else's): show only on the user's tap, for a `captcha`;
+  hide once it's signed in.
 
 ## Connections
 A section's sign-ins (`connections` in the state: `account` is the account's id, `host` how its Discord is).
