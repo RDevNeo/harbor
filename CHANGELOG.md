@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Who this PC's owner is and what each PC may do here are changed only on this PC or the owner's own phones.**
+  That's their name and GitHub login, what's shared with each PC, and whether instructions go along. Other people's
+  phones are told only the owner can. Through another PC it's refused, and the message says to do it on this one.
 - **What someone else's PC or phone starts here keeps its limits.** A chat they write to is limited, as before, and so
   is all it starts or wakes: chats it opens, sub-agents, forks, wake-ups, processes and webhooks. That's saved, so it
   holds after a restart. Their messages wait for a turn of their own, and a turn with several people's messages is

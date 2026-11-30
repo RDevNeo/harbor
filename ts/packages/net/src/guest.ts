@@ -89,6 +89,18 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
   return o.me !== "" && t.account === o.me;
 }
 
+/**
+ * Whether only this PC's owner may make a call (`ownersCall`), whatever the PC's levels let someone else's chats do:
+ * - `v1/people`, but to read it: who this PC's owner is and what each PC may do here. It is the only route that changes
+ *   them (workspace settings passed between PCs are only those of settingsync.ts's class "workspace").
+ *
+ * By the whole path, as routes match it, so one in other pieces is the same.
+ */
+export function ownersOnly(call: { method: string; path: readonly string[] }): boolean {
+  const at = (p: string): boolean => new RegExp(`^${p}(/|$)`).test(call.path.join("/"));
+  return at("v1/people") && call.method !== "GET";
+}
+
 /** A note about a person's messages (their text, or that they were read): only this PC's owner's phones get it. */
 export function personal(n: { kind?: unknown; key?: unknown }): boolean {
   return n.kind === "person" || (typeof n.key === "string" && (n.key.startsWith("person:") || n.key.startsWith("seen:person:")));

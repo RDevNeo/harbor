@@ -1889,6 +1889,8 @@ Settings › People and memory, as the desktop's Settings › Devices shows it (
 account's full name and Harbor's GitHub sign-in) and whether a chat driven from this PC that runs
 on another PC takes this PC's instructions and memory (`send_context`). `PATCH` takes any of
 `owner`, `github`, `send_context` and answers like `GET`. Older hubs answer `404`: hide the row.
+Only the PC itself and its owner's phones (signed in to its account, or paired with it) may `PATCH`
+(Hub; anyone else, and any call another PC forwards: `403 {error}`).
 
 From 0.45 (shared files, `src/machines.rs`): each other PC in `pcs` has `share` (`off`, `read`,
 `edit` or `full`: what chats running on that PC may do with this PC's files, shell and GitHub)

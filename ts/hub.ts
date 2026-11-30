@@ -52,6 +52,7 @@ import {
   guestLevel,
   localCall,
   ownersCall,
+  ownersOnly,
   personWorkspace,
   scopeHas,
   scopeHasDevice,
@@ -1529,6 +1530,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   const route = async (call: Call): Promise<Reply> => {
     const updated = await updateRoute(o.updater ?? null, call, store);
     if (updated !== null) return updated;
+    if (ownersOnly(call) && !ownersOwn(call))
+      return err(403, call.from !== undefined ? `Not through another PC: only ${hub.mesh.me.name || hostname()} itself and its owner's own phones can do this` : `Only ${hub.mesh.me.name || hostname()} and its owner's own phones can do this`);
     const at = `${call.method} ${call.path.join("/")}`;
     if (at === "GET v1/voice") return ok(JSON.parse(JSON.stringify(dictate.status(hub.mesh.me.name))));
     if (at === "PUT v1/voice/settings") {
