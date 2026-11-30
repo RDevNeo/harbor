@@ -11,7 +11,6 @@ import { tabFromSlug, TABS, type Tab } from "../logic/pages.ts";
 import { type AdminView, generalSections, navTabs, PROJECTS_DIR, setGeneral, type SettingSection } from "../logic/settings.ts";
 import { parseMode } from "../theme.ts";
 import { type Block } from "../logic/settings-blocks.ts";
-import { type IntData, type IntHost } from "../logic/settings-integrations.ts";
 import { editNotifications, notificationsSections, notifyPressed, setNotifications, type NotifyEnv, type NotifySection } from "../logic/settings-notifications.ts";
 import { keysAct, keysKey, keysView, type KeysView } from "../logic/settings-keybindings.ts";
 import { type ProvidersData } from "../logic/settings-providers.ts";
@@ -19,7 +18,6 @@ import { voiceChose, voiceEdited, voiceFacts, voicePressed, voiceToggled, voiceV
 import { type Pixels } from "../logos.ts";
 import { type SettingsRuntime } from "../settingsrun-devices.ts";
 import { blockTabs } from "../settingsrun-blocks.ts";
-import { integrationsFeed } from "../settingsrun-integrations.ts";
 import { providerLogos, providersFeed, type ProvidersHost } from "../settingsrun-providers.ts";
 
 /** The properties and callbacks of slint/settings.slint's `SettingsBus`, as TypeScript sees them. */
@@ -31,9 +29,6 @@ export interface SettingsView {
   nav_open: boolean;
   providers: ProvidersData;
   providers_act: (id: string, what: string) => void;
-  integrations: IntData;
-  integrations_act: (what: string, id: string, a: string, b: string) => void;
-  integrations_valid: (client: string, secret: string) => boolean;
   notifications: NotifySection[];
   notify_edited: (k: string, t: string) => void;
   keybindings: KeysView;
@@ -121,9 +116,8 @@ export async function mountSettings(bus: SettingsView, deps: SettingsDeps, first
   const { store, keys, speech } = deps;
   let tab = first;
   const logos = await providerLogos();
-  const integrationsTab = await integrationsFeed({ changed: () => show(), openUrl: (u) => mcp.openUrl(u), copy: deps.copy, open: (t) => show(t) }, deps.qr);
   const providersTab = await providersFeed(store, { ...deps.providers, modelsFor: providers.staticModels }, logos);
-  const blocks = await blockTabs(store, () => show(), deps.copy, deps.runtime);
+  const blocks = await blockTabs(store, () => show(), deps.copy, deps.runtime, () => deps.theme.dark());
 
   // Whether Harbor has administrator rights (its default; @harbor/os admin.ts), read-only (`harbor admin off|on`).
   const adminView = (): AdminView | undefined => {
@@ -153,7 +147,6 @@ export async function mountSettings(bus: SettingsView, deps: SettingsDeps, first
     if (tab === "keybindings") bus.keybindings = keysView(keys);
     if (tab === "voice") bus.voice = voiceView(voiceFacts(speech, label(keys.get("voice"))));
     if (tab === "providers") bus.providers = providersTab.view(dark);
-    if (tab === "integrations") bus.integrations = integrationsTab.view(dark);
     const built = blocks.get(tab)?.blocks() ?? [];
     fieldKinds = blockFields(built);
     bus.blocks = filledBlocks(built, typedIn(tab));
@@ -175,10 +168,10 @@ export async function mountSettings(bus: SettingsView, deps: SettingsDeps, first
     hostState = speech.hostState();
     show();
   }, 1000).unref();
-  // WhatsApp's link may start on a phone (hub /v1/apps/whatsapp/link): its QR shows here too.
+  // The AI's WhatsApp link may start on a phone (Connections' Link for the AI): its QR shows here too.
   let waSeen = "";
   setInterval(() => {
-    if (tab !== "integrations") return;
+    if (tab !== "connections") return;
     const p = mcp.pending("whatsapp");
     const seen = `${p === undefined ? "-" : (p.qr ?? "")}|${mcp.signedIn("whatsapp")}`;
     if (seen === waSeen) return;
@@ -212,8 +205,6 @@ export async function mountSettings(bus: SettingsView, deps: SettingsDeps, first
     voiceChose(speech, k, n);
     show();
   };
-  bus.integrations_act = integrationsTab.act;
-  bus.integrations_valid = integrationsTab.valid;
   bus.providers_act = (id, what) => {
     providersTab.act(id, what);
     show();

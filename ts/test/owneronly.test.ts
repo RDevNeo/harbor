@@ -295,20 +295,9 @@ test("the apps' accounts are read and changed by this PC and the owner's phones 
   ] as const) await refused(path, "POST", `v1/apps/${path}`, body);
   await refused("all", "GET", "v1/apps");
   expect(apps.googleAccounts("gmail")).toEqual([MAIL]);
-  for (const [who, call] of OWNERS) {
-    const r = await call("GET", "v1/apps/gmail");
-    expect([who, r.status, JSON.stringify(r.body).includes(MAIL)]).toEqual([who, 200, true]);
-    for (const app of ["discord", "whatsapp"]) expect([who, app, (await call("GET", `v1/apps/${app}`)).status]).toEqual([who, app, 200]);
-  }
-});
-
-test("the owner's phone signs in to Google with its one-time state; a made-up or used one is refused", async () => {
-  const call = phone("paired");
-  const r = await call("POST", "v1/apps/gmail/start", { redirect_uri: "http://127.0.0.1:9/" });
-  const { url, state } = r.body as { url: string; state: string };
-  expect([r.status, new URL(url).searchParams.get("state") === state]).toEqual([200, true]);
-  for (let i = 0; i < 2; i++) expect((await call("POST", "v1/apps/gmail/finish", { state: "made-up", code: "x" })).body).toEqual({ error: "That sign-in expired: start again." });
-  await refused("someone else's finish of it", "POST", "v1/apps/gmail/finish", { state, code: "x" });
+  // Settings › Apps went into Connections: the owner's phones get 404 and hide that section; nothing was signed out
+  for (const [who, call] of OWNERS) for (const app of ["gmail", "discord", "whatsapp"]) expect([who, app, (await call("GET", `v1/apps/${app}`)).status]).toEqual([who, app, 404]);
+  expect(apps.googleAccounts("gmail")).toEqual([MAIL]);
 });
 
 test("requests for keys are seen and answered by this PC and the owner's phones alone", async () => {

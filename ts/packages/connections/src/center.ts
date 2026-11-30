@@ -1,7 +1,8 @@
 // Settings › Connections: every account Hub has, how it is, and where it's used, over the registry (registry.ts). The
 // same rules for the PC page, the phone's screen and the routes: what a place may use, and removing a use or an account
-// (checked again by the server). The PC's page shows one card per login (`cards`). Nothing here signs in or out. Hub's
-// AI may use every account (README.md "AI"): there's no setting for it.
+// (checked again by the server). The PC's page shows one card per login (`cards`), the AI's own sign-ins (its Gmail
+// addresses, its WhatsApp link) among them. Nothing here signs in or out. Hub's AI may use every account (README.md
+// "AI"): there's no setting for it.
 import { createHash } from "node:crypto";
 import { type Account, ConnectionError, isMine, type Kind, KINDS, type Place, type Registry, samePlace } from "./registry.ts";
 
@@ -65,6 +66,18 @@ export interface CenterCard {
   /** Why not, when it isn't ready ("" when it is). */
   status: string;
   action: CardAction;
+  /** The AI's own sign-in of this login is one of it (Remove signs that out too). */
+  ai: boolean;
+}
+
+/** A login the AI signed in to itself (its Gmail addresses, its WhatsApp link): a card like Persons' ones. */
+export interface AiLogin {
+  /** As a Persons account's pinned identity: the address, the number's digits. */
+  identity: string;
+  /** As the provider says it. */
+  login: string;
+  ready: boolean;
+  note: string;
 }
 
 export interface CenterView {
@@ -82,6 +95,8 @@ export interface CenterFacts {
   pcName?(id: string): string;
   /** Whether the AI's own Gmail is that address with the same Google client: signing it out ends the AI's too. */
   aiGmail?(address: string): boolean;
+  /** The AI's own logins of a kind: each joins the card of the same login, or is a card of its own. */
+  ai?(kind: Kind): AiLogin[];
 }
 
 export const accountName = (a: Account): string => {
@@ -147,28 +162,44 @@ export const loginKey = (a: Account): string => (a.identity?.value ? `${a.kind}:
  *  Paste session…. */
 export const HIDE_SIGNED_OUT: readonly Kind[] = ["discord", "gmail", "whatsapp"];
 
-/** The page's cards: one per login, in the registry's order. Ready only when every sign-in of it is. A Discord, Gmail or
- *  WhatsApp known to be signed out has none: it stays in the registry and in its places, and Add signs it in again. */
-export function cardsOf(reg: Registry, kind: Kind, f: Pick<CenterFacts, "status">): CenterCard[] {
+/** The page's cards: one per login, in the registry's order, then the AI's own logins that no account here has. Ready
+ *  only when every sign-in of it is. A Discord, Gmail or WhatsApp known to be signed out has none: it stays in the
+ *  registry and in its places, and Add signs it in again. When the AI is signed in to the same login, its card shows,
+ *  and stands for those signed-out accounts too (Remove takes them off with it). */
+export function cardsOf(reg: Registry, kind: Kind, f: Pick<CenterFacts, "status" | "ai">): CenterCard[] {
   const out = new Map<string, CenterCard>();
+  const hidden = new Map<string, string[]>();
   for (const a of reg.data.accounts) {
     if (a.kind !== kind || a.removed) continue;
     const st = f.status(a);
-    if (st.signedOut && HIDE_SIGNED_OUT.includes(kind)) continue;
     const key = loginKey(a);
+    if (st.signedOut && HIDE_SIGNED_OUT.includes(kind)) {
+      hidden.set(key, [...(hidden.get(key) ?? []), a.id]);
+      continue;
+    }
     const c = out.get(key);
     if (!c) {
-      out.set(key, { key, kind, login: loginOf(a), ids: [a.id], ready: st.ready, status: st.ready ? "" : st.note || "Not ready", action: st.ready ? "" : (st.action ?? "") });
+      out.set(key, { key, kind, login: loginOf(a), ids: [a.id], ready: st.ready, status: st.ready ? "" : st.note || "Not ready", action: st.ready ? "" : (st.action ?? ""), ai: false });
       continue;
     }
     c.ids.push(a.id);
     if (c.ready && !st.ready) Object.assign(c, { ready: false, status: st.note || "Not ready", action: st.action ?? "" });
   }
+  for (const l of f.ai?.(kind) ?? []) {
+    if (!l.identity) continue;
+    const key = `${kind}:${l.identity.toLowerCase()}`;
+    const c = out.get(key) ?? { key, kind, login: l.login, ids: [], ready: true, status: "", action: "" as CardAction, ai: false };
+    if (c.ai) continue;
+    c.ai = true;
+    c.ids.push(...(hidden.get(key) ?? []));
+    if (c.ready && !l.ready) Object.assign(c, { ready: false, status: l.note || "Not ready" });
+    out.set(key, c);
+  }
   return [...out.values()];
 }
 
 /** The card with that key, as it is now; throws when it's gone. */
-export function cardOf(reg: Registry, key: string, f: Pick<CenterFacts, "status">): CenterCard {
+export function cardOf(reg: Registry, key: string, f: Pick<CenterFacts, "status" | "ai">): CenterCard {
   for (const k of KINDS) {
     const c = cardsOf(reg, k, f).find((x) => x.key === key);
     if (c) return c;
@@ -217,12 +248,17 @@ const sumOf = (v: unknown): string => createHash("sha256").update(JSON.stringify
 export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card: CenterCard; expect: string; text: string; detail: string; signOut: string[] } {
   const card = cardOf(reg, key, f);
   const expect = sumOf(card.ids.map((id) => removalPlan(reg, id, f).expect));
-  // the sign-ins on this PC that Remove signs out (never Discord's: those are Discord Host's, on the MacBook)
-  const signOut = card.kind === "discord" ? [] : card.ids.flatMap((id) => reg.runtimes(id).filter((r) => r.type === "local").map((r) => r.id));
+  // the sign-ins on this PC that Remove signs out (never Discord's: those are Discord Host's, on the MacBook; nor one
+  // that's signed out already)
+  const signOut =
+    card.kind === "discord"
+      ? []
+      : card.ids.filter((id) => !f.status(reg.account(id)!).signedOut).flatMap((id) => reg.runtimes(id).filter((r) => r.type === "local").map((r) => r.id));
   const mine = card.ids.some((id) => isMine(reg.account(id)!));
+  const both = card.ai && card.ids.length > 0 ? ", for you and the AI" : "";
   const what: Record<Kind, string> = {
-    gmail: `This signs ${card.login} out of Hub${f.aiGmail?.(card.login) ? ", for you and the AI" : ""}.`,
-    whatsapp: "This unlinks Hub from that WhatsApp.",
+    gmail: `This signs ${card.login} out of Hub${both || (!card.ai && f.aiGmail?.(card.login) ? ", for you and the AI" : "")}.`,
+    whatsapp: `This unlinks Hub from that WhatsApp${both}.`,
     instagram: "Hub forgets its Instagram session.",
     discord: mine ? "Hub stops using it. Discord Host on the MacBook stays signed in: it has no sign-out Hub can use." : "Hub stops using it. It stays signed in on the MacBook.",
   };
@@ -234,7 +270,7 @@ export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card:
 /** What removing an account keeps: said every time. */
 export const KEEPS: Record<Kind, string> = {
   discord: "Discord Host on the MacBook stays signed in and nothing there is deleted. Its chats stay in Hub, and adding it back gives the same account.",
-  gmail: "Nothing is signed out at Google and Hub's access isn't revoked, so the agents' Gmail in Settings › Integrations goes on as it is. Its mail stays in Hub.",
+  gmail: "Nothing is signed out at Google and Hub's access isn't revoked, so the AI's own sign-in of it goes on as it is. Its mail stays in Hub.",
   whatsapp: "It stays a linked device on the phone (remove it there, in Linked devices, if you want). Its chats stay in Hub.",
   instagram: "Its session stays saved and its chats stay in Hub.",
 };
@@ -321,15 +357,18 @@ export class Center {
 
   /** A card's Remove, only when `expect` is the sum the page had (else it's asked again): each of its sign-ins on this
    *  PC signed out by `signOut` (the provider's own sign-out; never Discord's), then every account it stands for off
-   *  Hub's list with all their uses, in one change. Its chats stay. */
-  async removeCard(key: string, expect: string, signOut?: (runtime: string) => Promise<void>): Promise<{ ok: true; said: string } | { ok: false; plan: ReturnType<typeof cardRemoval> }> {
+   *  Hub's list with all their uses, in one change, then the AI's own sign-in of it by `aiSignOut`. Its chats stay. */
+  async removeCard(key: string, expect: string, signOut?: (runtime: string) => Promise<void>, aiSignOut?: (card: CenterCard) => Promise<void>): Promise<{ ok: true; said: string } | { ok: false; plan: ReturnType<typeof cardRemoval> }> {
     const plan = cardRemoval(this.reg(), key, this.facts());
     if (plan.expect !== expect) return { ok: false, plan };
     if (plan.signOut.length && !signOut) throw new ConnectionError("Hub can't sign it out here, so nothing was changed");
+    if (plan.card.ai && !aiSignOut) throw new ConnectionError("Hub can't sign the AI out of it here, so nothing was changed");
     for (const r of plan.signOut) await signOut!(r);
-    await this.change((r) => {
-      for (const id of plan.card.ids) r.removeAccount(id);
-    });
+    if (plan.card.ids.length)
+      await this.change((r) => {
+        for (const id of plan.card.ids) r.removeAccount(id);
+      });
+    if (plan.card.ai) await aiSignOut!(plan.card);
     const login = plan.card.login;
     return { ok: true, said: plan.card.kind === "discord" ? `${login} is off Hub. It stays signed in on the MacBook.` : `${login} is signed out and off Hub. Its chats stay.` };
   }

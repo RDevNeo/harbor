@@ -11,7 +11,6 @@ import { KeybindingsTab, KeysView } from "settings-keybindings.slint";
 import { Block, BlocksTab } from "settings-blocks.slint";
 import { NotificationsTab, NotifySection } from "settings-notifications.slint";
 import { ProvidersData, ProvidersTab } from "settings-providers.slint";
-import { IntegrationsTab, IntData } from "settings-integrations.slint";
 
 export struct SettingsTab {
     slug: string,
@@ -176,9 +175,6 @@ export global SettingsBus {
     in property <KeysView> keybindings;
     in property <VoiceView> voice;
     callback providers-act(string, string);
-    in property <IntData> integrations;
-    callback integrations-act(string, string, string, string);
-    pure callback integrations-valid(string, string) -> bool;
     callback notify-edited(string, string);
     callback keys-act(string, string);
     callback keys-key(string, bool, bool, bool);
@@ -210,9 +206,6 @@ export component SettingsPage inherits Rectangle {
     in property <KeysView> keybindings <=> SettingsBus.keybindings;
     in property <VoiceView> voice <=> SettingsBus.voice;
     callback providers-act <=> SettingsBus.providers-act;
-    in property <IntData> integrations <=> SettingsBus.integrations;
-    callback integrations-act <=> SettingsBus.integrations-act;
-    pure callback integrations-valid <=> SettingsBus.integrations-valid;
     callback notify-edited <=> SettingsBus.notify-edited;
     callback keys-act <=> SettingsBus.keys-act;
     callback keys-key <=> SettingsBus.keys-key;
@@ -364,8 +357,7 @@ export component SettingsPage inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 VerticalLayout {
-                    // Integrations' app cards need room for their lines ("Signed in as …"): the whole width.
-                    width: root.tab == "integrations" ? main.width - 48px : min(760px, main.width - 48px);
+                    width: min(760px, main.width - 48px);
                     padding-top: 20px;
                     padding-bottom: 40px;
                     alignment: start;
@@ -386,7 +378,6 @@ export component SettingsPage inherits Rectangle {
                     if root.tab == "account" || root.tab == "secrets" || root.tab == "devices" || root.tab == "connections": BlocksTab { blocks: root.blocks; pressed(k) => { root.blocks-pressed(k); } toggled(k, v) => { root.blocks-toggled(k, v); } edited(k, t) => { root.blocks-edited(k, t); } submitted(k, a, b, c) => { return root.blocks-submitted(k, a, b, c); } }
                     if root.tab == "notifications": NotificationsTab { sections: root.notifications; toggled(k, v) => { root.toggled(k, v); } edited(k, t) => { root.notify-edited(k, t); } pressed(k) => { root.pressed(k); } }
                     if root.tab == "providers": ProvidersTab { data: root.providers; act(i, w) => { root.providers-act(i, w); } }
-                    if root.tab == "integrations": IntegrationsTab { data: root.integrations; act(w, i, a, b) => { root.integrations-act(w, i, a, b); } valid(c, k) => { return root.integrations-valid(c, k); } }
                     for s[i] in root.sections: VerticalLayout {
                         if i > 0: Rectangle {
                             height: 12px;

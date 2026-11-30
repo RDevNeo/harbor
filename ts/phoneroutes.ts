@@ -21,9 +21,7 @@ import { createHash } from "node:crypto";
 import { commits } from "./packages/agents/src/index.ts";
 import { ghapi, prdetail } from "./packages/mcp/src/index.ts";
 import { repoDir } from "./packages/store/src/index.ts";
-import { discord, mcp, whatsapp } from "./packages/mcp/src/index.ts";
-import { qrRows } from "./packages/ui/src/qr.ts";
-import { googleDesktopClient, googlePhoneCode, googlePhoneFinish, googlePhoneStart, googleWebClientId } from "./packages/mcp/src/signin.ts";
+import { mcp } from "./packages/mcp/src/index.ts";
 import * as limits from "./packages/store/src/limits.ts";
 import { dictate } from "./packages/media/src/index.ts";
 import { fit, known } from "./packages/ui/src/logic/phoneui.ts";
@@ -299,92 +297,6 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
     // What Person Hub may do in this team (its own PC's only): the calls under /v1/chats/{lead}/team and PATCH {settled}.
     const actions = home === "" ? ["stop_process", "cancel_wakeup", "wake_now", "delete_webhook", "settle_agent"] : [];
     return plain({ lead: idOf(lc, lead), project_id: global && lc?.repoId != null ? (e.repo(lc.repoId)?.path ?? repo) : repo, home, agents, processes, wakeups, webhooks, actions });
-  };
-
-  const gmailInfo = (): Record<string, Json> => ({
-    accounts: mcp.googleAccounts("gmail").map((email, i) => ({ email, default: i === 0 })),
-    web_client_id: googleWebClientId() ?? null,
-    browser: googleDesktopClient("gmail") !== undefined,
-  });
-
-  const gmail = async (action: string, b: Record<string, unknown>): Promise<Reply> => {
-    const s = (k: string): string => (typeof b[k] === "string" ? (b[k] as string).trim() : "");
-    const known = (e: string): boolean => mcp.googleAccounts("gmail").some((x) => x.toLowerCase() === e.toLowerCase());
-    let done: Record<string, Json>;
-    try {
-      switch (action) {
-        case "code":
-          done = { email: await googlePhoneCode("gmail", s("code")) };
-          break;
-        case "start": {
-          const [url, state] = googlePhoneStart("gmail", s("redirect_uri"));
-          done = { url, state };
-          break;
-        }
-        case "finish":
-          done = { email: await googlePhoneFinish("gmail", s("state"), s("code")) };
-          break;
-        case "default":
-        case "signout":
-          if (!known(s("email"))) throw new Error("That account isn't connected here.");
-          if (action === "default") mcp.setGoogleDefault("gmail", s("email"));
-          else mcp.signOutAccount("gmail", s("email"));
-          done = {};
-          break;
-        default:
-          return err(404, "no such call");
-      }
-    } catch (x) {
-      return err(409, x instanceof Error ? x.message : String(x));
-    }
-    return ok({ ...done, ...gmailInfo() });
-  };
-
-  /** Discord's status as the phone shows it: its tools are off for AI. Nothing signs in or out of Discord from here. */
-  const discordInfo = async (): Promise<Json> => discord.phoneInfo() as Json;
-
-  /** (older phones' captcha and sign-in calls) */
-  const discordCall = (action: string): Reply => (action.startsWith("captcha") ? err(404, "Solve it in Discord on the MacBook") : err(409, discord.NO_SIGNIN));
-
-  /** WhatsApp's link on this PC as the phone shows it: the desktop card's line, and and a running link's QR drawn as rows. */
-  const whatsappInfo = async (): Promise<Json> => {
-    const raw = await whatsapp.status();
-    const s = plain(raw) as Record<string, Json>;
-    const url = (s.pairing as Record<string, Json> | null)?.qr;
-    const qr = typeof url === "string" && url !== "" ? ((await qrRows(url)) ?? null) : null;
-    return { ...s, qr, card: whatsapp.cardLine(raw, mcp.app("whatsapp")?.about ?? "") };
-  };
-
-  const whatsappCall = async (action: string, b: Record<string, unknown>): Promise<Reply> => {
-    try {
-      switch (action) {
-        case "link": {
-          if (b.accept !== true) throw new Error("Linking needs the warning accepted first.");
-          // The desktop card's own sign-in: the PC's Settings shows the same QR, for this phone to scan.
-          mcp.signIn("whatsapp");
-          const until = Date.now() + 8000;
-          for (;;) {
-            const s = await whatsapp.status();
-            if (s.pairing !== null && s.pairing !== undefined) break;
-            if (s.linked === true || mcp.pending("whatsapp") === undefined || Date.now() > until) break;
-            await new Promise((r) => setTimeout(r, 300));
-          }
-          break;
-        }
-        case "cancel":
-          mcp.cancel("whatsapp");
-          await whatsapp.cancel();
-          break;
-        case "signout":
-          await whatsapp.unlink();
-          break;
-        default:
-          return err(404, "no such call");
-      }
-    } catch (x) {
-      return err(409, x instanceof Error ? x.message : String(x));
-    }
-    return ok(await whatsappInfo());
   };
 
   const commit = async (c: Chat, sha: string, withDiff: boolean): Promise<Reply> => {
@@ -701,16 +613,8 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       const ref = typeof body(call).chat === "number" ? String(body(call).chat) : typeof body(call).chat === "string" ? (body(call).chat as string) : null;
       return composer.paletteRun(call, ref === null ? null : (resolve(ref)?.id ?? null));
     }
-    if (p[1] === "apps" && p.length === 3 && m === "GET") {
-      if (p[2] === "gmail") return ok(gmailInfo());
-      if (p[2] === "discord") return ok(await discordInfo());
-      if (p[2] === "whatsapp") return ok(await whatsappInfo());
-    }
-    if (p[1] === "apps" && p.length === 4 && m === "POST") {
-      if (p[2] === "gmail") return gmail(p[3] ?? "", body(call));
-      if (p[2] === "discord") return discordCall(p[3] ?? "");
-      if (p[2] === "whatsapp") return whatsappCall(p[3] ?? "", body(call));
-    }
+    // Settings › Apps (Gmail, Discord, WhatsApp) went into Settings › Connections: a phone that asks hides that section.
+    if (p[1] === "apps" && (p[2] === "gmail" || p[2] === "discord" || p[2] === "whatsapp")) return err(404, "Moved to Settings › Connections");
     if (p[1] === "projects") return h.projects.route(call);
     if (p[1] === "worktrees" && p[2] === "settings" && p.length === 3) {
       // Delete merged worktrees (worktreeclean.ts), as the desktop's General tab sets it; account settings, synced.
@@ -728,7 +632,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       let say: string | undefined;
       const own = h.phone().isOwners(call);
       const act = typeof b.act === "string" ? b.act : "";
-      if (p.length === 4 && act.startsWith("conn_")) {
+      if (p.length === 4 && (act.startsWith("conn_") || act.startsWith("app_"))) {
         if (!own || !h.connections) return err(403, "Only this PC's owner, on it or their own phone connected to it, can change its connections");
         const r = await h.connections.phoneDo(act, b);
         if (r === null) return err(400, "Unknown setting: update Hub on this PC");

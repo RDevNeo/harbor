@@ -213,8 +213,9 @@ test("the_phone_settings_screen_says_the_same_and_its_checklist_sets_the_toggles
   const [st, scr] = await json("POST", "/v1/ui/settings", { prims });
   expect(st).toBe(200);
   const secs = scr.sections as { id: string; title: string; rows: { id: string; sub: string; tap: { kind: string; items?: { key: string; on: boolean }[] } }[] }[];
-  // (Connections: a card per kind under one title)
-  expect(secs.map((s) => s.title)).toEqual(["Voice", "Projects", "Worktrees", "Connections", "", "", ""]);
+  // (Connections: a card per kind under one title, then Apps)
+  expect(secs.map((s) => s.title)).toEqual(["Voice", "Projects", "Worktrees", "Connections", "", "", "", ""]);
+  expect(secs.at(-1)?.id).toBe("connections_apps");
   const wt = secs[2]?.rows[0];
   expect(wt?.sub).toBe("Once a chat's PR is merged · their branches too");
   expect(wt?.tap.items?.map((i) => [i.key, i.on])).toEqual([["wt_clean_merged", true], ["wt_clean_branch", true], ["wt_clean_remote", false]]);
@@ -226,7 +227,7 @@ test("the_phone_settings_screen_says_the_same_and_its_checklist_sets_the_toggles
   expect(h.store.get("voice_cleanup")).not.toBe("1");
   h.store.set("wt_clean_remote", "0");
   // A phone without the dictionary screen gets no Voice section; an unknown act is an error.
-  expect(((await json("POST", "/v1/ui/settings", { prims: prims.slice(0, 7) }))[1].sections as { id: string }[]).map((s) => s.id)).toEqual(["projects", "worktrees", "connections_discord", "connections_gmail", "connections_whatsapp", "connections_instagram"]);
+  expect(((await json("POST", "/v1/ui/settings", { prims: prims.slice(0, 7) }))[1].sections as { id: string }[]).map((s) => s.id)).toEqual(["projects", "worktrees", "connections_discord", "connections_gmail", "connections_whatsapp", "connections_instagram", "connections_apps"]);
   expect((await json("POST", "/v1/ui/settings/do", { prims, act: "nope" }))[0]).toBe(400);
 });
 

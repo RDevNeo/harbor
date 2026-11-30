@@ -5,6 +5,11 @@
 // named by itself "discord2", "discord3"…, then its sign-in straight away). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
 // Collector), not here; Hub's AI may use them all.
 //
+// The AI's own sign-ins are logins here too (one card per real login: its Gmail addresses, its WhatsApp link): Remove
+// signs that login out for Persons and the AI. A WhatsApp card offers "Link for the AI" while the AI has none (its own
+// linked device: one WhatsApp session never runs twice). Under the kinds, "Apps": the AI's other apps (GitHub, Vercel…)
+// and this PC's MCP servers, one simple card each (apps-cards.ts): logo, who's signed in, Sign in / Sign out.
+//
 // A Discord, Gmail or WhatsApp that's signed out has no card (the user's choice): it stays in Hub and in its places, and
 // Add signs it in again, as the same account (Discord: your own one at its sign-in page instead of a new instance; Gmail
 // and WhatsApp: Persons hands the new sign-in to it).
@@ -15,6 +20,7 @@
 // once it's signed in. The pictures are kept in memory only.
 import type { BlockImage } from "./settings-blocks.ts";
 import { badge, btn, buttons, copy, field, form, gap, list, picture, qr, row, status, title, type Block, type BlockRow, type BlockTab } from "./settings-blocks.ts";
+import type { AppCard } from "./apps-cards.ts";
 
 export type Kind = "discord" | "gmail" | "whatsapp" | "instagram";
 
@@ -27,6 +33,8 @@ export interface CenterCard {
   ready: boolean;
   status: string;
   action: "" | "signin" | "reconnect" | "session";
+  /** The AI's own sign-in is one of it. */
+  ai?: boolean;
 }
 
 export interface CenterView {
@@ -85,6 +93,22 @@ export interface ConnectionsHost {
   /** WhatsApp's code as a picture. */
   qrImage(text: string): BlockImage;
   changed(): void;
+  /** The AI has no WhatsApp of its own (nor one linking): a WhatsApp card offers to link it. */
+  aiWhatsappFree?(): boolean;
+  /** The AI's WhatsApp link under way: its code ("" not yet), what it says. */
+  aiWhatsappLinking?(): { qr: string; note: string } | undefined;
+  aiWhatsappLink?(): void;
+  aiWhatsappCancel?(): void;
+  /** The AI's other apps and this PC's MCP servers. */
+  apps?(): AppCard[];
+  /** An app card's button (apps-cards.ts `appAct`): what to say. */
+  appAct?(what: string, id: string, value: string): string;
+  /** An app's logo: its picture, else a glyph. */
+  logo?(name: string): { image: BlockImage | null; icon: string };
+  /** The page a sign-in waits on (an app's). */
+  pendingUrl?(id: string): string | undefined;
+  openUrl?(url: string): void;
+  copyText?(text: string): void;
 }
 
 /** Said only while a kind has no card (one that's signed out has none: Add signs it in again). */
@@ -116,13 +140,18 @@ export interface State {
   signin: { account: string; fresh: boolean; image: BlockImage | null; shownAt: number; startedAt: number; look: SignInState | null; asked: boolean; error: string } | null;
   error: string;
   said: string;
+  /** The app whose API key form is open. */
+  keyFor?: string | null;
 }
 
-function cardRow(c: CenterCard, s: State): BlockRow {
+const AI_SCAN = "For Hub's AI, its own linked device: on the phone with that WhatsApp, Settings › Linked devices › Link a device, then scan this code.";
+
+function cardRow(c: CenterCard, s: State, aiFree = false): BlockRow {
   const removing = s.removing?.key === c.key;
   const pasting = s.pasting === c.key;
   const signing = !!s.signin && c.ids.includes(s.signin.account);
   const act = c.ready || !c.action || removing || pasting || signing ? [] : [btn(`${c.action}:${c.key}`, ACTION[c.action], { variant: "outline" })];
+  if (c.kind === "whatsapp" && !c.ai && aiFree && !removing && !pasting) act.push(btn(`ailink:${c.key}`, "Link for the AI", { variant: "outline", tip: "Hub's AI has no WhatsApp: link it to this number too (its own linked device)" }));
   return row(c.login, {
     key: c.key,
     brand: c.kind,
@@ -191,29 +220,72 @@ function addBlocks(k: Kind, s: State, host: ConnectionsHost): Block[] {
 
 export function connectionsBlocks(host: ConnectionsHost, s: State): Block[] {
   const v = host.view();
-  const out: Block[] = [copy("Your accounts in Hub. Hub's AI can use every one of them.", 14)];
+  const out: Block[] = [copy("Your accounts and apps in Hub. Hub's AI can use every one of them.", 14)];
   if (s.error) out.push(status(badge("Not done", "red"), s.error, { before: 12 }));
   else if (s.said) out.push(status(badge("Done", "green"), s.said, { before: 12 }));
-  if (!v) {
-    out.push(copy("Persons hasn't started yet: the accounts show once it has.", 13, { before: 12 }));
-    return out;
-  }
-  for (const k of v.kinds) {
+  if (!v) out.push(copy("Persons hasn't started yet: the accounts show once it has.", 13, { before: 12 }));
+  const aiFree = host.aiWhatsappFree?.() ?? false;
+  const aiLinking = host.aiWhatsappLinking?.();
+  for (const k of v?.kinds ?? []) {
     const busy = s.adding?.kind === k.kind || (k.kind === "discord" && !!s.signin?.fresh);
     // (kept while its own Add is open, only greyed: the heading doesn't move)
     out.push(title(k.title, 18, { buttons: [btn(`add:${k.kind}`, "Add", { variant: "outline", icon: "\ue13d", enabled: !busy })] }));
     out.push(...addBlocks(k.kind, s, host));
+    if (k.kind === "whatsapp" && aiLinking) out.push(...aiLinkBlocks(aiLinking, host));
     // a new Discord's sign-in, before its card (it's the last one)
     if (k.kind === "discord" && s.signin?.fresh) out.push(...signInBlocks(s.signin).slice(1), gap(12));
-    if (!k.cards.length && s.adding?.kind !== k.kind && !(k.kind === "discord" && s.signin?.fresh)) out.push(copy(ADD[k.kind], 13));
+    if (!k.cards.length && s.adding?.kind !== k.kind && !(k.kind === "discord" && s.signin?.fresh) && !(k.kind === "whatsapp" && aiLinking)) out.push(copy(ADD[k.kind], 13));
     k.cards.forEach((c, i) => {
       if (i > 0) out.push(gap(8));
-      out.push(list([cardRow(c, s)], ""));
+      out.push(list([cardRow(c, s, aiFree)], ""));
       if (s.pasting === c.key) out.push(copy(PASTE_HOW, 12, { before: 8 }));
       if (s.signin && !s.signin.fresh && c.ids.includes(s.signin.account)) out.push(...signInBlocks(s.signin));
     });
   }
+  out.push(...appsBlocks(host, s));
   return out;
+}
+
+/** The AI's own WhatsApp link while it waits: its code to scan, or what it's doing. */
+function aiLinkBlocks(l: { qr: string; note: string }, host: ConnectionsHost): Block[] {
+  const cancel = btn("ailink-cancel", "Cancel", { variant: "ghost" });
+  if (l.qr) return [qr(AI_SCAN, host.qrImage(l.qr), [cancel]), gap(12)];
+  return [status(badge("Linking", "gray"), l.note || "Getting a code for Hub's AI…"), gap(8), buttons([cancel]), gap(12)];
+}
+
+/** "Apps": the AI's other apps and this PC's MCP servers, a simple card each. */
+function appsBlocks(host: ConnectionsHost, s: State): Block[] {
+  const apps = host.apps?.() ?? [];
+  if (!apps.length) return [];
+  const out: Block[] = [title("Apps", 18), copy("What Hub's AI uses in your projects besides your accounts.", 13), gap(8)];
+  apps.forEach((x, i) => {
+    if (i > 0) out.push(gap(8));
+    out.push(list([appRow(x, s, host)], ""));
+    if (x.pending && (x.pending.code || x.pending.url)) {
+      const bs = [...(x.pending.code ? [btn(`app-copy:${x.id}`, "Copy code", { variant: "outline" })] : []), ...(x.pending.url ? [btn(`app-open:${x.id}`, "Open the page", { variant: "outline" })] : [])];
+      if (x.pending.code) out.push(copy(`Code: ${x.pending.code}`, 14, { before: 8 }));
+      out.push(gap(8), buttons(bs));
+    }
+    if (s.keyFor === x.id)
+      out.push(gap(8), form(`app-key:${x.id}`, [field("key", "API key", { mono: true, password: true, min: 10 })], btn(`app-key:${x.id}`, "Save", { variant: "primary" }), { cancel: btn("app-key-cancel", "Cancel", { variant: "ghost" }), frame: "card" }), buttons([btn(`app-get:${x.id}`, "Get a key", { variant: "ghost" })], { before: 4 }));
+  });
+  return out;
+}
+
+function appRow(x: AppCard, s: State, host: ConnectionsHost): BlockRow {
+  const logo = host.logo?.(x.label) ?? { image: null, icon: "" };
+  let b = null;
+  if (x.kind === "local") b = x.found ? btn(`app-toggle:${x.id}`, x.off ? "Turn on" : "Turn off", { variant: "outline" }) : null;
+  else if (x.pending) b = btn(`app-cancel:${x.id}`, "Cancel", { variant: "ghost" });
+  else if (s.keyFor === x.id) b = null;
+  else if (x.signedIn) b = btn(`app-signout:${x.id}`, "Sign out", { variant: "outline" });
+  else b = btn(`app-signin:${x.id}`, "Sign in", { variant: "outline" });
+  return row(x.label, {
+    key: `app:${x.id}`,
+    ...(logo.image ? { photo: logo.image, has_photo: true, logo: true } : { icon: logo.icon }),
+    ...(x.tone === "" ? { line: x.status } : { note: x.status, note_tone: x.tone === "amber" ? ("amber" as const) : ("gray" as const) }),
+    buttons: b ? [b] : [],
+  });
 }
 
 export interface Clock {
@@ -235,7 +307,7 @@ const realClock: Clock = {
 /** The page's controls. Each change runs on the hub; its outcome is said at the top. */
 export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}): BlockTab {
   const c: Clock = { ...realClock, ...clock };
-  const s: State = { removing: null, pasting: null, adding: null, signin: null, error: "", said: "" };
+  const s: State = { removing: null, pasting: null, adding: null, signin: null, error: "", said: "", keyFor: null };
   const fail = (e: unknown): string => (e instanceof Error ? e.message : String(e));
   const cards = (): CenterCard[] => host.view()?.kinds.flatMap((k) => k.cards) ?? [];
   const failed = (e: unknown): void => {
@@ -304,7 +376,7 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
       a.state = st;
       if (st.status === "connected") {
         s.adding = null;
-        s.said = `${st.login || "It"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+        s.said = `${st.login || "It"} is in Hub now. Add it to a Persons section from that section's + menu.${a.kind === "whatsapp" && host.aiWhatsappFree?.() ? " Hub's AI has no WhatsApp yet: Link for the AI, on its card, gives it this one too." : ""}`;
       } else if (st.status === "refused" || st.status === "gone") {
         s.adding = null;
         s.error = st.error || "It was given up.";
@@ -454,6 +526,31 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
           });
         }
       } else if (verb === "add-cancel") closeAdd();
+      else if (verb === "ailink") {
+        try {
+          host.aiWhatsappLink?.();
+        } catch (e) {
+          s.error = fail(e);
+        }
+      } else if (verb === "ailink-cancel") host.aiWhatsappCancel?.();
+      else if (verb === "app-signin") {
+        const x = host.apps?.().find((a) => a.id === id);
+        if (x?.key) s.keyFor = id;
+        else host.appAct?.("signin", id, "");
+      } else if (verb === "app-signout") s.said = host.appAct?.("signout", id, "") ?? "";
+      else if (verb === "app-cancel") host.appAct?.("cancel", id, "");
+      else if (verb === "app-toggle") host.appAct?.("toggle", id, "");
+      else if (verb === "app-key-cancel") s.keyFor = null;
+      else if (verb === "app-get") {
+        const x = host.apps?.().find((a) => a.id === id);
+        if (x?.getKey) host.openUrl?.(x.getKey);
+      } else if (verb === "app-open") {
+        const url = host.pendingUrl?.(id);
+        if (url) host.openUrl?.(url);
+      } else if (verb === "app-copy") {
+        const code = host.apps?.().find((a) => a.id === id)?.pending?.code;
+        if (code) host.copyText?.(code);
+      }
       host.changed();
     },
     toggled: () => {},
@@ -475,6 +572,16 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
           if (s.adding === a) a.step = "form";
           failed(e);
         });
+        host.changed();
+        return "";
+      }
+      if (key.startsWith("app-key:")) {
+        const id = key.slice("app-key:".length);
+        const v = (values[0] ?? "").trim();
+        if (!v) return "Paste its API key";
+        s.error = "";
+        s.said = host.appAct?.("save-key", id, v) ?? "";
+        s.keyFor = null;
         host.changed();
         return "";
       }

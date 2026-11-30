@@ -1,9 +1,12 @@
 // Settings › Connections on made-up accounts, for the PC's screenshots (scripts/shot --empty --view settings:connections
 // --env HARBOR_FAKE_CONNECTIONS=rig): the hub's own Connections (connections.ts) over an in-memory registry, with how
 // each account is said here. Some are signed out, so the page shows what the user sees: a signed-out Discord, Gmail or
-// WhatsApp has no card, an Instagram whose session ended keeps its. Nothing signs in; nothing is written.
+// WhatsApp has no card, an Instagram whose session ended keeps its. The AI's own logins join them (a Gmail address of
+// Persons' and one of its own, a WhatsApp link of a number Persons has signed out), and Apps has made-up sign-ins.
+// Nothing signs in; nothing is written.
 import { registerHosts, Registry, type Account } from "../packages/connections/src/index.ts";
 import { Connections } from "../connections.ts";
+import { appCards } from "../packages/ui/src/logic/apps-cards.ts";
 
 export async function fakeConnections(): Promise<Connections> {
   const reg = new Registry(null);
@@ -54,6 +57,29 @@ export async function fakeConnections(): Promise<Connections> {
     collector: false,
     coach: false,
     pcName: (id) => id,
+    ai: {
+      gmail: () => ["mara.lind@example.com", "mara.ai.helper@example.com"],
+      gmailSignOut: () => {},
+      whatsapp: () => ({ number: "5521911112222", login: "+5521911112222", ready: true, note: "" }),
+      whatsappSignOut: no,
+      whatsappLink: () => {},
+      whatsappLinking: () => undefined,
+      whatsappError: () => undefined,
+      whatsappCancel: () => {},
+    },
+    apps: {
+      cards: () =>
+        appCards({
+          pending: () => undefined,
+          signedIn: (id) => id === "github" || id === "vercel" || id === "convex",
+          expired: () => false,
+          account: (id) => ({ github: "mara-lind-dev", vercel: "mara.lind@example.com" })[id],
+          error: () => undefined,
+          locals: () => [{ id: "playwright", label: "Playwright", found: true, note: null }],
+          isOff: () => false,
+        }),
+      act: () => "",
+    },
   });
   await c.refresh(true);
   return c;

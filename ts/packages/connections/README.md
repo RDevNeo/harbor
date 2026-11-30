@@ -78,6 +78,14 @@ The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL
   its status and one action only when not ready, and Remove with the card's one question (`cardRemoval` `detail` under
   "Remove <login>?") and the same `expect` sum, checked again. What a phone can't do says where: Discord's Add and Sign in
   and Gmail's Add are done on the PC. WhatsApp's Add shows its code on the phone (another phone scans it).
+- **The AI's own sign-ins** (its Gmail addresses, its WhatsApp link: what Settings › Integrations had) are logins on the
+  same page (`CenterFacts.ai`, the hub's `AiSignIns`): an address or number Persons has too joins that card (`card.ai`;
+  a Persons account of it that's signed out goes with it), one only the AI has is a card of its own (no account ids).
+  Remove signs out Persons' sign-ins, takes the accounts off, then signs the AI out of it (Google's revoke, or the AI's
+  own unlink); the two WhatsApp sessions of one number are never merged or run twice. While the AI has no WhatsApp, a
+  WhatsApp card offers **Link for the AI** (its own linked device; its code under the WhatsApp heading, PC and phone).
+- **Apps** (the AI's other apps and this PC's MCP servers: `ui/src/logic/apps-cards.ts`) are cards under the kinds, on
+  the PC and the phone: logo, who's signed in, Sign in / Sign out, a server's Turn on / Turn off.
 - **Projects and the Coach** are places like the others, and nothing reads them for a chat.
 - Persons' composer keeps to a store's own accounts (`model/accounts.ts` `storeChats`), and Collector to its own
   (`persons-bridge.ts` `collectorAllows`), each refusing any other.
@@ -151,11 +159,11 @@ Hub's AI may use every account in the registry, always: no grant, switch or plac
   keeps to `SHARED`, and a send there must name its one person (`toUserId`), checked by the relay against the DM list.
   Sends' files come from the chat's own folder or the temporary folder only. No sign-in, sign-out, `/show`, screenshot
   or captcha tool exists.
-- **Gmail**: the `gmail` app keeps its own sign-ins, and reaches Persons' connected Gmail logins over `v1/persons/agent/gmail`:
+- **Gmail**: the `gmail` app keeps its own sign-ins (cards in Settings › Connections), and reaches Persons' connected Gmail logins over `v1/persons/agent/gmail`:
   Persons' connection gives a fresh access token, renewed with its own client (`agentToken`); the refresh token never
   leaves it.
-- **WhatsApp**: the AI's WhatsApp app keeps its own linked device. Persons' WhatsApp isn't bridged: never run one session
-  twice.
+- **WhatsApp**: the AI's WhatsApp app keeps its own linked device (a card in Settings › Connections, Link for the AI).
+  Persons' WhatsApp isn't bridged: never run one session twice.
 - Guests' and limited chats get no apps (`claudeServers(…, false)`), and the hub refuses `v1/persons/agent/*` for a chat
   that's a guest's, limited or another PC's.
 

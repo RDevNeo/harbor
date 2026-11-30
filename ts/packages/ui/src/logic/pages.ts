@@ -1,6 +1,6 @@
 import { ICONS } from "../icons.ts";
 
-export type Tab = "account" | "general" | "notifications" | "keybindings" | "voice" | "providers" | "integrations" | "connections" | "secrets";
+export type Tab = "account" | "general" | "notifications" | "keybindings" | "voice" | "providers" | "connections" | "secrets";
 
 interface TabInfo {
   label: string;
@@ -17,16 +17,16 @@ export const TABS: Record<Tab, TabInfo> = {
   keybindings: { label: "Keybindings", icon: ICONS.KEYBOARD, keywords: "shortcuts keyboard keys hotkeys cheat sheet" },
   voice: { label: "Voice", icon: ICONS.MIC, keywords: "voice dictation speech microphone mic input device test parakeet transcribe dictionary model" },
   providers: { label: "Providers", icon: ICONS.BOT, keywords: "accounts claude codex cursor gemini sign in login models default" },
-  integrations: { label: "Integrations", icon: ICONS.PLUG, keywords: "apps mcp servers sign in tools" },
-  connections: { label: "Connections", icon: ICONS.LINK, keywords: "accounts discord gmail whatsapp instagram persons collector stores coach use in remove rename" },
+  connections: { label: "Connections", icon: ICONS.LINK, keywords: "accounts apps integrations discord gmail whatsapp instagram github vercel linear sentry supabase cloudflare context7 convex mcp servers sign in sign out tools persons collector stores coach remove" },
   secrets: { label: "Secrets", icon: ICONS.LOCK, keywords: "keys api keys tokens passwords environment variables env credentials" },
 };
 
-export const TAB_ORDER: readonly Tab[] = ["general", "account", "notifications", "keybindings", "voice", "providers", "integrations", "connections", "secrets"];
+export const TAB_ORDER: readonly Tab[] = ["general", "account", "notifications", "keybindings", "voice", "providers", "connections", "secrets"];
 
 /** Pages that were folded into others: their old slugs still open where the content went. */
-// Appearance went in 0.150: light or dark is the sidebar's button beside your photo.
-const MOVED: Record<string, Tab> = { devices: "account", phones: "account", webhooks: "general", appearance: "general" };
+// Appearance went in 0.150: light or dark is the sidebar's button beside your photo. Integrations (the phone's Apps)
+// went into Connections.
+const MOVED: Record<string, Tab> = { devices: "account", phones: "account", webhooks: "general", appearance: "general", integrations: "connections", apps: "connections" };
 
 export function tabFromSlug(s: string): Tab | null {
   return TAB_ORDER.find((t) => t === s) ?? (Object.hasOwn(MOVED, s) ? (MOVED[s] ?? null) : null);

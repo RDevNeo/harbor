@@ -74,6 +74,8 @@ export struct BlockRow {
     has-photo: bool,
     // A brand's logo before the name (an account's: "discord", "gmail"…); its name then wraps rather than being cut.
     brand: string,
+    // The photo is an app's logo (Connections' Apps): drawn at a brand mark's size.
+    logo: bool,
 }
 
 export struct Block {
@@ -394,8 +396,8 @@ component ListLine inherits VerticalLayout {
                 if root.r.has-photo: VerticalLayout {
                     alignment: center;
                     Image {
-                        width: 22px;
-                        height: 22px;
+                        width: root.r.logo ? 18px : 22px;
+                        height: root.r.logo ? 18px : 22px;
                         source: root.r.photo;
                     }
                 }

@@ -3,12 +3,12 @@
 import { expect, test } from "bun:test";
 import { type Account, Registry, registerHosts } from "../packages/connections/src/index.ts";
 import { type Call } from "../packages/net/src/index.ts";
-import { Connections, projectPlace } from "../connections.ts";
+import { type AiSignIns, Connections, type ConnectionsDeps, projectPlace } from "../connections.ts";
 import type { AddState } from "../packages/persons/src/service.ts";
 
 const host = (port: number, id: string, username: string) => ({ port, tokenFile: `.config/h${port}/token`, user: { id, username }, name: username, owner: { who: "me" as const } });
 
-function rig(o: { started?: boolean } = {}) {
+function rig(o: { started?: boolean; ai?: AiSignIns; apps?: ConnectionsDeps["apps"] } = {}) {
   const reg = new Registry(null);
   registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana")] });
   const ana = reg.byIdentity("discord", "100000000000000001")!.id;
@@ -51,6 +51,8 @@ function rig(o: { started?: boolean } = {}) {
     pcName: (id) => (id === "pc:mac" ? "Fagner's MacBook" : id),
     aiGmail: (x) => x === "made.up@example.com",
     aiGmailSignOut: (x) => void asked.push(`ai gmail out ${x}`),
+    ...(o.ai ? { ai: o.ai } : {}),
+    ...(o.apps ? { apps: o.apps } : {}),
   });
   const call = (method: string, path: string, body: unknown = null): Promise<{ status: number; body: unknown }> =>
     c.route({ method, path: path.split("/"), query: [], body, token: "", device: "", global: false } as Call).then((r) => r ?? { status: 0, body: null });
@@ -330,4 +332,121 @@ test("signed out: a Discord, Gmail or WhatsApp has no card on the PC or the phon
   expect(await c.addDiscord()).toBe(bia);
   expect(made).toEqual([]);
   void fagner;
+});
+
+/** The AI's own sign-ins, made up: Gmail addresses, a WhatsApp link (or none), a link that may be waiting. */
+function fakeAi(asked: string[], o: { gmail?: string[]; whatsapp?: { number: string; ready?: boolean } | null } = {}) {
+  const st = { gmail: [...(o.gmail ?? [])], whatsapp: o.whatsapp ?? null, linking: undefined as { qr: string; note: string } | undefined };
+  const ai: AiSignIns = {
+    gmail: () => st.gmail,
+    gmailSignOut: (x) => {
+      asked.push(`ai gmail out ${x}`);
+      st.gmail = st.gmail.filter((y) => y !== x);
+    },
+    whatsapp: () => (st.whatsapp ? { number: st.whatsapp.number, login: `+${st.whatsapp.number}`, ready: st.whatsapp.ready !== false, note: st.whatsapp.ready === false ? "Offline, retrying" : "" } : null),
+    whatsappSignOut: async () => {
+      asked.push("ai whatsapp out");
+      st.whatsapp = null;
+    },
+    whatsappLink: () => {
+      asked.push("ai whatsapp link");
+      st.linking = { qr: "https://wa.me/settings/linked_devices#made-up", note: "Scan with WhatsApp" };
+    },
+    whatsappLinking: () => st.linking,
+    whatsappError: () => undefined,
+    whatsappCancel: () => {
+      asked.push("ai whatsapp cancel");
+      st.linking = undefined;
+    },
+  };
+  return { ai, st };
+}
+
+test("the AI's own Gmail and WhatsApp are logins: one card per real login, Remove signs out Persons' and the AI's", async () => {
+  const asked: string[] = [];
+  const { ai, st } = fakeAi(asked, { gmail: ["Made.Up@example.com", "only.ai@example.com"], whatsapp: { number: "5521900000001" } });
+  const r = rig({ ai });
+  const { reg, c } = r;
+  // Persons: the same Gmail address (ready), the AI's WhatsApp number signed out (so it had no card of its own)
+  reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" });
+  reg.sawIdentity("creators-gmail-aa", { value: "made.up@example.com" });
+  reg.addRuntime({ id: "personal-whatsapp-bb", kind: "whatsapp", type: "local", host: "", instance: null, secret: "persons/y" });
+  reg.sawIdentity("personal-whatsapp-bb", { value: "5521900000001", username: "+5521900000001" });
+  const wa = reg.accountOf("personal-whatsapp-bb")!.id;
+  // (the rig says every Gmail and WhatsApp of Persons is signed out; this one isn't, the WhatsApp is)
+  const mail = reg.accountOf("creators-gmail-aa")!.id;
+  (c as unknown as { statuses: Map<string, unknown> }).statuses.set(mail, { ready: true, note: "", action: "", signedOut: false });
+  (c as unknown as { statuses: Map<string, unknown> }).statuses.set(wa, { ready: false, note: "Signed out", action: "reconnect", signedOut: true });
+  const v = c.view()!;
+  const cards = (k: string) => v.kinds.find((x) => x.kind === k)!.cards.map((x) => `${x.login}|${x.ids.length}|${x.ready}|${x.ai}`);
+  expect(cards("gmail")).toEqual(["made.up@example.com|1|true|true", "only.ai@example.com|0|true|true"]);
+  // one card for the number: the AI's link is up, Persons' signed-out account goes with it
+  expect(cards("whatsapp")).toEqual(["+5521900000001|1|true|true"]);
+  // Remove on a shared Gmail: Persons' sign-in out, off Hub, then the AI's
+  const g = c.cardRemoval("gmail:made.up@example.com");
+  expect(g.text).toBe("Remove made.up@example.com? This signs made.up@example.com out of Hub, for you and the AI. Its chats stay in Hub.");
+  expect(await c.removeCard("gmail:made.up@example.com", g.expect)).toMatchObject({ ok: true });
+  expect([r.asked, asked]).toEqual([["sign out creators-gmail-aa"], ["ai gmail out Made.Up@example.com"]]);
+  expect(reg.account(mail)?.removed).toBe(true);
+  // the AI's alone: its sign-out only, the registry untouched
+  asked.length = 0;
+  const rev = reg.rev;
+  const o = c.cardRemoval("gmail:only.ai@example.com");
+  expect(await c.removeCard("gmail:only.ai@example.com", o.expect)).toMatchObject({ ok: true, said: "only.ai@example.com is signed out and off Hub. Its chats stay." });
+  expect([asked, reg.rev]).toEqual([["ai gmail out only.ai@example.com"], rev]);
+  // the WhatsApp: Persons' one was signed out already (not signed out again), off Hub; the AI's unlinked
+  asked.length = 0;
+  r.asked.length = 0;
+  const w = c.cardRemoval("whatsapp:5521900000001");
+  expect(w.text).toBe("Remove +5521900000001? This unlinks Hub from that WhatsApp, for you and the AI. Its chats stay in Hub.");
+  expect(await c.removeCard("whatsapp:5521900000001", w.expect)).toMatchObject({ ok: true });
+  expect([r.asked, asked]).toEqual([[], ["ai whatsapp out"]]);
+  expect(reg.account(wa)?.removed).toBe(true);
+  expect([st.gmail, st.whatsapp]).toEqual([[], null]);
+  expect(c.view()!.kinds.flatMap((k) => k.cards).filter((x) => x.kind === "gmail" || x.kind === "whatsapp")).toEqual([]);
+});
+
+test("a WhatsApp the AI isn't linked to offers Link for the AI on the phone; its code shows there; Apps are cards", async () => {
+  const asked: string[] = [];
+  const { ai } = fakeAi(asked);
+  const acts: string[] = [];
+  const apps: ConnectionsDeps["apps"] = {
+    cards: () => [
+      { id: "github", label: "GitHub", kind: "app", status: "Signed in as sam-made-up", tone: "", signedIn: true, pending: null, key: false, getKey: "", found: true, off: false },
+      { id: "context7", label: "Context7", kind: "app", status: "Not signed in", tone: "", signedIn: false, pending: null, key: true, getKey: "https://context7.com/dashboard", found: true, off: false },
+      { id: "vercel", label: "Vercel", kind: "app", status: "Not signed in", tone: "", signedIn: false, pending: null, key: false, getKey: "", found: true, off: false },
+      { id: "playwright", label: "Playwright", kind: "local", status: "On for the AI", tone: "", signedIn: false, pending: null, key: false, getKey: "", found: true, off: false },
+    ],
+    act: (what, id, value) => (acts.push(`${what} ${id} ${value}`), what === "signout" ? `${id} is signed out.` : ""),
+  };
+  const { reg, c } = rig({ ai, apps });
+  reg.addRuntime({ id: "creators-whatsapp-aa", kind: "whatsapp", type: "local", host: "", instance: null, secret: "persons/x" });
+  reg.sawIdentity("creators-whatsapp-aa", { value: "5521900000002", username: "+5521900000002" });
+  (c as unknown as { statuses: Map<string, unknown> }).statuses.set(reg.accountOf("creators-whatsapp-aa")!.id, { ready: true, note: "", action: "", signedOut: false });
+  type R = { id: string; kind?: string; title: string; sub?: string; buttons?: { label: string; tap: { kind: string; act?: string } }[] };
+  const screen = async () => (await c.phoneScreen())!;
+  const rows = (s: Awaited<ReturnType<typeof screen>>) => s.sections.flatMap((x) => x.rows as unknown as R[]);
+  let s = await screen();
+  const card = rows(s).find((x) => x.id === "conn:whatsapp:5521900000002")!;
+  expect(card.buttons!.map((b) => `${b.label}:${b.tap.kind}:${b.tap.act ?? ""}`)).toEqual(["Link for the AI:do:conn_ailink", "Remove:do:conn_remove:whatsapp:5521900000002"]);
+  const appRows = s.sections.at(-1)!.rows as unknown as R[];
+  expect(appRows.map((x) => `${x.title}|${x.sub ?? ""}|${x.buttons?.map((b) => `${b.label}:${b.tap.kind}`).join(",") ?? ""}`)).toEqual([
+    "Apps||",
+    "GitHub|Signed in as sam-made-up|Sign out:do",
+    "Context7|Not signed in|Sign in:form",
+    "Vercel|Not signed in|Sign in:info",
+    "Playwright|On for the AI|Turn off:do",
+  ]);
+  expect(await c.phoneDo("conn_ailink", {})).toBe("");
+  s = await screen();
+  expect(s.poll).toBe(3000);
+  expect(rows(s).find((x) => x.id === "conn_ailinking")?.kind).toBe("qr");
+  // (one link at a time: no more Link for the AI while it waits)
+  expect(rows(s).find((x) => x.id === "conn:whatsapp:5521900000002")!.buttons!.map((b) => b.label)).toEqual(["Remove"]);
+  expect(await c.phoneDo("conn_ailink_cancel", {})).toBe("");
+  expect(await c.phoneDo("app_signout:github", {})).toBe("github is signed out.");
+  expect(await c.phoneDo("app_key:context7", { value: "made-up-key" })).toBe("");
+  expect(await c.phoneDo("app_toggle:playwright", {})).toBe("");
+  expect(asked).toEqual(["ai whatsapp link", "ai whatsapp cancel"]);
+  expect(acts).toEqual(["signout github ", "save-key context7 made-up-key", "toggle playwright "]);
 });

@@ -345,3 +345,57 @@ test("before Persons has started: said, no cards", () => {
   expect(b.map((x) => x.kind)).toEqual(["copy", "copy"]);
   expect(b[1]!.text).toContain("Persons hasn't started yet");
 });
+
+test("the AI's other apps are cards under the kinds: logo, who's signed in, Sign in / Sign out; a key app's form; Link for the AI", () => {
+  const f = fake({ kinds: [{ kind: "whatsapp", title: "WhatsApp", cards: [card({ key: "whatsapp:5521900000002", kind: "whatsapp", login: "+5521900000002" })] }] });
+  const log = f.log;
+  const apps = [
+    { id: "github", label: "GitHub", kind: "app" as const, status: "Signed in as sam-made-up", tone: "" as const, signedIn: true, pending: null, key: false, getKey: "", found: true, off: false },
+    { id: "context7", label: "Context7", kind: "app" as const, status: "Not signed in", tone: "" as const, signedIn: false, pending: null, key: true, getKey: "https://context7.com/dashboard", found: true, off: false },
+    { id: "vercel", label: "Vercel", kind: "app" as const, status: "Enter the code below in your browser", tone: "busy" as const, signedIn: false, pending: { code: "ABCD-1234", url: true, note: "" }, key: false, getKey: "", found: true, off: false },
+  ];
+  let linking: { qr: string; note: string } | undefined;
+  const host: ConnectionsHost = {
+    ...f.host,
+    apps: () => apps,
+    appAct: (what, id, value) => (log.push(`app ${what} ${id} ${value}`), what === "save-key" ? "Context7 is signed in." : ""),
+    logo: (name) => (name === "GitHub" ? { image: PX, icon: "" } : { image: null, icon: "" }),
+    pendingUrl: () => "https://example.com/device",
+    openUrl: (u) => void log.push(`open ${u}`),
+    copyText: (t) => void log.push(`copy ${t}`),
+    aiWhatsappFree: () => linking === undefined,
+    aiWhatsappLinking: () => linking,
+    aiWhatsappLink: () => void (linking = { qr: "made-up-code", note: "" }),
+    aiWhatsappCancel: () => void (linking = undefined),
+  };
+  const tab = connectionsTab(host);
+  const rowsOf = () => tab.blocks().flatMap((b) => b.rows);
+  const titles = () => tab.blocks().filter((b) => b.kind === "title").map((b) => b.title);
+  expect(titles()).toEqual(["WhatsApp", "Apps"]);
+  const appRows = () => rowsOf().filter((r) => r.key.startsWith("app:"));
+  expect(appRows().map((r) => `${r.title}|${r.line || r.note}|${r.has_photo ? "logo" : r.icon}|${r.buttons.map((b) => b.label).join(",")}`)).toEqual([
+    "GitHub|Signed in as sam-made-up|logo|Sign out",
+    "Context7|Not signed in||Sign in",
+    "Vercel|Enter the code below in your browser||Cancel",
+  ]);
+  // the code to type, with Copy and Open
+  expect(tab.blocks().some((b) => b.kind === "copy" && b.text === "Code: ABCD-1234")).toBe(true);
+  tab.pressed("app-copy:vercel");
+  tab.pressed("app-open:vercel");
+  // a key app's Sign in opens its form; Save saves it
+  tab.pressed("app-signin:context7");
+  expect(tab.blocks().some((b) => b.kind === "form" && b.key === "app-key:context7")).toBe(true);
+  expect(tab.submitted("app-key:context7", [""])).toBe("Paste its API key");
+  expect(tab.submitted("app-key:context7", ["made-up-key"])).toBe("");
+  expect(tab.blocks().some((b) => b.kind === "status" && b.text === "Context7 is signed in.")).toBe(true);
+  tab.pressed("app-signout:github");
+  // the AI has no WhatsApp: the card offers it; its code shows under the heading
+  const wa = () => rowsOf().find((r) => r.key === "whatsapp:5521900000002")!;
+  expect(wa().buttons.map((b) => b.label)).toEqual(["Link for the AI", "Remove"]);
+  tab.pressed("ailink:whatsapp:5521900000002");
+  expect(tab.blocks().some((b) => b.kind === "qr")).toBe(true);
+  expect(wa().buttons.map((b) => b.label)).toEqual(["Remove"]);
+  tab.pressed("ailink-cancel");
+  expect(tab.blocks().some((b) => b.kind === "qr")).toBe(false);
+  expect(log.filter((l) => !["refresh", "changed"].includes(l) && !l.startsWith("qr "))).toEqual(["copy ABCD-1234", "open https://example.com/device", "app save-key context7 made-up-key", "app signout github "]);
+});

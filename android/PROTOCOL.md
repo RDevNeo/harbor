@@ -2001,6 +2001,12 @@ changed list answers "It changed since it was shown: confirm again." and the scr
 `conn_reconnect:<card>`, `conn_session:<card>` (`value`: the session), `conn_add:whatsapp` (its `qr`
 row follows, with `poll`; given up 30 s after the app stops asking), `conn_add:instagram` (`value`:
 the session) and `conn_add_cancel`. Anyone else's call gets no Connections and 403 for these acts.
+Since Integrations went into Connections (0.next): the AI's own Gmail addresses and WhatsApp link are logins there too
+(one card per real login; Remove signs out Persons' and the AI's), a WhatsApp login offers "Link for the AI" while the
+AI has none (`conn_ailink`; its `qr` row follows under the WhatsApp head, with `poll`; `conn_ailink_cancel`), and a last
+card "Apps" lists the AI's other apps and the PC's MCP servers as `login` rows (`brand` the app's id, `glyph` for apps
+that don't know it): `app_signout:<id>` (after a confirm), `app_cancel:<id>`, `app_toggle:<id>` (a server on or off for
+the AI) and `app_key:<id>` (a `form`, `value` the API key); a browser sign-in is an `info` that says to do it on the PC.
 
 ### `GET /v1/inbox`, `GET /v1/inbox/{id}`, `POST /v1/inbox/{id}/done`
 
@@ -2047,6 +2053,10 @@ swaps in while nobody uses it). `{"ok": true, "auto": true}`; `400` without `on`
 `/mesh/v1/call`).
 
 ### Gmail (0.95): `GET /v1/apps/gmail`, `POST /v1/apps/gmail/{code,start,finish,default,signout}`
+
+Gone since Integrations went into Connections (0.next): `/v1/apps/gmail`, `/v1/apps/discord` and `/v1/apps/whatsapp`
+answer `404` (any method), so the app hides Settings › Apps, as for hubs before them. Their logins are in
+Connections (above). What follows is for older hubs.
 
 The Gmail app's Google accounts on this PC (mcp.rs, gmail.rs): agents running here use them. Hubs
 before 0.95 answer `404`; the phone then hides Settings › Apps. Every answer below (errors

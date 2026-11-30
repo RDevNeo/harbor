@@ -32,7 +32,6 @@ import prdetail from "../slint/prdetail.slint" with { type: "file" };
 import prs from "../slint/prs.slint" with { type: "file" };
 import settings from "../slint/settings.slint" with { type: "file" };
 import settingsBlocks from "../slint/settings-blocks.slint" with { type: "file" };
-import settingsIntegrations from "../slint/settings-integrations.slint" with { type: "file" };
 import settingsKeybindings from "../slint/settings-keybindings.slint" with { type: "file" };
 import settingsNotifications from "../slint/settings-notifications.slint" with { type: "file" };
 import settingsProviders from "../slint/settings-providers.slint" with { type: "file" };
@@ -82,7 +81,6 @@ export const FILES: Readonly<Record<string, string>> = {
   "prdetail.slint": prdetail,
   "prs.slint": prs,
   "settings-blocks.slint": settingsBlocks,
-  "settings-integrations.slint": settingsIntegrations,
   "settings-keybindings.slint": settingsKeybindings,
   "settings-notifications.slint": settingsNotifications,
   "settings-providers.slint": settingsProviders,

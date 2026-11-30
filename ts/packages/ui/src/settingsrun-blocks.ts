@@ -3,12 +3,15 @@ import { secrets, type Store, stateDir } from "@harbor/store";
 import { accountTab } from "./logic/settings-account.ts";
 import { secretsTab } from "./logic/settings-secrets.ts";
 import { connectionsTab } from "./logic/settings-connections.ts";
-import { type BlockTab } from "./logic/settings-blocks.ts";
+import { type BlockImage, type BlockTab } from "./logic/settings-blocks.ts";
+import { mcp } from "@harbor/mcp";
+import { appTiles } from "./applogos.ts";
+import { ICONS } from "./icons.ts";
 import { type Tab } from "./logic/pages.ts";
 import { type SettingsRuntime, devicesHost } from "./settingsrun-devices.ts";
 
 /** The tabs drawn from blocks, over this PC's store. `refresh` redraws the page when something outside changed. */
-export async function blockTabs(store: Store, refresh: () => void, copy: (text: string) => void, runtime?: SettingsRuntime): Promise<Map<Tab, BlockTab>> {
+export async function blockTabs(store: Store, refresh: () => void, copy: (text: string) => void, runtime?: SettingsRuntime, dark: () => boolean = () => true): Promise<Map<Tab, BlockTab>> {
   const tabs = new Map<Tab, BlockTab>();
   let ready = false;
   const now = () => Math.floor(Date.now() / 1000);
@@ -45,6 +48,12 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
   conn?.onChange(() => refresh());
   const { loadQr } = await import("./qr.ts");
   const qrOf = await loadQr();
+  // the apps' logos, as the old Integrations cards drew them (a picture, else a glyph)
+  const tiles = await appTiles();
+  const logo = (name: string): { image: BlockImage | null; icon: string } => {
+    const t = tiles(name, dark());
+    return t.kind === "image" ? { image: t.logo, icon: "" } : { image: null, icon: t.kind === "glyph" ? t.glyph : ICONS.PLUG };
+  };
   const none = (): never => {
     throw new Error("Persons isn't running here");
   };
@@ -76,6 +85,16 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       removeNewDiscord: (account) => (conn ?? none()).removeNewDiscord(account),
       qrImage: (text) => qrOf(text),
       changed: () => refresh(),
+      aiWhatsappFree: () => conn?.aiWhatsappFree() ?? false,
+      aiWhatsappLinking: () => conn?.aiWhatsappLinking(),
+      aiWhatsappLink: () => (conn ?? none()).aiWhatsappLink(),
+      aiWhatsappCancel: () => conn?.aiWhatsappCancel(),
+      apps: () => conn?.apps() ?? [],
+      appAct: (what, id, value) => conn?.appAct(what, id, value) ?? "",
+      logo,
+      pendingUrl: (id) => mcp.pending(id)?.url,
+      openUrl: (url) => mcp.openUrl(url),
+      copyText: (text) => copy(text),
     }),
   );
   tabs.set("secrets", secretsTab({ store, path: secrets.secretsPath(), chatLabel, told: () => {}, now }));

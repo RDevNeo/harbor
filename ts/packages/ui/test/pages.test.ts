@@ -3,8 +3,13 @@ import { MemKv } from "@harbor/net";
 import { tabFromSlug, TAB_ORDER, TABS } from "../src/logic/pages.ts";
 import { generalSections, navTabs, projectsSection, PROJECTS_DIR, RUN_AS_ADMIN, setGeneral } from "../src/logic/settings.ts";
 
-test("Settings has nine pages, General then Workspace, with old Devices and Phones links reaching Workspace", () => {
-  expect(TAB_ORDER.map((t) => TABS[t].label)).toEqual(["General", "Workspace", "Notifications", "Keybindings", "Voice", "Providers", "Integrations", "Connections", "Secrets"]);
+test("Settings has eight pages, General then Workspace, with old Devices and Phones links reaching Workspace", () => {
+  expect(TAB_ORDER.map((t) => TABS[t].label)).toEqual(["General", "Workspace", "Notifications", "Keybindings", "Voice", "Providers", "Connections", "Secrets"]);
+  // Integrations (the phone's Apps) went into Connections: old links open it, and its words find it
+  expect(tabFromSlug("integrations")).toBe("connections");
+  expect(tabFromSlug("apps")).toBe("connections");
+  expect(navTabs("integrations").map((t) => t.slug)).toEqual(["connections"]);
+  expect(navTabs("github").map((t) => t.slug)).toEqual(["connections"]);
   expect(tabFromSlug("devices")).toBe("account");
   expect(tabFromSlug("phones")).toBe("account");
   expect(navTabs("android").map((t) => t.slug)).toEqual(["account"]);

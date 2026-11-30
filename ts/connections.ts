@@ -1,12 +1,15 @@
 // Settings › Connections on this PC: every account Hub has and where it's used (Persons' sections and stores, Collector,
 // projects, the Coach), over the registry Persons holds (its one writer). The PC's page, the phone's screen and
 // `/v1/connections` are this; the rules are @harbor/connections' center.ts. Only this PC's owner calls it (guest.ts
-// `ownersOnly`). Nothing here signs out; a card's action (Discord's sign-in picture, Connect again, Instagram's session)
-// goes to Persons, which runs the sign-ins. Hub's AI may use every account: nothing here turns that on or off.
-import { type Account, type CardAction, cardOf, cardRemoval, Center, type CenterCard, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, KIND_TITLE, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
+// `ownersOnly`). A card's action (Discord's sign-in picture, Connect again, Instagram's session) goes to Persons, which
+// runs the sign-ins. The AI's own sign-ins (its Gmail addresses, its WhatsApp link) are logins here like Persons' ones:
+// one card per real login, whose Remove signs out both. Its other apps (GitHub, Vercel… and this PC's MCP servers) are
+// cards under the messaging kinds (ui/src/logic/apps-cards.ts). Hub's AI may use every account: nothing turns that off.
+import { type AiLogin, type Account, type CardAction, cardOf, cardRemoval, Center, type CenterCard, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, KIND_TITLE, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
 import { type Call, err, GLYPHS, type Json, ok, type Reply } from "./packages/net/src/index.ts";
 import { type Button, row, type Row, type Section, type Tap } from "./packages/ui/src/logic/phoneui.ts";
 import { qrRows } from "./packages/ui/src/qr.ts";
+import type { AppCard } from "./packages/ui/src/logic/apps-cards.ts";
 import type { AddState, DiscordSignIn } from "./packages/persons/src/service.ts";
 
 const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
@@ -68,6 +71,28 @@ export interface ConnectionsDeps {
   aiGmail?(address: string): boolean;
   /** The AI's own Gmail sign-in of that address taken off (its token is revoked with Persons'). */
   aiGmailSignOut?(address: string): void;
+  /** The AI's own sign-ins: logins on the page like Persons' ones. */
+  ai?: AiSignIns;
+  /** The AI's other apps and this PC's MCP servers: their cards, and a card's button (what to say, "" nothing). */
+  apps?: { cards(): AppCard[]; act(what: string, id: string, value: string): string };
+}
+
+/** The AI's own sign-ins (what was Settings › Integrations): its Gmail addresses and its one WhatsApp link. */
+export interface AiSignIns {
+  gmail(): string[];
+  /** Signs that address out of the AI (Google revokes its grant). */
+  gmailSignOut(address: string): void;
+  /** Its WhatsApp link: the number's digits ("" not known), how it reads, how it is. Null: not linked. */
+  whatsapp(): { number: string; login: string; ready: boolean; note: string } | null;
+  /** Unlinks the AI's WhatsApp device (its own session only). */
+  whatsappSignOut(): Promise<void>;
+  /** Links the AI to a WhatsApp: its own linked device, a code to scan. */
+  whatsappLink(): void;
+  /** That link while it waits: its code ("" not yet) and what it says; undefined when none waits. */
+  whatsappLinking(): { qr: string; note: string } | undefined;
+  /** Why the last link failed. */
+  whatsappError(): string | undefined;
+  whatsappCancel(): void;
 }
 
 export const projectPlace = (repo: number): Place => ({ type: "project", id: String(repo) });
@@ -93,6 +118,11 @@ export class Connections {
     for (const f of [...this.listeners]) f();
   }
 
+  /** Something outside changed (an app's sign-in, the AI's WhatsApp link): the page redraws. */
+  changed(): void {
+    this.told();
+  }
+
   places(): CenterPlace[] {
     const p = this.d.persons();
     if (!p) return [];
@@ -105,7 +135,55 @@ export class Connections {
   }
 
   private facts(): CenterFacts {
-    return { places: this.places(), status: (a) => this.statuses.get(a.id) ?? { ready: false, note: "Checking…", action: "" }, pcName: (id) => this.d.pcName(id), aiGmail: (x) => this.d.aiGmail?.(x) ?? false };
+    return { places: this.places(), status: (a) => this.statuses.get(a.id) ?? { ready: false, note: "Checking…", action: "" }, pcName: (id) => this.d.pcName(id), aiGmail: (x) => this.d.aiGmail?.(x) ?? false, ai: (k) => this.aiLogins(k) };
+  }
+
+  /** The AI's own logins of a kind, as cards take them. */
+  private aiLogins(kind: Kind): AiLogin[] {
+    const ai = this.d.ai;
+    if (!ai) return [];
+    if (kind === "gmail") return ai.gmail().map((x) => ({ identity: x.toLowerCase(), login: x, ready: true, note: "" }));
+    if (kind !== "whatsapp") return [];
+    const w = ai.whatsapp();
+    // (a number not known, on another PC: still its own card)
+    return w ? [{ identity: w.number || "ai-link", login: w.login, ready: w.ready, note: w.note }] : [];
+  }
+
+  /** Whether the AI has a WhatsApp of its own (or one linking): if not, a WhatsApp card offers to link it. */
+  aiWhatsappFree(): boolean {
+    const ai = this.d.ai;
+    return !!ai && ai.whatsapp() === null && ai.whatsappLinking() === undefined;
+  }
+
+  /** The AI's WhatsApp link under way, for the page and the phone: its code and what it says. */
+  aiWhatsappLinking(): { qr: string; note: string } | undefined {
+    return this.d.ai?.whatsappLinking();
+  }
+
+  /** The AI's own WhatsApp: linked to a number (another linked device of it; Persons' own link stays as it is). */
+  aiWhatsappLink(): void {
+    const ai = this.d.ai;
+    if (!ai) throw new ConnectionError("Hub's AI has no WhatsApp here");
+    if (ai.whatsapp()) throw new ConnectionError("Hub's AI is linked to a WhatsApp already: remove that one first");
+    ai.whatsappLink();
+    this.told();
+  }
+
+  aiWhatsappCancel(): void {
+    this.d.ai?.whatsappCancel();
+    this.told();
+  }
+
+  /** The AI's other apps and this PC's MCP servers, as cards. */
+  apps(): AppCard[] {
+    return this.d.apps?.cards() ?? [];
+  }
+
+  /** A card's button (apps-cards.ts `appAct`): what to say. */
+  appAct(what: string, id: string, value = ""): string {
+    const r = this.d.apps?.act(what, id, value) ?? "";
+    this.told();
+    return r;
   }
 
   private center(): Center | null {
@@ -184,15 +262,26 @@ export class Connections {
     return { expect, text };
   }
 
-  /** Its sign-ins here signed out (Gmail, WhatsApp, Instagram; the AI's Gmail of that address too when it shares the
-   *  Google client), then off Hub's list with all its uses. Discord: off Hub only. Chats stay. */
+  /** Its sign-ins here signed out (Gmail, WhatsApp, Instagram; the AI's own sign-in of that login too), then off Hub's
+   *  list with all its uses. Discord: off Hub only. Chats stay. */
   async removeCard(key: string, expect: string): Promise<{ ok: true; said: string } | { ok: false; plan: { expect: string; text: string } }> {
     const p = this.d.persons();
-    const login = p ? cardOf(p.registry, key, this.facts()).login : "";
-    const r = await this.need().removeCard(key, expect, (runtime) => p!.signOut(runtime));
+    const card = p ? cardOf(p.registry, key, this.facts()) : null;
+    const r = await this.need().removeCard(key, expect, (runtime) => p!.signOut(runtime), (c) => this.aiSignOut(c));
     if (!r.ok) return { ok: false, plan: { expect: r.plan.expect, text: r.plan.text } };
-    if (p && key.startsWith("gmail:") && this.d.aiGmail?.(login)) this.d.aiGmailSignOut?.(login);
+    // (the AI's Gmail of that address on Persons' own Google client, when the AI's isn't a card of it: one revoke ends both)
+    if (card && !card.ai && key.startsWith("gmail:") && this.d.aiGmail?.(card.login)) this.d.aiGmailSignOut?.(card.login);
+    this.told();
     return r;
+  }
+
+  /** The AI's own sign-in of a card's login, signed out. */
+  private async aiSignOut(c: CenterCard): Promise<void> {
+    const ai = this.d.ai;
+    if (!ai) return;
+    if (c.kind === "gmail") {
+      for (const x of ai.gmail()) if (x.toLowerCase() === c.key.slice("gmail:".length)) ai.gmailSignOut(x);
+    } else if (c.kind === "whatsapp") await ai.whatsappSignOut();
   }
 
   private card(key: string): { card: ReturnType<typeof cardOf>; p: ConnectionsPersons } {
@@ -351,14 +440,28 @@ export class Connections {
         else adding.push(row({ id: "conn_adding", kind: "login", brand: "whatsapp", title: "Linking a WhatsApp…", sub: st.error || "Getting a code…", lines: 3, tone: st.error ? "amber" : "muted", buttons: [cancel], alt: later }));
       }
     }
+    // the AI's own WhatsApp link under way (from here or the PC): its code, under the WhatsApp head
+    const aiLinking: Row[] = [];
+    const al = this.aiWhatsappLinking();
+    if (al) {
+      poll = PHONE_POLL_MS;
+      const cancel: Button = { label: "Cancel", tone: "", at: "end", tap: { kind: "do", act: "conn_ailink_cancel" } };
+      const code = al.qr ? await qrRows(al.qr).catch(() => undefined) : undefined;
+      const later = row({ id: "conn_ailinking", glyph: GLYPHS.LINK, title: "Linking Hub's AI to a WhatsApp", sub: "Its code shows on your PC: Settings › Connections. Tap to stop.", lines: 3, tap: { kind: "do", act: "conn_ailink_cancel" } });
+      if (code) aiLinking.push(row({ id: "conn_ailinking", kind: "qr", title: "", qr: code, sub: `For Hub's AI. ${WA_SCAN}`, lines: 6, buttons: [{ ...cancel, at: "below" }], alt: later }));
+      else aiLinking.push(row({ id: "conn_ailinking", kind: "login", brand: "whatsapp", title: "Linking Hub's AI…", sub: al.note || "Getting a code…", lines: 3, tone: "muted", buttons: [cancel], alt: later }));
+    }
     const sections: Section[] = v.kinds.map((k, i) => {
       const rows: Row[] = [row({ id: `conn_head:${k.kind}`, kind: "head", title: k.title, buttons: [{ label: "Add", tone: "", at: "end", tap: this.phoneAddTap(k.kind as Kind) }], alt: row({ id: `conn_head:${k.kind}`, title: k.title, tone: "muted" }) })];
       if (k.kind === a?.kind) rows.push(...adding);
+      if (k.kind === "whatsapp") rows.push(...aiLinking);
       // (the one being linked is the row above, not a login yet)
       const linking = this.phoneAdding ? this.d.persons()?.registry.accountOf(this.phoneAdding.id)?.id : undefined;
       for (const c of k.cards) if (!linking || !c.ids.includes(linking)) rows.push(this.phoneLogin(c));
       return { id: `connections_${k.kind}`, title: i === 0 ? "Connections" : "", rows };
     });
+    const apps = this.apps();
+    if (apps.length) sections.push({ id: "connections_apps", title: "", rows: [row({ id: "conn_head:apps", kind: "head", title: "Apps", alt: row({ id: "conn_head:apps", title: "Apps", tone: "muted" }) }), ...apps.map((x) => this.phoneApp(x))] });
     return { sections, ...(poll === undefined ? {} : { poll }), ...(say === undefined ? {} : { say }) };
   }
 
@@ -372,7 +475,8 @@ export class Connections {
     }
     const remove: Tap | null = removal ? { kind: "do", act: `conn_remove:${c.key}`, value: removal.expect, confirm: { title: `Remove ${c.login}?`, text: removal.detail, ok: "Remove" } } : null;
     const act = c.ready ? null : this.phoneAction(c);
-    const buttons: Button[] = [...(act ? [{ ...act, tone: "" as const, at: "below" as const }] : []), ...(remove ? [{ label: "Remove", tone: "red" as const, at: "end" as const, tap: remove }] : [])];
+    const aiLink: Button[] = c.kind === "whatsapp" && !c.ai && this.aiWhatsappFree() ? [{ label: "Link for the AI", tone: "", at: "below", tap: { kind: "do", act: "conn_ailink" } }] : [];
+    const buttons: Button[] = [...(act ? [{ ...act, tone: "" as const, at: "below" as const }] : []), ...aiLink, ...(remove ? [{ label: "Remove", tone: "red" as const, at: "end" as const, tap: remove }] : [])];
     return row({
       id: `conn:${c.key}`,
       kind: "login",
@@ -384,6 +488,32 @@ export class Connections {
       buttons,
       // (an older phone: the login and its status; a tap is Remove)
       alt: row({ id: `conn:${c.key}`, glyph: GLYPHS.LINK, title: c.login, sub: c.ready ? KIND_TITLE[c.kind] : `${KIND_TITLE[c.kind]} · ${c.status}`, lines: 2, tone: c.ready ? "" : "amber", tap: remove }),
+    });
+  }
+
+  /** An app's or MCP server's row: its logo (a glyph on apps that don't have it), who's signed in, Sign in / Sign out
+   *  (a key pasted here; a browser sign-in is the PC's), a server's Turn on / Turn off. */
+  private phoneApp(x: AppCard): Row {
+    const glyph = x.id.startsWith("playwright") ? GLYPHS.DRAMA : x.id === "context7" ? GLYPHS.LIBRARY : GLYPHS.PLUG;
+    let b: Button | null = null;
+    if (x.kind === "local") b = x.found ? { label: x.off ? "Turn on" : "Turn off", tone: "", at: "end", tap: { kind: "do", act: `app_toggle:${x.id}` } } : null;
+    else if (x.pending) b = { label: "Cancel", tone: "", at: "end", tap: { kind: "do", act: `app_cancel:${x.id}` } };
+    else if (x.signedIn) b = { label: "Sign out", tone: "", at: "end", tap: { kind: "do", act: `app_signout:${x.id}`, confirm: { title: `Sign out of ${x.label}?`, text: "Hub's AI can't use it until it's signed in again.", ok: "Sign out" } } };
+    else if (x.key) b = { label: "Sign in", tone: "", at: "end", tap: { kind: "form", act: `app_key:${x.id}`, title: `${x.label} API key`, text: `Get one at ${x.getKey}. It's kept on the PC.`, hint: "API key", ok: "Save", secret: true } };
+    else b = { label: "Sign in", tone: "", at: "end", tap: { kind: "info", title: `Sign in to ${x.label} from your PC`, text: `Its sign-in opens in your PC's browser: Settings › Connections › ${x.label} › Sign in, on the PC.` } };
+    const tone = x.tone === "amber" ? ("amber" as const) : x.tone === "busy" ? ("blue" as const) : ("" as const);
+    const sub = x.pending?.code ? `${x.status}: ${x.pending.code}` : x.status;
+    return row({
+      id: `app:${x.id}`,
+      kind: "login",
+      brand: x.id,
+      glyph,
+      title: x.label,
+      sub,
+      lines: 3,
+      tone,
+      buttons: b ? [b] : [],
+      alt: row({ id: `app:${x.id}`, glyph, title: x.label, sub, lines: 2, tone, ...(b ? { tap: b.tap } : {}) }),
     });
   }
 
@@ -470,6 +600,18 @@ export class Connections {
         await this.phoneAddCancel();
         return "";
       }
+      if (verb === "conn_ailink") {
+        this.aiWhatsappLink();
+        return "";
+      }
+      if (verb === "conn_ailink_cancel") {
+        this.aiWhatsappCancel();
+        return "";
+      }
+      if (verb === "app_signout" && key) return this.appAct("signout", key);
+      if (verb === "app_cancel" && key) return this.appAct("cancel", key);
+      if (verb === "app_toggle" && key) return this.appAct("toggle", key);
+      if (verb === "app_key" && key) return this.appAct("save-key", key, text);
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
     }

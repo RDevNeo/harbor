@@ -183,6 +183,19 @@ export function accountName(): string | undefined {
   return who(l.jid, l.name !== "" ? l.name : undefined);
 }
 
+/** The linked number's digits (Settings › Connections puts it with Persons' WhatsApp of the same number), or undefined. */
+export function linkedNumber(): string | undefined {
+  const digits = (p: string | undefined): string | undefined => p?.replace(/\D/g, "") || undefined;
+  if (fakeMode() === "linked") return digits(phoneOf(FAKE_JID));
+  const r = remote();
+  if (r?.account) {
+    const d = r.account.replace(/\D/g, "");
+    return d.length >= 7 && /^[+\d\s()-]+$/.test(r.account) ? d : undefined;
+  }
+  const l = setup.linked();
+  return l === undefined ? undefined : digits(phoneOf(l.jid));
+}
+
 /** The host's status, or what's known without it. Doesn't start anything. */
 export async function status(): Promise<Obj> {
   const f = fakeMode();
@@ -360,7 +373,7 @@ function readNotices(notify: (n: { key: string; title: string; body: string }) =
   }
 }
 
-const NOT_LINKED = "WhatsApp isn't linked on this PC. The user links it in Hub: Settings › Integrations › WhatsApp (desktop) or Settings › Apps › WhatsApp (phone).";
+const NOT_LINKED = "WhatsApp isn't linked on this PC. The user links it in Hub: Settings › Connections › WhatsApp (Link for the AI on its card, PC or phone).";
 const WAIT = 700_000;
 const MAX_TEXT = 80_000;
 

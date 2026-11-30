@@ -6,6 +6,25 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Integrations (the phone's Apps) and Connections are one page: Settings › Connections.** Gmail, Discord and
+  WhatsApp live only there. The AI's own Gmail sign-ins and its own WhatsApp link are ordinary logins on it: one card per
+  real login, so an address or number that Persons has too shows once (the AI's WhatsApp and Persons' one of the same
+  number keep both their sessions, as they were: nothing runs twice). Remove on such a card signs that login out for
+  Persons and the AI (Persons' sign-in, then Google's revoke or the AI's own unlink); a login only the AI had is a card
+  too, and Remove signs the AI out of it. The AI still uses every login, those only it had included. Add Gmail covers
+  the old Gmail row (the AI reaches every Gmail login of Persons); a WhatsApp card offers **Link for the AI** while the
+  AI has no WhatsApp of its own (its own linked device, its code under the WhatsApp heading on the PC and on the phone),
+  and WhatsApp's Add says so when it's done. Everything else (GitHub, Vercel, Linear, Sentry, Supabase, Cloudflare,
+  Context7, Convex, then this PC's MCP servers such as Playwright) is under **Apps**, below the messaging kinds, as
+  simple cards in the same style: logo, who's signed in (or why not), Sign in / Sign out (a key app's Sign in opens its
+  key field; a browser sign-in shows its code with Copy code and Open the page), a server's Turn on / Turn off. The
+  Integrations page, its nav entry, the Discord card's link and the phone's Settings › Apps are gone; old links
+  (`settings:integrations`, `apps`) open Connections, and searching "integrations", "github" or "mcp" finds it. Nothing
+  was moved on disk: every sign-in, key, default and server setting stays as it was, and nothing is signed out by
+  the change. Phone: app code only (no new APK): the hub answers `GET /v1/apps/{gmail,discord,whatsapp}` with 404, so
+  the installed app hides its Apps section, and Connections (served by the PC) gained the AI's logins, Link for the AI
+  and Apps (a key is pasted on the phone; a browser sign-in says to do it on the PC). The phone's own Gmail sign-in for
+  the AI (Google's native sheet) went with the Apps section: add a Gmail from the PC. Linux, macOS and Windows alike.
 - **Persons on the phone: the person's details slide in from the right, Blox Survivors hangs under the store.** In a
   person's chat a swipe to the left (from just inside the right edge, or anywhere with clear sideways intent; Android's
   back gesture keeps the edge itself) pulls their details over the chat as a right-side drawer that follows the finger;

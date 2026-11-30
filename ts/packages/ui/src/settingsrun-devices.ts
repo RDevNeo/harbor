@@ -1,5 +1,6 @@
 import { loadRemote, loadTokens, scopeHasDevice, usablePcs, newTailnet, readMe, remoteDevices, renamePc, saveRemote, setHelloName, type AccountService, type Hub, type Mesh } from "@harbor/net";
 import type { ConnectionsHost } from "./logic/settings-connections.ts";
+import type { AppCard } from "./logic/apps-cards.ts";
 import { harborVersion } from "@harbor/mcp";
 import { type Store } from "@harbor/store";
 import { homedir } from "node:os";
@@ -31,6 +32,12 @@ export interface SettingsRuntime {
     discordShow: ConnectionsHost["discordShow"];
     discordHide: ConnectionsHost["discordHide"];
     removeNewDiscord: ConnectionsHost["removeNewDiscord"];
+    aiWhatsappFree(): boolean;
+    aiWhatsappLinking(): { qr: string; note: string } | undefined;
+    aiWhatsappLink(): void;
+    aiWhatsappCancel(): void;
+    apps(): AppCard[];
+    appAct(what: string, id: string, value: string): string;
   };
 }
 

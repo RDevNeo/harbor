@@ -79,7 +79,7 @@ if [ "${1:-}" = --inner ]; then
     local entry=(harbor.ts); ready=$([ -n "$SHOT_HOOK" ] && echo "$log" || true)
     # With no data, no steps and the default size, a settings page comes 0.6 s sooner from its own runner
     # (packages/ui/src/settingsrun.ts): every tab was checked pixel for pixel against the real window.
-    if [ -n "$SHOT_RUNNER" ] && [[ $view =~ ^settings(:(account|general|notifications|appearance|keybindings|voice|providers|integrations|secrets|devices|phones|webhooks))?$ ]]; then
+    if [ -n "$SHOT_RUNNER" ] && [[ $view =~ ^settings(:(account|general|notifications|appearance|keybindings|voice|providers|secrets|devices|phones|webhooks))?$ ]]; then
       entry=(packages/ui/src/settingsrun.ts "${BASH_REMATCH[2]:-general}"); ready=""
     fi
     rm -rf "$h" "$T/data"; mkdir -p "$h/home" "$h/run" "$h/state" "$h/cfg" "$h/cache" "$T/data/hub"; chmod 700 "$h/run"

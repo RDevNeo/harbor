@@ -428,7 +428,7 @@ export class Host {
           void this.engine.stop();
           this.forget();
           this.phase = "idle";
-          if (was) setup.notice("WhatsApp unlinked", "This PC was logged out of WhatsApp (from the phone, or by WhatsApp). Link it again in Settings › Integrations.", "whatsapp-unlinked");
+          if (was) setup.notice("WhatsApp unlinked", "This PC was logged out of WhatsApp (from the phone, or by WhatsApp). Link it again in Settings › Connections › WhatsApp.", "whatsapp-unlinked");
           return;
         }
         if (d.expired === true && !this.linked()) {

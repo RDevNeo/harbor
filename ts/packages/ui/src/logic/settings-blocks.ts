@@ -75,6 +75,8 @@ export interface BlockRow {
   has_photo: boolean;
   /** A brand's logo before the name (an account's kind); the name then wraps rather than being cut. */
   brand: string;
+  /** The photo is an app's logo (Connections' Apps): drawn at a brand mark's size. */
+  logo: boolean;
 }
 
 export interface Block {
@@ -150,6 +152,7 @@ export const row = (title: string, p: Partial<BlockRow> = {}): BlockRow => ({
   photo: noImage(),
   has_photo: false,
   brand: "",
+  logo: false,
   ...p,
 });
 

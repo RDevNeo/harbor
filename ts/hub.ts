@@ -23,6 +23,7 @@ import { statusBars, waitJson } from "./statusbars.ts";
 import { type Account, agent, chatpr, commits, memory, noderuntime, openchat, Engine, type EngineHost, oauth, providers, recap, worktree } from "./packages/agents/src/index.ts";
 import { clipboard, devicespeech, dictate, dictwords, favicon, files, media, parakeet, voice } from "./packages/media/src/index.ts";
 import { apps, computer, Funnel, hookcert, machines, mcp, whatsapp } from "./packages/mcp/src/index.ts";
+import { appAct, appCards, realApi as realAppsApi, realView as realAppsView, signedView } from "./packages/ui/src/logic/apps-cards.ts";
 import {
   AccountService,
   type ChatCloud,
@@ -648,6 +649,32 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     // the AI's Gmail of that address on the same Google client as Persons': one revoke at Google ends both
     aiGmail: (address) => (personsService()?.usesHubGoogleClient() ?? false) && apps.googleAccounts("gmail").some((e) => e.toLowerCase() === address.toLowerCase()),
     aiGmailSignOut: (address) => apps.signOutAccount("gmail", address),
+    // the AI's own sign-ins (what Settings › Integrations had), logins on Connections' page like Persons' ones
+    ai: {
+      gmail: () => apps.googleAccounts("gmail"),
+      gmailSignOut: (address) => apps.signOutAccount("gmail", address),
+      whatsapp: () => {
+        if (!apps.signedIn("whatsapp")) return null;
+        const number = whatsapp.linkedNumber() ?? "";
+        const line = whatsapp.card("", () => connections.changed());
+        return { number, login: number ? `+${number}` : (whatsapp.accountName() ?? "WhatsApp"), ready: line.tone !== 2, note: line.tone === 2 ? line.text : "" };
+      },
+      whatsappSignOut: async () => {
+        mcp.cancel("whatsapp");
+        await whatsapp.unlink();
+      },
+      whatsappLink: () => mcp.signIn("whatsapp", () => connections.changed()),
+      whatsappLinking: () => {
+        const p = mcp.pending("whatsapp");
+        return p ? { qr: p.qr ?? "", note: p.note ?? "" } : undefined;
+      },
+      whatsappError: () => mcp.error("whatsapp"),
+      whatsappCancel: () => mcp.cancel("whatsapp"),
+    },
+    apps: {
+      cards: () => appCards(env.HARBOR_FAKE_APPS === "signed" ? signedView(realAppsView()) : realAppsView()),
+      act: (what, id, value) => appAct(realAppsApi(), what, id, value, () => connections.changed()),
+    },
   });
   // the AI's Gmail app reaches Persons' Gmail logins through this Hub (Persons' agent/gmail): turns get it for those too
   apps.integrate({ gmailHub: () => (personsService()?.gmailAgentAccounts().length ?? 0) > 0 });

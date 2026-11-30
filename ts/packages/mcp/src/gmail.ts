@@ -12,7 +12,7 @@ const UPLOAD = "https://gmail.googleapis.com/upload/gmail/v1/users/me";
 const RAW_MAX = 4 << 20;
 const PARALLEL = 8;
 const SYSTEM = ["INBOX", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "SENT", "DRAFT", "CHAT"];
-const SIGN_IN = "Gmail isn't signed in. The user can sign in under Settings › Integrations › Apps in Hub (desktop) or Settings › Apps (phone).";
+const SIGN_IN = "Gmail isn't signed in. The user adds it in Hub: Settings › Connections › Gmail › Add.";
 
 type Obj = Record<string, unknown>;
 export type Label = [id: string, name: string];
@@ -787,7 +787,7 @@ export class Gmail {
 
   async token(account: string, failed: string | null): Promise<string> {
     const run = async (): Promise<string> => {
-      const gone = (): never => fail(`The sign-in of ${account} has expired or was revoked. Sign in to it again in Hub (Settings › Integrations › Apps).`);
+      const gone = (): never => fail(`The sign-in of ${account} has expired or was revoked. Sign in to it again in Hub (Settings › Connections › Gmail › Add).`);
       let tok = (await this.opts.auth.token(account, false)) ?? gone();
       if (failed === tok) tok = (await this.opts.auth.token(account, true)) ?? gone();
       return tok;
@@ -836,7 +836,7 @@ class Mailbox {
       }
       if (code >= 200 && code < 300) return v;
       if (code === 401) {
-        return fail(`Gmail refused the sign-in of ${this.account} (${apiMessage(v)}). Sign in to it again in Hub (Settings › Integrations › Apps).`);
+        return fail(`Gmail refused the sign-in of ${this.account} (${apiMessage(v)}). Sign in to it again in Hub (Settings › Connections › Gmail › Add).`);
       }
       return fail(`Gmail: ${apiMessage(v)} (${code})`);
     }
@@ -1218,7 +1218,7 @@ export const hubGmail: HubGmail = {
   },
 };
 
-/** This app's own sign-ins (Settings › Integrations) first and as they were; then the Gmail logins Persons has, each
+/** This app's own sign-ins (the AI's, in Settings › Connections) first and as they were; then the Gmail logins Persons has, each
  *  used through Persons' own connection. */
 export function harborAuth(hub: HubGmail = hubGmail): Auth {
   const own = (email: string): boolean => googleAccounts(NAME).some((o) => o.toLowerCase() === email.toLowerCase());
