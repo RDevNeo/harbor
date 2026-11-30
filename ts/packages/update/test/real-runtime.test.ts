@@ -184,8 +184,9 @@ async function discordTools(env: Record<string, string>): Promise<{ tools: { nam
   return { tools: (JSON.parse(line) as { result?: { tools?: { name: string; description: string }[] } }).result?.tools ?? [], err };
 }
 
-test("the bundle's Discord app says at once that its tools are off, downloading nothing", async () => {
+test("the bundle's Discord app lists its tools at once, downloading nothing", async () => {
   const ok = await discordTools({});
-  expect(ok.tools.map((t) => t.name)).toEqual(["discord_status"]);
+  expect(ok.tools.map((t) => t.name)).toContain("discord_send");
+  expect(ok.tools.find((t) => t.name === "discord_send")?.description).not.toContain("discord_open");
   expect(existsSync(join(dir, "data", "hub", "apps", "discord", "shell"))).toBe(false);
 }, 120_000);
