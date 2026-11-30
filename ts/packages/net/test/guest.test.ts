@@ -60,21 +60,25 @@ describe("whose a call is (the tabs' routes)", () => {
     { token: "posing", fp: "f4", account: "hub:f3" },
     { token: "old", fp: "", account: "" },
   ];
-  const mine = (token: string, over: { me?: string; paired?: string[]; from?: unknown } = {}): boolean =>
-    ownersCall("from" in over ? { token, from: over.from } : { token }, { tokens, me: over.me ?? "u_owner", paired: (fp) => (over.paired ?? ["f3"]).includes(fp) });
+  const mine = (token: string, over: { me?: string; paired?: string[]; from?: unknown; local?: true } = {}): boolean =>
+    ownersCall({ token, ...(over.local ? { local: over.local } : {}), ...("from" in over ? { from: over.from } : {}) }, { tokens, me: over.me ?? "u_owner", paired: (fp) => (over.paired ?? ["f3"]).includes(fp) });
 
   test("this PC's own, its account's phones, and phones paired with it", () => {
-    for (const t of ["", "owner", "paired", "old"]) expect([t, mine(t)]).toEqual([t, true]);
+    expect(mine("", { local: true })).toBe(true);
+    for (const t of ["owner", "paired", "old"]) expect([t, mine(t)]).toEqual([t, true]);
   });
 
   test("nobody else's, nor what can't be told", () => {
-    for (const t of ["mate", "posing", "unknown"]) expect([t, mine(t)]).toEqual([t, false]);
+    for (const t of ["", "mate", "posing", "unknown"]) expect([t, mine(t)]).toEqual([t, false]);
     expect(mine("paired", { paired: [] })).toBe(false);
     expect(mine("owner", { me: "" })).toBe(false);
     expect(mine("mate", { me: "" })).toBe(false);
   });
 
   test("never one another PC forwards, with or without a token", () => {
-    for (const t of ["", "owner", "paired"]) for (const from of [{ peer: "pc:b" }, null]) expect(mine(t, { from })).toBe(false);
+    for (const t of ["", "owner", "paired"]) for (const from of [{ peer: "pc:b" }, null]) {
+      expect(mine(t, { from })).toBe(false);
+      expect(mine(t, { from, local: true })).toBe(false);
+    }
   });
 });

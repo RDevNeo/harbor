@@ -50,6 +50,7 @@ import {
   directoryPcOwner,
   directoryPcWorkspaces,
   guestLevel,
+  localCall,
   ownersCall,
   personWorkspace,
   scopeHas,
@@ -1527,9 +1528,10 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       dictate.setWords({ ...(typeof b.commands === "boolean" ? { commands: b.commands } : {}), ...(Array.isArray(b.dictionary) ? { dict: dictwords.parse(b.dictionary) } : {}) }, true);
       return ok(JSON.parse(JSON.stringify(dictate.status(hub.mesh.me.name))));
     }
-    // Hub's pairing: a code for `hub pair` (the control socket and the window only, never a phone's call).
+    // Hub's pairing: a code for `hub pair`, the paired phones and removing one, all for this PC alone (its window and
+    // control socket), and whatever is added here. A phone uses its code at POST /v1/pair (api.ts).
+    if (/^v1\/pair(\/|$)/.test(call.path.join("/")) && !localCall(call)) return err(403, "only on this PC");
     if (at === "POST v1/pair/start" || at === "GET v1/pair/devices" || at === "POST v1/pair/revoke") {
-      if (call.token !== "") return err(403, "only on this PC");
       if (at === "GET v1/pair/devices") return ok(asJson({ devices: pairing.devices().map((d) => ({ fp: d.fp, name: d.name, created: d.created })) }));
       if (at === "POST v1/pair/revoke") {
         const b = typeof call.body === "object" && call.body !== null ? (call.body as Record<string, unknown>) : {};
@@ -1558,7 +1560,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   phoneRoute = route;
   // Hub's tabs start once the routes they may call exist (a tab's failure is logged, never the hub's).
   const callHere = (method: string, path: string, query: Record<string, string> = {}, body: unknown = null): Promise<Reply> =>
-    route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false });
+    route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false, local: true });
   for (const t of TAB_ENGINES) {
     const dir = join(dataDir(env), t.id);
     try {
@@ -1772,7 +1774,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     services,
     projectPlace: (repo) => projectClones.place(repo),
-    call: (method, path, query = {}, body = null) => route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false }),
+    call: (method, path, query = {}, body = null) => route({ method, path: path.split("/").filter((x) => x !== ""), query: Object.entries(query), body, token: "", device: "", global: false, local: true }),
     transcribe: (wav, query = {}) => transcribeHere(wav, Object.entries(query), "hub api"),
     newWorktree: {
       make: (repo, base, about) => newWorktree.make(repo, base, about),

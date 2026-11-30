@@ -67,15 +67,20 @@ export interface CallOwner {
   paired: (fp: string) => boolean;
 }
 
+/** Whether this PC itself made a call (api.ts `Call.local`): never a phone's, nor one another PC forwards. */
+export function localCall(call: { local?: true; from?: unknown }): boolean {
+  return call.local === true && call.from === undefined;
+}
+
 /**
  * Whether a call is this PC's owner's: its window and control socket, or a phone of theirs (signed in to this PC's
  * account, paired with this PC, or paired before accounts). Hub's tabs (Persons, Routine, Collector) answer only these.
  * A call another PC forwards never is: it comes with no token of its own, who wrote it is only what that PC says, and
  * nothing in Hub forwards a tab's calls.
  */
-export function ownersCall(call: { token: string; from?: unknown }, o: CallOwner): boolean {
-  if (call.from !== undefined) return false;
-  if (call.token === "") return true;
+export function ownersCall(call: { token: string; local?: true; from?: unknown }, o: CallOwner): boolean {
+  if (localCall(call)) return true;
+  if (call.from !== undefined || call.token === "") return false;
   const t = o.tokens.find((x) => x.token === call.token);
   if (t === undefined) return false;
   if (t.account === "") return true;

@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Pairing a phone is started, listed and undone only on this PC.** That's in its window or with `hub pair`. Hub now
+  goes by where a request really came from, for pairing and for Persons, Routine and Collector. Phones use a pairing
+  code as before, and those already paired stay paired.
 - **Routine: the Coach is always the same chat.** It's now known by its permanent id, not by a title or project name,
   so renaming or moving it, or another chat called Coach, changes nothing. The Coach you have is kept, with its
   messages. If Hub can't tell which chat it was, the Coach says so and picks none: the old chat, if it still exists,

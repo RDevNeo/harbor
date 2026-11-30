@@ -43,6 +43,10 @@ export interface Call {
   token: string;
   device: string;
   global: boolean;
+  /** Made by this PC itself: its window, its control socket (the owner's only) or a tab. Set only where those calls are
+   *  made (hub.ts), never from anything a phone or another PC sends; not there, a call came from elsewhere. What only
+   *  this PC may do asks for this, never for an empty token: a forwarded call has none either. */
+  local?: true;
   /** A call another PC forwarded (`/mesh/v1/call`): that PC, its context and who wrote there. */
   from?: CallFrom;
 }
