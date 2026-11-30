@@ -51,6 +51,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   account tools. The AI-access settings and grants are gone. WhatsApp: the AI's own WhatsApp stays as it is.
 
 ### Added
+- **Persons: the Edit / Add person form scrolls inside the window,** so its title and Cancel / Save always show. Its
+  SpokPay store takes a store's own site too (claraboustore.com): the card opens that site and shows the SpokPay store
+  whose slug or name is the domain's name (logo, name), else the domain.
 - **Persons: Edit person has SpokPay store and Blox Survivors.** Between Socials and Stores and lists. SpokPay store
   starts with the stores the panel finds on its own; changed, the panel shows those stores only (also outside SpokPay),
   emptied, no SpokPay card. Blox Survivors takes their partnership link: a card in Stores (name, link without https://,

@@ -150,7 +150,7 @@ the store's site; `icon` is an `img/url` path.
 ## GET /v1/persons/person/{id}/stores → `{ storeCards }`
 The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h; a failed read keeps what is known).
 ## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials?, spokpayStores?: string[]|null, bloxSurvivors?: string } → `{ ok, person }`
-`spokpayStores` (Edit person's SpokPay store: slugs or spokpay.com/slug) makes the panel's SpokPay cards these only (`[]` = none, `null` = found
+`spokpayStores` (Edit person's SpokPay store: slugs or spokpay.com/slug, or a store's own site, kept as its https URL) makes the panel's SpokPay cards these only (`[]` = none, `null` = found
 on their own again). `bloxSurvivors` (a link, "" = none) adds a "Blox Survivors" card to `storeCards` (`kind: "blox"`).
 Another `discordUsername` without a `discordId` drops the old id; the new one is matched as POST people does: among whom its sections' accounts already know, asking Discord nothing.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay

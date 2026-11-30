@@ -132,6 +132,23 @@ describe("PersonStores", () => {
     expect(cards.every((c) => c.name === `Store ${c.slug}`)).toBe(true);
   });
 
+  it("a store set by its site is found by its domain name once, kept on disk; none found: the domain's card", async () => {
+    const f = fake({ stores: (q) => (q === "claraboustore" ? [{ name: "Clara Bou Store", slug: "claraboustore", ownerEmail: "", iconUrl: "https://x/c.png", frozenAt: null }] : []) });
+    const q = person({ spokpayStores: ["https://claraboustore.com/", "https://nothere.com/"] });
+    const s = new PersonStores(f.sp, dir);
+    expect(s.now(q, data).map((c) => c.name)).toEqual(["claraboustore.com", "nothere.com"]);
+    const cards = await s.read(q, data);
+    expect(cards).toMatchObject([
+      { slug: "claraboustore", name: "Clara Bou Store", url: "https://claraboustore.com/", sub: "claraboustore.com", iconUrl: "https://x/c.png" },
+      { slug: "", name: "nothere.com", url: "https://nothere.com/", iconUrl: null },
+    ]);
+    expect(f.calls.filter((c) => c.startsWith("stores")).sort()).toEqual(["stores claraboustore", "stores nothere"]);
+    await s.read(q, data);
+    expect(f.calls.filter((c) => c.startsWith("stores"))).toHaveLength(2);
+    await s.saved();
+    expect(new PersonStores(fake().sp, dir).now(q, data)).toEqual(cards);
+  });
+
   it("only the very same slug counts in a search", async () => {
     const f = fake({ stores: () => [{ name: "Other", slug: "a-2", ownerEmail: "", iconUrl: "https://x/i.png", frozenAt: 1 }] });
     expect(await new PersonStores(f.sp, dir).read(p, data)).toMatchObject([{ slug: "a", name: "a", state: "", iconUrl: null }]);
@@ -143,10 +160,36 @@ describe("Edit person's store fields", () => {
     const { storeField, storeSlugOf, storeFieldText } = await import("../src/storefields.ts");
     for (const t of ["blxstore", "spokpay.com/blxstore", "https://www.spokpay.com/blxstore/", "BLXSTORE.spokpay.com", "spokpay.com/blxstore?x=1"]) expect(storeSlugOf(t)).toBe("blxstore");
     for (const t of ["", "spokpay.com/", "a b", "https://x.com/a/b", "../x"]) expect(storeSlugOf(t)).toBe(null);
-    expect(storeField("spokpay.com/a, b a")).toEqual({ slugs: ["a", "b"], error: null });
-    expect(storeField("  ")).toEqual({ slugs: [], error: null });
-    expect(storeField("a, x.com/b").error).toContain("x.com/b");
+    expect(storeField("spokpay.com/a, b a")).toEqual({ stores: ["a", "b"], error: null });
+    expect(storeField("  ")).toEqual({ stores: [], error: null });
+    expect(storeField("a, not/a/store").error).toContain("not/a/store");
+    expect(storeField("a, spokpay.com/").error).toContain("spokpay.com/");
     expect(storeFieldText(["a", "b"])).toBe("spokpay.com/a, spokpay.com/b");
+  });
+  it("takes a store's own site (custom domain) as its https URL", async () => {
+    const { storeEntryOf, storeField, storeFieldText, isStoreEntry, storeList } = await import("../src/storefields.ts");
+    for (const t of ["https://claraboustore.com/", "claraboustore.com", "http://claraboustore.com", " CLARABOUSTORE.com/ "]) expect(storeEntryOf(t)).toBe("https://claraboustore.com/");
+    expect(storeEntryOf("www.claraboustore.com/loja?x=1")).toBe("https://www.claraboustore.com/loja?x=1");
+    expect(storeEntryOf("x.com/a/b")).toBe("https://x.com/a/b");
+    for (const t of ["", "a b", "javascript:alert(1)", "spokpay.com", "https://www.spokpay.com/", "../x"]) expect(storeEntryOf(t)).toBe(null);
+    expect(storeField("https://claraboustore.com/, spokpay.com/b, claraboustore.com")).toEqual({ stores: ["https://claraboustore.com/", "b"], error: null });
+    expect(storeFieldText(["https://claraboustore.com/", "b"])).toBe("claraboustore.com, spokpay.com/b");
+    expect(storeField(storeFieldText(["https://claraboustore.com/", "b"])).stores).toEqual(["https://claraboustore.com/", "b"]);
+    expect(["b", "https://claraboustore.com/", "claraboustore.com", "http://x.com/", "../x"].map(isStoreEntry)).toEqual([true, true, false, false, false]);
+    expect(storeList(["claraboustore.com", 3, "b", "https://claraboustore.com"])).toEqual(["https://claraboustore.com/", "b"]);
+  });
+  it("a site's card: the store whose slug or name is its domain name, else the domain; opens the site", async () => {
+    const { siteStore, siteName } = await import("../src/storecards.ts");
+    const url = "https://www.claraboustore.com/";
+    expect(siteName(url)).toBe("claraboustore");
+    expect(siteStore(url, [{ slug: "x", name: "X" }, { slug: "claraboustore", name: "Clara" }])?.slug).toBe("claraboustore");
+    expect(siteStore(url, [{ slug: "cbs", name: "Clara Bou Store" }])?.slug).toBe("cbs");
+    expect(siteStore(url, [{ slug: "clara", name: "Clara" }])).toBe(undefined);
+    const info = (s: string) => (s === "claraboustore" ? { name: "Clara Bou Store", iconUrl: "https://i/x.png", frozen: false } : null);
+    expect(storeCards([url], [], info, (u) => (siteName(u) === "claraboustore" ? "claraboustore" : null))).toEqual([{ kind: "spokpay", slug: "claraboustore", name: "Clara Bou Store", url, sub: "www.claraboustore.com", state: "", iconUrl: "https://i/x.png" }]);
+    expect(storeCards(["https://other.com/"], [], () => null)).toEqual([{ kind: "spokpay", slug: "", name: "other.com", url: "https://other.com/", sub: "other.com", state: "", iconUrl: null }]);
+    expect(storeCards(["https://bananabuxx.com/"], [tie("banana-buxx", "closed", "Banana Buxx")], () => null)[0]).toMatchObject({ slug: "banana-buxx", name: "Banana Buxx", url: "https://bananabuxx.com/", state: "closed" });
+    expect(storeSlugs(person({ spokpayStores: ["https://claraboustore.com/", "b", "bad entry"] }), data, none, [])).toEqual(["https://claraboustore.com/", "b"]);
   });
   it("keeps a Blox Survivors link as https, shown without it", async () => {
     const { bloxUrl, bloxSub } = await import("../src/storefields.ts");

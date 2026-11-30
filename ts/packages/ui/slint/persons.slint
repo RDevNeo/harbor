@@ -4884,42 +4884,61 @@ component Dialog inherits DialogFrame {
             PersonsBus.dialog-ok();
         }
     }
-    if PersonsBus.dialog == "person": VerticalLayout {
-        spacing: 12px;
-        Field {
-            label: "Name";
-            hint: "Shown everywhere (empty: their Discord name)";
-            text <=> PersonsBus.f-name;
-        }
-        Field {
-            label: "Discord";
-            hint: "User id or @username";
-            text <=> PersonsBus.f-discord;
-        }
-        Field {
-            label: "Email (Gmail)";
-            hint: "name@example.com";
-            text <=> PersonsBus.f-email;
-        }
-        Field {
-            label: "WhatsApp";
-            hint: "+55 11 91234-5678";
-            text <=> PersonsBus.f-whatsapp;
-        }
-        Field {
-            label: "Socials";
-            hint: "TikTok, Instagram, YouTube links (space separated)";
-            text <=> PersonsBus.f-socials;
-        }
-        Field {
-            label: "SpokPay store";
-            hint: "spokpay.com/slug (empty: no store card)";
-            text <=> PersonsBus.f-spstore;
-        }
-        Field {
-            label: "Blox Survivors";
-            hint: "Partnership link (empty: no card)";
-            text <=> PersonsBus.f-blox;
+    // Edit / Add person: the form scrolls inside the window, so the title and Cancel / Save always show
+    // (the window's height less the frame's padding, title, spacing and buttons)
+    if PersonsBus.dialog == "person": Scroll {
+        vertical-stretch: 0;
+        height: min(form.preferred-height, max(160px, root.height - 32px - 200px));
+        form := VerticalLayout {
+            spacing: 12px;
+            padding-right: 12px;
+            Field {
+                label: "Name";
+                hint: "Shown everywhere (empty: their Discord name)";
+                text <=> PersonsBus.f-name;
+            }
+            Field {
+                label: "Discord";
+                hint: "User id or @username";
+                text <=> PersonsBus.f-discord;
+            }
+            Field {
+                label: "Email (Gmail)";
+                hint: "name@example.com";
+                text <=> PersonsBus.f-email;
+            }
+            Field {
+                label: "WhatsApp";
+                hint: "+55 11 91234-5678";
+                text <=> PersonsBus.f-whatsapp;
+            }
+            Field {
+                label: "Socials";
+                hint: "TikTok, Instagram, YouTube links (space separated)";
+                text <=> PersonsBus.f-socials;
+            }
+            Field {
+                label: "SpokPay store";
+                hint: "spokpay.com/slug or the store's site (empty: no store card)";
+                text <=> PersonsBus.f-spstore;
+            }
+            Field {
+                label: "Blox Survivors";
+                hint: "Partnership link (empty: no card)";
+                text <=> PersonsBus.f-blox;
+            }
+            if PersonsBus.f-chips.length > 0: VerticalLayout {
+                spacing: 6px;
+                FieldLabel {
+                    text: "Stores and lists";
+                }
+                Choices {
+                    chips: PersonsBus.f-chips;
+                }
+                Choices {
+                    chips: PersonsBus.f-lists;
+                }
+            }
         }
     }
     if PersonsBus.dialog == "proposal": VerticalLayout {
@@ -4972,18 +4991,6 @@ component Dialog inherits DialogFrame {
                     PersonsBus.color(c.id);
                 }
             }
-        }
-    }
-    if PersonsBus.f-chips.length > 0 && (PersonsBus.dialog == "person"): VerticalLayout {
-        spacing: 6px;
-        FieldLabel {
-            text: "Stores and lists";
-        }
-        Choices {
-            chips: PersonsBus.f-chips;
-        }
-        Choices {
-            chips: PersonsBus.f-lists;
         }
     }
     // Forward to Projects: the message, the prompt, the project (the picker opens over the page: PersonsPage)

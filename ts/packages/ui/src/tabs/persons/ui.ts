@@ -3482,7 +3482,7 @@ class PersonsTab {
           socials: socials.urls,
           bloxSurvivors: blox,
         };
-        if (p?.spokpayStores || storeText !== storesShown.trim()) fields.spokpayStores = stores.slugs;
+        if (p?.spokpayStores || storeText !== storesShown.trim()) fields.spokpayStores = stores.stores;
         if (/^\d{15,21}$/.test(discord)) fields.discordId = discord;
         else if (discord) fields.discordUsername = discord;
         else if (p) Object.assign(fields, { discordId: "", discordUsername: "" });

@@ -14,34 +14,53 @@ export function storeSlugOf(text: string): string | null {
   return isSlug(t) ? t : null;
 }
 
-/** Stores as sent (strings, typed any way): one per slug, in order; anything else dropped. */
-export const storeList = (v: readonly unknown[]): string[] => [...new Set(v.map((x) => (typeof x === "string" ? storeSlugOf(x) : null)))].filter((x): x is string => !!x);
-
-/** The field: stores separated by commas or spaces, one per slug, in order. Blank: none. */
-export function storeField(text: string): { slugs: string[]; error: string | null } {
-  const entries = text.split(/[\s,;]+/).filter(Boolean);
-  const bad = entries.filter((x) => !storeSlugOf(x));
-  if (bad.length) return { slugs: [], error: `Not a SpokPay store (slug or spokpay.com/slug): ${bad.join(", ")}` };
-  return { slugs: [...new Set(entries.map((x) => storeSlugOf(x)!))], error: null };
+/** One store as typed: its slug (any spokpay.com form above), else its own site (a custom domain, kept as an https URL);
+ *  null when neither (not a web address, or spokpay.com without a store). */
+export function storeEntryOf(text: string): string | null {
+  const slug = storeSlugOf(text);
+  if (slug) return slug;
+  const url = webUrl(text);
+  if (!url || /^(www\.)?spokpay\.com$/.test(new URL(url).hostname)) return null;
+  return url;
 }
 
-/** What the field shows for these stores. */
-export const storeFieldText = (slugs: readonly string[]): string => slugs.map((s) => `spokpay.com/${s}`).join(", ");
+/** A store as kept in Person.spokpayStores: a slug or its site's https URL. */
+export const isStoreEntry = (s: string): boolean => isSlug(s) || storeEntryOf(s) === s;
 
-/** A Blox Survivors link as kept: https, no spaces; "" when blank or not a web address. A bare domain gets https://. */
-export function bloxUrl(text: string): string {
+/** A site entry's host without www ("claraboustore.com"). */
+export const siteHost = (url: string): string => new URL(url).hostname.replace(/^www\./, "");
+
+/** Stores as sent (strings, typed any way): one per slug or site, in order; anything else dropped. */
+export const storeList = (v: readonly unknown[]): string[] => [...new Set(v.map((x) => (typeof x === "string" ? storeEntryOf(x) : null)))].filter((x): x is string => !!x);
+
+/** The field: stores separated by commas or spaces, one per slug or site, in order. Blank: none. */
+export function storeField(text: string): { stores: string[]; error: string | null } {
+  const entries = text.split(/[\s,;]+/).filter(Boolean);
+  const bad = entries.filter((x) => !storeEntryOf(x));
+  if (bad.length) return { stores: [], error: `Not a store (spokpay.com/slug or the store's site): ${bad.join(", ")}` };
+  return { stores: [...new Set(entries.map((x) => storeEntryOf(x)!))], error: null };
+}
+
+/** What the field shows for these stores: spokpay.com/slug, or the site without https://. */
+export const storeFieldText = (stores: readonly string[]): string => stores.map((s) => (isSlug(s) ? `spokpay.com/${s}` : bloxSub(s))).join(", ");
+
+/** A web address as kept: https, no spaces; "" when blank or not a web address. A bare domain gets https://. */
+function webUrl(text: string): string {
   const t = text.trim();
   if (!t || /\s/.test(t)) return "";
   try {
     const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
     if (u.protocol !== "https:" && u.protocol !== "http:") return "";
-    if (!u.hostname.includes(".")) return "";
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(u.hostname)) return "";
     u.protocol = "https:";
     return u.href;
   } catch {
     return "";
   }
 }
+
+/** A Blox Survivors link as kept (webUrl). */
+export const bloxUrl = (text: string): string => webUrl(text);
 
 /** Shown under the card's name: the link without https:// (nor a lone trailing slash). */
 export const bloxSub = (url: string): string => url.replace(/^https?:\/\//, "").replace(/^([^/]+)\/$/, "$1");

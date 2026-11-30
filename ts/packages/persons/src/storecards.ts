@@ -4,6 +4,9 @@
 // Sources, one card per slug: the remembered links (spokpay-links.json), the imported notes, the CRM by Discord handle.
 // The first two need no API, so cards still show without a key, without crm:read, rate limited or offline.
 // Stores set in Edit person (Person.spokpayStores) replace all of these ([] = none); a Blox Survivors link adds its card.
+// A store set by its own site (custom domain) opens that site; it shows as the SpokPay store whose slug or name is the
+// domain's name (claraboustore.com: slug claraboustore, or "Clara Bou Store"), else as the domain. SpokPay's API doesn't
+// give a store's own site (storeStorefronts.migratedUrl), so the domain's name is what is matched.
 import { readFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,7 +14,7 @@ import { groupOf } from "./model/spokpay-group.ts";
 import type { AppData, Person } from "./model/types.ts";
 import { STORE_STATES, type OwnerStore, type SpStore } from "./spokpay-core.ts";
 import { discordUsernames, isSlug, personStores, spError } from "./spokpay-view.ts";
-import { bloxSub } from "./storefields.ts";
+import { bloxSub, isStoreEntry, siteHost } from "./storefields.ts";
 import type { SpLinks, Spokpay } from "./spokpay.ts";
 
 /** "C-7 · banana-buxx, destiny-robux · active". The status is the client's, never a store's state. */
@@ -28,10 +31,22 @@ export function noteSlugs(notes: string | undefined): string[] {
   return [];
 }
 
+/** The letters and digits of a name, lowercase: "Clara Bou Store" and "clara-bou-store" are both "claraboustore". */
+const bare = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** What a store's site is searched by in SpokPay's store list: its domain's name ("claraboustore"). */
+export const siteName = (url: string): string => siteHost(url).split(".")[0]!;
+
+/** The store of these whose slug or name is the site's domain name, if one. */
+export function siteStore<T extends { slug: string; name: string }>(url: string, stores: readonly T[]): T | undefined {
+  const key = bare(siteName(url));
+  return key ? stores.find((s) => bare(s.slug) === key) ?? stores.find((s) => bare(s.name) === key) : undefined;
+}
+
 /** Their stores' slugs, deleted ones (as the CRM says) left out. CRM-only ones come last, so cards already shown stay put.
- *  The ones set in Edit person, when set, are the only ones (in or out of SpokPay). */
+ *  The ones set in Edit person, when set, are the only ones (in or out of SpokPay): slugs or sites (https URLs). */
 export function storeSlugs(p: Person, data: Pick<AppData, "stores">, links: Pick<SpLinks, "people" | "stores">, crm: readonly OwnerStore[]): string[] {
-  if (p.spokpayStores) return p.spokpayStores.filter(isSlug);
+  if (p.spokpayStores) return p.spokpayStores.filter(isStoreEntry);
   if (!groupOf(p)) return [];
   const deleted = new Set(crm.filter((s) => s.state === "deleted").map((s) => s.slug));
   const all = [links.people[p.id], ...personStores(p, data).map((s) => links.stores[s.id]), ...noteSlugs(p.notes), ...crm.map((s) => s.slug)];
@@ -48,9 +63,11 @@ export interface StoreInfo {
 export interface StoreCard {
   /** "blox": their Blox Survivors partnership (slug ""). */
   kind: "spokpay" | "blox";
+  /** "" for a site no SpokPay store was found for. */
   slug: string;
   name: string;
-  /** Its SpokPay address, which redirects to the store's current site (its own domain or <slug>.spokpay.com). */
+  /** Its SpokPay address, which redirects to the store's current site (its own domain or <slug>.spokpay.com);
+   *  set by its site, that site. */
   url: string;
   sub: string;
   /** "" when open or unknown. */
@@ -58,12 +75,16 @@ export interface StoreCard {
   iconUrl: string | null;
 }
 
-export function storeCards(slugs: readonly string[], crm: readonly OwnerStore[], info: (slug: string) => StoreInfo | null): StoreCard[] {
-  return slugs.map((slug) => {
-    const c = crm.find((s) => s.slug === slug);
-    const i = info(slug);
+/** One card per store: a slug, or a site (https URL) whose store `site` says (else the CRM's by name; else none). */
+export function storeCards(stores: readonly string[], crm: readonly OwnerStore[], info: (slug: string) => StoreInfo | null, site: (url: string) => string | null = () => null): StoreCard[] {
+  return stores.map((entry) => {
+    const own = isSlug(entry) ? null : entry;
+    const slug = own ? (site(own) ?? siteStore(own, crm)?.slug ?? "") : entry;
+    const c = slug ? crm.find((s) => s.slug === slug) : undefined;
+    const i = slug ? info(slug) : null;
     const state = c?.state === "closed" ? "closed" : c?.state === "frozen" || (!c && i?.frozen) ? "frozen" : "";
-    return { kind: "spokpay", slug, name: c?.name || i?.name || slug, url: `https://spokpay.com/${slug}`, sub: `spokpay.com/${slug}`, state, iconUrl: i?.iconUrl ?? null };
+    const name = c?.name || i?.name || (own ? siteHost(own) : slug);
+    return { kind: "spokpay", slug, name, url: own ?? `https://spokpay.com/${slug}`, sub: own ? bloxSub(own) : `spokpay.com/${slug}`, state, iconUrl: i?.iconUrl ?? null };
   });
 }
 
@@ -111,6 +132,8 @@ export class PersonStores {
   private crm: Kept<OwnerStore[]> = {};
   /** null: SpokPay's store list doesn't have it. */
   private info: Kept<StoreInfo | null> = {};
+  /** A site's domain name → the store's slug it is in SpokPay's store list; null: none. */
+  private sites: Kept<string | null> = {};
   private asking = new Map<string, Promise<void>>();
   private running = 0;
   private waiting: (() => void)[] = [];
@@ -128,6 +151,7 @@ export class PersonStores {
       const j = obj(JSON.parse(readFileSync(this.file, "utf8")));
       this.crm = readKept(j.crm, readTies);
       this.info = readKept(j.info, readInfo);
+      this.sites = readKept(j.sites, (x) => (x === null || (typeof x === "string" && isSlug(x)) ? x : undefined));
     } catch {
       // none yet
     }
@@ -140,7 +164,7 @@ export class PersonStores {
 
   private spokpay(p: Person, data: Pick<AppData, "stores">): StoreCard[] {
     const crm = this.ties(p);
-    return storeCards(storeSlugs(p, data, this.sp.links(), crm), crm, (s) => this.info[s]?.v ?? null);
+    return storeCards(storeSlugs(p, data, this.sp.links(), crm), crm, (s) => this.info[s]?.v ?? null, (url) => this.sites[siteName(url)]?.v ?? null);
   }
 
   /** The cards once SpokPay is read where the kept answers are old. Never throws: a failed read keeps what is known. */
@@ -152,7 +176,10 @@ export class PersonStores {
         this.crm[key] = { at: this.time(), v: await this.sp.ownerTies(names) };
       });
     }
-    const todo = this.spokpay(p, data).filter((c) => this.old(this.info[c.slug], INFO_TTL));
+    // a site no store was found for yet: SpokPay's store list searched by its domain name
+    const sites = this.spokpay(p, data).filter((c) => !c.slug && this.old(this.sites[siteName(c.url)], INFO_TTL));
+    await Promise.all(sites.map((c) => this.once(`site:${siteName(c.url)}`, "stores:read", () => this.readSite(c.url))));
+    const todo = this.spokpay(p, data).filter((c) => c.slug && this.old(this.info[c.slug], INFO_TTL));
     await Promise.all(todo.map((c) => this.once(`info:${c.slug}`, "stores:read", () => this.readInfo(c))));
     return this.now(p, data);
   }
@@ -166,6 +193,13 @@ export class PersonStores {
     const pick = (l: SpStore[]): SpStore | undefined => l.find((s) => s.slug === c.slug);
     const hit = pick(await this.sp.stores(c.slug)) ?? (c.name !== c.slug ? pick(await this.sp.stores(c.name)) : undefined);
     this.info[c.slug] = { at: this.time(), v: hit ? { name: hit.name, iconUrl: hit.iconUrl, frozen: hit.frozenAt !== null } : null };
+  }
+
+  private async readSite(url: string): Promise<void> {
+    const hit = siteStore(url, await this.sp.stores(siteName(url)));
+    const at = this.time();
+    this.sites[siteName(url)] = { at, v: hit?.slug ?? null };
+    if (hit) this.info[hit.slug] = { at, v: { name: hit.name, iconUrl: hit.iconUrl, frozen: hit.frozenAt !== null } };
   }
 
   private time(): number {
@@ -217,7 +251,7 @@ export class PersonStores {
               .slice(0, KEPT),
           );
         const tmp = `${this.file}.${process.pid}.tmp`;
-        await writeFile(tmp, JSON.stringify({ crm: newest(this.crm), info: newest(this.info) }), { mode: 0o600 });
+        await writeFile(tmp, JSON.stringify({ crm: newest(this.crm), info: newest(this.info), sites: newest(this.sites) }), { mode: 0o600 });
         await rename(tmp, this.file);
       })
       .catch(() => {});
