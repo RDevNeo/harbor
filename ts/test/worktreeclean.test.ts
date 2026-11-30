@@ -213,7 +213,7 @@ test("the_phone_settings_screen_says_the_same_and_its_checklist_sets_the_toggles
   const [st, scr] = await json("POST", "/v1/ui/settings", { prims });
   expect(st).toBe(200);
   const secs = scr.sections as { id: string; title: string; rows: { id: string; sub: string; tap: { kind: string; items?: { key: string; on: boolean }[] } }[] }[];
-  expect(secs.map((s) => s.title)).toEqual(["Voice", "Projects", "Worktrees"]);
+  expect(secs.map((s) => s.title)).toEqual(["Voice", "Projects", "Worktrees", "Connections"]);
   const wt = secs[2]?.rows[0];
   expect(wt?.sub).toBe("Once a chat's PR is merged · their branches too");
   expect(wt?.tap.items?.map((i) => [i.key, i.on])).toEqual([["wt_clean_merged", true], ["wt_clean_branch", true], ["wt_clean_remote", false]]);
