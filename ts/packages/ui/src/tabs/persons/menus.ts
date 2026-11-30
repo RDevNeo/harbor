@@ -91,8 +91,9 @@ export const CONTACT_FIELD: Record<string, { label: string; hint: string }> = {
 export function composerHint(o: { toAi: boolean; forwarded: boolean; name: string; kind: string; me: string }): string {
   if (o.toAi) return o.forwarded ? "Ask about this message (empty: “What should I reply to this?”)" : `Tell the AI what to do about ${o.name}`;
   if (o.kind === "gmail") return `Email ${o.name}${o.me ? ` as ${o.me}` : ""}…`;
-  if (o.kind === "discord" && o.me) return `Message ${o.name} on Discord as ${o.me}`;
-  return `Message ${o.name}${o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : ""}`;
+  const on = o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : "";
+  // the account it goes from, whatever the kind (SpokPay's is the store's own)
+  return `Message ${o.name}${on}${o.me && o.kind !== "spokpay" ? ` as ${o.me}` : ""}`;
 }
 
 /** Their Discord username's id isn't known (the chat's `noDiscord`): `owner` = who in Persons already is that account. */

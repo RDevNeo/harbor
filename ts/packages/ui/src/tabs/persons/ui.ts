@@ -813,7 +813,7 @@ class PersonsTab {
     b.c_can_send = !blocked;
     b.c_blocked = blocked ?? "";
     b.c_need_subject = kind === "gmail" && c.messages.length === 0 && c.outgoing.length === 0 && !blocked;
-    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : "" });
+    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : kind === "whatsapp" || kind === "instagram" ? (c.account?.label ?? "").replace(/^(WhatsApp|Instagram)( · )?/, "") : "" });
     b.has_ai_chat = !!c.aiChat;
     b.reply_name = this.aiMode ? "" : this.replyTo?.name ?? "";
     b.reply_text = this.aiMode ? "" : this.replyTo?.text ?? "";

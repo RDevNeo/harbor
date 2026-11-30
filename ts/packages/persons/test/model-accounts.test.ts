@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { allPeers, channelsFor, normPhone, normWhatsApp, phoneVariants, peerOf, personSections, sectionOfScope, seenKey, validPeer, type ConnMeta } from '../src/model/accounts.ts'
+import { allPeers, channelsFor, normPhone, normWhatsApp, phoneVariants, peerOf, personSections, sectionOfScope, seenKey, storeChats, validPeer, type ConnMeta } from '../src/model/accounts.ts'
 import type { Person } from '../src/model/types.ts'
 
 const p = (over: Partial<Person> = {}): Person => ({ id: 'p', name: 'P', discordId: '', storeIds: [], listIds: [], createdAt: '', updatedAt: '', ...over })
@@ -67,5 +67,28 @@ describe('identities per section', () => {
     expect(phoneVariants('5531987654321')).toEqual(['5531987654321', '553187654321'])
     expect(phoneVariants('551134567890')).toEqual(['551134567890'])
     expect(phoneVariants('14155551234')).toEqual(['14155551234'])
+  })
+})
+
+describe('storeChats: what a person\'s stores chose', () => {
+  const chat = (id: string, kind: ConnMeta['kind']) => ({ conn: { id, kind, section: 'stores' as const }, peer: 'x' })
+  const all = [chat('d1', 'discord'), chat('d2', 'discord'), chat('w1', 'whatsapp')]
+  const choice = (m: Record<string, Record<string, { ids: string[]; default: string | null }>>) => (s: string, k: string) => m[s]?.[k] ?? { ids: [], default: null }
+  it('a kind a store chose: only its accounts, its default preferred; the other kinds as before', () => {
+    const r = storeChats(p({ storeIds: ['s1'] }), all, choice({ s1: { discord: { ids: ['d2'], default: 'd2' } } }))
+    expect(r.chats.map((c) => c.conn.id)).toEqual(['d2', 'w1'])
+    expect(r.preferred).toBe('d2')
+  })
+  it('no store chose anything: every chat, as before', () => {
+    expect(storeChats(p({ storeIds: ['s1'] }), all, choice({})).chats.length).toBe(3)
+    expect(storeChats(p(), all, choice({ s1: { discord: { ids: ['d2'], default: 'd2' } } })).chats.length).toBe(3)
+  })
+  it('two stores: what either chose; defaults that differ prefer none', () => {
+    const r = storeChats(p({ storeIds: ['s1', 's2'] }), all, choice({ s1: { discord: { ids: ['d1'], default: 'd1' } }, s2: { discord: { ids: ['d2'], default: 'd2' } } }))
+    expect(r.chats.map((c) => c.conn.id)).toEqual(['d1', 'd2', 'w1'])
+    expect(r.preferred).toBeNull()
+  })
+  it('an account a store chose that the person has no chat on is never put in place of one', () => {
+    expect(storeChats(p({ storeIds: ['s1'] }), all, choice({ s1: { discord: { ids: ['d9'], default: 'd9' } } })).chats.map((c) => c.conn.id)).toEqual(['w1'])
   })
 })

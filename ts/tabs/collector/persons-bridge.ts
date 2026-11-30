@@ -33,6 +33,22 @@ export interface Channel {
   connected: boolean;
   /** Persons' name for the connection: "Creators Gmail", "Stores WhatsApp". */
   conn?: string;
+  /** Collector's default of its kind (Settings › Connections). */
+  default?: boolean;
+}
+
+/** Collector, as a place of the registry (Settings › Connections). */
+const COLLECTOR = { type: "collector", id: "main" } as const;
+
+/** Collector's accounts of a kind, as their connections; none when it chose none (or there's no registry: a test's Persons). */
+function chosenBy(s: PersonsService, kind: string): { runtime: string; default: boolean }[] {
+  return (s as { registry?: PersonsService["registry"] }).registry?.usesIn(COLLECTOR, kind as SendKind) ?? [];
+}
+
+/** Whether Collector sends on that connection: when it chose accounts of the kind (Settings › Connections), only on
+ *  theirs; else on any of the section's, as before. */
+export function collectorAllows(chosen: readonly { runtime: string }[], channel: string): boolean {
+  return chosen.length === 0 || chosen.some((u) => u.runtime === channel);
 }
 
 /** Where Send puts the person in Persons: a store, or the Creators / SpokPay / Neobux / Personal list ("store:<id>",
@@ -263,10 +279,11 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
     channels: (section) => {
       const s = svc();
       if (!s) return [];
+      const chosen = (k: string) => chosenBy(s, k);
       return s
         .views()
-        .filter((v) => (!section || serves(v, section as PersonsPlace["section"])) && (SEND_KINDS as readonly string[]).includes(v.kind))
-        .map((v) => ({ id: v.id, kind: v.kind as SendKind, label: SEND_LABEL[v.kind as SendKind], account: v.state.me?.username || v.state.me?.globalName || null, connected: v.connected, conn: v.label, own: v.section === section }))
+        .filter((v) => (!section || serves(v, section as PersonsPlace["section"])) && (SEND_KINDS as readonly string[]).includes(v.kind) && collectorAllows(chosen(v.kind), v.id))
+        .map((v) => ({ ...(chosen(v.kind).some((u) => u.runtime === v.id && u.default) ? { default: true } : {}), id: v.id, kind: v.kind as SendKind, label: SEND_LABEL[v.kind as SendKind], account: v.state.me?.username || v.state.me?.globalName || null, connected: v.connected, conn: v.label, own: v.section === section }))
         .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind) || Number(b.own) - Number(a.own))
         .map(({ own: _, ...c }) => c);
     },
@@ -289,6 +306,8 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       const placeWord = i.place && parsePlace(i.place) ? i.place : DEFAULT_PLACE;
       const section = placeSection(placeWord);
       if (!v || !serves(v, section) || !(SEND_KINDS as readonly string[]).includes(v.kind)) return { ok: false, error: `That channel doesn't send for Persons › ${SECTION_LABEL[section]}.` };
+      // never an account Collector wasn't given (Settings › Connections), whatever asks for it
+      if (!collectorAllows(chosenBy(s, v.kind), v.id)) return { ok: false, error: `Collector doesn't use ${s.accountName(v.id) || v.label}: choose it in Settings › Connections, or send on another.` };
       const kind = v.kind as SendKind;
       if (!v.connected) return { ok: false, error: `The ${v.label} isn't connected${v.state.error ? `: ${v.state.error}` : ` (Persons › ${SECTION_LABEL[v.section]} › Connections)`}.` };
       if (placeWord.startsWith("store:") && !(s.data?.stores ?? []).some((x) => `store:${x.id}` === placeWord)) return { ok: false, error: "That store isn't in Persons any more." };

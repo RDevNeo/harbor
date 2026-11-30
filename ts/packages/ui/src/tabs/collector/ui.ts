@@ -565,7 +565,9 @@ export function createCollectorUi(): TabUi {
     set("s_confirm", sendConfirm);
     const isEmail = kind === "gmail";
     const what = isEmail ? "email" : `${meta.app} message`;
-    set("s_confirm_text", `A real ${what} goes to ${bus.s_to.trim()}${ch?.account ? ` from ${ch.account}` : ""}. ${c.name} becomes a person in Persons › ${c.placeLabel ?? "Creators"}, and the message shows in that chat.`);
+    // the account it goes from, always: its address or number when known, else the connection's name
+    const from = [ch?.account, ch?.conn].filter((x, i, l): x is string => !!x && l.indexOf(x) === i).join(" · ");
+    set("s_confirm_text", `A real ${what} goes to ${bus.s_to.trim()}${from ? ` from ${from}` : ""}. ${c.name} becomes a person in Persons › ${c.placeLabel ?? "Creators"}, and the message shows in that chat.`);
     set("s_can_send", !!ch?.connected && bus.s_to.trim() !== "" && bus.s_text.trim() !== "" && (!isEmail || bus.s_subject.trim() !== ""));
     set("s_saved", saved);
   }

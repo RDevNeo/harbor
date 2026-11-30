@@ -13,7 +13,7 @@ import { enrich, linktreeLinks } from "../lib/enrich.ts";
 import { allKeys } from "../lib/identity.ts";
 import { fillTemplate, loadTemplates, templatePlace, templatesToSave } from "../lib/templates.ts";
 import { sweepSocial, type Profile, type SocialClient } from "../lib/social.ts";
-import { fakePersons, livePersons, type SendInput, type SentEvent } from "../persons-bridge.ts";
+import { collectorAllows, fakePersons, livePersons, type SendInput, type SentEvent } from "../persons-bridge.ts";
 import { brandOf, linkTitle, normalizeReach, parseLinks, reachError, reachHref, sendToError } from "../lib/reach.ts";
 import { crmRecord } from "../lib/crm.ts";
 import type { DetailView } from "../view.ts";
@@ -525,6 +525,34 @@ describe("collector", () => {
     await c.flush();
     const again = new Collector(dir, deps({ persons }));
     expect(again.data.settings).toMatchObject({ lastTemplate: "loja-parceira", lastChannel: "creators-whatsapp" });
+  });
+  it("Collector's own default of a kind (Settings › Connections) comes before the channel picked last, signed in or not", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-"));
+    const chans = (signed: boolean) => [
+      { id: "creators-gmail", kind: "gmail" as const, label: "Email", account: "a@example.com", connected: true },
+      { id: "creators-gmail-2", kind: "gmail" as const, label: "Email", account: "b@example.com", connected: signed, default: true },
+    ];
+    let list = chans(true);
+    const persons = { ...fakePersons(), channels: () => list };
+    const c = new Collector(dir, deps({ persons }));
+    c.data.creators.push(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "ana@x.com" }));
+    c.data.settings.lastChannel = "creators-gmail";
+    const call = caller(c);
+    const open = async (q: [string, string][] = []) => ((await call("GET", "compose", null, [["id", "youtube:UC1"], ...q]))!.body as { channel: string; channels: { id: string; why: string }[] });
+    expect((await open()).channel).toBe("creators-gmail-2");
+    expect((await open([["kind", "email"]])).channel).toBe("creators-gmail-2");
+    // its default signed out: still that one, saying why, never the other in its place
+    list = chans(false);
+    const m = await open([["kind", "email"]]);
+    expect(m.channel).toBe("creators-gmail-2");
+    expect(m.channels.find((x) => x.id === "creators-gmail-2")!.why).toContain("isn't signed in");
+    // picked by hand: that one
+    expect((await open([["channel", "creators-gmail"]])).channel).toBe("creators-gmail");
+  });
+  it("Collector sends only on the accounts it was given, when it was given some", () => {
+    expect(collectorAllows([], "x")).toBe(true);
+    expect(collectorAllows([{ runtime: "a" }], "a")).toBe(true);
+    expect(collectorAllows([{ runtime: "a" }], "b")).toBe(false);
   });
   it("Send message opens on the lead's own contact (a Discord username too), prefilled; the last channel only when they're there or have none", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));

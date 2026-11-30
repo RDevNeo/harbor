@@ -1297,13 +1297,19 @@ export class Collector {
       });
     const want: SendKind | "" = kind === "email" || kind === "gmail" ? "gmail" : (SEND_KINDS as readonly string[]).includes(kind) ? (kind as SendKind) : "";
     const reachKind: SendKind | "" = c.reach ? (c.reach.kind === "email" ? "gmail" : c.reach.kind) : "";
-    const byKind = (k: SendKind | ""): (typeof chans)[number] | undefined => (k ? (chans.find((x) => x.kind === k && x.connected) ?? chans.find((x) => x.kind === k)) : undefined);
+    // Collector's default of the kind first, signed in or not (it says why): never another one in its place
+    const isDefault = (id: string): boolean => this.o.persons.channels().some((y) => y.id === id && y.default === true);
+    const byKind = (k: SendKind | ""): (typeof chans)[number] | undefined => (k ? (chans.find((x) => x.kind === k && isDefault(x.id)) ?? chans.find((x) => x.kind === k && x.connected) ?? chans.find((x) => x.kind === k)) : undefined);
+    const lastId = this.data.settings.lastChannel ?? "";
+    const lastKindNow = lastId ? this.o.persons.channels().find((y) => y.id === lastId)?.kind : undefined;
+    // the channel picked last, unless Collector has a default of that kind now
+    const lastDefault = lastKindNow ? chans.find((x) => x.kind === lastKindNow && isDefault(x.id)) : undefined;
     const valid = (x: (typeof chans)[number]): boolean => x.connected && !!x.to && !sendToError(x.kind === "gmail" ? "email" : x.kind, x.to);
     const pick = chans.find((x) => x.id === channelId) ?? byKind(want) ?? composeChannel(chans, valid, {
       // the lead's ways of contact in the card's order (the Reach first): the To it opens on
       theirs: [...new Set([...(reachKind ? [reachKind] : []), ...contactsOf(c).map((x): SendKind => (x.kind === "email" ? "gmail" : x.kind))])].filter((k) => !!toOf(k)),
-      last: this.data.settings.lastChannel ?? "",
-      lastKind: this.data.settings.lastChannel ? this.o.persons.channels().find((y) => y.id === this.data.settings.lastChannel)?.kind : undefined,
+      last: lastDefault?.id ?? lastId,
+      lastKind: lastKindNow,
     });
     const shown = (x: (typeof chans)[number]): string => (x.kind === "discord" ? shownDiscord(c, x.to) : x.to);
     const who = { name: c.name, handle: (c.handle ?? "").replace(/^@/, "") };

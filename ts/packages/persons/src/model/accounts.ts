@@ -155,3 +155,23 @@ export function channelsFor<T extends ConnMeta>(p: Person, conns: T[], from: Sec
   const secOf = (c: T): SectionId => sections.find((s) => serves(c, s)) ?? c.section
   return conns.filter((c) => rank(c) >= 0 && validPeer(c.kind, peerOf(p, c.kind, secOf(c)))).sort((a, b) => rank(a) - rank(b))
 }
+
+/**
+ * A person's chats in Stores, as their stores chose (Settings › Connections): for a kind one of their stores has its
+ * own accounts of, only those (by connection id); for the others, the Stores section's as before. `chosen(store,
+ * kind)`: that store's accounts' connections, its default first ([] when it chose none).
+ */
+export function storeChats<T extends ConnMeta>(p: Person, chats: ChatRef<T>[], chosen: (store: string, kind: ChannelKind) => { ids: string[]; default: string | null }): { chats: ChatRef<T>[]; preferred: string | null } {
+  const kinds = [...new Set(chats.map((c) => c.conn.kind))]
+  const allowed = new Map<ChannelKind, Set<string>>()
+  let preferred: string | null = null
+  for (const k of kinds) {
+    const own = p.storeIds.map((s) => chosen(s, k)).filter((x) => x.ids.length)
+    if (!own.length) continue
+    allowed.set(k, new Set(own.flatMap((x) => x.ids)))
+    // one store's default (a person in two stores that differ gets none: the latest chat decides)
+    const defs = [...new Set(own.map((x) => x.default).filter((x): x is string => !!x))]
+    if (defs.length === 1 && preferred === null) preferred = defs[0]!
+  }
+  return { chats: chats.filter((c) => !allowed.has(c.conn.kind) || allowed.get(c.conn.kind)!.has(c.conn.id)), preferred }
+}

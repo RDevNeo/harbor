@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { connectionsDir, DiscordHosts, hostFailure, isMine, noteOf, Registry, readHosts, registerHosts, type Account, type HostStatus, type Place as UsePlace, type Runtime } from "@harbor/connections";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, validPeer, type ChatRef } from "./model/accounts.ts";
+import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, storeChats, validPeer, type ChatRef } from "./model/accounts.ts";
 import { freshIncoming, type IncomingLine } from "./incoming.ts";
 import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
 import { linkPeople, unlinkPerson } from "./model/link.ts";
@@ -1291,10 +1291,24 @@ export class PersonsService {
   chatChoices(p: Person, section: SectionId | null): { choices: ChatRef<ConnView>[]; current: ChatRef<ConnView> | undefined } {
     const views = this.views();
     // only the accounts this section uses (and those of the sections they were moved out of), never another section's
-    const choices = chatsFor(p, views, section);
+    const all = chatsFor(p, views, section);
+    // in Stores, what the person's stores chose (Settings › Connections), never another account in its place
+    const stores = section === "stores" ? storeChats(p, all, (store, kind) => this.storeChoice(store, kind)) : { chats: all, preferred: null };
+    const choices = stores.chats;
     // the section's own account first: chats carried from a section they were moved out of only when it has none
     const own = section ? choices.filter((c) => serves(c.conn, section)) : [];
-    return { choices, current: defaultChat(p, own.length ? own : choices, this.data?.readSince) };
+    const pick = defaultChat(p, own.length ? own : choices, this.data?.readSince);
+    // nothing written yet on any of them: the store's default
+    const quiet = !choices.some((c) => (c.conn.convos[c.peer]?.messages.length ?? 0) > 0);
+    const preferred = quiet && stores.preferred ? choices.find((c) => c.conn.id === stores.preferred) : undefined;
+    return { choices, current: preferred ?? pick };
+  }
+
+  /** A store's own accounts of a kind (Settings › Connections): their connections, its default's first. */
+  private storeChoice(store: string, kind: ChannelKind): { ids: string[]; default: string | null } {
+    if (!/^[\w-]{1,60}$/.test(store)) return { ids: [], default: null };
+    const uses = this.registry.usesIn({ type: "store", id: store }, kind);
+    return { ids: uses.map((u) => u.runtime), default: uses.find((u) => u.default)?.runtime ?? null };
   }
 
   // ---------- Link with… / Unlink ----------

@@ -70,6 +70,10 @@ describe("the composer's words", () => {
     expect(composerHint({ toAi: false, forwarded: false, name: "Lua", kind: "discord", me: "" })).toBe("Message Lua on Discord");
     expect(composerHint({ toAi: false, forwarded: false, name: "Truth", kind: "spokpay", me: "" })).toBe("Message Truth on SpokPay");
     expect(composerHint({ toAi: false, forwarded: false, name: "Lua", kind: "gmail", me: "igor" })).toBe("Email Lua as igor…");
+    // the sending account on every kind
+    expect(composerHint({ toAi: false, forwarded: false, name: "Lua", kind: "whatsapp", me: "+55 21 90000-0000" })).toBe("Message Lua on WhatsApp as +55 21 90000-0000");
+    expect(composerHint({ toAi: false, forwarded: false, name: "Lua", kind: "instagram", me: "made.up" })).toBe("Message Lua on Instagram as made.up");
+    expect(composerHint({ toAi: false, forwarded: false, name: "Truth", kind: "spokpay", me: "x" })).toBe("Message Truth on SpokPay");
     expect(composerHint({ toAi: true, forwarded: false, name: "Lua", kind: "discord", me: "" })).toBe("Tell the AI what to do about Lua");
     expect(composerHint({ toAi: true, forwarded: true, name: "Lua", kind: "discord", me: "" })).toContain("What should I reply to this?");
   });
