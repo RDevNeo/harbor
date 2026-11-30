@@ -40,7 +40,11 @@ const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
 let root: string;
 const saved = { ...process.env };
 
+// Another test file may have wired the real apps (serve.ts does): these say themselves which there are.
+let wiredDiscord: typeof integrations.discord;
 beforeEach(() => {
+  wiredDiscord = integrations.discord;
+  delete integrations.discord;
   root = mkdtempSync(join(tmpdir(), "hmcp-"));
   process.env.HOME = root;
   process.env.XDG_DATA_HOME = join(root, "data");
@@ -54,6 +58,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (wiredDiscord === undefined) delete integrations.discord;
+  else integrations.discord = wiredDiscord;
   process.env = { ...saved };
   rmSync(root, { recursive: true, force: true });
 });
@@ -254,6 +260,26 @@ test("Codex: servers that are off go off in one override (a key with a space too
   mcp.toggleOff("robloxstudio");
   const m = overrides(await codexArgs());
   expect(m).toEqual({ "Roblox Studio": { enabled: false }, node_repl: { enabled: false }, Omarchy: { enabled: false } });
+});
+
+test("the real wiring: Hub's Discord app, which says it's off, stands in for the user's own Discord servers", async () => {
+  integrations.discord = { signedIn: () => false, available: () => true, accountName: () => undefined, signOut: () => {}, login: async () => {} };
+  mkdirSync(join(root, ".codex"));
+  const config = '[mcp_servers.discord]\ncommand = "theirs"\n\n[mcp_servers.discord-bridge]\ncommand = "theirs"\n';
+  writeFileSync(join(root, ".codex", "config.toml"), config);
+  writeFileSync(join(root, ".claude.json"), JSON.stringify({ mcpServers: { discord: { command: "theirs" }, "Discord Bridge": { command: "theirs" } } }));
+  resetLocalsCache();
+  for (const off of [false, true]) {
+    if (off) mcp.toggleOff("discord");
+    const codex = overrides(await codexArgs());
+    expect(codex.discord).toMatchObject({ args: ["app", "discord"], enabled: true });
+    expect(codex["discord-bridge"]).toEqual({ enabled: false });
+    const claude = await claudeServers();
+    expect(claude.discord).toMatchObject({ args: ["app", "discord"] });
+    expect(JSON.stringify([codex, claude])).not.toContain("theirs");
+  }
+  // the user's own files are as they were
+  expect(readFileSync(join(root, ".codex", "config.toml"), "utf8")).toBe(config);
 });
 
 test("the dropped Omarchy server: never started, and it leaves the saved off list", async () => {
