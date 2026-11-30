@@ -294,6 +294,9 @@ function fakeBaileys(o: { ack?: Raw } = {}) {
         return { key: { remoteJid: jid, fromMe: true, id: "S1" }, message: { conversation: "x" }, messageTimestamp: { low: 5, high: 0, unsigned: true, toNumber: () => 5 } };
       },
       readMessages: async () => {},
+      chatModify: async (mod: unknown, jid: string) => {
+        sent.push({ jid, modify: mod });
+      },
       end: () => {
         sock.ended = true;
       },
@@ -367,6 +370,18 @@ describe("engine (whatsapp/engine.mjs) over a fake Baileys socket", () => {
     const quoted = (f.sent[0] as { opts: { quoted: { message: { imageMessage: { mediaKey: unknown } } } } }).opts.quoted;
     expect(Buffer.isBuffer(quoted.message.imageMessage.mediaKey)).toBe(true);
     expect(out).toContainEqual({ ev: "close", data: { code: 401, loggedOut: true, refused: false, lostCode: false, reason: "" } });
+  });
+
+  test("deletes a message for me (app state) and for everyone (a send of { delete: key })", async () => {
+    const { f, cmd } = await engine();
+    await cmd({ op: "start" });
+    await Bun.sleep(5);
+    const key = { remoteJid: ANA, fromMe: false, id: "M1" };
+    expect(await cmd({ op: "delete_for_me", jid: ANA, key, timestamp: 1700000000 })).toMatchObject({ ok: true, result: {} });
+    expect(f.sent.at(-1)).toEqual({ jid: ANA, modify: { deleteForMe: { deleteMedia: false, key, timestamp: 1700000000 } } });
+    const mine = { remoteJid: ANA, fromMe: true, id: "M2" };
+    expect(await cmd({ op: "send", jid: ANA, content: { delete: mine } })).toMatchObject({ ok: true });
+    expect(f.sent.at(-1)).toMatchObject({ jid: ANA, content: { delete: mine } });
   });
 
   test("a code gets a new link of its own that lasts minutes, and the log never holds the number or the code", async () => {

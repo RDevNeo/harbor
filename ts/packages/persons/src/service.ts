@@ -11,6 +11,7 @@ import { freshIncoming, type IncomingLine } from "./incoming.ts";
 import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
 import { linkPeople, unlinkPerson } from "./model/link.ts";
 import { lastMessage, mergeMessages } from "./model/conversation.ts";
+import { deleteMode } from "./model/deleteMsg.ts";
 import { movePerson, type Place } from "./model/move.ts";
 import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
 import { DEFAULT_LISTS } from "./model/data.ts";
@@ -592,10 +593,7 @@ export class PersonsService {
       this.patch(id, (s) => ({ ...s, typing: ev.until > Date.now() ? { ...s.typing, [ev.peerId]: { kind: ev.kind, until: ev.until } } : without(s.typing, ev.peerId) }));
       if (ev.until > Date.now()) setTimeout(() => this.patch(id, (s) => (s.typing[ev.peerId]?.until === ev.until ? { ...s, typing: without(s.typing, ev.peerId) } : s)), ev.until - Date.now() + 50);
     } else if (ev.type === "delete") {
-      this.patch(id, (s) => {
-        const c = s.convos[ev.peerId];
-        return c ? { ...s, convos: { ...s.convos, [ev.peerId]: { ...c, messages: c.messages.filter((x) => x.id !== ev.messageId) } } } : s;
-      });
+      this.dropMessage(id, ev.peerId, ev.messageId);
     } else if (ev.type === "presence") {
       this.patch(id, (s) => {
         const presence = mergePresence(s.presence, ev.presence);
@@ -1265,6 +1263,33 @@ export class PersonsService {
     const before = new Date(Date.parse(message.timestamp) - 1).toISOString();
     this.updatePerson(personId, (x) => ({ ...x, seen: { ...x.seen, [key]: before } }));
     if (c.connected) void this.conns.get(connId)?.markUnread?.(peer, message.id).catch(() => {});
+  }
+
+  private dropMessage(connId: string, peer: string, messageId: string): void {
+    this.patch(connId, (s) => {
+      const c = s.convos[peer];
+      return c?.messages.some((x) => x.id === messageId) ? { ...s, convos: { ...s.convos, [peer]: { ...c, messages: c.messages.filter((x) => x.id !== messageId) } } } : s;
+    });
+  }
+
+  /** Delete message (the message menu): on the platform, the way model/deleteMsg.ts allows, then out of the chat here. */
+  async deleteMessage(personId: string, connId: string, message: Message, who?: string): Promise<{ ok: boolean; error?: string }> {
+    const p = this.person(personId);
+    const c = this.view(connId);
+    const conn = this.conns.get(connId);
+    if (!p || !c || !conn) return { ok: false, error: "That chat isn't here any more" };
+    const mode = deleteMode({ kind: c.kind, fromMe: message.fromMe, at: message.timestamp, connected: c.connected });
+    if (!mode || !conn.deleteMessage) return { ok: false, error: c.connected ? "This message can't be deleted here" : "The account isn't connected" };
+    const peer = this.peerFor(p, c, who);
+    let r: { ok: boolean; error?: string };
+    try {
+      r = await conn.deleteMessage(peer, message.id, mode);
+    } catch (e) {
+      r = { ok: false, error: errText(e) };
+    }
+    if (r.ok) this.dropMessage(connId, peer, message.id);
+    else this.log("delete failed:", r.error ?? "");
+    return r;
   }
 
   sendTyping(connId: string, peer: string, on: boolean): void {

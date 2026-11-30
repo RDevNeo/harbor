@@ -4,6 +4,7 @@ export { LinkPreviews } from "./linkpreview.ts";
 export { personsDir } from "./store.ts";
 export type { Connection, ConnContext, ConnFactory, ConnMeta } from "./conn/types.ts";
 export * from "./model/types.ts";
+export { deleteMode, WA_REVOKE_MS, type DeleteMode } from "./model/deleteMsg.ts";
 export { PersonAi } from "./ai.ts";
 export { aiParts, aiPartsJson, type AiPart, type AiPartJson } from "./aiparts.ts";
 export { FACTORIES } from "./conn/index.ts";

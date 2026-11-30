@@ -3,7 +3,7 @@
 // MenuItem / MenuSeparator. Pure, so it is unit tested.
 import type { GlyphName } from "@harbor/net";
 
-export type MsgAction = "reply" | "quote" | "forward" | "owner" | "project" | "site-request" | "copy" | "open-file" | "unread";
+export type MsgAction = "reply" | "quote" | "forward" | "owner" | "project" | "site-request" | "copy" | "open-file" | "unread" | "delete";
 
 export interface MenuEntry {
   action?: MsgAction;
@@ -13,7 +13,7 @@ export interface MenuEntry {
   /** A shortcut on the right ("Alt+Click"). */
   hint?: string;
   sep?: boolean;
-  /** Destructive (red): none of a message's entries are. */
+  /** Destructive (red): a message's Delete. */
   danger?: boolean;
 }
 
@@ -39,12 +39,32 @@ export interface MsgMenuIn {
    * words and pictures into that composer, for the user to send. None (no linked person): no entry.
    */
   forwardTo?: string;
+  /** How it can be deleted on its platform (the engine's model/deleteMsg.ts, the message's `del`); none: no Delete. */
+  del?: DeleteMode | null;
+  /** Its chat's kind ("whatsapp", "discord"): Delete's words. */
+  kind?: string;
+}
+
+/** "everyone": gone on both sides; "me": WhatsApp's Delete for me. */
+export type DeleteMode = "everyone" | "me";
+
+/** Delete's entry and its confirm dialog, for each way it can go. */
+export function deleteWords(kind: string, mode: DeleteMode): { label: string; title: string; text: string; ok: string } {
+  const app = kind === "whatsapp" ? "WhatsApp" : "Discord";
+  if (mode === "me") return { label: "Delete for me", title: "Delete this message for you?", text: `It goes from this chat in ${app} on all your devices. They still have it.`, ok: "Delete for me" };
+  return {
+    label: "Delete message",
+    title: "Delete this message?",
+    text: kind === "whatsapp" ? "It's deleted for everyone in WhatsApp: they see “This message was deleted”." : "It's deleted in Discord for both of you. This can't be undone.",
+    ok: "Delete",
+  };
 }
 
 /**
  * Reply · Forward to AI · Forward to Projects · Open Site Request | Copy text · Open attachment | Mark as unread (their
- * messages; Alt+Click). A site request's message: Quote · Forward to AI · Forward to <owner> · Forward to Projects | Copy text ·
- * Open attachment (Forward to <owner>: the store has a linked person and the composer can write to them).
+ * messages; Alt+Click) | Delete message / Delete for me (red; only when its platform can). A site request's message:
+ * Quote · Forward to AI · Forward to <owner> · Forward to Projects | Copy text · Open attachment (Forward to <owner>: the
+ * store has a linked person and the composer can write to them).
  * Forward to Projects (a new chat in a project, about this message) whenever it has words or files.
  * Each group only when it has entries, a separator between groups.
  */
@@ -63,6 +83,7 @@ export function messageMenu(m: MsgMenuIn): MenuEntry[] {
       ...(m.hasFiles ? [{ action: "open-file" as const, label: "Open attachment", icon: "EXTERNAL" as const }] : []),
     ],
     [...(!m.fromMe && !m.siteRequest ? [{ action: "unread" as const, label: "Mark as unread", icon: "MAIL_WARNING" as const, hint: "Alt+Click" }] : [])],
+    [...(m.del && !m.siteRequest ? [{ action: "delete" as const, label: deleteWords(m.kind ?? "", m.del).label, icon: "TRASH" as const, danger: true }] : [])],
   ];
   const out: MenuEntry[] = [];
   for (const g of groups) {

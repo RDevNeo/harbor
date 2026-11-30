@@ -47,6 +47,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   no chat its tools: that waits until chats can be kept apart from the rest of the PC. The agents' Gmail and WhatsApp
   in Settings › Integrations keep the access they have.
 
+- **Persons: Delete message on a right-click (PC).** In a Discord or WhatsApp chat, a message's menu ends with a red
+  Delete, asked first; the message goes from the chat once the platform took it, and the dialog says why when it didn't.
+  Discord: your own messages (a DM lets nobody delete the other's), on either account, Fagner's too: the MacBook checks
+  first that the chat is the DM with that person, and it's paced like any change. It works on messages Discord's page on
+  the MacBook has loaded (it says so otherwise). WhatsApp: your own for everyone (about 60 hours, as WhatsApp allows),
+  older ones and theirs Delete for me; a message they take back goes from the chat too. Gmail and Instagram have none.
+  The phone app doesn't have it yet: its long-press menu is native (`android/`) and needs a new APK; the PC's API
+  (`POST /v1/persons/chat/{id}/delete`, each message's `del`) is there for it. WhatsApp's engine gained
+  `delete_for_me`: it's fetched again once.
+
 ### Changed
 - **Discord runs on the MacBook, and a section uses an account that's already signed in (PC and phone).** Every personal
   Discord account goes through Discord Host there, as in Headquarters. The direct connection, its QR sign-in and the import

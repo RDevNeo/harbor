@@ -105,6 +105,40 @@ describe("WhatsApp connection", () => {
     expect(conn.state()).toMatchObject({ status: "connected", qr: null, me: { globalName: "Igor", username: "+5511912340000" } });
   });
 
+  it("deletes: their message for me, mine for everyone (a revoke); a revoke from WhatsApp takes it out too, for good", async () => {
+    const wdir = join(dir, "whatsapp-stores-wa");
+    mkdirSync(join(wdir, "auth"), { recursive: true });
+    writeFileSync(join(wdir, "auth", "creds.json"), JSON.stringify({ me: { id: "1@s.whatsapp.net" } }));
+    conn = make();
+    await conn.start();
+    await settle();
+    expect(await conn.deleteMessage?.(ANA, "IN1", "me")).toEqual({ ok: false, error: "Link WhatsApp first" });
+    engine?.emit("open", { id: "1@s.whatsapp.net", name: "Igor" });
+    await conn.track([ANA]);
+    engine?.emit("messages.upsert", { messages: [{ key: { remoteJid: "99@lid", remoteJidAlt: JID, fromMe: false, id: "IN1" }, messageTimestamp: 1795540000, message: { conversation: "oi" } }] });
+    engine?.emit("messages.upsert", { messages: [{ key: { remoteJid: JID, fromMe: true, id: "OUT1" }, messageTimestamp: 1795540001, message: { conversation: "olá" } }] });
+    engine?.emit("messages.upsert", { messages: [{ key: { remoteJid: JID, fromMe: false, id: "IN2" }, messageTimestamp: 1795540002, message: { conversation: "apaguei" } }] });
+    expect(await conn.deleteMessage?.(ANA, "IN1", "everyone")).toEqual({ ok: false, error: "Only your own messages can be deleted for everyone" });
+    expect(await conn.deleteMessage?.(ANA, "NOPE", "me")).toMatchObject({ ok: false });
+
+    expect(await conn.deleteMessage?.(ANA, "IN1", "me")).toEqual({ ok: true });
+    // the chat as WhatsApp addressed it (their lid)
+    expect(engine?.ops.at(-1)).toEqual({ op: "delete_for_me", args: { jid: "99@lid", key: { remoteJid: "99@lid", fromMe: false, id: "IN1" }, timestamp: 1795540000 } });
+    expect(await conn.deleteMessage?.(ANA, "OUT1", "everyone")).toEqual({ ok: true });
+    expect(engine?.ops.at(-1)).toEqual({ op: "send", args: { jid: JID, content: { delete: { remoteJid: JID, fromMe: true, id: "OUT1" } } } });
+    // they took theirs back
+    engine?.emit("messages.upsert", { messages: [{ key: { remoteJid: JID, fromMe: false, id: "R1" }, messageTimestamp: 1795540003, message: { protocolMessage: { type: 0, key: { remoteJid: JID, fromMe: false, id: "IN2" } } } }] });
+    expect(events.filter((e) => e.type === "delete")).toEqual([
+      { type: "delete", peerId: ANA, messageId: "IN1" },
+      { type: "delete", peerId: ANA, messageId: "OUT1" },
+      { type: "delete", peerId: ANA, messageId: "IN2" },
+    ]);
+    expect((await conn.history(ANA)).messages).toEqual([]);
+    // a deleted one that comes again (a resync) stays out
+    engine?.emit("messages.upsert", { messages: [{ key: { remoteJid: JID, fromMe: false, id: "IN1" }, messageTimestamp: 1795540000, message: { conversation: "oi" } }] });
+    expect((await conn.history(ANA)).messages).toEqual([]);
+  });
+
   it("a migrated folder starts linked, keeps its chats, and takes live messages, ticks and presence", async () => {
     const wdir = join(dir, "whatsapp-stores-wa");
     mkdirSync(join(wdir, "auth"), { recursive: true });

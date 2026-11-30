@@ -65,7 +65,8 @@ export class DiscordTools {
       }
       const keys = ARGS[name];
       if (!keys) throw new Error(`Hub has no tool ${name}.`);
-      if (!c.can(name)) throw new Error("This account belongs to someone else, so Hub doesn't use that tool on it.");
+      // (a delete on someone else's account is Persons' Delete message alone: the user's own click, never an agent's)
+      if (!c.can(name) || (c.shared && name === "discord_delete")) throw new Error("This account belongs to someone else, so Hub doesn't use that tool on it.");
       const a = pick(raw, keys);
       const most = MOST[name];
       if (most) a[most[0]] = clamp(a[most[0]], 1, most[1], most[2]);

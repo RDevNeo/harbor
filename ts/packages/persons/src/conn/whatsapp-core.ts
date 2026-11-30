@@ -71,6 +71,13 @@ export function unwrap(m: unknown): Json {
   }
   return c;
 }
+/** The id of the message a revoke takes back (WhatsApp's protocolMessage REVOKE, from them or the user's own phone), else undefined. */
+export function revokedId(raw: unknown): string | undefined {
+  const p = obj(unwrap(obj(raw).message).protocolMessage);
+  if (p.type !== 0 && p.type !== "REVOKE") return undefined;
+  const id = obj(p.key).id;
+  return typeof id === "string" && id ? id : undefined;
+}
 const contentType = (c: Json): string | undefined => Object.keys(c).find((k) => !NOT_CONTENT.has(k) && c[k] !== null && c[k] !== undefined);
 
 export interface Media {

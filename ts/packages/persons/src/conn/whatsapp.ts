@@ -85,6 +85,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
   const raws = new Map<string, Json>(); // message id -> raw (media, quoted replies)
   const lids = new Map<string, string>(); // lid jid -> phone jid
   const readIds = new Set<string>(); // their messages already marked read
+  const gone = new Set<string>(); // ids deleted here (Delete for me stays in Hub's WhatsApp store: never shown again)
   const early = new Map<string, MessageStatus | undefined>(); // message id -> status that came before the message
   const watched = new Set<string>(); // jids whose presence we subscribed to (this engine connection)
   const online = new Map<string, PresenceStatus>(); // digits -> online | offline (live)
@@ -105,6 +106,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
     for (const [k, v] of Object.entries(obj(c.contacts))) if (v && typeof v === "object") contacts.set(k, v as Contact);
     if (typeof c.contactsAt === "string") contactsAt = c.contactsAt;
     for (const [k, v] of Object.entries(obj(c.lastSeen))) if (typeof v === "number") lastSeen.set(k, v);
+    if (Array.isArray(c.gone)) for (const v of c.gone) if (typeof v === "string") gone.add(v);
   } catch {
     // none yet
   }
@@ -145,7 +147,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
       }
     try {
       await mkdir(DIR, { recursive: true, mode: 0o700 });
-      const body = { version: 1, chats: keep, raws: keepRaw, lids: Object.fromEntries(lids), contacts: Object.fromEntries(contacts), contactsAt, lastSeen: Object.fromEntries([...lastSeen].filter(([k]) => tracked.has(k))) };
+      const body = { version: 1, chats: keep, raws: keepRaw, lids: Object.fromEntries(lids), contacts: Object.fromEntries(contacts), contactsAt, lastSeen: Object.fromEntries([...lastSeen].filter(([k]) => tracked.has(k))), gone: [...gone].slice(-500) };
       await writeAtomic(CACHE, JSON.stringify(body));
     } catch (e) {
       log("cache write failed", msg(e));
@@ -194,13 +196,28 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
     return { name: c?.name || ctx.personName?.("whatsapp", digits) || c?.notify || c?.verifiedName || `+${digits}` };
   }
 
+  /** A message gone from the chat (deleted here or taken back on WhatsApp): out of the cache, and out of the chat. */
+  function drop(digits: string, msgId: string): void {
+    gone.add(msgId);
+    if (gone.size > 500) gone.delete(gone.values().next().value as string);
+    raws.delete(msgId);
+    const list = chats.get(digits);
+    if (list?.some((x) => x.id === msgId)) chats.set(digits, list.filter((x) => x.id !== msgId));
+    if (tracked.has(digits)) {
+      ctx.emit({ type: "delete", peerId: digits, messageId: msgId });
+      save();
+    }
+  }
+
   function take(rawv: unknown, live: boolean): void {
     const raw = obj(rawv);
     const jid = chatJid(raw);
     if (!jid) return;
     const digits = wa.digitsOf(jid);
+    const revoked = wa.revokedId(raw);
+    if (revoked) return drop(digits, revoked);
     const m = wa.slimWa(raw, jid, id, who);
-    if (!m) return;
+    if (!m || gone.has(m.id)) return;
     if (m.attachments || live) raws.set(m.id, raw); // media keys for downloads, recent ones for quoted replies
     const list = chats.get(digits) ?? [];
     const i = list.findIndex((x) => x.id === m.id);
@@ -730,6 +747,30 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
       for (const m of i >= 0 ? list.slice(i) : []) readIds.delete(m.id);
       return { ok: true, local: true };
     },
+    /** Delete for everyone (a revoke: the account's own message, while WhatsApp allows it) or Delete for me (an
+     *  app-state patch the phone applies too), paced like a send. */
+    async deleteMessage(peer, messageId, mode) {
+      if (status !== "connected") return { ok: false, error: "Link WhatsApp first" };
+      const d = wa.normPhone(peer);
+      const m = (chats.get(d) ?? []).find((x) => x.id === String(messageId));
+      if (!d || !m) return { ok: false, error: "That message isn't in this chat any more" };
+      if (mode === "everyone" && !m.fromMe) return { ok: false, error: "Only your own messages can be deleted for everyone" };
+      const k = obj(raws.get(m.id)?.key);
+      // the chat as WhatsApp addressed the message (a lid, lately), else their number
+      const jid = typeof k.remoteJid === "string" && k.remoteJid && !wa.isGroup(k.remoteJid) ? k.remoteJid : wa.jidOfPhone(d);
+      const key = { remoteJid: jid, fromMe: m.fromMe, id: m.id };
+      const wait = pacer.reserve();
+      if (wait) await sleep(wait);
+      try {
+        if (mode === "everyone") await call("send", { jid, content: { delete: key } });
+        else await call("delete_for_me", { jid, key, timestamp: Math.floor(Date.parse(m.timestamp) / 1000) });
+      } catch (e) {
+        const why = msg(e);
+        return { ok: false, error: /unknown op/.test(why) ? "WhatsApp's engine here is older than Hub: restart Hub, then delete it again." : why };
+      }
+      drop(d, m.id);
+      return { ok: true };
+    },
     /** I'm typing (or stopped): WhatsApp's composing / paused. Also subscribes to theirs. */
     async typing(peer, on) {
       if (status !== "connected") return { ok: false };
@@ -763,7 +804,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
         const byId = new Map(have.map((m) => [m.id, m]));
         for (const raw of page.raws) {
           const m = wa.slimWa(raw, jid, id, who);
-          if (!m) continue;
+          if (!m || gone.has(m.id)) continue;
           const had = byId.get(m.id);
           if (had) {
             // kept before its link preview and mentions were: they come from here

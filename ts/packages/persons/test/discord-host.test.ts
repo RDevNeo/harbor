@@ -52,6 +52,12 @@ class World {
         this.add(String(a.channelId), this.me, String(a.content ?? ""), Array.isArray(a.files) ? { attachments: a.files.map((_, i) => ({ name: "f", url: `https://cdn.discordapp.com/attachments/1/${i}/f` })) } : {});
         return { ok: true };
       }
+      case "discord_delete": {
+        const i = chat?.messages.findIndex((m) => m.id === a.messageId) ?? -1;
+        if (i < 0 || chat!.messages[i]!.author.id !== this.me.id) throw new Error("Cannot delete that message");
+        chat!.messages.splice(i, 1);
+        return { ok: true, channelId: a.channelId, messageId: a.messageId };
+      }
       case "discord_waitForMessage":
         return new Promise((r) => this.waits.push(r));
       case "discord_member":
@@ -228,6 +234,29 @@ test("a send: checked, sent once, found, and said which account it's from", asyn
   expect(r.ana.count("discord_send")).toBe(1);
   expect(texts(r, ANA, P)).toEqual(["hi", "hello $(id)"]);
   expect(r.s.views().find((v) => v.kind === "discord")!.outgoing).toEqual({});
+});
+
+test("Delete message: your own, on either account (the other person's too), in the DM with them; theirs has none", async () => {
+  for (const who of [ANA, BOB]) {
+    const r = await rig({ before: (w) => {
+      const world = who === ANA ? w.ana : w.bob;
+      world.add(CP, P, "theirs");
+      world.add(CP, who, "mine");
+    } });
+    const world = who === ANA ? r.ana : r.bob;
+    await r.s.addUse("creators", r.id(who));
+    await until(() => texts(r, who, P).length === 2, "the first read");
+    const chat = (await r.call("GET", "chat/p_pat?section=creators")).body as { messages: { id: string; text: string; del: string | null }[] };
+    expect(chat.messages.map((m) => [m.text, m.del])).toEqual([["theirs", null], ["mine", "everyone"]]);
+    const [theirs, mine] = chat.messages;
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: theirs!.id })).body).toEqual({ ok: false, error: "This message can't be deleted here" });
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: "123" })).body).toMatchObject({ ok: false });
+    expect(world.count("discord_delete")).toBe(0);
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: mine!.id })).body).toEqual({ ok: true });
+    expect(world.count("discord_delete")).toBe(1);
+    expect(texts(r, who, P)).toEqual(["theirs"]);
+    expect(((await r.call("GET", "chat/p_pat?section=creators")).body as { messages: unknown[] }).messages).toHaveLength(1);
+  }
 });
 
 test("a message that may have gone isn't sent again, and leaves the list when it shows up", async () => {

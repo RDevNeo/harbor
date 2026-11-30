@@ -355,6 +355,11 @@ export function createEngine({ baileys, authDir, write, say = () => {}, exit = (
       case "read":
         await need().readMessages(c.keys);
         return {};
+      // Persons: Delete for me (WhatsApp's app-state patch, which the phone applies too). Delete for everyone is a
+      // send of { delete: key }.
+      case "delete_for_me":
+        await need().chatModify({ deleteForMe: { deleteMedia: false, key: revive(c.key), timestamp: c.timestamp } }, c.jid);
+        return {};
       case "download":
         return download(revive(c.message), c.to);
       case "groups":

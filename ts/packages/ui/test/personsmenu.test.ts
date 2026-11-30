@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiMenu, blockedNote, composerHint, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
+import { aiMenu, blockedNote, composerHint, deleteWords, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
 const base: MsgMenuIn = { fromMe: false, hasText: true, hasFiles: false, canSend: true, aiOn: true, siteRequests: false };
@@ -45,6 +45,23 @@ describe("a site request message's menu (the same menu, as far as SpokPay's admi
     expect(quoteInto("", "Boa noite!\nObtiveram progresso?")).toBe("> Boa noite!\n> Obtiveram progresso?\n\n");
     expect(quoteInto("  já vejo", "sim")).toBe("> sim\n\njá vejo");
     expect(quoteInto("x", "  ")).toBe("x");
+  });
+});
+
+describe("a message's Delete (its `del`, from the engine's model/deleteMsg.ts)", () => {
+  test("last, alone in its group, red with the trash icon; none without `del`", () => {
+    expect(labels({ fromMe: true, del: "everyone", kind: "discord" })).toEqual(["Reply", "Forward to AI", "Forward to Projects", "|", "Copy text", "|", "Delete message"]);
+    expect(labels({ del: "me", kind: "whatsapp" })).toEqual(["Reply", "Forward to AI", "Forward to Projects", "|", "Copy text", "|", "Mark as unread", "|", "Delete for me"]);
+    const del = messageMenu({ ...base, del: "me", kind: "whatsapp" }).at(-1);
+    expect(del).toMatchObject({ action: "delete", icon: "TRASH", danger: true });
+    expect(labels({ del: null })).not.toContain("Delete message");
+    expect(messageMenu({ ...base, del: "everyone", siteRequest: true }).some((e) => e.action === "delete")).toBe(false);
+  });
+  test("the confirm says what happens on that platform", () => {
+    expect(deleteWords("whatsapp", "everyone")).toMatchObject({ title: "Delete this message?", ok: "Delete" });
+    expect(deleteWords("whatsapp", "everyone").text).toContain("for everyone");
+    expect(deleteWords("whatsapp", "me")).toMatchObject({ label: "Delete for me", ok: "Delete for me" });
+    expect(deleteWords("discord", "everyone").text).toContain("Discord");
   });
 });
 

@@ -194,7 +194,7 @@ test("the relay refuses what Hub never does, whoever asks", async () => {
 test("someone else's account: nothing that moves its page or marks it read, no sign-in picture", async () => {
   const { host, c } = setup(ANA, false);
   expect(c.shared).toBe(true);
-  for (const tool of ["discord_dm_open", "discord_ack", "discord_join", "discord_react", "discord_leave", "discord_edit", "discord_delete"]) {
+  for (const tool of ["discord_dm_open", "discord_ack", "discord_join", "discord_react", "discord_leave", "discord_edit"]) {
     expect(c.can(tool)).toBe(false);
     expect((await fails(c.write(tool, { channelId: CH }, { pace: "change" }))).error).toContain("doesn't use that tool");
   }
@@ -283,6 +283,23 @@ test("discord-hosts.json: only what it lists, and never the refused port", () =>
   for (const bad of [{ port: 8795 }, { port: 80 }, { tokenFile: "/etc/passwd" }, { tokenFile: ".config/../x/token" }, { user: { id: "1", username: "a" } }, { owner: null }, { owner: { who: "unknown" } }]) expect(() => parseHosts(file(entry(bad)))).toThrow();
   expect(() => parseHosts(file(entry(), entry()))).toThrow("alike");
   expect(new HostError("x", "offline")).toBeInstanceOf(Error);
+});
+
+test("a delete (Persons' Delete message) also goes on someone else's account, only in the direct chat with that person", async () => {
+  const TO = "400000000000000004";
+  const dm = (channelId: string, ...ids: string[]) => ({ channelId, kind: "dm", recipients: ids.map((id) => ({ id })) });
+  for (const mine of [true, false]) {
+    const { host, c } = setup(ANA, mine);
+    expect(c.can("discord_delete")).toBe(true);
+    const del = (to?: string) => c.write("discord_delete", { channelId: CH, messageId: TO }, { pace: "change", ...(to ? { to } : {}) });
+    host.dms = [dm(CH, BOB.id)];
+    expect(await fails(del(TO))).toEqual({ error: "That chat isn't a direct one with them, so nothing was deleted.", unsure: false, state: null });
+    if (!mine) expect((await fails(del())).error).toContain("must be said");
+    expect(host.calls).toEqual([]);
+    host.dms = [dm(CH, TO)];
+    expect(await del(TO)).toEqual({ ok: true });
+    expect(host.calls.map((x) => [x.name, x.args.channelId, x.args.messageId])).toEqual([["discord_delete", CH, TO]]);
+  }
 });
 
 test("a send checks on the MacBook that the channel is the direct chat with that person, then who's signed in", async () => {

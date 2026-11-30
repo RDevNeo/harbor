@@ -9,6 +9,7 @@ import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, 
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind } from "./model/conversation.ts";
+import { deleteMode } from "./model/deleteMsg.ts";
 import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
 import { groupOf, isSpokpayGroup } from "./model/spokpay-group.ts";
@@ -134,6 +135,7 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "read") return this.read(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "ai-seen") return this.aiSeen(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "unread") return this.unread(rest[1], obj(c.body));
+        if (m === "POST" && rest[2] === "delete") return await this.deleteMsg(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "typing") return this.typing(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "friend") return this.friend(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "retry") return this.retry(rest[1], obj(c.body));
@@ -807,6 +809,8 @@ export class PersonsRoutes {
       reply: r ? { id: r.id, text: quoted ? messageText(quoted) : r.content !== undefined ? plainText(r) : (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
       files,
       channel: this.channelJson(ch, choices),
+      // the message menu's Delete: "everyone", "me" (WhatsApp's Delete for me) or null (model/deleteMsg.ts)
+      del: deleteMode({ kind: conn.kind, fromMe: m.fromMe, at: m.timestamp, connected: conn.connected }),
       ai: false,
     };
   }
@@ -979,6 +983,15 @@ export class PersonsRoutes {
     const hit = r ? this.findMessage(r.choices, str(b.messageId)) : undefined;
     if (r && hit) this.s.markUnread(r.p.id, hit.chat.conn.id, hit.m, hit.chat.peer);
     return ok({ ok: !!hit });
+  }
+
+  /** Delete message: on its platform (the chat it's in among the person's), then gone from the chat. */
+  private async deleteMsg(personId: string, b: Record<string, unknown>): Promise<Reply> {
+    const r = this.resolve(personId, b);
+    if (!r) return err(404, "no channel");
+    const hit = this.findMessage(r.choices, str(b.messageId));
+    if (!hit) return ok({ ok: false, error: "That message isn't in this chat any more" });
+    return ok(json(await this.s.deleteMessage(r.p.id, hit.chat.conn.id, hit.m, hit.chat.peer)));
   }
 
   private typing(personId: string, b: Record<string, unknown>): Reply {

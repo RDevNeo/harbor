@@ -26,6 +26,13 @@ export interface DiscordOptions {
 /** What's said when nobody knows whether a message went. */
 export const UNSURE = "This may have been sent: check Discord before sending it again.";
 
+/** Why a delete didn't happen, in the user's words (Discord Host's page deletes only what it has loaded). */
+export function deleteFailure(e: unknown): string {
+  const f = hostFailure(e);
+  if (/local message store/i.test(f.error)) return "Discord on the MacBook hasn't loaded that message: open this chat in Discord there, then delete it again.";
+  return f.unsure ? `${f.error}. It may have been deleted: check the chat in Discord.`.replace(/\.\. /, ". ") : f.error;
+}
+
 export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Connection {
   const client: HostClient | null = ctx.discord?.client ?? null;
   const me: core.SlimUser | null = ctx.discord ? { id: ctx.discord.me.id, username: ctx.discord.me.username, globalName: ctx.discord.me.name, avatar: null } : null;
@@ -533,6 +540,27 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
       const message = inbox.findSent(read, { text, files: files.length, after, had: (id) => had.has(id) });
       // taken by Discord's page, but not in the chat: Discord may have refused it there
       return message ? { ok: true, message } : { ok: false, error: `It isn't in the chat. ${UNSURE}`, unsure: true };
+    },
+
+    /** Deletes one of the account's own messages in the DM (Discord lets nobody delete another's there), on Discord
+     *  Host's page, paced as a change; the MacBook checks first that the channel is the DM with them. */
+    async deleteMessage(peer, messageId, mode) {
+      if (!core.isSnowflake(peer) || !core.isSnowflake(messageId)) return { ok: false, error: "That isn't a Discord message" };
+      const cid = convos.channelOf(peer);
+      const m = convos.get(peer)?.messages.find((x) => x.id === messageId);
+      if (!cid || !m) return { ok: false, error: "That message isn't in this chat any more" };
+      if (mode !== "everyone" || !m.fromMe) return { ok: false, error: "Discord only lets you delete your own messages in a DM" };
+      if (!client || !ready()) return { ok: false, error: note || "Discord isn't connected" };
+      if (!client.can("discord_delete")) return { ok: false, error: "Hub doesn't delete messages on this account" };
+      try {
+        const r = await client.write("discord_delete", { channelId: cid, messageId }, { pace: "change", to: peer });
+        if (inbox.field(r, "ok") !== true) return { ok: false, error: "Discord didn't say it was deleted: check the chat in Discord." };
+      } catch (e) {
+        return { ok: false, error: deleteFailure(e) };
+      }
+      if (convos.remove(cid, messageId)) saveCache();
+      ctx.emit({ type: "delete", peerId: peer, messageId });
+      return { ok: true };
     },
 
     /** Read here. Only the user's own account marks it read on Discord too. */

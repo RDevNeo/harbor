@@ -21,7 +21,7 @@ import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
-import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -2930,6 +2930,25 @@ class PersonsTab {
     void this.api("POST", `chat/${encodeURIComponent(open.id)}/unread`, { section: open.section, account: c.account?.id, messageId: m.id }).then(() => this.setToast("Marked as unread"));
   }
 
+  /** Delete message / Delete for me, asked first; gone from the chat at once when the platform took it, else the
+   *  dialog says why. */
+  private deleteMsg(id: string, kind: string): void {
+    const open = this.ui.open;
+    const m = this.chat?.messages.find((x) => x.id === id);
+    if (!open || !m?.del) return;
+    const w = deleteWords(kind, m.del);
+    this.confirm(w.title, w.text, w.ok, async () => {
+      const r = await this.api("POST", `chat/${encodeURIComponent(open.id)}/delete`, { section: open.section, account: this.chat?.account?.id, messageId: id });
+      if (r.body.ok !== true) throw new Error(typeof r.body.error === "string" && r.body.error ? r.body.error : "It wasn't deleted.");
+      const c = this.chat;
+      if (c && this.ui.open === open) {
+        this.chat = { ...c, messages: c.messages.filter((x) => x.id !== id) };
+        this.render();
+      }
+      this.setToast(m.del === "me" ? "Deleted for you" : "Message deleted");
+    });
+  }
+
   private msgMenu(id: string, x: number, y: number): void {
     if (this.sr) return this.srMsgMenu(id, x, y);
     const open = this.ui.open;
@@ -2960,7 +2979,8 @@ class PersonsTab {
     const m = c.messages.find((x) => x.id === id);
     if (!m) return;
     const who = m.fromMe ? "You" : c.person.name;
-    const entries = messageMenu({ fromMe: m.fromMe, hasText: !!m.text, hasFiles: m.files.length > 0, canSend, aiOn: c.aiOn !== false, siteRequests: !!c.siteRequests, proposing: (c.proposing ?? []).some((p) => p.messageId === m.id && !p.error) });
+    const kind = m.channel?.kind ?? c.account?.kind ?? "";
+    const entries = messageMenu({ fromMe: m.fromMe, hasText: !!m.text, hasFiles: m.files.length > 0, canSend, aiOn: c.aiOn !== false, siteRequests: !!c.siteRequests, proposing: (c.proposing ?? []).some((p) => p.messageId === m.id && !p.error), del: m.del ?? null, kind });
     const run: Record<string, () => void> = {
       reply: () => {
         this.setTo(false);
@@ -2987,6 +3007,7 @@ class PersonsTab {
       copy: () => this.copy(plainEmoji(m.text)),
       "open-file": () => void this.openFile(m.id),
       unread: () => this.markUnread(m.id),
+      delete: () => this.deleteMsg(m.id, kind),
     };
     this.showEntries(x, y, entries.map((e) => ({ ...e, ...(e.action ? { run: run[e.action] } : {}) })));
   }
