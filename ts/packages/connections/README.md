@@ -89,17 +89,44 @@ and `mcp/src/discord.ts` (`hub app discord`) both refuse. The tools on the new t
 `persons/src/agent/discord.ts`, and nothing reaches them. Before turning them on, check `aiAccess` for the chat's place
 and account **on every call**. Gmail's and WhatsApp's AI access doesn't use the registry yet and hasn't changed.
 
-## Migration and rollback (`persons/src/connmigrate.ts`)
+## Going live, migration and rollback
 
-It runs once, at the first start, and can safely run again. First comes a backup in `<connections>/before-registry/`
-(`manifest.json` marks it complete), then `connections.json` without Discord, then the merged caches, transcripts, read
-marks and pacing, and last `registry.json`. `connections.json` then stays as a copy for older Hubs, **always without
-Discord**. Dry run on a copy: `bun packages/persons/scripts/connections-dry-run.ts`.
+**The danger.** The version before this one signs in to Discord directly, using whatever Discord connections
+`connections.json` lists. If a new version doesn't start, a separate watchdog puts the old one back. That can happen
+before any of the new code runs, and a normal update has no step between stopping the old Hub and starting the new one.
+So `connections.json` must list no Discord **before** the update.
 
-To roll back:
-1. Quit Hub.
-2. Put the older version back. It reads `connections.json`, so Gmail, WhatsApp and Instagram work and no Discord login
-   starts. **Don't** restore the backup's `connections.json`: its Discord entries would sign in directly.
-3. To restore the old caches or read marks too, copy only `data.json`, `audio.json` and `discord-cache-*.json` from the
-   backup. That drops changes made since.
-4. Keep `registry.json`: the next newer version goes on from it.
+**What guarantees it**
+- `persons/scripts/connections-prepare.ts` runs once, **with Hub stopped**. It holds Hub's own lock and also checks that
+  Hub's last process is gone. It makes a whole backup first, then takes out only the Discord connections. The old Hub
+  then runs without Discord, and its chats and read marks stay. The migration gets the Discord connections from the
+  backup. Safe to run again.
+- A build can't be installed on an unprepared PC (`src/prepared.ts`). The running Hub loads each new build once before
+  installing it (`smoke-bundle`), and the build refuses, so nothing is replaced. The failed build shows "the new bundle
+  doesn't run here", and it isn't tried again until the branch moves. Check with `connections-prepare.ts --check`.
+
+**Order**
+1. Set up `discord-hosts.json` (0600). Run `connections-dry-run.ts --hosts <file>`: nothing lost, and a second run
+   changes nothing.
+2. `hub quit`, and wait for it to end. Agents' turns that are running go on.
+3. `bun ts/packages/persons/scripts/connections-prepare.ts`, from this version's checkout. If it fails, stop: nothing
+   changed, or run it again.
+4. Start the old Hub as usual. Persons shows no Discord. **Don't connect Discord in it.**
+5. Merge and push. Hub updates itself and migrates when it starts.
+
+**Migration** (`persons/src/connmigrate.ts`). It can be stopped at any write and run again. It puts the backup and what's
+here now together, so nothing newer is lost, and writes `registry.json` last. `connections.json` stays as a copy for an
+older Hub, never with Discord. What an older Hub adds after a rollback is kept on the next start. A Discord someone
+signed in to there by hand stops signing in and keeps its chats (that PC must be prepared again before its next update).
+
+**Rollback.** Whether automatic or by hand, only the program's files change. Nothing puts Discord back in
+`connections.json`. Keep `registry.json`: the next newer version goes on from it.
+- **Never** restore the backup's `connections.json`, and don't use Connect Discord, the Discord sign-in in Settings or
+  Person Hub's import (`scripts/migrate.ts --force`) on an old Hub: each one can bring direct Discord back.
+- On an old Hub with no Discord connection, a Discord server from the user's own CLI config can show up in its chats.
+  Turn it off in that Hub's Settings › Integrations.
+- To go back to the old chats or read marks as well, copy only `data.json`, `audio.json` and `discord-cache-*.json` from
+  the backup, with Hub stopped. Everything since is lost from them.
+
+Deleting the old saved logins (the keyring's "Hub Persons: Discord …") is a second safeguard, for the user to decide. It
+can't be the only one: an old Hub could get new ones by signing in again.

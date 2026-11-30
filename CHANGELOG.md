@@ -23,6 +23,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
     voice messages as such (they go as audio files), and deleted messages disappearing by themselves. Marking unread stays
     in Hub, and someone else's account is never marked read on Discord. An edit further down the list shows up when that
     chat next has something new.
+  - Before this version is installed, quit Hub and run `connections-prepare.ts` once (`packages/connections/README.md`
+    "Going live"). It takes Discord out of the old Hub's connections, so a rollback can't sign in directly again. Until
+    that's done, this version won't install.
+  - Each message also checks, on the MacBook, that the chat is the direct one with that person.
   - No new APK: phones update by themselves.
 
 ### Removed
