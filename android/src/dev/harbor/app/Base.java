@@ -255,18 +255,43 @@ abstract class Base extends Activity {
 
     /** A panel for the right edge (after installDrawer): a swipe to the left opens it. */
     void installRight(View panel) {
-        right = panel;
-        rightW = Math.min(getResources().getDisplayMetrics().widthPixels * 88 / 100, Ui.dp(400));
-        right.setElevation(Ui.dp(8));
-        shell.addView(right, new FrameLayout.LayoutParams(rightW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
-        right.setTranslationX(rightW);
-        right.setVisibility(View.INVISIBLE);
+        setRight(panel);
         // With gesture navigation the right edge is Back: the middle of it opens the panel here.
         if (android.os.Build.VERSION.SDK_INT >= 29) shell.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int h = b - t, w = r - l;
             v.setSystemGestureExclusionRects(java.util.Collections.singletonList(
                     new android.graphics.Rect(w - Ui.dp(32), h / 2 - Ui.dp(100), w, h / 2 + Ui.dp(100))));
         });
+    }
+
+    /** The right panel now, for screens whose page changes under the tab frame (Persons: a person's details while their
+     *  chat is up), null for none. Android's back gesture keeps the whole right edge here (no exclusion): the panel
+     *  opens on a swipe to the left that starts just inside it, or anywhere. Replacing one closes it at once. */
+    void setRight(View panel) {
+        if (shell == null || right == panel) return;
+        if (right != null) {
+            View old = right;
+            boolean shown = old.getVisibility() == View.VISIBLE;
+            old.animate().cancel();
+            shell.removeView(old);
+            right = null;
+            if (open == RIGHT || shown) {
+                if (dragging && which == RIGHT) dragging = false;
+                open = NONE;
+                scrim.animate().cancel();
+                scrim.setAlpha(0);
+                scrim.setVisibility(View.GONE);
+                onRightHidden();
+            }
+        }
+        if (panel == null) return;
+        right = panel;
+        if (panel.getParent() != null) ((ViewGroup) panel.getParent()).removeView(panel);
+        rightW = Math.min(getResources().getDisplayMetrics().widthPixels * 88 / 100, Ui.dp(400));
+        right.setElevation(Ui.dp(8));
+        shell.addView(right, new FrameLayout.LayoutParams(rightW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+        right.setTranslationX(rightW);
+        right.setVisibility(View.INVISIBLE);
     }
 
     void openDrawer() { slide(LEFT, 1f, true); }
@@ -279,6 +304,12 @@ abstract class Base extends Activity {
     /** The right panel just opened (Chat loads the team then). */
     void onRightOpened() { }
 
+    /** The right panel starts to show (a drag or an opening): Persons fills it then. */
+    void onRightShowing() { }
+
+    /** The right panel is out of sight again (closed, replaced or removed). */
+    void onRightHidden() { }
+
     /** panel: LEFT or RIGHT; f: 0 closed .. 1 open. */
     private void slide(int panel, float f, boolean animate) {
         if (shell == null || (panel == RIGHT && right == null)) return;
@@ -289,8 +320,11 @@ abstract class Base extends Activity {
             other.animate().cancel();
             other.setTranslationX(panel == LEFT ? rightW : -panelW);
             other.setVisibility(View.INVISIBLE);
+            if (other == right) onRightHidden();
         }
+        boolean showing = p.getVisibility() != View.VISIBLE;
         p.setVisibility(View.VISIBLE);
+        if (showing && panel == RIGHT) onRightShowing();
         scrim.setVisibility(View.VISIBLE);
         float x = (panel == LEFT ? -w : w) * (1 - f);
         if (animate) {
@@ -303,7 +337,11 @@ abstract class Base extends Activity {
                 } else if (!was) onRightOpened();
             }
             p.animate().translationX(x).setDuration(200).withEndAction(() -> {
-                if (open != panel) { p.setVisibility(View.INVISIBLE); if (open == NONE) scrim.setVisibility(View.GONE); }
+                if (open != panel) {
+                    p.setVisibility(View.INVISIBLE);
+                    if (open == NONE) scrim.setVisibility(View.GONE);
+                    if (panel == RIGHT && p == right) onRightHidden();
+                }
             }).start();
             scrim.animate().alpha(f).setDuration(200).start();
         } else {
@@ -349,7 +387,10 @@ abstract class Base extends Activity {
                 float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
                 if (undecided && !dragging) {
                     float slop = Ui.dp(14);
-                    if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) undecided = false;
+                    // a finger held still past a long press (selecting text, a message's menu) is not a swipe
+                    if (startOpen == NONE && Math.abs(dx) < slop && Math.abs(dy) < slop
+                            && e.getEventTime() - e.getDownTime() > android.view.ViewConfiguration.getLongPressTimeout()) undecided = false;
+                    else if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) undecided = false;
                     else if (Math.abs(dx) > slop && Math.abs(dx) > 1.6f * Math.abs(dy)) {
                         which = startOpen == LEFT ? (dx < 0 ? LEFT : NONE)
                                 : startOpen == RIGHT ? (dx > 0 ? RIGHT : NONE)
@@ -542,11 +583,15 @@ abstract class Base extends Activity {
         if (which == NONE || shell == null || (which == RIGHT && right == null)) return;
         View v = which == LEFT ? drawer : right;
         open = which;
+        boolean showing = v.getVisibility() != View.VISIBLE;
         v.setVisibility(View.VISIBLE);
         v.setTranslationX(0);
         scrim.setVisibility(View.VISIBLE);
         scrim.setAlpha(1f);
-        if (which == RIGHT) onRightOpened();
+        if (which == RIGHT) {
+            if (showing) onRightShowing();
+            onRightOpened();
+        }
     }
 
     private void startPolling() {

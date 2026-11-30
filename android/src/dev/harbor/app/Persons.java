@@ -8,7 +8,8 @@ import android.widget.LinearLayout;
 /** Hub's Persons tab: Person Hub's people, chats and details, natively (PersonsTab / PersonsState),
  *  over the tab bar. Its data is the PC's: the routes under /v1/persons/… (ts/tabs/persons/engine.ts),
  *  on Tabs.hub(this). Every page (the list, All people, a chat, a request, the details) has the shared top bar;
- *  the people list is the tab's drawer too (its button, or a swipe right anywhere), and the tab bar stays. */
+ *  the people list is the tab's drawer too (its button, or a swipe right anywhere), and the tab bar stays. On a
+ *  person's chat, their details slide in from the right (a swipe to the left, or the chat's Details button). */
 public class Persons extends Base {
     @Override
     protected void onCreate(Bundle b) {
@@ -25,6 +26,7 @@ public class Persons extends Base {
         setContentView(page);
         PersonsState ps = PersonsState.cur;
         installTab(Tabs.PERSONS, ps.drawer());
+        ps.syncSide(); // a chat already up gets its details drawer
         ps.navigated = this::closeDrawer;
         // Right after a live restart (Swap) or a crash: the page, its draft and place, an open side panel.
         if (b == null && getIntent().hasExtra("live.pv")) ps.restore(liveState(getIntent()));
@@ -68,6 +70,22 @@ public class Persons extends Base {
         if (pid == null || pid.isEmpty() || ps == null) return;
         i.removeExtra("person");
         ps.openChat(pid, i.getStringExtra("section"));
+    }
+
+    // A person's chat: their details are the right-side drawer (PersonsState.side), a swipe to the left away.
+    @Override
+    void onRightShowing() {
+        PersonsState ps = PersonsState.cur;
+        if (ps != null && ps.a == this) ps.sideShowing();
+    }
+
+    @Override
+    void onRightOpened() { onRightShowing(); }
+
+    @Override
+    void onRightHidden() {
+        PersonsState ps = PersonsState.cur;
+        if (ps != null && ps.a == this) ps.sideHidden();
     }
 
     @Override

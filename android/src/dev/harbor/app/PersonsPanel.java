@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-/** A person's details, full screen over their chat (Person Hub's PersonPanel on the phone): the
+/** A person's details, a drawer sliding over their chat from the right (Person Hub's PersonPanel on the phone): the
  *  big avatar and name (a tap renames), their SpokPay stores (a tap opens the site), socials with the latest uploads, notes, and Delete.
  *  Settle / Unsettle is in the person's long-press menu (PersonsHome.menu). GET/PATCH/DELETE
  *  /v1/persons/person/{id}. */
@@ -48,10 +48,12 @@ final class PersonsPanel {
         view = Ui.col(a);
         view.setBackgroundColor(Ui.BG);
         view.setClickable(true);
-        // A sub-page of the chat: the shared top bar with a back arrow in the side-panel button's place.
-        TextView x = Ds.backButton(a, v -> p.back());
-        x.setContentDescription("Back to the chat");
-        view.addView(Ds.topBar(a, x, "Details").view, Ui.fill());
+        // The chat's right-side drawer (PersonsState.side): the shared top bar, Link with… (the desktop's ⋯ › Link with…)
+        // and Close on the right.
+        Ds.TopBar bar = Ds.topBar(a, null, "Details");
+        bar.action(Ui.I_LINK, "Link with…", v -> PersonsLink.pick(p, pid));
+        bar.action(Ui.I_X, "Close", v -> p.closePanel());
+        view.addView(bar.view, Ui.fill());
         ScrollView sv = new ScrollView(a);
         body = Ui.col(a);
         body.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(32));
@@ -108,18 +110,101 @@ final class PersonsPanel {
         });
     }
 
-    /** Their SpokPay stores, one card each: a tap opens the store's site. None: nothing. */
+    /** Their SpokPay stores, one card each: a tap opens the store's site. Their Blox Survivors partnership isn't a store
+     *  (the desktop's splitBlox): it hangs under the first store's card as a tab (bloxTab), and is a card of its own only
+     *  when they have no store. None: nothing. */
     private void drawStores() {
         if (stores == null) return;
         stores.removeAllViews();
-        List<JSONObject> list = PersonsHome.objs(PersonsUi.arr(data, "storeCards"));
-        if (list.isEmpty()) return;
+        List<JSONObject> list = new ArrayList<>();
+        JSONObject blox = null;
+        for (JSONObject s : PersonsHome.objs(PersonsUi.arr(data, "storeCards"))) {
+            if ("blox".equals(PersonsUi.s(s, "kind"))) { if (blox == null) blox = s; }
+            else list.add(s);
+        }
+        if (list.isEmpty() && blox == null) return;
         stores.addView(label(list.size() > 1 ? "Stores (" + list.size() + ")" : "Stores"));
+        if (list.isEmpty()) {
+            stores.addView(store(blox), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+            return;
+        }
         boolean fold = !allStores && list.size() > STORES_SHOWN;
-        for (JSONObject s : fold ? list.subList(0, STORES_SHOWN) : list)
-            stores.addView(store(s), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+        List<JSONObject> shown = fold ? list.subList(0, STORES_SHOWN) : list;
+        for (int i = 0; i < shown.size(); i++) {
+            if (i == 0 && blox != null) {
+                LinearLayout g = Ui.col(a);
+                g.addView(store(shown.get(0)), Ui.fill());
+                // the tab: narrower than the card (inset by its corner radius), its top on the card's bottom edge
+                g.addView(bloxTab(blox), Ui.margins(new LinearLayout.LayoutParams(-1, Ui.dp(36)), 20, 0, 20, 0));
+                stores.addView(g, Ui.margins(Ui.fill(), 0, 0, 0, 8));
+            } else stores.addView(store(shown.get(i)), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+        }
         if (!fold) return;
         stores.addView(Ds.chip(a, "Show all " + list.size(), false, v -> { allStores = true; drawStores(); }), Ui.wrap());
+    }
+
+    /** Their Blox Survivors partnership hung under the store's card like a drawer's tab (the desktop's BloxTab): rounded
+     *  below only, no top edge of its own; the game's icon, its name, the link without https:// and the open icon. A tap opens it. */
+    private View bloxTab(JSONObject s) {
+        String name = PersonsUi.s(s, "name"), url = PersonsUi.s(s, "url");
+        float r = Ui.dp(12);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(Ui.G100);
+        g.setStroke(Math.max(1, Ui.dp(1)), Ui.LINE);
+        g.setCornerRadii(new float[] { 0, 0, 0, 0, r, r, r, r });
+        android.graphics.drawable.LayerDrawable bg = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] { g });
+        bg.setLayerInset(0, 0, -Ui.dp(2), 0, 0); // its top stroke falls outside: the card's edge is the seam
+        android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
+        mask.setColor(0xffffffff);
+        mask.setCornerRadii(new float[] { 0, 0, 0, 0, r, r, r, r });
+        LinearLayout t = Ui.row(a);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(Ui.dp(10), 0, Ui.dp(12), 0);
+        t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.dark ? 0x33ffffff : 0x1f000000), bg, mask));
+        android.graphics.Bitmap icon = bloxIcon(a);
+        if (icon != null) {
+            ImageView iv = new ImageView(a);
+            iv.setImageBitmap(icon);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(Ui.round(Ui.G200, 0, 5));
+            iv.setClipToOutline(true);
+            t.addView(iv, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        } else {
+            TextView ini = Ui.text(a, PersonsUi.s(s, "initials"), 9, Ui.G900);
+            ini.setGravity(Gravity.CENTER);
+            ini.setBackground(Ui.round(Ui.G200, 0, 5));
+            t.addView(ini, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        }
+        t.addView(Ui.text(a, name, 13, Ui.FG), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+        TextView sub = Ui.text(a, PersonsUi.s(s, "sub"), 13, Ui.G600);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        t.addView(sub, Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 8, 0));
+        t.addView(Ui.icon(a, Ui.I_EXTERNAL, 13, Ui.G600), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+        if (!url.isEmpty()) t.setOnClickListener(v -> Ui.openUrl(a, url));
+        t.setContentDescription("Open " + name);
+        return t;
+    }
+
+    private static android.graphics.Bitmap bloxPx;
+    private static boolean bloxRead;
+
+    /** The Blox Survivors game's icon (assets/logos/blox-survivors.rgba, the desktop's: square RGBA); null if it can't be read. */
+    static android.graphics.Bitmap bloxIcon(Activity c) {
+        if (bloxRead) return bloxPx;
+        bloxRead = true;
+        try (java.io.InputStream in = Ui.asset(c, "logos/blox-survivors.rgba")) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+            byte[] d = o.toByteArray();
+            int side = (int) Math.round(Math.sqrt(d.length / 4.0));
+            if (side <= 0 || side * side * 4 != d.length) return null;
+            int[] px = new int[side * side];
+            for (int i = 0; i < px.length; i++) px[i] = (d[i * 4 + 3] & 0xff) << 24 | (d[i * 4] & 0xff) << 16 | (d[i * 4 + 1] & 0xff) << 8 | (d[i * 4 + 2] & 0xff);
+            bloxPx = android.graphics.Bitmap.createBitmap(px, side, side, android.graphics.Bitmap.Config.ARGB_8888);
+        } catch (Exception ignored) { }
+        return bloxPx;
     }
 
     private View store(JSONObject s) {
@@ -129,7 +214,15 @@ final class PersonsPanel {
         ini.setGravity(Gravity.CENTER);
         ini.setBackground(Ui.round(Ui.G200, 0, 8));
         logo.addView(ini, new FrameLayout.LayoutParams(-1, -1));
-        if (!icon.isEmpty()) {
+        android.graphics.Bitmap game = "blox".equals(PersonsUi.s(s, "kind")) ? bloxIcon(a) : null;
+        if (game != null) {
+            ImageView iv = new ImageView(a);
+            iv.setImageBitmap(game);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(Ui.round(0, 0, 8));
+            iv.setClipToOutline(true);
+            logo.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        } else if (!icon.isEmpty()) {
             ImageView iv = new ImageView(a);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setBackground(Ui.round(0, 0, 8));
@@ -223,11 +316,12 @@ final class PersonsPanel {
         body.addView(stores, Ui.fill());
         drawStores();
 
-        // Linked: people linked into this one (one chat over all their channels); Link… adds, Unlink splits one back out
-        {
-            List<JSONObject> linked = PersonsHome.objs(PersonsUi.arr(data, "linked"));
+        // Linked: people linked into this one (one chat over all their channels), only when there are some (the desktop's
+        // LINKED); Link with… is always in the top bar (the desktop's ⋯), Unlink splits one back out
+        List<JSONObject> linked = PersonsHome.objs(PersonsUi.arr(data, "linked"));
+        if (!linked.isEmpty()) {
             LinearLayout lh = Ui.row(a);
-            lh.addView(label(linked.isEmpty() ? "Linked" : "Linked (" + linked.size() + ")"), Ui.weight());
+            lh.addView(label("Linked (" + linked.size() + ")"), Ui.weight());
             TextView link = Ui.text(a, "+ Link with…", 14, Ui.FG);
             link.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(4), Ui.dp(6));
             link.setOnClickListener(v -> PersonsLink.pick(p, pid));
@@ -247,7 +341,6 @@ final class PersonsPanel {
                 r.addView(Ds.chip(a, "Unlink", false, v -> PersonsLink.unlink(p, pid, lid, ln, this::load)));
                 body.addView(r, Ui.fill());
             }
-            if (linked.isEmpty()) body.addView(Ui.text(a, "The same person on another channel? Link them: one chat for all.", 13, Ui.G700), Ui.margins(Ui.fill(), 0, 0, 0, 10));
         }
 
         // Socials.

@@ -44,6 +44,10 @@ final class PersonsState {
     PersonsList list;
     PersonsChat chat;
     PersonsPanel panel;
+    /** The chat's right-side drawer (Base's right panel) while a person's chat is the page in front: their details
+     *  (`panel`) are made in it when it starts to slide out (a swipe to the left, or the chat's Details button) and
+     *  dropped when it's out of sight again. Null on a screen that isn't Base (details then fill the screen). */
+    private FrameLayout side;
     /** A SpokPay site request's pane (the SpokPay section's Site requests). */
     PersonsSr sr;
 
@@ -217,12 +221,52 @@ final class PersonsState {
     private void push(View v) {
         if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
         root.addView(v, new FrameLayout.LayoutParams(-1, -1));
+        syncSide();
         PersonsTab.changed();
     }
 
     private void pop(View v) {
         keyboard(false);
         root.removeView(v);
+        syncSide();
+        PersonsTab.changed();
+    }
+
+    private Base base() { return a instanceof Base ? (Base) a : null; }
+
+    /** The details drawer belongs to the chat while it's the page in front (not under a site request or All people). */
+    void syncSide() {
+        Base b = base();
+        if (b == null) return;
+        boolean front = chat != null && root.getChildCount() > 0 && root.getChildAt(root.getChildCount() - 1) == chat.view;
+        if (!front) {
+            b.setRight(null);
+            side = null;
+            return;
+        }
+        if (side == null) {
+            side = new FrameLayout(a);
+            side.setBackgroundColor(Ui.BG);
+            side.setClickable(true); // taps never fall through to the chat
+        }
+        b.setRight(side);
+    }
+
+    /** The drawer starts to show: the person's details are made in it (once per opening). */
+    void sideShowing() {
+        if (side == null || chat == null || panel != null) return;
+        panel = new PersonsPanel(this, chat.pid, chat.section);
+        side.addView(panel.view, new FrameLayout.LayoutParams(-1, -1));
+        PersonsTab.changed();
+    }
+
+    /** The drawer is out of sight: its details go (their notes are saved). */
+    void sideHidden() {
+        if (panel == null || side == null || panel.view.getParent() != side) return;
+        panel.close();
+        side.removeView(panel.view);
+        panel = null;
+        keyboard(false);
         PersonsTab.changed();
     }
 
@@ -249,14 +293,19 @@ final class PersonsState {
     }
 
     void closeChat() {
-        if (panel != null) closePanel();
-        if (chat == null) return;
-        chat.close();
-        pop(chat.view);
+        if (chat == null) { closePanel(); return; }
+        PersonsChat c = chat;
         chat = null;
+        sideHidden();
+        if (panel != null) closePanel();
+        c.close();
+        pop(c.view); // its drawer goes with it (syncSide)
     }
 
+    /** Their details: the chat's right-side drawer slides out (a full screen where there's no drawer). */
     void openPanel(String id, String section) {
+        Base b = base();
+        if (b != null && side != null && chat != null && chat.pid.equals(id)) { b.openRight(); return; }
         if (panel != null) return;
         panel = new PersonsPanel(this, id, section);
         push(panel.view);
@@ -264,6 +313,12 @@ final class PersonsState {
 
     void closePanel() {
         if (panel == null) return;
+        if (side != null && panel.view.getParent() == side) {
+            Base b = base();
+            if (b != null && b.rightOpen()) b.closeDrawer(); // slides away; sideHidden once it's out of sight
+            else sideHidden();
+            return;
+        }
         panel.close();
         pop(panel.view);
         panel = null;

@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons on the phone: the person's details slide in from the right, Blox Survivors hangs under the store.** In a
+  person's chat a swipe to the left (from just inside the right edge, or anywhere with clear sideways intent; Android's
+  back gesture keeps the edge itself) pulls their details over the chat as a right-side drawer that follows the finger;
+  a swipe back, the scrim, Close or Back closes it (the Details button opens it too). A finger held still for a long
+  press never starts it, so text selection and message menus stay. Their Blox Survivors partnership is a tab under
+  their first store's card, as on the PC (the game's icon, the link, Stores counts SpokPay stores only). Linked shows
+  only when someone is linked; Link with… is in the details' top bar.
 - **Persons: Blox Survivors hangs under the store's card.** A person's Blox Survivors partnership is a smaller tab
   attached below their (first) store's card, with the game's icon, the link without https:// and the open icon; it no
   longer counts as a store (STORES (1)). With no store it is a card of its own.
