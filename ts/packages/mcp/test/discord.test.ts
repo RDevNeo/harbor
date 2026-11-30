@@ -8,7 +8,6 @@ import { PassThrough } from "node:stream";
 import { type HubCall, call as gated, callTool as call, decode, fromDiscord, notes, OFF, phoneInfo, sendFiles, serve, tools } from "../src/discord.ts";
 import { TOOLS } from "../src/discordtools.ts";
 import { integrations, token } from "../src/apps.ts";
-import "../src/wire.ts";
 import type { Json } from "../src/discordjson.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "discord-app-"));
@@ -41,8 +40,15 @@ test("off: every tool answers why, through the server too, and turns get it in p
   input.end();
   await done;
   expect(JSON.parse(out).result).toEqual({ content: [{ type: "text", text: OFF }], isError: true });
-  expect([integrations.discord!.signedIn(), await token("discord")]).toEqual([false, ""]);
-  await expect(integrations.discord!.login(new AbortController().signal, () => {})).rejects.toThrow("off for now");
+  // (wired as the app does, and taken back: the other test files share these)
+  const was = { ...integrations };
+  await import("../src/wire.ts");
+  const wired = integrations.discord!;
+  const tok = await token("discord");
+  for (const k of Object.keys(integrations) as (keyof typeof integrations)[]) delete integrations[k];
+  Object.assign(integrations, was);
+  expect([wired.signedIn(), wired.available?.(), tok]).toEqual([false, true, ""]);
+  await expect(wired.login(new AbortController().signal, () => {})).rejects.toThrow("off for now");
   expect(phoneInfo()).toMatchObject({ off: true, account: null, captcha: null, signin: { active: false, qr: null } });
 });
 

@@ -292,7 +292,7 @@ final class PersonsHome {
         if (mine.isEmpty()) return;
         // No connection chips under the heads (Settings has the connections); only a sign-in waiting for its QR code.
         for (JSONObject c : mine) {
-            if (!PersonsUi.s(c, "qr").isEmpty() || ("signing-in".equals(PersonsUi.s(c, "status")) && "discord".equals(PersonsUi.s(c, "kind")))) {
+            if (!PersonsUi.s(c, "qr").isEmpty()) {
                 Item q = new Item(QR);
                 q.text = PersonsUi.s(c, "label");
                 q.conns = Collections.singletonList(c);
@@ -365,20 +365,26 @@ final class PersonsHome {
     private View itemView(Item it) {
         switch (it.kind) {
             case HEAD: {
-                return Ds.inset(a, Ds.sectionHead(a, it.text, it.open, it.unread, v -> { p.flip("closed", it.key); p.redrawHomes(); }), 0);
+                LinearLayout h = Ds.sectionHead(a, it.text, it.open, it.unread, v -> { p.flip("closed", it.key); p.redrawHomes(); });
+                if (isSection(it.section)) {
+                    TextView plus = Ui.icon(a, Ui.I_PLUS, 16, Ui.G700);
+                    plus.setGravity(android.view.Gravity.CENTER);
+                    plus.setContentDescription("Add to " + it.text + ", or choose its accounts");
+                    plus.setOnClickListener(v -> PersonsAccounts.plus(p, it.section, it.stores));
+                    h.addView(plus, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(32)), 4, 0, 0, 0));
+                }
+                return Ds.inset(a, h, 0);
             }
             case QR: {
-                // a sign-in by QR code: Discord's (scanned in the Discord app on another phone) or WhatsApp's link
+                // WhatsApp's link by QR code
                 JSONObject cn = it.conns.get(0);
                 String kind = PersonsUi.s(cn, "kind"), cid = PersonsUi.s(cn, "id"), note = PersonsUi.s(cn, "error");
-                boolean dc = "discord".equals(kind);
                 LinearLayout c = Ds.card(a);
                 LinearLayout t = Ui.row(a);
                 t.addView(PersonsUi.channel(a, kind, 18), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)), 0, 0, 8, 0));
-                t.addView(Ui.bold(a, dc ? "Sign in to Discord" : "Link WhatsApp", 15, Ui.FG));
+                t.addView(Ui.bold(a, "Link WhatsApp", 15, Ui.FG));
                 c.addView(t);
-                c.addView(Ui.text(a, (dc ? "Scan this code in the Discord app of that account (You › Scan QR code), then confirm there."
-                        : "On the phone with that WhatsApp: Settings › Linked devices › Link a device, then scan this code.") + (note.isEmpty() ? "" : "\n" + note), 13, Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 8));
+                c.addView(Ui.text(a, "On the phone with that WhatsApp: Settings › Linked devices › Link a device, then scan this code." + (note.isEmpty() ? "" : "\n" + note), 13, Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 8));
                 android.graphics.Bitmap bm = qrBitmap(cn.optJSONArray("qrRows"));
                 if (bm != null) {
                     android.widget.ImageView iv = new android.widget.ImageView(a);

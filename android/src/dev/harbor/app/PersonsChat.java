@@ -62,8 +62,6 @@ final class PersonsChat {
     private final ChatFlow.DayPill dayPill;
     /** The first render with the chat's messages placed it (where it was left, its unread line, else its end). */
     private boolean positioned;
-    /** Add friend tapped: the friend request is on its way. */
-    private boolean friending;
     /** How many times placeFirst ran (a correction queued before it is let go). */
     private int placed;
     /** The chat is at its end and stays there while its content grows (pictures and AI notes lay out after the first
@@ -657,22 +655,19 @@ final class PersonsChat {
             sw.setOnClickListener(v -> switchAccount(accounts));
             bar.actions.addView(sw, Ui.margins(Ui.wrap(), 4, 0, 4, 0));
         }
-        // Discord, not friends yet: Add friend (a DM to a stranger with no shared server bounces); Request sent waits
-        String rel = PersonsUi.s(data, "relation");
-        if (!rel.isEmpty() && !"friend".equals(rel) && !"blocked".equals(rel)) {
-            boolean sent = "sent".equals(rel);
-            String label = sent ? "Request sent" : friending ? "Sending…" : "incoming".equals(rel) ? "Accept friend" : "Add friend";
+        // Discord, while they haven't written here: Add friend opens their profile in Discord, where the user adds them
+        String who = PersonsUi.s(data, "peer");
+        if ("none".equals(PersonsUi.s(data, "relation")) && who.matches("\\d{15,21}")) {
             LinearLayout fr = Ui.row(a);
             fr.setGravity(Gravity.CENTER_VERTICAL);
             fr.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(12), Ui.dp(6));
             fr.setBackground(Ui.press(Ui.CARD, Ui.LINE, 16));
-            fr.addView(Ui.icon(a, sent ? Ui.I_USER_CHECK : Ui.I_PLUS, 14, Ui.FG), new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14)));
-            TextView ft = Ui.bold(a, label, 13, Ui.FG);
+            fr.addView(Ui.icon(a, Ui.I_PLUS, 14, Ui.FG), new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14)));
+            TextView ft = Ui.bold(a, "Add friend", 13, Ui.FG);
             ft.setPadding(Ui.dp(5), 0, 0, 0);
             fr.addView(ft);
-            fr.setContentDescription(label);
-            if (sent || friending) fr.setAlpha(0.5f);
-            else fr.setOnClickListener(v -> addFriend());
+            fr.setContentDescription("Add friend: opens their profile in Discord");
+            fr.setOnClickListener(v -> openInDiscord("/users/" + who));
             bar.actions.addView(fr, Ui.margins(Ui.wrap(), 4, 0, 4, 0));
         }
         bar.action(Ui.I_PANEL_RIGHT, "Details", v -> p.openPanel(pid, section));
@@ -685,35 +680,7 @@ final class PersonsChat {
         } else typingLine.setVisibility(View.GONE);
     }
 
-    /** Add friend (Discord): a friend request to the person, sent by the PC; the tap is the user's go-ahead. When
-     *  Discord wants a captcha, Hub shows none: their profile opens in Discord's app, where the person adds them. */
-    private void addFriend() {
-        if (friending || p.hub == null) return;
-        friending = true;
-        header();
-        JSONObject b = PersonsUi.put(new JSONObject(), "section", section);
-        String ac = acctId();
-        if (ac != null) PersonsUi.put(b, "account", ac);
-        String path = base() + "/friend";
-        Ui.bg(a, () -> {
-            try {
-                return p.hub.call("POST", path, b);
-            } catch (Exception e) {
-                return PersonsUi.put(PersonsUi.put(new JSONObject(), "ok", false), "error", Hub.why(e));
-            }
-        }, r -> {
-            friending = false;
-            String where = r.optString("open", "");
-            if (where.startsWith("/")) {
-                Ui.toast(a, r.optString("error", "Discord wants a captcha: finish adding them in the Discord app."));
-                openInDiscord(where);
-            } else if (!r.optBoolean("ok", false)) Ui.toast(a, r.optString("error", "The friend request didn't go"));
-            else Ui.toast(a, "friend".equals(r.optString("relation")) ? "You're friends on Discord now" : "Friend request sent");
-            load(false);
-        });
-    }
-
-    /** A Discord path ("/users/<id>", "/channels/@me/<id>") opened in Discord's app when it's installed (it takes
+    /** A Discord path ("/users/<id>") opened in Discord's app when it's installed (it takes
      *  discord.com links), else in the browser. */
     private void openInDiscord(String path) {
         String url = "https://discord.com" + path;
@@ -835,7 +802,7 @@ final class PersonsChat {
         }
         if (msgs.isEmpty() && ai.length() == 0 && pending.isEmpty()) {
             String s = loadError != null ? loadError : data == null ? "" : acctId() == null
-                    ? noChannel("No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section's + menu on the PC, and give them that identifier.")
+                    ? noChannel("No channel to talk to them here: choose an account in the section's +, and give them that identifier.")
                     : "No messages yet.";
             boolean err = loadError != null;
             want.add(keep(next, nextSig, "empty", err + s, () -> {
@@ -1472,17 +1439,17 @@ final class PersonsChat {
         String err = PersonsUi.s(o, "error");
         // not sent: why (Discord's "not friends, no shared server…"), then Tap to retry
         boolean why = !err.isEmpty() && !"not sent".equalsIgnoreCase(err);
-        // Discord's captcha: the DM opens in Discord's app (Hub never shows a captcha), where it's sent
-        String open = PersonsUi.s(o, "open");
-        TextView st = err.isEmpty() ? ticks("pending") : Ui.text(a, "⚠ " + (why ? err : "Not sent") + (open.isEmpty() ? " · Tap to retry" : " · Tap to open in Discord"), 11.5f, Ui.RED);
+        TextView st = err.isEmpty() ? ticks("pending") : Ui.text(a, "⚠ " + (why ? err : "Not sent") + " · Tap to retry", 11.5f, Ui.RED);
         if (why) { st.setMaxWidth(maxW() - Ui.dp(24)); st.setGravity(Gravity.END); }
         b.addView(st, Ui.margins(endWrap(), 0, 2, 0, 0));
         if (!err.isEmpty()) {
             b.setBackground(Ui.round(Ui.G100, Ui.RED, 18));
-            if (open.isEmpty()) b.setOnClickListener(v -> retry(o));
-            else b.setOnClickListener(v -> openInDiscord(open));
+            // nobody knows whether it went: sending it again is asked first
+            if (!o.optBoolean("unsure")) b.setOnClickListener(v -> retry(o));
+            else b.setOnClickListener(v -> Ui.dialog(a).setTitle("Send it again?").setMessage("It may have been sent already. Check the chat in Discord first.")
+                    .setPositiveButton("Send again", (d, w) -> retry(o)).setNegativeButton("Cancel", null).show());
             b.setOnLongClickListener(v -> { pending.remove(o); render(); return true; });
-            b.setContentDescription("Not sent: " + err + (open.isEmpty() ? ". Tap to retry" : ". Tap to open in Discord") + ", long-press to remove.");
+            b.setContentDescription("Not sent: " + err + ". Tap to retry, long-press to remove.");
         }
         wrap.addView(b, Ui.wrap());
         return wrap;
@@ -1727,8 +1694,12 @@ final class PersonsChat {
         String k = kind();
         String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "Discord";
         String what = "gmail".equals(k) ? "email address" : "whatsapp".equals(k) ? "WhatsApp number" : "instagram".equals(k) ? "Instagram account" : "Discord account";
-        if (ac == null) return noChannel("No channel to talk to " + name() + " here: connect Discord, Gmail or WhatsApp on the PC, and give them that identifier.");
+        if (ac == null) return noChannel("No channel to talk to " + name() + " here: choose an account in the section's +, and give them that identifier.");
         if (PersonsUi.s(data, "peer").isEmpty()) return "Add their " + what + " on the PC (Edit) to message them here.";
+        if (!ac.optBoolean("connected", true) && "discord".equals(k)) {
+            String e = PersonsUi.s(ac, "error");
+            return (e.isEmpty() ? "Discord isn't connected" : e) + ". You can still read this chat.";
+        }
         if (!ac.optBoolean("connected", true)) return "Sign in to " + app + " on the PC to message.";
         return null;
     }
@@ -1799,8 +1770,10 @@ final class PersonsChat {
         blocked.setVisibility(blockedNow ? View.VISIBLE : View.GONE);
         edit.setVisibility(blockedNow ? View.GONE : View.VISIBLE);
         String k = kind();
+        // whose Discord account it goes from: always said
+        String from = data == null ? "" : PersonsUi.s(data, "from").replaceFirst("^Discord( · )?", "");
         edit.setHint(toAi ? (forwarded != null ? "Ask about this message (empty: \u201cWhat should I reply to this?\u201d)" : "Tell the AI what to do about " + n)
-                : "gmail".equals(k) ? "Email " + n + "…" : "Message " + n + (k.isEmpty() ? "" : " on " + PersonsUi.kindLabel(k)));
+                : "gmail".equals(k) ? "Email " + n + "…" : "Message " + n + (k.isEmpty() ? "" : " on " + PersonsUi.kindLabel(k)) + (from.isEmpty() ? "" : " as " + from));
         // attach (photos to the person), the switch, send
         attach.setVisibility(toAi ? View.GONE : View.VISIBLE);
         attach.setEnabled(!blockedNow && a instanceof Base);
@@ -2024,19 +1997,23 @@ final class PersonsChat {
         JSONObject b = pend.optJSONObject("body");
         boolean subj = pend.optBoolean("subj");
         if (b == null) return;
-        String path = base() + "/send";
+        String path = base() + "/send", sendKind = kind();
         Ui.pool.execute(() -> {
-            String err = null, where = "";
+            String err = null;
+            boolean lost = false;
             try {
                 JSONObject r = p.hub.call("POST", path, b, 90_000);
                 if (!r.optBoolean("ok", true)) {
                     err = r.optString("error", "not sent");
-                    // Discord's captcha: where to open it in Discord's app
-                    String o = r.optString("open", "");
-                    if (o.startsWith("/")) where = o;
+                    lost = r.optBoolean("unsure");
                 }
-            } catch (Exception e) { err = Hub.why(e); }
-            String fe = err, fw = where;
+            } catch (Exception e) {
+                err = Hub.why(e);
+                // the PC may have sent it
+                lost = "discord".equals(sendKind);
+            }
+            String fe = err;
+            boolean unsure = lost;
             Ui.main.post(() -> {
                 if (closed || a.isDestroyed()) {
                     if (fe != null) Ui.toast(a, "Not sent: " + fe);
@@ -2048,7 +2025,7 @@ final class PersonsChat {
                     load(false);
                 } else {
                     PersonsUi.put(pend, "error", fe);
-                    if (!fw.isEmpty()) PersonsUi.put(pend, "open", fw);
+                    if (unsure) PersonsUi.put(pend, "unsure", true);
                     render();
                     Ui.toast(a, "Not sent: " + fe);
                 }
@@ -2059,7 +2036,7 @@ final class PersonsChat {
     private void retry(JSONObject pend) {
         if (pend.optJSONObject("body") == null) return;
         pend.remove("error");
-        pend.remove("open");
+        pend.remove("unsure");
         toBottom = true;
         render();
         deliver(pend);
