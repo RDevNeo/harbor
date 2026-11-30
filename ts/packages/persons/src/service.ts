@@ -119,7 +119,8 @@ export interface AccountInfo {
   default: boolean;
   /** Every section that uses it. */
   sections: SectionId[];
-  /** Its sign-ins (more than one: which to use must be said). */
+  /** The sign-in a section that starts to use it gets: the one its other sections use most (one, even when the account has
+   *  several sign-ins here, e.g. two linked WhatsApp devices of one number, so the picker offers the account once). */
   runtimes: string[];
   /** The user's own, at Discord's sign-in page: its picture can be asked for. */
   canSignIn: boolean;
@@ -997,7 +998,7 @@ export class PersonsService {
           used: uses.some((u) => u.account === a.id),
           default: uses.some((u) => u.account === a.id && u.default),
           sections: this.registry.usesOf(a.id).filter((u) => u.place.type === "persons").map((u) => u.place.id as SectionId),
-          runtimes: runtimes.map((r) => r.id),
+          runtimes: preferredRuntime(runtimes, this.registry.usesOf(a.id)),
           canSignIn: kind === "discord" && isMine(a) && status.host === "login",
         };
       }),
@@ -1926,4 +1927,15 @@ export class PersonsService {
       if (key) await sleep(1500);
     }
   }
+}
+
+/** The sign-in to use for an account: the one most of its uses run on (the first one on a tie or when unused). */
+export function preferredRuntime(runtimes: readonly { id: string }[], uses: readonly { runtime: string }[]): string[] {
+  let best: string | undefined;
+  let most = -1;
+  for (const r of runtimes) {
+    const n = uses.filter((u) => u.runtime === r.id).length;
+    if (n > most) [best, most] = [r.id, n];
+  }
+  return best ? [best] : [];
 }

@@ -28,12 +28,12 @@ export interface AccountEntry {
 /** How an account is, in a word or the engine's. */
 export const accountState = (a: AccountJson): string => (a.ready ? "Connected" : a.note || "Not connected");
 
-/** The accounts of a kind a place can start to use. One with two sign-ins is offered once for each. */
+/** The accounts of a kind a place can start to use, each once: an account with several sign-ins here uses the one the
+ *  engine lists first (the one its other sections use). */
 export function accountsToAdd(list: readonly AccountJson[]): AccountEntry[] {
   return list
     .filter((a) => !a.used)
-    .flatMap((a) => (a.runtimes.length < 2 ? [{ a, n: 0 }] : a.runtimes.map((_, n) => ({ a, n: n + 1 }))))
-    .map(({ a, n }) => ({ label: n ? `${a.label} (sign-in ${n})` : a.label, sub: accountState(a), do: { act: "use" as const, account: a.id, ...(n ? { runtime: a.runtimes[n - 1]! } : {}) } }));
+    .map((a) => ({ label: a.label, sub: accountState(a), do: { act: "use" as const, account: a.id, ...(a.runtimes.length > 1 ? { runtime: a.runtimes[0]! } : {}) } }));
 }
 
 /** What can be done with an account the place uses. `place`: its name. */

@@ -8,8 +8,8 @@ const acc = (id: string, o: Partial<AccountJson> = {}): AccountJson => ({ id, ki
 test("the accounts to choose, with how each is; choosing only uses it", () => {
   const list = [acc("a", { used: true, default: true }), acc("b", { ready: false, note: "The MacBook is offline" })];
   expect(accountsToAdd(list)).toEqual([{ label: "b · @b", sub: "The MacBook is offline", do: { act: "use", account: "b" } }]);
-  // two sign-ins of one account: which one is the user's choice
-  expect(accountsToAdd([acc("w", { runtimes: ["w1", "w2"] })]).map((e) => e.do)).toEqual([{ act: "use", account: "w", runtime: "w1" }, { act: "use", account: "w", runtime: "w2" }]);
+  // an account with two sign-ins is offered once, with the first one
+  expect(accountsToAdd([acc("w", { runtimes: ["w1", "w2"] })]).map((e) => [e.label, e.do])).toEqual([["w · @w", { act: "use", account: "w", runtime: "w1" }]]);
 });
 
 test("an account the section uses: change it, make it the default, remove it; nothing signs out", () => {
