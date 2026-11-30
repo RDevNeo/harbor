@@ -121,13 +121,14 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
  *   `dismiss_ask` of its chat (phoneroutes.ts), which takes nothing else and shows nothing (`hideAsks`).
  * - A chat's account or PC, changed by `pin`, `use_other`, `continue_on` and `run_on`, a project's account and, from the
  *   palette, fast mode (a chat's other settings: phone.ts `settingsDenied`).
+ * - Trusting a patch, or not any more: its code runs as this PC's person (its command buttons: phoneroutes.ts).
  *
  * By the whole path, as routes match it, so one in other pieces is the same.
  */
 export function ownersOnly(call: { method: string; path: readonly string[]; body?: unknown }): boolean {
   const said = (k: string): unknown => (typeof call.body === "object" && call.body !== null ? (call.body as Record<string, unknown>)[k] : undefined);
   const at = (p: string): boolean => new RegExp(`^${p}(/|$)`).test(call.path.join("/"));
-  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET") || at("v1/chats/[^/]+/(pin|use_other|continue_on|run_on)") ||
+  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET") || at("v1/chats/[^/]+/(pin|use_other|continue_on|run_on|patches/[^/]+/trust)") ||
     (at("v1/projects/do") && said("act") === "pin_account") || (at("v1/palette/run") && String(said("id")).startsWith("act:fast:"));
 }
 

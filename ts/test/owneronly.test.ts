@@ -2,10 +2,11 @@
 // accounts, and agents' requests for keys. A whole Hub on a temp folder and its own port; made-up phones, PCs, accounts
 // and keys.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { patches } from "../packages/agents/src/index.ts";
 import { apps, machines } from "../packages/mcp/src/index.ts";
 import { type Call, newPeer, type Reply } from "../packages/net/src/index.ts";
 import { blankChat, dataDir, secrets, settingsync, Store, wssettings } from "../packages/store/src/index.ts";
@@ -153,6 +154,46 @@ test("what a chat runs with (its access, account, PC, and fast mode) is changed 
     expect<unknown>(h.engine.chat(chat.id)?.access).toBe("plan");
     expect((await call("POST", `${at}/slash`, { command: "default" })).status).toBe(200);
     for (const what of ["pin", "use_other", "continue_on", "run_on"]) expect([who, what, (await call("POST", `${at}/${what}`, {})).status === 403]).toEqual([who, what, false]);
+  }
+});
+
+test("a patch is trusted, and its commands run, by this PC and the owner's phones alone; a message and reading it stay", async () => {
+  const own = h.store.createChat({ ...blankChat(), role: "lead", name: "lead", title: "Patches" });
+  h.engine.reload();
+  const at = `v1/chats/${own.id}/patches`;
+  const dir = join(root, "home", ".hub", "patches");
+  const ran = join(root, "ran");
+  mkdirSync(dir, { recursive: true });
+  const src = `export default { name: "Made up", actions: [{ title: "Run", run: ${JSON.stringify(`echo x >> ${ran}`)} }, { title: "Say", prompt: "hello" }] };\n`;
+  writeFileSync(join(dir, "made-up.ts"), src);
+  const id = patches.hashOf(src).slice(0, 16);
+  const trusted = (): boolean => patches.isTrusted(h.store, patches.hashOf(src));
+  for (const trust of [true, false]) {
+    patches.untrust(h.store, patches.hashOf(src));
+    if (!trust) patches.trust(h.store, patches.hashOf(src));
+    await refused(`trust ${trust}`, "POST", `${at}/${id}/trust`, { trust });
+    // (in other pieces, as routes join them)
+    for (const path of [["v1", `chats/${own.id}/patches/${id}/trust`], ["v1/chats", String(own.id), "patches", id, "trust"]])
+      expect((await route("POST", "", { trust }, { token: "mate", path })).status).toBeGreaterThanOrEqual(400);
+    expect(trusted()).toBe(!trust);
+  }
+  type Shelf = { buttons: { id: string; kind: string }[] };
+  for (const [who, call] of OWNERS) {
+    expect([who, (await call("POST", `${at}/${id}/trust`, { trust: false })).status, trusted()]).toEqual([who, 200, false]);
+    expect([who, (await call("POST", `${at}/${id}/trust`, {})).status, trusted()]).toEqual([who, 200, true]);
+  }
+  const shelf = async (call: Caller): Promise<Record<string, string>> => Object.fromEntries(((await call("GET", at)).body as unknown as Shelf).buttons.map((b) => [b.kind, b.id]));
+  const b = await shelf(window);
+  await refused("command", "POST", `${at}/buttons/${b.command}`, {});
+  expect(existsSync(ran)).toBe(false);
+  for (const [who, call] of OTHERS.filter(([w]) => ["mate", "forwarded"].includes(w))) {
+    expect([who, await shelf(call)]).toEqual([who, b]);
+    expect([who, (await call("POST", `${at}/buttons/${b.message}`, {})).status]).toEqual([who, 200]);
+  }
+  let n = 0;
+  for (const [who, call] of OWNERS) {
+    expect([who, (await call("POST", `${at}/buttons/${b.command}`, {})).status]).toEqual([who, 200]);
+    expect(readFileSync(ran, "utf8")).toBe("x\n".repeat(++n));
   }
 });
 

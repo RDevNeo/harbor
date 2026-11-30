@@ -656,6 +656,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
         h.hub.touch(chat.id, false);
         return ok({ ok: true, text: "Sent." });
       }
+      if (!h.phone().isOwners(call)) return err(403, "Only this PC and its owner's own phones connected to it can run a patch's commands");
       try {
         const out = await patches.sh(chat.home === "" ? e.chatCwd(chat) : a.root, a.x.value);
         return ok({ ok: true, text: out.length > 4000 ? `…${out.slice(-4000)}` : out });

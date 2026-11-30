@@ -2810,7 +2810,8 @@ Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hi
   `POST /v1/chats/{id}/patches/{id}/trust {"trust": bool}` → `{"ok": true}` (`409` blocked, `404`
   changed: look again). `POST /v1/chats/{id}/patches/buttons/{bid}` → `{"ok": true, "text"}`: a
   command runs in the chat's folder for 10 s at most (`text`: what it printed; `409 {error}` when
-  it failed), a message is sent to the chat.
+  it failed), a message is sent to the chat. `trust`, and the button of a command, are the PC's owner's alone, on that
+  PC or their phone connected to it (`403`).
 - A lead's team: `GET /v1/chats/{id}/team` has `actions` (`stop_process`, `cancel_wakeup`,
   `wake_now`, `delete_webhook`, `settle_agent`; none for a team on another PC).
   `POST /v1/chats/{id}/team/processes/{pid}/stop`, `POST …/team/wakeups/{wid}/cancel` (or `DELETE

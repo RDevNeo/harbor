@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Patches are trusted, and their command buttons run, only by this PC's owner.** That's on this PC or the owner's own
+  phones connected to it, not through another PC. Other people still see a chat's patches and can use the buttons that
+  open a page or send a message. Nothing to update on the phone.
 - **How a chat runs is its PC's owner's to change, and a guest's turn never does more than their level allows.** A
   chat's access, account, PC and fast mode, and a project's account, change only on the chat's own PC and its owner's
   own phones connected to it. Someone else may set only the model and effort, and only in a chat they made here.

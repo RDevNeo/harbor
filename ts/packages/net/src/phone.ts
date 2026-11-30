@@ -1391,7 +1391,7 @@ export class PhoneRoutes {
   }
 
   /** A call of this PC's owner's, made here: never one another PC forwards. */
-  private isOwners(call: Call): boolean {
+  isOwners(call: Call): boolean {
     return call.from === undefined && this.sentBy(call) === null;
   }
 
