@@ -1,6 +1,6 @@
 import type { Chat, Item } from "@harbor/store";
 import * as aw from "./autowork.ts";
-import type { Engine } from "./engine.ts";
+import type { Engine, SentBy } from "./engine.ts";
 import { now } from "./paths.ts";
 import type { Account } from "./providers.ts";
 
@@ -47,7 +47,7 @@ export class Work {
   }
 
   /** A thread in `project` that runs `prompt`, led by the account picked for GitHub work (else the composer's). */
-  launch(project: number, prompt: string, composer: { account: string; model: string; effort: string }, quiet: boolean): Chat | null {
+  launch(project: number, prompt: string, composer: { account: string; model: string; effort: string }, quiet: boolean, by: SentBy | null = null): Chat | null {
     const acc = this.account(composer.account);
     if (!acc) return null;
     // The composer's model and effort go with its provider; another provider's account runs on its defaults.
@@ -60,6 +60,8 @@ export class Work {
     if (!quiet) this.e.paused.delete(project);
     // Fix and merge threads change the project: full access, whatever the composer is on.
     const chat = this.e.newThread(project, p, { account, model, effort, access: "full", device: "" });
+    // A guest's, from before its turn starts.
+    if (by !== null) this.e.host.adopt?.(chat.id, by);
     const item: Item = { kind: "user", text: p, files: [], at: now(), mentions: [], sender: "", intent: "" };
     this.e.transcript(chat.id).items.push(item);
     this.e.persist(chat.id);
@@ -67,14 +69,14 @@ export class Work {
     return chat;
   }
 
-  fixIssue(project: number, i: aw.WorkIssue, extra: string, composer: { account: string; model: string; effort: string }): Chat | null {
-    const c = this.launch(project, aw.fixPrompt(i, false, extra), composer, false);
+  fixIssue(project: number, i: aw.WorkIssue, extra: string, composer: { account: string; model: string; effort: string }, by: SentBy | null = null): Chat | null {
+    const c = this.launch(project, aw.fixPrompt(i, false, extra), composer, false, by);
     if (c) this.mark(aw.issueKey(i));
     return c;
   }
 
-  mergePr(project: number, p: aw.WorkPr, extra: string, composer: { account: string; model: string; effort: string }): Chat | null {
-    const c = this.launch(project, aw.mergePrompt(p, false, extra), composer, false);
+  mergePr(project: number, p: aw.WorkPr, extra: string, composer: { account: string; model: string; effort: string }, by: SentBy | null = null): Chat | null {
+    const c = this.launch(project, aw.mergePrompt(p, false, extra), composer, false, by);
     if (c && p.head !== "") this.mark(aw.prKey(p));
     return c;
   }

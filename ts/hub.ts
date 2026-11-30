@@ -163,7 +163,7 @@ import { chatCloud, cloudLog } from "./cloudsync.ts";
 import { carrySource, ContinueHere } from "./continuehere.ts";
 import { desktop } from "./packages/os/src/index.ts";
 
-export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
+export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
 
 export interface HubOptions {
   /** What peers and phones compare (advertised: older ones read only the first three numbers). */
@@ -778,6 +778,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       return p ? { online: p.online, dest: dest(p) } : null;
     },
     notice: (id, text) => engine?.notice(id, "users", text, GUEST_NOTICE),
+    // As the account service lists the PC with this key: a key it lists for two accounts is nobody's.
+    accountOf: (fp) => {
+      const d = account.directory();
+      const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
+      return of.size === 1 ? ([...of][0] ?? "") : "";
+    },
   });
   const detectNow = (): void => {
     if (!engine || profile.running || !(profileFull || profile.want)) return;
@@ -1113,6 +1119,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       owner: () => account.account()?.name ?? "",
     },
     selfAccount: () => account.account()?.id ?? "",
+    owners: (call) => ownersOwn(call),
+    limits: (from) => meshTurns.limitsSender(from),
     projectPlace: (repo) => projectClones.place(repo),
     projectIcon: (repo) => projectIcons.hash(repo),
     store,
@@ -1257,6 +1265,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     quietUnread: (id) => tabChats.some((w) => w.quiet(String(id))),
     turnContext: (chat, remote) => meshTurns.context(chat, remote),
     adopt: (id, from) => meshTurns.adopt(id, from),
+    ...meshTurns.hooks(),
     moving: (chat) => (move?.movingTo(chat) ?? null) !== null,
     hold: (chat, text, files, mentions) => move?.hold(chat, text, files, mentions) ?? false,
     prepare: (chat, prompt, files) => continueHere.prepare(chat, prompt, files),
@@ -1449,7 +1458,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
   phone.d.syncing = (id) => syncing.why(id);
   phone.d.move = { targetsJson: (chat) => mover.targetsJson(chat), movePc: (chat, pc, want) => mover.movePc(chat, pc, false, want ?? null) };
   phone.d.engine = {
-    linkContext: (id, text, src) => live.linkContext(id, text, src),
+    linkContext: (id, text, src, by) => live.linkContext(id, text, src, by),
     running: (id) => live.running(id),
     runningSince: (id) => live.runningSince(id),
     transcript: (id) => live.transcript(id),
@@ -1469,7 +1478,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     queuePromote: (id, q) => live.queuePromote(id, q),
     queueMove: (id, q, to) => live.queueMove(id, q, to),
-    queueUpdate: (id, q, text, mentions, editing) => live.queueUpdate(id, q, text, mentions, editing),
+    queueUpdate: (id, q, text, mentions, editing, from) => live.queueUpdate(id, q, text, mentions, editing, from),
     queueRemove: (id, q) => live.queueRemove(id, q),
     queueResume: (id) => live.queueResume(id),
     recap: (id) => live.recaps.shownFor(id),
@@ -1640,7 +1649,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     reached: (ip) => portmap.reached(ip),
     env,
   });
-  services = await startServices({ store, hub, mesh, engine: live, version: o.version, env, versionsOwn: () => ({ update: versionsOwn().update, served: versionsOwn().served }), account, composer: () => catalog.defaults(), accounts: () => accounts, ...(offline ? { hookPort: false as const } : o.hookPort === undefined ? {} : { hookPort: o.hookPort }) });
+  services = await startServices({ store, hub, mesh, guestOf: (call) => phone.guestOf(call), engine: live, version: o.version, env, versionsOwn: () => ({ update: versionsOwn().update, served: versionsOwn().served }), account, composer: () => catalog.defaults(), accounts: () => accounts, ...(offline ? { hookPort: false as const } : o.hookPort === undefined ? {} : { hookPort: o.hookPort }) });
   if (!offline) void funnel.check();
   // HARBOR_OFFLINE_LISTEN=1 (a check of an offline copy, e.g. Person Hub's engine check): the phone API listens
   // anyway (on HARBOR_LISTEN), with no mesh.

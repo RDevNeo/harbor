@@ -650,7 +650,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       const e = h.engine();
       if (a.x.kind === "prompt") {
         if (chat.home !== "") return err(409, `This chat runs on ${h.hub.mesh.nameOf(chat.home)}.`);
-        e.send(chat.id, a.x.value, { files: [], mentions: [], mode: e.followDefault() });
+        e.send(chat.id, a.x.value, { files: [], mentions: [], mode: e.followDefault(), from: h.phone().guestOf(call) });
         h.hub.touch(chat.id, false);
         return ok({ ok: true, text: "Sent." });
       }

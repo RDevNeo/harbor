@@ -434,7 +434,8 @@ export class Mesh {
       return ok({ ok: true });
     }
     const body = await this.json(r, req);
-    return this.d.app.route({ method: req.method, path: segs, query: req.query, body, token: "", device: peer, global: false });
+    const fp = from.via.kind === "tls" ? (from.via.fp ?? "") : "";
+    return this.d.app.route({ method: req.method, path: segs, query: req.query, body, token: "", device: peer, global: false, fp });
   }
 
   /** Pairings removed on another PC: their phones' tokens here go too. */

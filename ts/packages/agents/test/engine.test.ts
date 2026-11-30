@@ -1174,7 +1174,8 @@ describe("the queue (queue.rs)", () => {
     st.restore({ chats: { "4": [{ id: 9, text: "a", files: [], mentions: [], written: false }] }, held: [4] });
     expect(st.held.has(4)).toBe(true);
     expect(st.next).toBe(9);
-    expect(JSON.stringify(st.snapshot())).toBe('{"chats":{"4":[{"id":9,"text":"a","files":[],"mentions":[],"written":false,"sender":"","device":""}]},"held":[4]}');
+    // Whose it was wasn't kept then: not known ("?"), so it goes into no running turn.
+    expect(JSON.stringify(st.snapshot())).toBe('{"chats":{"4":[{"id":9,"text":"a","files":[],"mentions":[],"written":false,"sender":"","device":"","limit":"?"}]},"held":[4]}');
   });
 });
 

@@ -234,7 +234,9 @@ export interface HostPort {
   projectOf(repo: string): number | undefined;
   agentLabel(): string;
   ctx(): Json;
-  agentThread(global: boolean, start: { kind: "merge"; project: number; pr: Pr; extra: string } | { kind: "fix"; project: number; issue: Issue; extra: string }): Promise<Reply>;
+  /** Whether a call is a guest's, someone else's PC or phone (net's `PhoneRoutes.guestOf`): what it starts is limited. */
+  isGuest?(call: Call): boolean;
+  agentThread(global: boolean, start: { kind: "merge"; project: number; pr: Pr; extra: string } | { kind: "fix"; project: number; issue: Issue; extra: string }, call: Call): Promise<Reply>;
 }
 
 export interface GhDeps {
@@ -732,7 +734,7 @@ export class GhApi {
     if (!pr) return err(409, "refresh the list first");
     const project = this.deps.host.projectOf(pr.repo);
     if (project === undefined) return err(409, NOT_PROJECT);
-    return this.deps.host.agentThread(call.global, { kind: "merge", project, pr, extra: str(obj(call.body).extra) ?? "" });
+    return this.deps.host.agentThread(call.global, { kind: "merge", project, pr, extra: str(obj(call.body).extra) ?? "" }, call);
   }
 
   private async fix(call: Call, url: string | undefined): Promise<Reply> {
@@ -741,7 +743,9 @@ export class GhApi {
     if (!issue) return err(409, "refresh the list first");
     const extra = str(obj(call.body).extra) ?? "";
     const project = this.deps.host.projectOf(issue.repo);
-    if (project !== undefined) return this.deps.host.agentThread(call.global, { kind: "fix", project, issue, extra });
+    if (project !== undefined) return this.deps.host.agentThread(call.global, { kind: "fix", project, issue, extra }, call);
+    // Passed on from here, a guest's would be this PC's on that one.
+    if (this.deps.host.isGuest?.(call) === true) return err(403, "This PC doesn't start work on another PC for someone else");
     const sender: [string, string] = [`${call.device === "" ? "Phone" : call.device} via ${this.deps.mesh.me().name}`, this.deps.deviceId(call.token)];
     return this.fixAway(url, extra, str(obj(call.body).account), sender, call.global);
   }

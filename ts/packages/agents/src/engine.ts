@@ -19,10 +19,11 @@ import { alive as aliveNow } from "./procfs.ts";
 import * as procs from "./procs.ts";
 import { access as accessLevels, type Account, accountEnv, applyUsage, binStr, efforts as effortLevels, installed, type Kind, kindOf, knownAccount, short, staticModels } from "./providers.ts";
 import * as linkctx from "./linkcontext.ts";
+import { type Limit, type Origin, Origins } from "./origins.ts";
 import * as team from "./team.ts";
 import * as toolsModule from "./tools.ts";
 import { fromJson as waitFromJson, type WaitAsk, type Waiting, waitingOf } from "./waiting.ts";
-import { type FromAgent, type Intent, NOT_LANDED, PROMOTED, QueueState, type Queued, queuedItem, queuedPrompt, sentFrom, STEER, steering, type Mode, withWho } from "./queue.ts";
+import { type FromAgent, type Intent, NOT_LANDED, PROMOTED, QueueState, type Queued, queuedItem, queuedPrompt, sentFrom, STEER, steering, UNKNOWN_LIMIT, type Mode, withWho } from "./queue.ts";
 export { type FromAgent, NOT_LANDED, PROMOTED, QueueState, type Queued, queuedItem, queuedPrompt, sentFrom, STEER, type Mode } from "./queue.ts";
 import { Recaps } from "./recap.ts";
 
@@ -37,6 +38,11 @@ export interface SentBy {
   peer: string;
   name: string;
   ctx: unknown;
+  /** The forwarding PC's TLS key, as its connection showed it. */
+  fp?: string;
+  /** Someone else's phone, connected here: the account its sign-in proved. */
+  phone?: boolean;
+  acct?: string;
 }
 
 export interface EngineHost {
@@ -102,8 +108,18 @@ export interface EngineHost {
   overlays?(): string[];
   /** A chat changed project: its remembered workspace grants go (mcp's workspace.rs). */
   forgetWorkspace?(chatId: number): void;
-  /** The PC whose person runs a chat ("" for this PC's own), for who may see and message whom (net's meshctx.rs). */
-  commander?(chat: Chat): string;
+  /** The guest's limit a chat has now (its own, or its lead's), null for this PC's own person's. */
+  limitOf?(chat: Chat): Limit | null;
+  /** Something of `by`'s goes into chat `id`, whose turns are limited until it's done and this PC's person writes there
+   *  (`born`: `by`'s chat made it, so it's the same person's). Called before it goes in, and saved. */
+  limit?(id: number, by: Limit, born: boolean): void;
+  /** Something written by `from` goes into chat `id` without being a message to it (a queued message edited, context put
+   *  beside its next one). True: a guest's, and the chat is limited now. */
+  limitFrom?(id: number, from: SentBy): boolean;
+  /** Nothing that came into the chat waits or runs any more. */
+  limitSettled?(id: number): void;
+  /** This PC's own lead goes on with its sub-agent: it's unlimited again, once settled. */
+  limitFree?(id: number): void;
   homeName?(chat: Chat): string;
   /** `open_chat` on another PC (`machine`), through the mesh. */
   openElsewhere?(me: Chat, machine: string, args: unknown): Promise<string>;
@@ -173,6 +189,9 @@ interface Running {
   querying?: boolean;
   /** Steers and follow-ups this process took in, by text: Claude can echo one twice. */
   took?: string[];
+  /** The guest's limit it runs with (its key). Not there: this PC's own, or not known (picked up after a restart), so
+   *  nothing of a guest's goes into it. */
+  limit?: string;
 }
 
 /** What became of another agent's message (`Engine.deliver`). "later": a usage limit or a move to another PC; `restart`: Codex
@@ -206,6 +225,8 @@ export class Engine {
   /** Ended processes' last output, for process_logs: lead, name, how it ended, output. */
   readonly endedProcs: [number, string, string, string][] = [];
   timers: Timer[] = [];
+  /** Who left a wake-up, a process or a webhook, when it's a guest. */
+  readonly origins: Origins;
   webhooks: Webhook[] = [];
   /** Turns stopped to restart them (a Codex steer): their exit is dropped. */
   private readonly swallow = new Set<Running>();
@@ -232,6 +253,7 @@ export class Engine {
   readonly limits: limits.Limits;
 
   constructor(readonly host: EngineHost) {
+    this.origins = new Origins(host.store);
     this.reload();
     const info = (a: Account): limits.AccountInfo => ({ id: a.id, kind: a.kind.toLowerCase(), name: a.name, short: short(a), loggedIn: a.loggedIn, configDir: a.configDir, usage: a.usage, usageAt: a.usageAt ?? null, plan: a.plan, off: a.off === true });
     this.limits = new limits.Limits({
@@ -272,7 +294,7 @@ export class Engine {
         if (!c || c.role !== "sub" || c.parent === null || c.retired) return;
         this.notice(c.parent, "clock", `${c.name} ${text}`, detail);
         this.changed(c.parent);
-        if (wake) this.trigger(c.parent, `[agent ${c.name}] ${text}.\n\n${detail}`, true);
+        if (wake) this.trigger(c.parent, `[agent ${c.name}] ${text}.\n\n${detail}`, true, this.limitOf(c));
       },
     });
     this.recaps = new Recaps({
@@ -500,10 +522,12 @@ export class Engine {
   /** Context another app handed chat `id` with its link (linkcontext.ts): a folded card now ("Context from …"); the
    *  agent gets it with the user's next message, never on its own. A newer one replaces one still waiting. Null when
    *  kept, else why not (no such chat, empty, too big). */
-  linkContext(id: number, text: unknown, src: linkctx.ContextSource): string | null {
+  linkContext(id: number, text: unknown, src: linkctx.ContextSource, from: SentBy | null = null): string | null {
     if (!this.chat(id)) return "no such chat";
     const t = linkctx.cleanContext(text);
     if ("error" in t) return t.error;
+    // A guest's goes with the next message, whoever writes it.
+    if (from !== null) this.host.limitFrom?.(id, from);
     const d = linkctx.describeSource(src);
     const replaces = this.pendingLinkContext(id) !== null;
     const kept: linkctx.LinkContext = { label: d.label, source: d.source, text: t.text, at: now() };
@@ -679,6 +703,44 @@ export class Engine {
     return null;
   }
 
+  /** The guest's limit a chat has now; null: this PC's own person's. */
+  limitOf(c: Chat | null | undefined): Limit | null {
+    return c ? (this.host.limitOf?.(c) ?? null) : null;
+  }
+
+  /** What `c`'s agent leaves for later is a guest's when the chat is. */
+  originOf(c: Chat): Origin | null {
+    const by = this.limitOf(c);
+    return by === null ? null : { by, chat: c.gid };
+  }
+
+  /** A chat just made by `c`'s agent or from it has its limit, before anything starts there. */
+  born(made: Chat, c: Chat): void {
+    const by = this.limitOf(c);
+    if (by !== null) this.host.limit?.(made.id, by, true);
+  }
+
+  /** Whether a guest's message (its limit's key; undefined: this PC's own) may go into the chat's running turn: a
+   *  process keeps the sign-ins it started with, so only into one that runs as that same guest. */
+  private joins(id: number, key: string | undefined): boolean {
+    if (key === undefined) return true;
+    const at = this.turns.get(id)?.limit;
+    return at !== undefined && at !== "" && at === key;
+  }
+
+  /** Whether the running turn may read what waits for the chat, which may be a guest's. */
+  mayRead(id: number): boolean {
+    const by = this.limitOf(this.chat(id));
+    return by === null || this.turns.get(id)?.limit === by.key;
+  }
+
+  /** The chat's turn ended: whether nothing waits that came in with it (so its person may take it back by writing). */
+  private settle(id: number): void {
+    if (this.turns.has(id) || this.cutOff.has(id) || this.limits.paused.has(id) || this.limits.hitLimit(id) || this.resumes(id)) return;
+    if ((this.pending.get(id)?.length ?? 0) > 0 || this.queued(id).length > 0) return;
+    this.host.limitSettled?.(id);
+  }
+
     /** Starts one agent turn for a chat (user message, report, wake-up, webhook…). */
   startTurn(id: number, prompt: string, files: string[] = []): void {
     if (this.stopped || this.foreign(id) || this.chat(id)?.retired) return;
@@ -755,6 +817,10 @@ export class Engine {
       }
     }
     const cwd = this.chatCwd(chat);
+    // A limit that is its lead's is its own from here: it holds for this turn whatever becomes of the lead.
+    const by = this.limitOf(chat);
+    if (by !== null) this.host.limit?.(id, by, false);
+    const key = this.limitOf(chat)?.key;
     const context = this.host.turnContext?.(chat, remote !== null) ?? agent.ownContext();
     // Claude resumes sessions of its folder only: a moved chat's is brought over. Every Claude profile of this PC is
     // looked in too: a switch whose copy didn't happen (the profile was missing or renamed then) would otherwise fail
@@ -793,6 +859,7 @@ export class Engine {
     chat.updated = now();
     // Held from now, so a second prompt meanwhile waits for this turn.
     const run: Running = { turn: null, at: Date.now() };
+    if (key !== undefined) run.limit = key;
     this.turns.set(id, run);
     this.persist(id);
     const p = agent
@@ -812,6 +879,7 @@ export class Engine {
           tr.items.push({ kind: "error", text: `Could not start the agent: ${e instanceof Error ? e.message : String(e)}` });
           this.persist(id);
           this.afterTurn(id, false);
+          this.settle(id);
         },
       )
       .catch((e: unknown) => console.error(`harbor: starting a turn: ${e instanceof Error ? e.message : String(e)}`))
@@ -882,6 +950,7 @@ export class Engine {
       this.limits.limitExited(id);
       this.host.turnEnded?.(id, exited);
       this.restartExited(id);
+      this.settle(id);
       this.recaps.exited(id, exited);
     }
   }
@@ -1076,9 +1145,11 @@ export class Engine {
     this.changed(id);
   }
 
-    /** Runs `prompt` as the chat's next turn now, or after the current one. `auto`: Harbor starts it on its own (rate limited). */
-  trigger(id: number, prompt: string, auto: boolean): void {
+    /** Runs `prompt` as the chat's next turn now, or after the current one. `auto`: Harbor starts it on its own (rate
+     *  limited). `by`: a guest's, so the chat is limited from before it goes in. */
+  trigger(id: number, prompt: string, auto: boolean, by: Limit | null = null): void {
     if (this.chat(id)?.retired) return;
+    if (by !== null) this.host.limit?.(id, by, false);
     this.unsettle(id);
     if (auto && !this.countAuto(id, prompt)) return;
     if (this.turns.has(id) || this.subsBusy(id)) this.pushPending(id, prompt);
@@ -1111,16 +1182,26 @@ export class Engine {
     return chat?.role === "sub" && chat.parent !== null && this.subsOf(chat.parent).filter((s) => this.turns.has(s.id)).length >= team.MAX_RUNNING_SUBS;
   }
 
+  /** Chat `from`'s agent says something to `id`: limited from before it goes in when `from` is a guest's; this PC's own
+   *  lead has its sub-agent back. Returns the limit. */
+  told(id: number, from: number): Limit | null {
+    const by = this.limitOf(this.chat(from));
+    if (by !== null) this.host.limit?.(id, by, false);
+    else if (this.chat(id)?.parent === from) this.host.limitFree?.(id);
+    return by;
+  }
+
   /** From message_agent and message_chat: a steer is the user's steer; a queued message is also what the agent's
    *  read_messages takes. */
   deliver(id: number, text: string, by: FromAgent, mode: Mode = "queue"): Delivery {
     const prompt = `${by.tag}${text}`;
+    const lim = this.told(id, by.chat);
     if (this.chat(id)?.parent === by.chat) secrets.passAsks(this.store, id);
     this.unsettle(id);
     if (!this.turns.has(id) || this.host.moving?.(id)) {
       this.transcript(id).items.push({ kind: "message", from: by.from, to: by.to, text });
       this.persist(id);
-      this.trigger(id, prompt, true);
+      this.trigger(id, prompt, true, lim);
       if (this.turns.has(id)) return { how: "started" };
       return { how: "waiting", why: this.subsBusy(id) ? "slots" : this.paused.has(this.chat(id)?.repoId ?? 0) ? "paused" : "later" };
     }
@@ -1130,7 +1211,8 @@ export class Engine {
       return { how: "waiting", why: "paused" };
     }
     const q: Queued = { id: this.queue.id(), text, files: [], mentions: [], written: false, sender: "", device: "", intent: "", note: "", editing: "", agent: by };
-    const how = this.steering(id);
+    if (lim !== null) q.limit = lim.key;
+    const how = this.joins(id, q.limit) ? this.steering(id) : "no";
     if (mode === "steer" && how !== "no") {
       this.steer(id, q, STEER);
       if (steering(q)) return { how: "steered", restart: how === "restart" };
@@ -1145,7 +1227,7 @@ export class Engine {
   /** read_messages: the other agents' messages waiting in the chat's queue, taken out as the agent reads them now. */
   takeMessages(id: number): string[] {
     const list = this.queue.chats.get(id) ?? [];
-    const taken = list.filter((q) => q.agent && !q.written && !steering(q));
+    const taken = list.filter((q) => q.agent && !q.written && !steering(q) && this.joins(id, q.limit));
     if (taken.length === 0) return [];
     this.queue.chats.set(
       id,
@@ -1201,7 +1283,7 @@ export class Engine {
     if (chat.role === "sub" && !stopped && !this.limits.hitLimit(id) && !this.resumes(id) && chat.parent !== null) {
       const report = this.lastReply(id);
       this.notice(chat.parent, "report", reportLine(chat.name, report), report);
-      this.trigger(chat.parent, `[agent ${chat.name}] finished its turn. Its report:\n\n${report}`, true);
+      this.trigger(chat.parent, `[agent ${chat.name}] finished its turn. Its report:\n\n${report}`, true, this.limitOf(chat));
     }
     const q = this.pending.get(id);
     this.pending.delete(id);
@@ -1324,6 +1406,8 @@ export class Engine {
       return;
     }
     this.host.adopt?.(id, opts.from ?? null);
+    // (the owner's own message has none, though it may wait in a chat that is limited)
+    const limit = opts.from ? this.limitOf(this.chat(id))?.key : undefined;
     // Someone wrote to it (here, a phone or another PC): what it asked is answered, its notifications go.
     this.host.seen?.(id);
     secrets.passAsks(this.store, id);
@@ -1337,7 +1421,8 @@ export class Engine {
       if (sender !== "" && opts.who) q.who = opts.who;
       if (sender !== "" && opts.via) q.via = opts.via;
       if (sender !== "" && opts.dev) q.dev = opts.dev;
-      if ((opts.mode ?? "queue") === "steer" && this.steering(id) !== "no") this.steer(id, q, STEER);
+      if (limit !== undefined) q.limit = limit;
+      if ((opts.mode ?? "queue") === "steer" && this.joins(id, limit) && this.steering(id) !== "no") this.steer(id, q, STEER);
       else {
         this.queue.list(id).push(q);
         this.changed(id);
@@ -1566,6 +1651,7 @@ export class Engine {
       retired: false,
     });
     this.chats.push(chat);
+    this.born(chat, src);
     if (!forked) {
       const context = team.clip(items.filter((i) => i.kind !== "thinking" && i.kind !== "result").map(team.renderItem).join("\n"), 40_000);
       this.store.set(preambleKey(chat.id), `This conversation is a fork of an earlier one. Here it is so far; continue from it with the user's next message.\n\n${context}\n\n---\n\n`);
@@ -1640,8 +1726,8 @@ export class Engine {
     q.intent = intent;
     q.note = "";
     q.editing = "";
-    const how = this.steering(id);
-    if (how === "no" && !this.turns.has(id)) {
+    const how = this.joins(id, q.limit) ? this.steering(id) : "no";
+    if (!this.turns.has(id)) {
       // Not running any more: a plain new turn (that resumes a held queue, too).
       q.intent = "";
       this.queue.held.delete(id);
@@ -1678,7 +1764,7 @@ export class Engine {
 
   /** Writes steer `q` into the running Claude turn; one that can't be written goes next, said so. */
   private writeSteer(id: number, q: Queued): boolean {
-    const wrote = this.turnOf(id)?.writeNow(queuedPrompt(q, this.said(id, q.text, q.files), this.mentions(q.mentions)), q.files) ?? false;
+    const wrote = this.joins(id, q.limit) && (this.turnOf(id)?.writeNow(queuedPrompt(q, this.said(id, q.text, q.files), this.mentions(q.mentions)), q.files) ?? false);
     if (wrote) q.written = true;
     else {
       q.intent = "";
@@ -1749,7 +1835,8 @@ export class Engine {
   private deliverNext(id: number): void {
     const q = this.queued(id).find((x) => !x.written);
     const turn = this.turnOf(id);
-    if (!q || !turn) return;
+    // A guest's waits for a turn of its own (this one ends, and the queue goes on).
+    if (!q || !turn || !this.joins(id, q.limit)) return;
     // A steer that waited for a request that never came: it is simply the next message.
     q.intent = "";
     if (turn.write(queuedPrompt(q, this.said(id, q.text, q.files), this.mentions(q.mentions)), q.files)) {
@@ -1847,9 +1934,13 @@ export class Engine {
     return moved;
   }
 
-  queueUpdate(id: number, qid: number, text: string | null, mentions: Mention[] | null, editing: string | null): boolean {
+  /** `from`: edited on another PC or someone else's phone, so what it says now may be a guest's. */
+  queueUpdate(id: number, qid: number, text: string | null, mentions: Mention[] | null, editing: string | null, from: SentBy | null = null): boolean {
     const q = this.queue.find(id, qid);
     if (!q || q.written) return false;
+    if (from !== null && (text !== null || mentions !== null)) {
+      if (this.host.limitFrom?.(id, from) === true) q.limit = this.limitOf(this.chat(id))?.key ?? UNKNOWN_LIMIT;
+    }
     if (text !== null) q.text = text;
     if (mentions !== null) q.mentions = mentions;
     if (editing !== null) q.editing = editing;
@@ -2222,21 +2313,25 @@ export class Engine {
     this.store.deleteProc(p.id);
     procs.cleanup(p.log);
     const how = e.code === 0 ? "finished" : e.code !== null ? `exited with code ${e.code}` : "was stopped";
+    const by = this.origins.get("proc", p.id)?.by ?? null;
+    this.origins.set("proc", p.id, null);
     this.notice(p.lead, "process", `${p.name} ${how}`, tail);
     this.dropEnded(p.lead, p.name);
     this.endedProcs.push([p.lead, p.name, how, kept]);
     if (this.endedProcs.length > 20) this.endedProcs.shift();
-    this.trigger(owner, `[process ${p.name}] ${how}. Last output:\n${tail}`, true);
+    this.trigger(owner, `[process ${p.name}] ${how}. Last output:\n${tail}`, true, by);
   }
 
   /** Fires due wake-ups; returns ms until the next one (null: none). */
   fireTimers(): number | null {
     const t = now();
     for (const timer of this.timers.filter((x) => x.at <= t)) {
+      const by = this.origins.get("timer", timer.id)?.by ?? null;
       this.store.deleteTimer(timer.id);
+      this.origins.set("timer", timer.id, null);
       this.timers = this.timers.filter((x) => x.id !== timer.id);
       this.notice(timer.chatId, "wake", "Woke up", timer.reason);
-      this.trigger(timer.chatId, `[wake] You asked to be woken up now. Reason: ${timer.reason}`, true);
+      this.trigger(timer.chatId, `[wake] You asked to be woken up now. Reason: ${timer.reason}`, true, by);
     }
     if (this.timers.length === 0) return null;
     return Math.max(1, Math.min(...this.timers.map((x) => x.at)) - t) * 1000;

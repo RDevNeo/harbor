@@ -6,7 +6,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Call, Reply } from "../packages/net/src/index.ts";
-import { dataDir, Store } from "../packages/store/src/index.ts";
+import { blankChat, dataDir, Store } from "../packages/store/src/index.ts";
 import { type RunningHub, startHub } from "../hub.ts";
 import { TAB_ENGINES } from "../tabs/index.ts";
 
@@ -135,4 +135,24 @@ test("over the phone API: a phone from before accounts still reads a tab", async
     c.on("close", () => resolve(t));
   });
   expect(out).toContain("\"pending\"");
+});
+
+test("the engine has the guests' rules, with people told apart by their PC's key as the account service lists it", () => {
+  const host = h.engine.host;
+  for (const k of ["adopt", "limitOf", "limit", "limitFrom", "limitSettled", "limitFree"] as const) expect([k, typeof host[k]]).toEqual([k, "function"]);
+  const was = h.account.directory;
+  const pc = (fp: string, owner: string) => ({ fp, id: "pc:same", name: "", addrs: [], owner, owner_name: "", seen: 0, version: "" });
+  h.account.directory = () => ({ at: 0, workspaces: [], peers: [pc("k1", "u_sam"), pc("k2", "u_kim"), pc("k3", "u_sam"), pc("k3", "u_kim")] }) as never;
+  try {
+    const key = (fp: string): string | undefined => {
+      const c = h.store.createChat({ ...blankChat(), role: "lead", name: "lead", title: fp });
+      h.engine.reload();
+      host.adopt?.(c.id, { peer: "pc:same", name: "x", ctx: { v: 1, github: "x" }, fp });
+      const now = h.engine.chat(c.id);
+      return now ? host.limitOf?.(now)?.key : undefined;
+    };
+    expect(["k1", "k2", "k3", "k4", ""].map(key)).toEqual(["a:u_sam", "a:u_kim", "k:k3", "k:k4", ""]);
+  } finally {
+    h.account.directory = was;
+  }
 });

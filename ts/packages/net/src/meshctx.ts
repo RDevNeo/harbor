@@ -236,6 +236,13 @@ export interface Guest {
   memory_id: string;
   /** It sent no instructions or memory (turned off there, or a Harbor before 0.44). */
   off: boolean;
+  /** Who it is, as this PC could check (meshturns.ts `who`); "" or not there when it couldn't, or for several at once. */
+  who?: string;
+  /** Something of theirs waits or runs: this PC's person takes the chat back only once it's done. Not there (kept by an
+   *  earlier Hub): it may. */
+  open?: boolean;
+  /** The chat's permanent id: its row id may be another chat's later. */
+  gid?: string;
 }
 
 function sameGuest(a: Guest, b: Guest): boolean {
@@ -378,6 +385,9 @@ function guestJson(g: Guest): Ordered {
     ["github", g.github],
     ["memory_id", g.memory_id],
     ["off", g.off],
+    ...(g.who === undefined ? [] : [["who", g.who] as [string, Json]]),
+    ...(g.open === undefined ? [] : [["open", g.open] as [string, Json]]),
+    ...(g.gid === undefined ? [] : [["gid", g.gid] as [string, Json]]),
   ]);
 }
 
@@ -395,7 +405,11 @@ export function loadGuests(kv: Kv): Map<number, Guest> {
       const s = (k: string): string | null => (g[k] === undefined ? "" : typeof g[k] === "string" ? (g[k] as string) : null);
       const [owner, github, memoryId] = [s("owner"), s("github"), s("memory_id")];
       if (owner === null || github === null || memoryId === null || (g.off !== undefined && typeof g.off !== "boolean")) return new Map();
-      out.set(Number(id), { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true });
+      const guest: Guest = { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true };
+      if (typeof g.who === "string") guest.who = g.who;
+      if (typeof g.open === "boolean") guest.open = g.open;
+      if (typeof g.gid === "string") guest.gid = g.gid;
+      out.set(Number(id), guest);
     }
   } catch {
     return new Map();
@@ -716,10 +730,15 @@ export function guestOf(guests: ReadonlyMap<number, Guest>, chat: { id: number; 
   return guests.get(chat.id) ?? (chat.parent === null ? null : (guests.get(chat.parent) ?? null));
 }
 
+/** Whether this PC's sign-ins stay on for a guest (its person is taken for this PC's): else its chats are limited. */
+export function guestSignedIn(g: Pick<Guest, "github">, hostGithub: string): boolean {
+  return g.github !== "" && g.github.toLowerCase() === hostGithub.toLowerCase();
+}
+
 /** The guest part of a turn's context (`remote`: it runs on an SSH device, with no overlay): that it is one, the note, the overlay and whether this PC's sign-ins stay on (wherever it runs). */
 export function guestTurn(a: { env: Pick<CtxEnv, "dataDir">; guest: Guest; me: string; hostGithub: string; remote: boolean; note: string }): { guest: true; note: string; overlay: string | null; signedIn: boolean } {
   const g = a.guest;
-  const same = g.github !== "" && g.github.toLowerCase() === a.hostGithub.toLowerCase();
+  const same = guestSignedIn(g, a.hostGithub);
   const note = `${guestNote(g, a.me, same, a.remote)}\n\n${a.note}`.trim();
   return { guest: true, note, overlay: a.remote ? null : overlay(a.env, g.peer), signedIn: same };
 }

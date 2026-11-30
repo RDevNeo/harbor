@@ -48,6 +48,8 @@ export interface Call {
    *  made (hub.ts), never from anything a phone or another PC sends; not there, a call came from elsewhere. What only
    *  this PC may do asks for this, never for an empty token: a forwarded call has none either. */
   local?: true;
+  /** A mesh call's PC, by the TLS key its connection showed (mesh.ts). */
+  fp?: string;
   /** A call another PC forwarded (`/mesh/v1/call`): that PC, its context and who wrote there. */
   from?: CallFrom;
 }
@@ -55,6 +57,8 @@ export interface Call {
 export interface CallFrom {
   peer: string;
   name: string;
+  /** Its TLS key, as its connection showed it ("" not known): unlike its id, not something it says. */
+  fp?: string;
   ctx: unknown;
   sender: string;
   device: string;

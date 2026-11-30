@@ -53,7 +53,12 @@ export interface Queued {
   agent?: FromAgent;
   /** Context another app handed the chat with its link (linkcontext.ts `contextBlock`), taken by this message. */
   context?: string;
+  /** A guest's (origins.ts `Limit.key`): it never goes into a turn that runs as someone else. Not there: this PC's own. */
+  limit?: string;
 }
+
+/** The limit of a message saved by a Hub that didn't keep it: not known, so it goes into no running turn. */
+export const UNKNOWN_LIMIT = "?";
 
 /** Where a message was written, for the agent (which otherwise takes the user to be at this PC).
  *  `via` says phone or PC (also for a phone's message another PC forwards); without it (old queued
@@ -174,6 +179,7 @@ function queuedJson(q: Queued): Record<string, unknown> {
   if (q.via) v.via = q.via;
   if (q.dev) v.dev = q.dev;
   if (q.agent) v.agent = q.agent;
+  v.limit = q.limit ?? null;
   return v;
 }
 
@@ -198,6 +204,8 @@ function queuedFrom(v: unknown): Queued | null {
   if (s("dev") !== "") q.dev = s("dev");
   const ag = o.agent as Record<string, unknown> | null | undefined;
   if (ag && typeof ag.chat === "number" && typeof ag.from === "string" && typeof ag.to === "string" && typeof ag.tag === "string") q.agent = { chat: ag.chat, from: ag.from, to: ag.to, tag: ag.tag };
+  if (typeof o.limit === "string") q.limit = o.limit;
+  else if (o.limit !== null) q.limit = UNKNOWN_LIMIT;
   return q;
 }
 

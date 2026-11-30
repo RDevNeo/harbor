@@ -239,7 +239,7 @@ export class WindowMesh {
       if (method === "POST" && tail.length === 1 && tail[0] === "stop") return ok({ ok: true, returned: [], held: false });
       const own = this.d.failover?.adopt?.(c) ?? `${name} is off`;
       if (typeof own === "string") return err(409, own);
-      return this.d.phone.route({ method, path: ["v1", "chats", String(own.id), ...tail], query: [], body, token: "", device: "", global: false });
+      return this.d.phone.route({ method, path: ["v1", "chats", String(own.id), ...tail], query: [], body, token: "", device: "", global: false, local: true });
     }
     let attached: { name: string; data: Uint8Array }[];
     try {

@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **What someone else's PC or phone starts here keeps its limits.** A chat they write to is limited, as before, and so
+  is all it starts or wakes: chats it opens, sub-agents, forks, wake-ups, processes and webhooks. That's saved, so it
+  holds after a restart. Their messages wait for a turn of their own, and a turn with several people's messages is
+  limited. Writing in the chat takes it back, once their work has ended; until then your message is limited too, and
+  the chat says so. Their chats reach only their own team and other chats of the same verified person, never yours. Their
+  webhooks go only to the chat that made them, and this PC doesn't pass their changes on to another one. Other people's
+  phones now count too: no app sign-ins or memory of yours, and the same access levels as before. Your own chats and
+  how people join a shared chat are unchanged. Chats made before this stay as they were. Nothing to update on the phone.
 - **A chat commanded from someone else's PC doesn't get the `machines` tools where hub-machines is installed.** They
   act as this PC's owner on the other PCs, so they're off wherever this PC's app sign-ins are, for its sub-agents too.
   Claude is told so. This PC's own chats keep them. The same on Linux, macOS and Windows.
