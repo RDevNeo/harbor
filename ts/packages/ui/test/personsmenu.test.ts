@@ -143,7 +143,9 @@ describe("the composer's words", () => {
     expect(blockedNote({ hasAccount: true, hasPeer: true, connected: false, kind: "whatsapp" })).toContain("Sign in to WhatsApp");
     expect(blockedNote({ hasAccount: false, hasPeer: false, connected: false, kind: "" })).toContain("No channel");
     const none = { hasAccount: false, hasPeer: false, connected: false, kind: "" };
-    expect(blockedNote({ ...none, noDiscord: { username: ".gota", owner: null } })).toBe("Discord hasn’t found @.gota yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit.");
+    expect(blockedNote({ ...none, noDiscord: { username: ".gota", owner: null, accounts: ["Fagner · @fagnersales"] } })).toBe("@.gota isn’t among the friends, DMs or servers of Fagner · @fagnersales. They need to be a friend of that account, message it, or share a server with it: then this chat links by itself. Check the username’s spelling in Edit.");
+    expect(blockedNote({ ...none, noDiscord: { username: ".gota", owner: null } })).toContain("of this section’s Discord");
+    expect(blockedNote({ ...none, noDiscord: { username: ".gota", owner: null } })).not.toContain("ID");
     expect(blockedNote({ ...none, noDiscord: { username: ".gota", owner: "Bia" } })).toContain("@.gota is already Bia in Persons");
   });
 });

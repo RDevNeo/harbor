@@ -15,7 +15,7 @@ import { deleteMode } from "./model/deleteMsg.ts";
 import { movePerson, type Place } from "./model/move.ts";
 import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
 import { DEFAULT_LISTS } from "./model/data.ts";
-import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
+import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, matchDiscordUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
 import { mergePresence, PRESENCE_RANK, rowStatus, type RowStatus } from "./model/presence.ts";
 import { badgeChats, chatUnread, defaultChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
 import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, Message, OutgoingFile, Person, PresenceStatus, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
@@ -149,6 +149,8 @@ export interface ServiceOptions {
   installDir?: string;
   /** Tests: the Discord accounts' clients. */
   discord?: (registry: Registry) => Pick<DiscordHosts, "client" | "stop" | "signIn">;
+  /** How long a save waits for a Discord username's id (findDiscordSoon); 4 s. */
+  discordWaitMs?: number;
   /** Tests: the MacBook's setup script for a new Discord Host instance (macsetup.ts), run another way. */
   discordSetup?: (verb: "create" | "remove", name: string, machine: string) => Promise<SetupResult>;
 }
@@ -174,6 +176,10 @@ export interface DiscordSignIn extends SignInLook {
 }
 
 const REFRESH_EVERY_MS = 30 * 60_000;
+/** How long a save waits for a Discord username's id before answering (the lookup goes on after it). */
+const DISCORD_WAIT_MS = 4000;
+/** A username a Discord didn't find is asked of it again only after this long (opening their chat asks again). */
+const FIND_MISS_MS = 10 * 60_000;
 /** A Persons section, as a place in the registry. */
 const placeOf = (section: SectionId): UsePlace => ({ type: "persons", id: section });
 const emptySlice = (): Slice => ({ state: { status: "starting", me: null, gateway: "down" }, convos: {}, outgoing: {}, presence: {}, lastSeen: {}, typing: {} });
@@ -217,6 +223,8 @@ export class PersonsService {
   private timers: ReturnType<typeof setTimeout>[] = [];
   private trackedKey = "";
   private awaitedKey = "";
+  /** Discord username lookups, per connection and username (lowercase): an account found, or a miss and when. */
+  private finds = new Map<string, { at: number; user: ChannelUser | null; run: Promise<ChannelUser | null> | null }>();
   private stopped = false;
   /** Connections whose cached chats are in (track answered): before that every message would look new. */
   private ready = new Set<string>();
@@ -825,7 +833,7 @@ export class PersonsService {
     const m = this.metas.find((x) => x.id === connId);
     for (const p of this.data?.people ?? []) {
       if (!m || ![...personSections(p), ...(p.carried ?? [])].some((x) => serves(m, x))) continue;
-      const u = awaitsDiscord(p) ? exactUser(users, p.discordUsername!) : null;
+      const u = awaitsDiscord(p) ? matchDiscordUser(users, p.discordUsername!) : null;
       if (u) this.adoptDiscord(p.id, p.discordUsername!, u);
     }
   }
@@ -858,6 +866,76 @@ export class PersonsService {
     return null;
   }
 
+  /** The connected Discords of `p`'s sections (and of those they were moved out of). */
+  private discordsFor(p: Person): Connection[] {
+    const mine = [...personSections(p), ...(p.carried ?? [])];
+    return this.connectedOf("discord").filter((v) => mine.some((s) => serves(v, s))).flatMap((v) => this.conns.get(v.id) ?? []);
+  }
+
+  /**
+   * What one Discord answers for a username: Discord Host's discord_find_user, which looks only among whom that account
+   * already knows (friends, DM contacts, members and authors of its servers) and sends nothing to Discord. Asked once:
+   * an account found is kept, a miss for FIND_MISS_MS, and the same question asked meanwhile waits for the one asked.
+   * Offline or paced: null, and nothing kept.
+   */
+  private findOn(c: Connection, name: string): Promise<ChannelUser | null> {
+    const key = `${c.id}\n${cleanUsername(name).toLowerCase()}`;
+    const hit = this.finds.get(key);
+    if (hit?.run) return hit.run;
+    if (hit && (hit.user || Date.now() - hit.at < FIND_MISS_MS)) return Promise.resolve(hit.user);
+    if (this.finds.size > 500) this.finds.clear();
+    const run = (async (): Promise<ChannelUser | null> => {
+      try {
+        const user = matchDiscordUser((await c.lookup(cleanUsername(name))).matches, name);
+        this.finds.set(key, { at: Date.now(), user, run: null });
+        return user;
+      } catch (e) {
+        this.finds.delete(key);
+        this.log("discord username lookup failed", c.id, e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    })();
+    this.finds.set(key, { at: Date.now(), user: null, run });
+    return run;
+  }
+
+  /**
+   * The account of `p`'s username: among those Hub has seen (knownDiscord), else asked of the Discords of their
+   * sections, one after the other (findOn). Nothing is saved (adoptDiscord does).
+   */
+  async findDiscord(p: Person): Promise<ChannelUser | null> {
+    const name = cleanUsername(p.discordUsername ?? "");
+    if (!name) return null;
+    const known = this.knownDiscord(p);
+    if (known) return known;
+    for (const c of this.discordsFor(p)) {
+      if (this.stopped) break;
+      const u = await this.findOn(c, name);
+      if (u) return u;
+    }
+    return null;
+  }
+
+  /** findDiscord within the time a save may wait; `late` is the rest of it when that wasn't enough (null: it was). */
+  async findDiscordSoon(p: Person): Promise<{ user: ChannelUser | null; late: Promise<ChannelUser | null> | null }> {
+    const find = this.findDiscord(p);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<"slow">((resolve) => {
+      timer = setTimeout(() => resolve("slow"), this.o.discordWaitMs ?? DISCORD_WAIT_MS);
+    });
+    const got = await Promise.race([find, slow]);
+    clearTimeout(timer);
+    return got === "slow" ? { user: null, late: find } : { user: got, late: null };
+  }
+
+  /** Person `id` still waits for their username's id (their chat was opened): looked for, and kept when found. */
+  lookForDiscord(id: string): void {
+    const p = this.person(id);
+    if (!p || !awaitsDiscord(p)) return;
+    const name = p.discordUsername!;
+    void this.findDiscord(p).then((u) => u && this.adoptDiscord(id, name, u));
+  }
+
   /**
    * Gives person `id` the account found for `username`. Not when they changed since (another username, or an id), nor
    * when the account is someone else here already (or someone linked into them: Unlink would make two of it).
@@ -865,7 +943,7 @@ export class PersonsService {
   adoptDiscord(id: string, username: string, u: ChannelUser): boolean {
     const p = this.person(id);
     // (stopping: data.json may already be the next Hub's)
-    if (this.stopped || !p || p.discordId || !sameUsername(p.discordUsername, username) || !sameUsername(u.username, username)) return false;
+    if (this.stopped || !p || p.discordId || !sameUsername(p.discordUsername, username) || matchDiscordUser([u], username)?.id !== u.id) return false;
     if (this.discordOwner(u.id, "", id) || (p.links ?? []).some((l) => allPeers(l.person, "discord").includes(u.id))) return false;
     this.log("discord account found", id);
     this.updatePerson(id, (x) => applyDiscordUser(x, u));

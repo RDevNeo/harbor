@@ -335,7 +335,7 @@ test("someone not in the DM list: a shared account opens no DM; the user's own d
   expect([r.ana.count("discord_dm_open"), r.ana.count("discord_send")]).toEqual([1, 1]);
 });
 
-test("a username being saved asks Discord nothing; Add friend only says where their profile is", async () => {
+test("a username being saved: Discord Host's local find_user once when not known yet, nothing sent; Add friend only says where their profile is", async () => {
   const r = await rig({ people: [P] });
   await r.s.addUse("creators", r.id(ANA));
   await until(connected(r, ANA));
@@ -348,7 +348,10 @@ test("a username being saved asks Discord nothing; Add friend only says where th
   expect((unknown.body.person as Person).discordId).toBe("");
   const friend = await r.call("POST", "chat/p_pat/friend", { section: "creators" });
   expect(friend.body.open).toBe(`/users/${P.id}`);
-  expect(r.ana.host.calls.slice(before).map((c) => c.name).filter((x) => x !== "discord_dms" && x !== "discord_history" && x !== "discord_member" && x !== "discord_waitForMessage")).toEqual([]);
+  // saved again: the miss isn't asked again
+  await r.call("PATCH", `person/${(unknown.body.person as Person).id}`, { discordUsername: "@Nobody.test" });
+  expect(r.ana.host.calls.slice(before).map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage"].includes(x))).toEqual(["discord_find_user"]);
+  expect(r.ana.host.calls.slice(before).find((c) => c.name === "discord_find_user")?.args).toMatchObject({ query: "nobody.test" });
 });
 
 test("Discord can't be signed in to or out of; the old direct sign-in is gone", async () => {

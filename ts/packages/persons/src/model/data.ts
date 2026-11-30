@@ -272,6 +272,20 @@ export function exactUser<U extends Pick<ChannelUser, 'id' | 'username' | 'discr
   return hits.length && hits.every((u) => u.id === hits[0]!.id) ? hits[0]! : null
 }
 
+/**
+ * The account a typed Discord name stands for (`@x` or `x`, any case): exactly that username (exactUser), else the one
+ * account whose display name is exactly that. Two accounts with that display name: none (never a guess).
+ */
+export function matchDiscordUser<U extends Pick<ChannelUser, 'id' | 'username' | 'globalName' | 'discriminator' | 'bot'>>(users: Iterable<U>, typed: string): U | null {
+  const all = [...users]
+  const byName = exactUser(all, typed)
+  if (byName) return byName
+  const q = cleanUsername(typed).toLowerCase()
+  if (!q) return null
+  const hits = all.filter((u) => !u.bot && (u.globalName ?? '').trim().toLowerCase() === q)
+  return hits.length && hits.every((u) => u.id === hits[0]!.id) ? hits[0]! : null
+}
+
 /** `p` without what was read from their Discord account (it's another account now); read again at the next pass. */
 export function dropDiscordProfile(p: Person): Person {
   const { avatar: _a, displayName: _d, profileAt: _p, ...rest } = p

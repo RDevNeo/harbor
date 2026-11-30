@@ -3454,6 +3454,8 @@ class PersonsTab {
     if (!s) return;
     this.bus.f_chips = s.stores.map((st) => ({ id: `s:${st.id}`, label: st.name, on: !!this.chipState.get(`s:${st.id}`), color: st.color }));
     this.bus.f_lists = s.lists.map((l) => ({ id: `l:${l.id}`, label: l.name, on: !!this.chipState.get(`l:${l.id}`), color: "#64748b" }));
+    // Edit / Add person: the SpokPay store and Blox Survivors fields are for someone in SpokPay only
+    this.bus.f_spokpay = !!this.chipState.get("l:spokpay");
   }
 
   private renderColors(): void {
@@ -3491,10 +3493,12 @@ class PersonsTab {
         const discord = String(b.f_discord ?? "").trim().replace(/^@/, "");
         const socials = socialsField(String(b.f_socials ?? ""), p?.socials ?? []);
         if (socials.error) throw new Error(socials.error);
-        const storeText = String(b.f_spstore ?? "").trim();
+        // (not in SpokPay: its fields aren't shown, and what they hold is left as it is)
+        const spokpay = !!this.chipState.get("l:spokpay");
+        const storeText = spokpay ? String(b.f_spstore ?? "").trim() : "";
         const stores = storeField(storeText);
         if (stores.error) throw new Error(stores.error);
-        const bloxText = String(b.f_blox ?? "").trim();
+        const bloxText = spokpay ? String(b.f_blox ?? "").trim() : "";
         const blox = bloxUrl(bloxText);
         if (bloxText && !blox) throw new Error(`Not a web address: ${bloxText}`);
         const fields: Record<string, unknown> = {
@@ -3504,9 +3508,9 @@ class PersonsTab {
           storeIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("s:")).map(([k]) => k.slice(2)),
           listIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("l:")).map(([k]) => k.slice(2)),
           socials: socials.urls,
-          bloxSurvivors: blox,
         };
-        if (p?.spokpayStores || storeText !== storesShown.trim()) fields.spokpayStores = stores.stores;
+        if (spokpay) fields.bloxSurvivors = blox;
+        if (spokpay && (p?.spokpayStores || storeText !== storesShown.trim())) fields.spokpayStores = stores.stores;
         if (/^\d{15,21}$/.test(discord)) fields.discordId = discord;
         else if (discord) fields.discordUsername = discord;
         else if (p) Object.assign(fields, { discordId: "", discordUsername: "" });

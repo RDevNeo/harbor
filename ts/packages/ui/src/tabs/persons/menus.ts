@@ -190,13 +190,16 @@ export function composerHint(o: { toAi: boolean; forwarded: boolean; name: strin
 export interface NoDiscord {
   username: string;
   owner: string | null;
+  /** The Discord accounts of their sections it was looked for on ("Ana · @ana"). */
+  accounts?: string[];
 }
 
 /** Why there's no chat with them here: the empty chat's text and the composer's (the phone's PersonsChat.noChannel says the same). */
 export function noChannelNote(d: NoDiscord | null | undefined): string {
   if (!d) return "No channel to talk to them here: choose a Discord, Gmail or WhatsApp account in the section’s +, and give them that identifier (Edit).";
   if (d.owner) return `@${d.username} is already ${d.owner} in Persons. Link them, or change the Discord username in Edit.`;
-  return `Discord hasn’t found @${d.username} yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit.`;
+  const on = d.accounts?.length ? d.accounts.join(" or ") : "this section’s Discord";
+  return `@${d.username} isn’t among the friends, DMs or servers of ${on}. They need to be a friend of that account, message it, or share a server with it: then this chat links by itself. Check the username’s spelling in Edit.`;
 }
 
 /** Why the composer can't write to the person (null: it can), Person Hub's notes. */

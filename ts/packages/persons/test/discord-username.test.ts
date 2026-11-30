@@ -1,12 +1,13 @@
-// Someone saved by Discord username: their id found among whom their sections'
-// Discords already know, when saved or later. Nothing is ever asked of Discord (discord-host.test.ts: the real connection).
+// Someone saved by Discord username: their id found among whom their sections' Discords know (Hub's own, then Discord
+// Host's discord_find_user: friends, DM contacts, server members; nothing is sent to Discord), when saved or later.
+// discord-host.test.ts: the real connection.
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeQuery, rankUsers } from "../src/conn/discord-core.ts";
 import type { ConnContext, Connection } from "../src/conn/types.ts";
-import { cleanUsername, exactUser } from "../src/model/data.ts";
+import { cleanUsername, exactUser, matchDiscordUser } from "../src/model/data.ts";
 import type { ChannelUser, ConnState, Person } from "../src/model/types.ts";
 import { PersonsRoutes } from "../src/routes.ts";
 import { PersonsService } from "../src/service.ts";
@@ -40,6 +41,7 @@ async function setup(people: Partial<Person>[] = [], o: { connected?: boolean; u
   const order: string[] = [];
   const s = new PersonsService({
     dir,
+    discordWaitMs: 30,
     factories: {
       discord: (ctx): Connection => {
         const f: Fake = { ctx, connected: o.connected ?? true, users: o.users ?? [], seen: [], awaited: [], lookups: [], gate: null, fail: false };
@@ -107,19 +109,21 @@ describe("adding someone by username", () => {
   it("known only to another section's Discord: not used", async () => {
     const { call, fake, order } = await setup();
     fake("spokpay").seen = [user(FAY, ".fay_test")];
+    fake("spokpay").users = [user(FAY, ".fay_test")];
     const r = await call("POST", "people", fay);
     expect(r.body.person.discordId).toBe("");
-    expect(order).toEqual([]);
+    // only the Stores Discord was asked
+    expect(order).toEqual(["stores"]);
     fake("spokpay").ctx.emit({ type: "users", users: fake("spokpay").seen });
     expect((await call("GET", `person/${r.body.person.id}`)).body.discordId ?? "").toBe("");
   });
 
-  it("not known, or offline: saved anyway, and the chat says why where there's a Discord", async () => {
+  it("not found, or offline: saved anyway, and the chat says why where there's a Discord", async () => {
     const a = await setup();
-    a.fake("stores").users = [user(FAY, ".fay_test")];
+    a.fake("stores").users = [user("1", "fay_test2")];
     const r = await a.call("POST", "people", fay);
     expect(r.body).toMatchObject({ ok: true, person: { discordId: "", discordUsername: ".fay_test" } });
-    expect(a.order).toEqual([]);
+    expect(a.order).toEqual(["stores"]);
     expect((await a.call("GET", `chat/${r.body.person.id}`)).body).toMatchObject({ account: null, noDiscord: { username: ".fay_test", owner: null } });
     const lone = await a.call("POST", "people", { discordUsername: "lone" });
     expect((await a.call("GET", `chat/${lone.body.person.id}`, null, "")).body.noDiscord).toBeNull();
@@ -209,5 +213,80 @@ describe("someone waiting for their id, however recent profileAt is", () => {
     fake("stores").ctx.emit({ type: "users", users: [user(FAY, ".fay_test")] });
     expect(s.person("pg")!.discordId).toBe(FAY);
     expect(order).toEqual([]);
+  });
+});
+
+describe("a typed name to an account (matchDiscordUser)", () => {
+  it("@ and case aside: the username, else the one display name; never a guess", () => {
+    const bad = user(FAY, "bad_guizikayt", { globalName: "Gui" });
+    expect(matchDiscordUser([bad], "@Bad_Guizikayt")?.id).toBe(FAY);
+    expect(matchDiscordUser([bad], " bad_guizikayt ")?.id).toBe(FAY);
+    expect(matchDiscordUser([user("1", "gui"), bad], "gui")?.id).toBe("1");
+    expect(matchDiscordUser([user("1", "x"), bad], "GUI")?.id).toBe(FAY);
+    expect(matchDiscordUser([user("1", "x", { globalName: "Gui" }), bad], "gui")).toBeNull();
+    expect(matchDiscordUser([user("1", "x", { globalName: "Gui", bot: true }), bad], "gui")?.id).toBe(FAY);
+    expect(matchDiscordUser([bad], "bad_guiz")).toBeNull();
+    expect(matchDiscordUser([bad], "@")).toBeNull();
+  });
+});
+
+describe("looked up on the Discord of their section", () => {
+  it("found when saved: the id is kept, and its chat is there", async () => {
+    const { call, fake, order } = await setup();
+    fake("stores").users = [user("1", "bad_guizikayt2"), user(FAY, "bad_guizikayt", { globalName: "Gui" })];
+    const r = await call("POST", "people", { name: "Gui", discordUsername: "@Bad_Guizikayt", storeIds: ["s1"] });
+    expect(r.body.person).toMatchObject({ discordId: FAY, discordUsername: "bad_guizikayt", displayName: "Gui" });
+    expect(fake("stores").lookups).toEqual(["Bad_Guizikayt"]);
+    expect(order).toEqual(["stores"]);
+    expect((await call("GET", `chat/${r.body.person.id}`)).body.peer).toBe(FAY);
+  });
+
+  it("someone in SpokPay: its Discord (account #2) is asked, not the Stores one", async () => {
+    const { s, call, fake, order } = await setup([{ id: "ps", name: "Sp", storeIds: [], listIds: ["spokpay"], discordId: "", discordUsername: "old" }]);
+    fake("spokpay").users = [user(FAY, ".fay_test")];
+    fake("stores").users = [user(OTHER, ".fay_test")];
+    await call("PATCH", "person/ps", { discordUsername: ".fay_test" }, "spokpay");
+    expect(s.person("ps")!.discordId).toBe(FAY);
+    expect(order).toEqual(["spokpay"]);
+  });
+
+  it("a miss is asked once, not again on each save or chat opened; paced is asked again", async () => {
+    const { s, call, fake, order } = await setup([{ id: "pw", name: "W", discordUsername: "x" }]);
+    await call("PATCH", "person/pw", { discordUsername: "nobody" });
+    await call("PATCH", "person/pw", { discordUsername: "@NOBODY" });
+    await call("GET", "chat/pw");
+    await call("GET", "chat/pw");
+    await Bun.sleep(5);
+    expect(order).toEqual(["stores"]);
+    fake("stores").fail = true;
+    await call("PATCH", "person/pw", { discordUsername: "other" });
+    fake("stores").fail = false;
+    fake("stores").users = [user(OTHER, "other")];
+    await call("GET", "chat/pw");
+    await Bun.sleep(5);
+    expect(order).toEqual(["stores", "stores", "stores"]);
+    expect(s.person("pw")!.discordId).toBe(OTHER);
+  });
+
+  it("an answer after the save stopped waiting: kept when it comes", async () => {
+    const { s, call, fake } = await setup();
+    let open!: () => void;
+    fake("stores").gate = new Promise<void>((r) => (open = r));
+    fake("stores").users = [user(FAY, ".fay_test")];
+    const r = await call("POST", "people", fay);
+    expect(r.body.person.discordId).toBe("");
+    open();
+    await Bun.sleep(5);
+    expect(s.person(r.body.person.id)!.discordId).toBe(FAY);
+  });
+
+  it("someone waiting from before: opening their chat looks them up", async () => {
+    const { s, call, fake, order } = await setup([{ id: "pg", name: "G", discordUsername: ".fay_test" }]);
+    fake("stores").users = [user(FAY, ".fay_test")];
+    expect(order).toEqual([]);
+    await call("GET", "chat/pg");
+    await Bun.sleep(5);
+    expect(order).toEqual(["stores"]);
+    expect(s.person("pg")!.discordId).toBe(FAY);
   });
 });

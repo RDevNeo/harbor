@@ -404,7 +404,7 @@ export interface ChatJson {
   from?: string | null;
   accounts: { id: string; conn?: string; kind: string; label: string; to?: string; connected?: boolean }[];
   /** No chat because their Discord username's id isn't known (menus.ts noChannelNote). */
-  noDiscord?: { username: string; owner: string | null } | null;
+  noDiscord?: { username: string; owner: string | null; accounts?: string[] } | null;
   peer: string | null;
   /** Discord: "none" while they haven't written here (Add friend shows); else null. */
   relation?: string | null;

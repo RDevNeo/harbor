@@ -1684,7 +1684,13 @@ final class PersonsChat {
         if (d == null) return other;
         String at = "@" + PersonsUi.s(d, "username"), owner = PersonsUi.s(d, "owner");
         if (!owner.isEmpty()) return at + " is already " + owner + " in Persons. Link them, or change the Discord username in Edit on the PC.";
-        return "Discord hasn't found " + at + " yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit on the PC.";
+        JSONArray accs = d.optJSONArray("accounts");
+        StringBuilder on = new StringBuilder();
+        for (int i = 0; accs != null && i < accs.length(); i++) {
+            if (on.length() > 0) on.append(" or ");
+            on.append(accs.optString(i));
+        }
+        return at + " isn't among the friends, DMs or servers of " + (on.length() > 0 ? on : "this section's Discord") + ". They need to be a friend of that account, message it, or share a server with it: then this chat links by itself. Check the username's spelling in Edit on the PC.";
     }
 
     /** Why the composer can't write to the person (null: it can), Person Hub's notes. */

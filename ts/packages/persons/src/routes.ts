@@ -916,7 +916,13 @@ export class PersonsRoutes {
     if (!awaitsDiscord(p) || !this.s.metas.some((m) => m.kind === "discord" && sections.some((x) => serves(m, x)))) return null;
     const username = cleanUsername(p.discordUsername!);
     const owner = this.s.discordOwner("", username, p.id);
-    return { username, owner: owner && allPeers(owner, "discord").length ? personLabel(owner) : null };
+    // asked again (at most every 10 minutes): someone who became a friend or wrote meanwhile links by themselves
+    if (!owner) this.s.lookForDiscord(p.id);
+    const accounts = this.s.metas.filter((m) => m.kind === "discord" && sections.some((x) => serves(m, x)))
+      // "Ana · @ana" (an account with no name of its own: none, "this section's Discord" is said instead)
+      .map((m) => this.s.accountName(m.id).replace(/^Discord · /, ""))
+      .filter((x) => x && x !== "Discord");
+    return { username, owner: owner && allPeers(owner, "discord").length ? personLabel(owner) : null, ...(accounts.length ? { accounts: [...new Set(accounts)] } : {}) };
   }
 
   private connLabel(v: ConnView): string {
@@ -1413,8 +1419,9 @@ export class PersonsRoutes {
     const p = this.s.person(id);
     if (typeof b.discordUsername === "string" && p && awaitsDiscord(p)) {
       const name = p.discordUsername!;
-      const u = this.s.knownDiscord(p);
-      if (u) this.s.adoptDiscord(id, name, u);
+      const r = await this.s.findDiscordSoon(p);
+      if (r.user) this.s.adoptDiscord(id, name, r.user);
+      void r.late?.then((u) => u && this.s.adoptDiscord(id, name, u));
     }
     return ok({ ok: true, person: json(this.s.person(id) ?? null) });
   }
@@ -1461,19 +1468,24 @@ export class PersonsRoutes {
     for (const sid of Array.isArray(b.storeIds) ? b.storeIds : []) if (typeof sid === "string" && d.stores.some((s) => s.id === sid)) p = joinScope(p, { kind: "store", id: sid }, at);
     for (const lid of Array.isArray(b.listIds) ? b.listIds : []) if (typeof lid === "string" && d.lists.some((l) => l.id === lid)) p = joinScope(p, { kind: "list", id: lid }, at);
     if (!p.name && !p.discordId && !p.discordUsername && !p.email && !p.whatsapp) return err(400, NOBODY);
-    // a username alone: their id, when Hub already knows it (nothing is asked of Discord)
+    // a username alone: their id, from whom the Discords of their sections know (friends, DMs, servers), up to 4 s
+    let late: Promise<ChannelUser | null> | null = null;
     if (awaitsDiscord(p)) {
-      const u = this.s.knownDiscord(p);
+      const r = await this.s.findDiscordSoon(p);
+      const u = r.user;
+      late = r.late;
       if (u) p = applyDiscordUser(p, u, at);
       const same = this.s.discordOwner(p.discordId, uname);
       // they were waiting for this very id
       if (same && u) this.s.adoptDiscord(same.id, uname, u);
-      const now = taken(same);
+      // (added meanwhile, while this waited)
+      const now = taken(sameContact() ?? same);
       if (now) return now;
     }
     const person = p;
     this.s.update((x) => ({ ...x, people: [...x.people, person] }));
     this.s.saveWhatsAppContact(undefined, person);
+    if (late && uname) void late.then((u) => u && this.s.adoptDiscord(person.id, uname, u));
     return ok({ ok: true, person: json(this.s.person(person.id) ?? person) });
   }
 

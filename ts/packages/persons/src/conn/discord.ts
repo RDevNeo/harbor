@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostFailure, Paced, type HostClient, type HostState, type HostStatus } from "@harbor/connections";
-import { exactUser } from "../model/data.ts";
+import { matchDiscordUser } from "../model/data.ts";
 import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, OutgoingFile, SendResult } from "../model/types.ts";
 import * as core from "./discord-core.ts";
 import * as inbox from "./discord-inbox.ts";
@@ -448,7 +448,8 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
       return out;
     },
 
-    /** An id: one profile. A name: whom the account's Discord already knows there; nothing is asked of Discord. */
+    /** An id: one profile. A name: whom the account already knows (friends, DM contacts, members and authors of its
+     *  servers), by Discord Host's discord_find_user, which sends nothing to Discord. */
     async lookup(query): Promise<LookupResult> {
       const q = query.trim();
       if (!q) return { matches: [] };
@@ -466,7 +467,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
     },
 
     known(username) {
-      const u = exactUser([...users.values()], username);
+      const u = matchDiscordUser([...users.values()], username);
       return u ? core.withAvatar(u) : null;
     },
 

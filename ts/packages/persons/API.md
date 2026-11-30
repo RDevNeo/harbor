@@ -152,15 +152,19 @@ The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h;
 ## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials?, spokpayStores?: string[]|null, bloxSurvivors?: string } → `{ ok, person }`
 `spokpayStores` (Edit person's SpokPay store: slugs or spokpay.com/slug, or a store's own site, kept as its https URL) makes the panel's SpokPay cards these only (`[]` = none, `null` = found
 on their own again). `bloxSurvivors` (a link, "" = none) adds a "Blox Survivors" card to `storeCards` (`kind: "blox"`).
-Another `discordUsername` without a `discordId` drops the old id; the new one is matched as POST people does: among whom its sections' accounts already know, asking Discord nothing.
+Another `discordUsername` without a `discordId` drops the old id; the new one is matched as POST people does.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay
 (Add contact, Move to, a send from Collector or Persons) is a Lead; data.json version 8 made the people already there
 Clients (`model/spokpay-group.ts`; the version 7 file is kept as `data.before-v8.json`). The state's people and the
 panel carry `spokpayGroup` (null outside SpokPay).
 ## POST /v1/persons/people  { name, discordId?, discordUsername?, email?, whatsapp?, storeIds?, listIds?, socials? } → `{ ok, person }`
-Someone already here: `{ ok: false, existing, error }`. A username without its id is looked up for up to 4 s (exact
-matches only), then the person is saved either way; an id found later is added to them. Until then the chat has
-`noDiscord: { username, owner: <who already is that account>|null }` when their section has a Discord (else null).
+Someone already here: `{ ok: false, existing, error }`. A username (`@x` or `x`, any case) without its id is looked up
+for up to 4 s, then the person is saved either way; an id found later is added to them. It is looked for only on the
+Discords of their sections (Stores: account #1, SpokPay: account #2): among whom Hub has seen, then Discord Host's
+`discord_find_user` (friends, DM contacts, members and authors of its servers; local, nothing is sent to Discord). The
+exact username wins, else the one account with that display name. Each Discord is asked once per username (a miss again
+after 10 min; paced or offline: not kept). Until found the chat has `noDiscord: { username, owner: <who already is that
+account>|null, accounts?: ["Ana · @ana"] }` when their section has a Discord (else null), and opening it looks again.
 ## DELETE /v1/persons/person/{id} → `{ ok }`
 ## GET /v1/persons/lookup?section=S&kind=K&q=TEXT → `{ matches: [{ id, username, name, avatar }] }`
 

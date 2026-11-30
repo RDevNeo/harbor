@@ -6,6 +6,15 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons: a Discord username just works.** Typed in Add or Edit person (`@name` or `name`, any case), it's looked
+  up on the Discord of the person's section (Stores: account #1, SpokPay: Fagner's): its friends, DM contacts and the
+  members of its servers Discord Host has seen, through its local find (nothing is sent to Discord). The exact username
+  wins, else the one account with that display name; the id is kept on the person, so later loads are instant. A miss
+  is asked again at most every 10 minutes (opening their chat asks); until then the chat says to make them a friend of
+  that account, have them message it or share a server with it, instead of asking for an ID. The phone's text needs
+  its next APK.
+- **Persons: Add / Edit person shows SpokPay store and Blox Survivors only for someone in SpokPay** (they show as its
+  chip is turned on). Saving someone elsewhere keeps what those fields hold.
 - **Integrations (the phone's Apps) and Connections are one page: Settings › Connections.** Gmail, Discord and
   WhatsApp live only there. The AI's own Gmail sign-ins and its own WhatsApp link are ordinary logins on it: one card per
   real login, so an address or number that Persons has too shows once (the AI's WhatsApp and Persons' one of the same
