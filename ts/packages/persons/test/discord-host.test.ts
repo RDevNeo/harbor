@@ -179,6 +179,22 @@ test("one listener and one poll per account, however many sections use it", asyn
   await until(() => texts(r, ANA, P).includes("hi"), "the cache");
 });
 
+test("a change made in the registry by another part of Hub is followed, and an account taken off the list stops", async () => {
+  const r = await rig();
+  r.s.registry.addUse({ type: "persons", id: "creators" }, r.id(ANA));
+  await until(connected(r, ANA));
+  const id = r.s.registry.runtimes(r.id(ANA))[0]!.id;
+  // off and on again at once: one connection, running
+  r.s.registry.removeUse({ type: "persons", id: "creators" }, r.id(ANA));
+  r.s.registry.addUse({ type: "persons", id: "stores" }, r.id(ANA));
+  await until(() => r.s.view(id)?.section === "stores" && connected(r, ANA)(), "following");
+  r.s.registry.removeAccount(r.id(ANA));
+  await until(() => !r.s.view(id), "stopping");
+  expect((await r.call("GET", "accounts?section=stores&kind=discord")).body.accounts).toMatchObject([{ label: "Bob · @bob.test" }]);
+  expect((await r.s.send("p_pat", id, "x")).ok).toBe(false);
+  expect(r.ana.count("discord_send")).toBe(0);
+});
+
 test("a new message is heard and read; people who aren't in Persons aren't; nothing is marked read by opening a shared account's chat", async () => {
   const r = await rig();
   await r.s.addUse("creators", r.id(BOB));

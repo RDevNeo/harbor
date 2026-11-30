@@ -41,7 +41,8 @@ own accounts of a kind win over the Stores section's.
    linked devices). Every place shares the account's one client. `HostClient.hold()` is the Discord lock.
 8. **One writer.** Only the running Hub writes: it holds the one `Registry` (Persons' `service.registry`); other processes
    use `readRegistry()`. Go through its methods (`update` for anything else). Each change is checked, written in one step,
-   then told to `onChange({rev, accounts})`. A damaged file throws: never replace it.
+   then told to `onChange({rev, accounts})`; Persons opens and
+   stops its connections from that, whoever made the change. A damaged file throws: never replace it.
 9. **No secrets**, and no port in `REFUSED_PORTS`.
 
 ### API

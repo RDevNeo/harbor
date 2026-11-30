@@ -225,6 +225,10 @@ export class PersonsService {
     }
     for (const m of this.metas) this.open(m);
     this.retrack();
+    this.registry.onChange(() => {
+      void this.syncConnections();
+      this.changed(false);
+    });
     this.timers.push(setTimeout(() => void this.refreshPhotos(), 6000), setInterval(() => void this.refreshPhotos(), REFRESH_EVERY_MS));
     this.timers.push(setTimeout(() => void this.refreshSocialPhotos(), 8000), setInterval(() => void this.refreshSocialPhotos(), REFRESH_EVERY_MS));
     this.changed(false);
@@ -270,11 +274,24 @@ export class PersonsService {
     }
   }
 
-  /** Changes the registry, then opens and stops what that changed. Stopping signs nothing out and deletes nothing. */
+  /** Changes the registry, and waits until the connections follow (syncConnections). */
   private async changeConnections(fn: (r: Registry) => void): Promise<void> {
     if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
     fn(this.registry);
+    await this.syncConnections();
+  }
+
+  /** One at a time, so a connection taken off and put back has stopped before it starts again. */
+  private syncing: Promise<void> = Promise.resolve();
+  private syncConnections(): Promise<void> {
+    this.syncing = this.syncing.then(() => this.syncNow()).catch((e) => this.log("connections not followed", errText(e)));
+    return this.syncing;
+  }
+
+  /** Opens and stops what the registry changed, whoever changed it. Stopping signs nothing out and deletes nothing. */
+  private async syncNow(): Promise<void> {
     const metas = metasOf(this.registry);
+    if (this.stopped || JSON.stringify(metas) === JSON.stringify(this.metas)) return;
     const gone = this.metas.filter((m) => !metas.some((x) => x.id === m.id));
     const added = metas.filter((m) => !this.metas.some((x) => x.id === m.id));
     this.metas = metas;
@@ -287,6 +304,7 @@ export class PersonsService {
       return c?.stop().catch(() => {});
     });
     await Promise.all(stopping);
+    if (this.stopped) return;
     for (const m of added) {
       this.slices.set(m.id, emptySlice());
       this.open(m);
