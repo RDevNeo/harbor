@@ -137,11 +137,11 @@ final class WhatsApp {
         if (rows == null || rows.length() == 0) return null;
         String[] rs = new String[rows.length()];
         for (int i = 0; i < rs.length; i++) rs[i] = rows.optString(i, "");
-        int scale = DiscordKit.scale(rs, Ui.dp(240));
+        int scale = QrPixels.scale(rs, Ui.dp(240));
         String key = String.join("\n", rs) + "|" + scale;
         if (key.equals(qrKey) && qrBitmap != null) return qrBitmap;
-        int side = DiscordKit.modules(rs) * scale;
-        qrBitmap = Bitmap.createBitmap(DiscordKit.pixels(rs, scale), side, side, Bitmap.Config.ARGB_8888);
+        int side = QrPixels.modules(rs) * scale;
+        qrBitmap = Bitmap.createBitmap(QrPixels.pixels(rs, scale), side, side, Bitmap.Config.ARGB_8888);
         qrKey = key;
         return qrBitmap;
     }
