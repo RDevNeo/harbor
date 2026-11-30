@@ -2,7 +2,7 @@
 // through ctx.call — the same routes Hub for Android uses). Pictures are local files the engine cached, decoded here.
 import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { clipboard, images, picker, sharpLib } from "@harbor/media";
 import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
 import { GLYPHS, type GlyphName } from "@harbor/net";
@@ -21,7 +21,7 @@ import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
-import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, noChannelNote, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -3008,7 +3008,7 @@ class PersonsTab {
     }
     const it = p?.items.find((i) => i.id === id);
     if (!p || !it || it.kind !== "msg") return;
-    const entries = messageMenu({ fromMe: it.mine, hasText: !!it.text, hasFiles: it.files.length > 0, canSend: !p.finished && !p.writeBlocked, aiOn: !p.finished, siteRequests: false, siteRequest: true });
+    const entries = messageMenu({ fromMe: it.mine, hasText: !!it.text, hasFiles: it.files.length > 0, canSend: !p.finished && !p.writeBlocked, aiOn: !p.finished, siteRequests: false, siteRequest: true, forwardTo: p.person?.name ?? "" });
     const run: Record<string, () => void> = {
       quote: () => {
         this.setTo(false);
@@ -3023,6 +3023,7 @@ class PersonsTab {
         this.focusField();
         this.render();
       },
+      owner: () => void this.srForwardToOwner(it),
       project: () =>
         this.forwardToProject({
           author: it.author,
@@ -3040,6 +3041,50 @@ class PersonsTab {
       },
     };
     this.showEntries(x, y, entries.map((e) => ({ ...e, ...(e.action ? { run: run[e.action] } : {}) })));
+  }
+
+  /**
+   * Forward to <owner> (the store's linked person): the message's words into the composer to them, its pictures
+   * attached (copied under Hub's pastes folder, as a pasted one; SpokPay takes up to 5 pictures of 10 MB), the composer
+   * on their side and focused. Nothing is sent: the user reads it and presses Send.
+   */
+  private async srForwardToOwner(it: { text: string; files: SrFileJson[] }): Promise<void> {
+    const sr = this.sr;
+    if (!sr) return;
+    if (this.aiMode) this.setTo(false);
+    this.bus.draft = forwardInto(String(this.bus.draft ?? ""), it.text);
+    this.draftsChanged();
+    this.focusField();
+    this.render();
+    const pics = it.files.filter((f) => f.image && f.src);
+    const skipped = it.files.filter((f) => !(f.image && f.src)).map((f) => f.name);
+    const got: string[] = [];
+    const dir = join(dataDir(), "pastes");
+    for (const [i, f] of pics.entries()) {
+      try {
+        const from = await this.fetchPath(f.src!);
+        if (!from) throw new Error("not downloaded");
+        const bytes = await readFile(from);
+        const ext = pictureExt(bytes.subarray(0, 12), f.name);
+        if (!ext || bytes.length > 10 << 20) {
+          skipped.push(f.name);
+          continue;
+        }
+        await mkdir(dir, { recursive: true });
+        const to = join(dir, `forwarded-${Date.now()}-${i}.${ext}`);
+        await writeFile(to, bytes);
+        got.push(to);
+      } catch {
+        skipped.push(f.name);
+      }
+    }
+    if (this.sr !== sr || this.aiMode) return;
+    const all = [...this.srFiles, ...got];
+    if (all.length > 5) this.setToast("SpokPay takes up to 5 pictures a message");
+    else if (skipped.length) this.setToast(`Not attached: ${skipped.join(", ")} (SpokPay takes pictures up to 10 MB)`);
+    this.srFiles = all.slice(0, 5);
+    this.focusField();
+    this.render();
   }
 
   // ---------- Forward to Projects ----------

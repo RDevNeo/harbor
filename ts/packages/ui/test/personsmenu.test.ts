@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiMenu, blockedNote, composerHint, groupMove, messageMenu, moveEntries, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
+import { aiMenu, blockedNote, composerHint, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
 const base: MsgMenuIn = { fromMe: false, hasText: true, hasFiles: false, canSend: true, aiOn: true, siteRequests: false };
@@ -13,6 +13,33 @@ describe("a site request message's menu (the same menu, as far as SpokPay's admi
   test("a picture alone has nothing to quote; a finished or unwritable request only copies and opens", () => {
     expect(labels({ siteRequest: true, hasText: false, hasFiles: true })).toEqual(["Forward to AI", "Forward to Projects", "|", "Open attachment"]);
     expect(labels({ siteRequest: true, canSend: false, aiOn: false })).toEqual(["Forward to Projects", "|", "Copy text"]);
+  });
+  test("a store with a linked person: Forward to <their name> after Forward to AI, on words or pictures, while the composer can write", () => {
+    expect(labels({ siteRequest: true, fromMe: true, hasFiles: true, forwardTo: "Yagas" })).toEqual(["Quote", "Forward to AI", "Forward to Yagas", "Forward to Projects", "|", "Copy text", "Open attachment"]);
+    expect(labels({ siteRequest: true, hasText: false, hasFiles: true, forwardTo: "Yagas" })).toEqual(["Forward to AI", "Forward to Yagas", "Forward to Projects", "|", "Open attachment"]);
+    expect(messageMenu({ ...base, siteRequest: true, forwardTo: "Yagas" }).find((e) => e.action === "owner")?.icon).toBe("FORWARD");
+  });
+  test("no Forward to <owner> without a linked person, on a request the composer can't write to, or outside site requests", () => {
+    expect(labels({ siteRequest: true, forwardTo: "" })).not.toContain("Forward to ");
+    expect(labels({ siteRequest: true, forwardTo: "Yagas", canSend: false })).not.toContain("Forward to Yagas");
+    expect(labels({ siteRequest: true, forwardTo: "Yagas", hasText: false, hasFiles: false })).not.toContain("Forward to Yagas");
+    expect(labels({ forwardTo: "Yagas" })).not.toContain("Forward to Yagas");
+  });
+  test("Forward to <owner> puts the words under the draft, once", () => {
+    expect(forwardInto("", "  Segue o print do site  ")).toBe("Segue o print do site");
+    expect(forwardInto("Oi Yagas,  \n", "Segue o print")).toBe("Oi Yagas,\n\nSegue o print");
+    expect(forwardInto("Oi\n\nSegue o print", "Segue o print")).toBe("Oi\n\nSegue o print");
+    expect(forwardInto("Oi", " ")).toBe("Oi");
+  });
+  test("a forwarded picture's type comes from its bytes, else its name; anything else isn't one", () => {
+    const bytes = (...b: number[]): Uint8Array => new Uint8Array(b);
+    expect(pictureExt(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d), "file")).toBe("png");
+    expect(pictureExt(bytes(0xff, 0xd8, 0xff, 0xe0), "x.png")).toBe("jpg");
+    expect(pictureExt(bytes(0x47, 0x49, 0x46, 0x38), "")).toBe("gif");
+    expect(pictureExt(bytes(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50), "")).toBe("webp");
+    expect(pictureExt(bytes(1, 2, 3), "Site.JPEG")).toBe("jpg");
+    expect(pictureExt(bytes(1, 2, 3), "png")).toBeNull();
+    expect(pictureExt(bytes(0x25, 0x50, 0x44, 0x46), "brief.pdf")).toBeNull();
   });
   test("Quote puts the words as > lines ahead of the draft", () => {
     expect(quoteInto("", "Boa noite!\nObtiveram progresso?")).toBe("> Boa noite!\n> Obtiveram progresso?\n\n");

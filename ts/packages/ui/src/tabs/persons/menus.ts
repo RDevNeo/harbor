@@ -3,7 +3,7 @@
 // MenuItem / MenuSeparator. Pure, so it is unit tested.
 import type { GlyphName } from "@harbor/net";
 
-export type MsgAction = "reply" | "quote" | "forward" | "project" | "site-request" | "copy" | "open-file" | "unread";
+export type MsgAction = "reply" | "quote" | "forward" | "owner" | "project" | "site-request" | "copy" | "open-file" | "unread";
 
 export interface MenuEntry {
   action?: MsgAction;
@@ -34,11 +34,17 @@ export interface MsgMenuIn {
    * into the composer as "> …"), and nothing is marked unread there (the open pane reads the request again).
    */
   siteRequest?: boolean;
+  /**
+   * A site request's store owner as linked in Persons (the composer's "To <name>"): Forward to <name> puts the message's
+   * words and pictures into that composer, for the user to send. None (no linked person): no entry.
+   */
+  forwardTo?: string;
 }
 
 /**
  * Reply · Forward to AI · Forward to Projects · Open Site Request | Copy text · Open attachment | Mark as unread (their
- * messages; Alt+Click). A site request's message: Quote · Forward to AI · Forward to Projects | Copy text · Open attachment.
+ * messages; Alt+Click). A site request's message: Quote · Forward to AI · Forward to <owner> · Forward to Projects | Copy text ·
+ * Open attachment (Forward to <owner>: the store has a linked person and the composer can write to them).
  * Forward to Projects (a new chat in a project, about this message) whenever it has words or files.
  * Each group only when it has entries, a separator between groups.
  */
@@ -48,6 +54,7 @@ export function messageMenu(m: MsgMenuIn): MenuEntry[] {
       ...(m.canSend && !m.siteRequest ? [{ action: "reply" as const, label: "Reply", icon: "REPLY" as const }] : []),
       ...(m.canSend && m.siteRequest && m.hasText ? [{ action: "quote" as const, label: "Quote", icon: "REPLY" as const }] : []),
       ...(m.aiOn ? [{ action: "forward" as const, label: "Forward to AI", icon: "SPARKLES" as const }] : []),
+      ...(m.siteRequest && m.forwardTo && m.canSend && (m.hasText || m.hasFiles) ? [{ action: "owner" as const, label: `Forward to ${m.forwardTo}`, icon: "FORWARD" as const }] : []),
       ...(m.hasText || m.hasFiles ? [{ action: "project" as const, label: "Forward to Projects", icon: "FOLDER_INPUT" as const }] : []),
       ...(m.siteRequests && !m.proposing ? [{ action: "site-request" as const, label: "Open Site Request", icon: "FILE_PLUS" as const }] : []),
     ],
@@ -64,6 +71,29 @@ export function messageMenu(m: MsgMenuIn): MenuEntry[] {
     out.push(...g);
   }
   return out;
+}
+
+/**
+ * Forward to <owner>: the composer's words with the forwarded text under them (a blank line between), or just the
+ * text; unchanged when the draft already ends with it (forwarded twice).
+ */
+export function forwardInto(draft: string, text: string): string {
+  const t = text.trim();
+  const d = draft.replace(/\s+$/, "");
+  if (!t) return draft;
+  if (!d) return t;
+  return d.endsWith(t) ? d : `${d}\n\n${t}`;
+}
+
+/** A forwarded picture's file extension, from its bytes (PNG, JPEG, GIF, WebP), else its name's; null: not a picture SpokPay takes. */
+export function pictureExt(head: Uint8Array, name: string): string | null {
+  const b = (i: number): number => head[i] ?? -1;
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "png";
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return "jpg";
+  if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46) return "gif";
+  if (b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 && b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) return "webp";
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  return ext === "jpeg" ? "jpg" : ["png", "jpg", "gif", "webp"].includes(ext) && name.includes(".") ? ext : null;
 }
 
 /** The menu of an AI answer: its ```reply drafts (or the whole answer) into the composer, and Copy. */

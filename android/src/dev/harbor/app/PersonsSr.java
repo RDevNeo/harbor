@@ -720,7 +720,8 @@ final class PersonsSr {
 
     /**
      * A message's long-press (PersonsChat's menu, as far as SpokPay's admin API goes): Quote (no reply to a message
-     * there) · Forward to AI | Copy text · Open attachment. No Mark as unread: the open pane reads the request again.
+     * there) · Forward to AI · Forward to <owner> | Copy text · Open attachment. No Mark as unread: the open pane reads
+     * the request again.
      */
     private void menu(JSONObject it) {
         if (pane == null) return;
@@ -744,6 +745,10 @@ final class PersonsSr {
             else composer();
             edit.requestFocus();
         }));
+        // Forward to <owner> (the store's linked person, the PC's menus.ts): into the composer to them, never sent from here
+        JSONObject who = PersonsUi.obj(pane, "person");
+        String owner = who == null ? "" : PersonsUi.s(who, "name");
+        if (canSend && !owner.isEmpty() && (!text.isEmpty() || fs.length() > 0)) items.add(Ds.item(Ui.I_FORWARD, "Forward to " + owner, () -> forwardToOwner(text, fs)));
         items.add(Ds.sep());
         if (!text.isEmpty()) items.add(Ds.item(Ui.I_COPY, "Copy text", () -> Ui.copy(a, text)));
         JSONObject f = fs.optJSONObject(0);
@@ -751,11 +756,39 @@ final class PersonsSr {
         Ds.menu(a, items);
     }
 
+    /**
+     * Forward to <owner>: the message's words into the field on the store person's side (under what's there, once) and
+     * its pictures attached as photos. Nothing is sent: the user reads it and taps Send.
+     */
+    private void forwardToOwner(String text, JSONArray fs) {
+        if (toAi) switchTo(false);
+        String t = text.trim();
+        if (!t.isEmpty()) {
+            String d = edit.getText().toString().replaceAll("\\s+$", "");
+            if (!d.endsWith(t)) edit.setText(d.isEmpty() ? t : d + "\n\n" + t);
+            edit.setSelection(edit.getText().length());
+        }
+        edit.requestFocus();
+        composer();
+        for (int i = 0; i < fs.length(); i++) {
+            JSONObject f = fs.optJSONObject(i);
+            if (f == null) continue;
+            String src = PersonsUi.s(f, "src");
+            if (!f.optBoolean("image") || src.isEmpty()) { Ui.toast(a, "Not attached: " + PersonsUi.s(f, "name") + " (SpokPay takes pictures only)"); continue; }
+            addPhoto(() -> PersonsUi.decode(PersonsUi.bytes(p.hub, src), 1600));
+        }
+    }
+
     /** A photo from the picker: scaled to 1600 px and sent as JPEG (SpokPay takes up to 5 a message). */
     private void addPhoto(Uri uri) {
+        addPhoto(() -> Images.decode(a.getContentResolver(), uri, 1600));
+    }
+
+    /** A photo for the reply (picked, or a forwarded message's picture read from the PC), as JPEG with its thumbnail. */
+    private void addPhoto(Ui.Job<Bitmap> read) {
         if (files.size() >= 5) { Ui.toast(a, "SpokPay takes up to 5 photos a message"); return; }
         Ui.bg(a, () -> {
-            Bitmap b = Images.decode(a.getContentResolver(), uri, 1600);
+            Bitmap b = read.run();
             if (b == null) throw new java.io.IOException("Couldn't read that image");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             b.compress(Bitmap.CompressFormat.JPEG, 85, out);
@@ -768,6 +801,8 @@ final class PersonsSr {
             return new Object[]{f, thumb};
         }, r -> {
             if (closed) return;
+            // several forwarded at once: the cap holds when they arrive
+            if (files.size() >= 5) { Ui.toast(a, "SpokPay takes up to 5 photos a message"); return; }
             files.add((JSONObject) r[0]);
             thumbBits.add((Bitmap) r[1]);
             composer();

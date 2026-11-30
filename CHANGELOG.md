@@ -26,6 +26,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   account tools. The AI-access settings and grants are gone. WhatsApp: the AI's own WhatsApp stays as it is.
 
 ### Added
+- **Persons: Forward to <store owner>** in a site request message's menu (right after Forward to AI), named after the
+  person linked to the store ("Forward to Yagas"): the message's words go into the composer to them and its pictures
+  are attached, the composer switches from AI to them and takes the focus. Nothing is sent: you read it and press Send.
+  Not there when the store has no linked person or the request can't be answered. PC and phone.
 - **Settings › Connections (PC and phone).** Every account Hub has, by kind: who it is, whose (yours or Fagner's), how
   it is, where it's signed in, and where it's used. Use in… picks the places for each: Persons' sections and stores,
   Collector, projects and the Coach. Taking it off one place changes nothing else. Remove takes it off Hub's list after
