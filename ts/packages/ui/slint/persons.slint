@@ -4017,8 +4017,8 @@ component StoreCard inherits Rectangle {
     }
 }
 
-/** Their Blox Survivors partnership, hung under their store's card like a drawer's tab: narrower, its top on the
- *  card's bottom edge, rounded below only. The game's icon, the link without https://; a click opens it. */
+/** Their Blox Survivors partnership, hung under their store's card like a drawer's tab: narrower, rounded below only
+ *  (StoreWithTab clips off its top border so the card's bottom border is the join). The game's icon, the link without https://; a click opens it. */
 component BloxTab inherits Rectangle {
     in property <PStoreCard> s;
     height: 32px;
@@ -4086,22 +4086,32 @@ component BloxTab inherits Rectangle {
     }
 }
 
-/** A store's card with their Blox Survivors tab hanging under it (inset 16px each side, over the card's bottom border). */
+/** A store's card with their Blox Survivors tab hanging under it (inset 16px each side). The tab sits behind the card and
+ *  starts right under it, in a clip that cuts off its top border row: the card's own bottom border is the join, one line
+ *  in the card's colour, and the tab shows only its sides and rounded bottom. Neither hover (background or border) crosses
+ *  the join: each shape keeps to its own rows. */
 component StoreWithTab inherits Rectangle {
     in property <PStoreCard> s;
     in property <PStoreCard> tab;
     height: 48px + 32px - 1px;
+    Rectangle {
+        x: 16px;
+        y: 48px;
+        width: parent.width - 32px;
+        height: 32px - 1px;
+        clip: true;
+        BloxTab {
+            x: 0;
+            y: -1px;
+            width: parent.width;
+            s: root.tab;
+        }
+    }
     StoreCard {
         x: 0;
         y: 0;
         width: parent.width;
         s: root.s;
-    }
-    BloxTab {
-        x: 16px;
-        y: 48px - 1px;
-        width: parent.width - 32px;
-        s: root.tab;
     }
 }
 
