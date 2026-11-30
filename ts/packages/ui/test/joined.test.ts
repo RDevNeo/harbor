@@ -28,7 +28,7 @@ test("a copy of another PC's chat: the home PC's messages show its owner, this P
   const viewer = { dev: "pc:work-pc", label: "work-pc (Sam Rig)", home: { name: "home-pc", owner: "Kim Rig" } };
   const mine: Item = { ...user(200), sender: "work-pc (Sam Rig)", who: "Sam Rig", via: "pc", dev: "pc:work-pc" } as Item;
   const open = newOpened();
-  const cards = transcriptCards([user(100), mine], false, [], open, "", 0, () => [], () => false, viewer).filter((c) => c.kind === "user");
+  const cards = transcriptCards([user(100), mine], false, [], open, "", 0, () => [], viewer).filter((c) => c.kind === "user");
   expect(cards.map((c) => [c.sender, c.icon !== "", c.joined])).toEqual([
     ["Kim Rig", true, false],
     ["", false, false],

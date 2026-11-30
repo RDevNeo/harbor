@@ -3,7 +3,7 @@ import * as slint from "slint-ui";
 import { actions, attachBefore, attachMeta, attachments, type Card, hasChatLink, fileGlyph, stripAttachments, type Shown, chatLinks, dividerLook, FORK_DIVIDER, groups, labelChatLinks, noticeLook, project, runLook, senderLook, toolLook, type Viewer, webLinks } from "@harbor/net";
 import { clock } from "./logic/team.ts";
 import type { Item } from "@harbor/store";
-import { captchaRoles, type CaptchaRole, captchaText } from "./logic/captchacard.ts";
+import { captchaRoles, type CaptchaRole } from "@harbor/net";
 import { chipHead, chipSnippet, chipTip, isChat, mentionFromJson } from "./logic/mentions.ts";
 import { type Part, parts } from "./logic/usertext.ts";
 import { type Block, blockScope, blocks, escape, type Link, linkWords, type MdLinkData, type Placed, place, registerBlock, releaseBlocks } from "./markdown.ts";
@@ -270,8 +270,6 @@ export function stripDrawn(text: string, drawn: readonly string[]): string {
 /** The images a card shows, as the window draws them; none until they are decoded. */
 export type MediaOf = (c: Card) => MediaRow[];
 
-/** Whether a captcha (by id) is known to wait no more: its card says so in one line. */
-export type CaptchaGone = (id: string) => boolean;
 /** The title a chat link (`harbor://chat/…`, as written) reads as: the chat's, or why it can't open (net's chatlink.ts `chatLinkTarget`). */
 export type LinkTitle = (url: string) => string;
 
@@ -288,15 +286,14 @@ function linkSig(text: string, title: LinkTitle | null): string {
     .join("|");
 }
 
-/** A Discord captcha notice (logic/captchacard.ts `captchaRoles`): the live card, its outcome line, or nothing. */
-function captchaCard(d: CardData, c: Extract<Card, { kind: "notice" }>, r: CaptchaRole, gone: CaptchaGone): CardData | null {
+/** A Discord captcha notice (net's `captchaRoles`): one plain line, or nothing. */
+function captchaCard(d: CardData, c: Extract<Card, { kind: "notice" }>, r: CaptchaRole): CardData | null {
   if (r.role === "none") return null;
   const l = noticeLook(c, r);
-  if (r.role === "card") return { ...d, kind: "captcha", actions: [], icon: l.glyph, text: captchaText(r.note.guild), label: r.note.guild ?? "", detail: r.note.captcha, result: gone(r.note.captcha) ? "gone" : "" };
   return { ...d, kind: "notice", icon: l.glyph, text: l.text };
 }
 
-function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: MediaOf, captcha?: CaptchaRole, gone: CaptchaGone = () => false, linkTitle: LinkTitle | null = null): CardData | null {
+function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: MediaOf, captcha?: CaptchaRole, linkTitle: LinkTitle | null = null): CardData | null {
   const at = c.kind === "user" || c.kind === "text" ? c.at : 0;
   const d = { ...blank(seq), actions: c.kind === "user" || c.kind === "text" ? actions(c) : [], time: at > 0 ? clock(at, off) : "", media: mediaOf(c) };
   switch (c.kind) {
@@ -328,7 +325,7 @@ function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: Medi
       return { ...d, kind: "divider", icon: l.glyph, text: l.text, label: l.link, url: c.kind === "forked_from" ? `harbor:chat-id/${c.chat}/${c.seq}` : `harbor:chat/${c.gid}` };
     }
     case "notice": {
-      if (captcha !== undefined) return captchaCard(d, c, captcha, gone);
+      if (captcha !== undefined) return captchaCard(d, c, captcha);
       const l = noticeLook(c);
       const opened = l.expandable && open.cards.has(seq);
       return {
@@ -365,7 +362,7 @@ function samePixels(a: readonly MediaRow[], b: readonly MediaRow[]): boolean {
   return a.length === b.length && a.every((m, i) => m.image === b[i]?.image);
 }
 
-export function transcriptCards(items: readonly Item[], lead: boolean, forks: [number, number][], open: Opened, status: string | { text: string; tone: "waiting" }, off = 0, mediaOf: MediaOf = () => [], gone: CaptchaGone = () => false, viewer: Viewer | null = null, linkTitle: LinkTitle | null = null): CardData[] {
+export function transcriptCards(items: readonly Item[], lead: boolean, forks: [number, number][], open: Opened, status: string | { text: string; tone: "waiting" }, off = 0, mediaOf: MediaOf = () => [], viewer: Viewer | null = null, linkTitle: LinkTitle | null = null): CardData[] {
   // A copy of another PC's chat: the sender rows are this PC's view of it (senders.ts Viewer).
   const all = project(items, lead, forks, viewer);
   const who = viewer ? `${viewer.dev}|${viewer.label}|${viewer.home.name}|${viewer.home.owner}` : "";
@@ -394,14 +391,14 @@ export function transcriptCards(items: readonly Item[], lead: boolean, forks: [n
     const item = items[s.seq];
     const media = mediaOf(s.card);
     const cap = captchas.get(s.seq);
-    const sig = item ? signature(item, open, s.seq, mediaSig(media)) + (cap ? `:${cap.role}:${gone(cap.note.captcha)}` : "") + (item.kind === "user" ? `:${who}` : "") + (s.card.kind === "text" ? linkSig(s.card.text, linkTitle) : "") : "";
+    const sig = item ? signature(item, open, s.seq, mediaSig(media)) + (cap ? `:${cap.role}` : "") + (item.kind === "user" ? `:${who}` : "") + (s.card.kind === "text" ? linkSig(s.card.text, linkTitle) : "") : "";
     const hit = open.memo.get(s.seq);
     const same = hit !== undefined && hit.item === item && hit.sig === sig;
     // Built again: its old blocks' keys go first (the new ones are the same where the blocks are).
     if (!same) releaseBlocks(blockOwner(open, s.seq));
     // Only an image's pixels came in (it kept its place meanwhile): the card is the same, its text isn't parsed again.
     const pixels = same && hit.data !== null && !samePixels(hit.data.media, media);
-    const c = same ? (pixels && hit.data ? { ...hit.data, media } : hit.data) : cardData(s.card, s.seq, open, off, () => media, cap, gone, linkTitle);
+    const c = same ? (pixels && hit.data ? { ...hit.data, media } : hit.data) : cardData(s.card, s.seq, open, off, () => media, cap, linkTitle);
     if (item) {
       open.memo.set(s.seq, same && !pixels && hit.joins ? { item, sig, data: c, joins: hit.joins } : { item, sig, data: c });
       built.add(s.seq);

@@ -147,7 +147,7 @@ test("a reply's chat links read as their chat's title (markdown links keep their
   const items: Item[] = [{ kind: "text", text: `See ${L("g1")} or [that one](${L("g2")}), <${L("g3")}>; not \`${L("g1")}\`.`, at: 2 }];
   const titles: Record<string, string> = { [L("g1")]: "Fix [login]", [L("g2")]: "Other", [L("g3")]: "Chat not found" };
   const open = newOpened();
-  const card = () => transcriptCards(items, false, [], open, "", 0, () => [], () => false, null, (u) => titles[u] ?? u).find((c) => c.kind === "text");
+  const card = () => transcriptCards(items, false, [], open, "", 0, () => [], null, (u) => titles[u] ?? u).find((c) => c.kind === "text");
   const a = card();
   expect(a?.blocks[0]?.plain).toBe(`See Fix [login] or that one, Chat not found; not ${L("g1")}.`);
   expect(a?.text).toBe(items[0]?.kind === "text" ? items[0].text : "");

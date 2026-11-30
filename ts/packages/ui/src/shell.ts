@@ -65,9 +65,6 @@ import { paneTitle } from "./logic/splitpanes.ts";
 import { type PaneInfo, type PaneTarget, SplitPanes } from "./splitrun.ts";
 import { AttachThumbs, sameFile } from "./attachthumbs.ts";
 import { VideoPane } from "./videopane.ts";
-import { CaptchaPane } from "./captchapane.ts";
-import { ChatCaptcha, FRAME_W, hereCaptcha, noChatCaptcha } from "./chatcaptcha.ts";
-import { fakeCaptcha } from "./fakecaptcha.ts";
 import { emptyText, Favorites, type PickerLook, type PickerState, pickerRows, railStep, railTip, type Row, workspaceLine } from "./picker.ts";
 import { runLoop } from "./loop.ts";
 import { scripted } from "./script.ts";
@@ -320,11 +317,7 @@ export class Shell {
     this.mediaRows = new MediaRows(pkg, () => this.changed(this.chatId), (p) => this.nativeImage(p));
     this.mediaPkg = pkg;
     this.syncFiles();
-    // A Discord join that waits on a captcha comes up over the window for the person to solve.
-    this.captcha = new CaptchaPane(this.win, async (b) => (await pkg.images.decodeBytes(b, 1280)).image);
-    this.captcha.start();
   }
-  private captcha: CaptchaPane | null = null;
   /** The invitation the top-right card shows (null: none), and those closed with its X this run (Settings keeps them). */
   private inviteShown: string | null = null;
   private readonly invitesClosed: string[] = [];
@@ -416,9 +409,6 @@ export class Shell {
     });
     this.refreshInvite();
   }
-  /** HARBOR_FAKE_CAPTCHA (screenshots): a captcha card with no Discord. */
-  private readonly fakeCap = fakeCaptcha();
-  private readonly chatCap: ChatCaptcha;
   private readonly memWatch: MemWatch;
   private media: typeof import("@harbor/media") | null = null;
   private voice: import("@harbor/media").voiceCtl.VoiceCtl | null = null;
@@ -561,24 +551,7 @@ export class Shell {
         this.openChat(id);
       },
     });
-    // The open chat's Discord captcha card: frames while it's on screen, from this PC's Discord or the chat's home PC.
     const mesh = hub.mesh ?? solo;
-    win.chat_cap = noChatCaptcha;
-    this.chatCap = new ChatCaptcha({
-      call: this.fakeCap?.call ?? ((c, body) => (c.home === "" ? hereCaptcha(c.id, body) : mesh.forward(c, "POST", ["captcha"], body))),
-      chat: () => (this.view === "chat" && this.page === null ? this.data.chat(this.chatId) : undefined),
-      looking: () => win.window.visible && !win.window.minimized,
-      decode: async (b) => (this.media ? (await this.media.images.decodeBytes(b, Math.round(FRAME_W * 2 * win.scale_factor))).image : null),
-      me: () => {
-        const host = hostname().split(".")[0] ?? "";
-        return { who: mesh.me() || `pc:${host}`, label: mesh.myName?.() || host };
-      },
-      show: (d) => (win.chat_cap = d),
-      image: (p) => (win.chat_cap_frame = p),
-      changed: () => this.refreshCards(),
-      scale: () => win.scale_factor,
-    });
-    win.chat_cap_seen = (id, on, w) => this.chatCap.seen(id, on, w);
     const fakeMem = fakeMemory();
     this.memWatch = new MemWatch({
       ram: () => memory.ram(),
@@ -631,8 +604,6 @@ export class Shell {
       sidebarPc: () => data.store.get(MEM_SIDEBAR_KEY) ?? "",
     });
     this.memWatch.start();
-    win.chat_cap_pointer = (id, kind, fx, fy) => this.chatCap.pointer(id, kind, fx, fy);
-    win.chat_cap_cancel = (id) => this.chatCap.cancel(id);
     // A default saved on a provider Harbor dropped reads as Claude's defaults.
     const dropped = !providers.knownAccount(data.store.get("default_account") ?? "claude");
     const get = (k: string, d: string) => (dropped ? d : (data.store.get(k) ?? d));
@@ -928,10 +899,6 @@ export class Shell {
       this.fitTerm(dock(d));
     };
     w.open_media = (path) => this.openImage(path);
-    w.cap_pointer = (kind, x, y) => this.captcha?.pointer(kind, x, y);
-    w.cap_wheel = (x, y, dy) => this.captcha?.wheel(x, y, dy);
-    w.cap_show = (shown) => this.captcha?.show(shown);
-    w.cap_cancel = () => this.captcha?.cancel();
     w.inv_accept = () => this.answerInvite(true);
     w.inv_decline = () => this.answerInvite(false);
     w.inv_close = () => {
@@ -1134,8 +1101,7 @@ export class Shell {
   }
 
   private items(id: number): Item[] {
-    const items = this.data.items(id);
-    return this.fakeCap ? this.fakeCap.items(items) : items;
+    return this.data.items(id);
   }
 
   private get engine() {
@@ -1774,7 +1740,7 @@ export class Shell {
     const cwd = this.data.cwd(chat);
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, (cid) => this.chatCap.gone(cid), this.meshChat.viewer(chat), this.linkTitle());
+    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle());
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
     const queue = transcript.now.queueCards(
@@ -2079,7 +2045,6 @@ export class Shell {
       sync(this.cards, []);
       sync(this.liveBlocks, []);
       this.win.live_seq = -1;
-      this.chatCap.cards(null, []);
       this.mediaRows?.sweep();
       return;
     }
@@ -2102,7 +2067,7 @@ export class Shell {
     // Another PC's chat: an image that isn't on this PC comes from that PC.
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, (id) => this.chatCap.gone(id), this.meshChat.viewer(chat), this.linkTitle());
+    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle());
     if (this.queueEdit?.chat === chat.id && !this.engine.queued(chat.id).some((q) => q.id === this.queueEdit?.id && !q.written)) this.queueEditEnd(false);
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
@@ -2117,7 +2082,6 @@ export class Shell {
     rows?.sweep();
     sync(t.cards, transcript.now.withQueue(this.live(next, running, t), queue), sameCard);
     if (t.cards === this.cards) this.countArrived(chat.id, next);
-    this.chatCap.cards(chat.id, next.filter((c) => c.kind === "captcha").map((c) => c.detail));
     if (follow) setTimeout(() => this.win.scroll_to_end(), 16);
   }
 
@@ -3958,8 +3922,6 @@ export class Shell {
       this.syncDraft(this.chatId);
       this.shareDraft();
     }
-    // A captcha card on screen takes frames again once the window is back.
-    this.chatCap.wake();
     // The footer's branch moves under it (a switch in a terminal): read again every 10 s.
     if (this.page === null) this.refreshWorkBar();
     // devices.rs: phones' "last seen" and PCs' online state change by themselves.
@@ -4333,8 +4295,6 @@ export class Shell {
     if (this.zoomCards !== null) clearTimeout(this.zoomCards);
     this.surfaces.dispose();
     this.videoPane?.shutdown();
-    this.captcha?.stop();
-    this.chatCap.stop();
     for (const [id, run] of this.engine.turns) {
       this.engine.persist(id);
       run.turn?.release();

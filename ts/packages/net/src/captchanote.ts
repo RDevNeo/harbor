@@ -23,11 +23,12 @@ export function captchaNote(detail: string): CaptchaNote | null {
   return { captcha: o.captcha, state: o.state as CaptchaNote["state"], guild: typeof o.guild === "string" && o.guild !== "" ? o.guild : null };
 }
 
-/** How a captcha notice draws: the live card, its outcome line, or nothing (a pending one that has ended since). */
-export type CaptchaRole = { role: "card" | "outcome" | "none"; note: CaptchaNote };
+/** How a captcha notice draws: one plain line, or nothing (a pending one that has ended since). Hub never shows a
+ *  captcha: a person solves it in Discord itself. */
+export type CaptchaRole = { role: "outcome" | "none"; note: CaptchaNote };
 
 /** The captcha notices of a transcript, by seq. A pending one with a later notice of the same captcha is
- * superseded (nothing); the later one is its outcome line; a pending one alone is the live card. */
+ * superseded (nothing); every other one is its line. */
 export function captchaRoles(items: readonly Item[]): Map<number, CaptchaRole> {
   const out = new Map<number, CaptchaRole>();
   const last = new Map<string, number>();
@@ -35,9 +36,9 @@ export function captchaRoles(items: readonly Item[]): Map<number, CaptchaRole> {
     if (it.kind !== "notice" || it.icon !== "captcha") return;
     const note = captchaNote(it.detail);
     if (note === null) return;
-    out.set(i, { role: note.state === "pending" ? "card" : "outcome", note });
+    out.set(i, { role: "outcome", note });
     last.set(note.captcha, i);
   });
-  for (const [i, r] of out) if (r.role === "card" && (last.get(r.note.captcha) ?? i) > i) r.role = "none";
+  for (const [i, r] of out) if (r.note.state === "pending" && (last.get(r.note.captcha) ?? i) > i) r.role = "none";
   return out;
 }

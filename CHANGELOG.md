@@ -29,6 +29,8 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 - **AI's Discord tools are off, for every account,** until Hub can check what you let AI do with each account. Every way to
   them says so. A Discord server in your own CLI config stays out of Hub's chats (the config isn't changed). Gmail and
   WhatsApp are unchanged.
+- **Captchas in Hub.** Hub no longer shows a captcha, takes clicks on one, or passes one on from another PC (PC and
+  phone). Solve it in Discord itself.
 - **Looking people up on Discord by itself**: the Collector's username lookup, the search when a username is saved, and
   the background profile refresh. Saved usernames, the import and matching people Hub already knows stay.
 

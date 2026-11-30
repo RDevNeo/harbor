@@ -54,7 +54,8 @@ describe("look", () => {
     const [pending, ended, alone] = looks([captcha("pending"), captcha("timeout"), captcha("pending", "c2")]);
     expect(pending).toMatchObject({ captcha: "none" });
     expect(ended).toMatchObject({ captcha: "outcome", glyph: GLYPHS.CIRCLE_SLASH, text: "captcha timeout", expandable: false });
-    expect(alone).toMatchObject({ captcha: "card", glyph: GLYPHS.USER_CHECK });
+    // Hub shows no captcha: one still waiting is a plain line too
+    expect(alone).toMatchObject({ captcha: "outcome", text: "captcha pending", glyph: GLYPHS.USER_CHECK });
     expect(looks([captcha("joined")])[0]).toMatchObject({ captcha: "outcome", glyph: GLYPHS.USER_CHECK });
   });
 

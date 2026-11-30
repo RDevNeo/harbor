@@ -289,7 +289,7 @@ describe("the phone API's chats (api.rs App side)", () => {
     const [t, text, pending, report, wake] = first.items;
     expect(t?.look).toEqual({ glyph: GLYPHS.LOADER, tone: "", run: { label: "1 tool call", pending: true } });
     expect(text?.look).toBeUndefined();
-    expect(pending?.look).toEqual({ glyph: GLYPHS.USER_CHECK, text: "captcha pending", expandable: false, captcha: "card" });
+    expect(pending?.look).toEqual({ glyph: GLYPHS.USER_CHECK, text: "captcha pending", expandable: false, captcha: "outcome" });
     expect(report?.look).toMatchObject({ glyph: GLYPHS.BOT, expandable: true, blocks: [{ type: "paragraph", spans: [{ text: "Done", bold: true }, { text: ": tests" }] }] });
     expect(wake?.look).toEqual({ glyph: GLYPHS.ALARM, text: "w", expandable: false });
     // The call ends and the captcha is answered: the tool card and the pending notice come again.

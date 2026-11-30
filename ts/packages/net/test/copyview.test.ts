@@ -82,6 +82,20 @@ function copyPc(name: string) {
 const homeDraft = (files: SharedDraft["files"]): SharedDraft => ({ text: "look at [Image 1]", files, mentions: [], by: "pc:home-desk", label: "home-pc", rev: 9, quiet: null, held: false });
 
 describe("a phone on a copy of another PC's chat", () => {
+  test("a captcha call is refused here: no frame, tap or cancel goes to the chat's own PC", async () => {
+    const pc = copyPc("captcha");
+    const forwarded: string[] = [];
+    pc.mesh.forward = async (_d, _name, method, path) => {
+      forwarded.push(`${method} ${path.join("/")}`);
+      return { status: 200, body: { captcha: "a", data: "AAAA" } };
+    };
+    for (const body of [{ action: "frame", max: 720 }, { action: "input", kind: "down", x: 1, y: 1 }, { action: "cancel" }]) {
+      const r = await pc.phone("POST", ["captcha"], body);
+      expect([r.status, JSON.stringify(r.body).includes("AAAA")]).toEqual([404, false]);
+    }
+    expect(forwarded).toEqual([]);
+  });
+
   test("its attachment stays in its composer and reaches the home PC's agent", async () => {
     const pc = copyPc("attach");
     // The phone uploaded an image here, for this chat.

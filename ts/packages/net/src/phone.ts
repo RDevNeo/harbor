@@ -1040,6 +1040,8 @@ export class PhoneRoutes {
     }
     if (p[0] !== "v1" || p[1] !== "chats") return (await this.d.more?.(call, null)) ?? err(404, "no such call");
     if (m === "POST" && p.length === 2) return this.create(body, sender, call.global, by, who);
+    // Hub never shows, solves or passes on a captcha: refused here, before anything goes to the chat's own PC.
+    if (p[3] === "captcha") return err(404, "Hub shows no captchas: solve it in Discord itself.");
     const found = this.chatOf(p[2] ?? "");
     if (!found) return err(404, "no such chat");
     let c: Chat = found;

@@ -690,9 +690,8 @@ rules above only without it (an older hub). Glyphs are Lucide codepoints of the 
 - `tool`: `{glyph, tone}`, the row's status glyph and its color: `tone` "" muted, `red`, `green`.
 - `notice`: `{glyph, text, expandable, blocks?, captcha?}`. `expandable`: a tap opens `detail`
   (false with a `url`, or a detail that is a web address). `blocks` (with `detail_markdown`): the
-  detail as [Blocks](#blocks), drawn as a reply's. `captcha` (a Discord captcha's notices): `card`
-  the live captcha card, `outcome` the plain pill (`glyph`, `text`), `none` nothing (a pending one
-  that ended since); it replaces the scan for a later notice of the same captcha.
+  detail as [Blocks](#blocks), drawn as a reply's. `captcha` (a Discord captcha's notices):
+  `outcome` the plain pill (`glyph`, `text`), `none` nothing (a pending one that ended since). Hub shows no captcha.
 - `forked_from`, `chat_link`: `{glyph, text, link}`, the divider: a line, the glyph, `text`, the
   link `link`, a line.
 - `fork` (any card with `forks_after`): the same `{glyph, text, link}` for each fork divider.
@@ -2078,48 +2077,12 @@ while `pairing`; then the QR under it, with "Scan it with WhatsApp on another ph
 PC's screen with this one: WhatsApp › Settings › Linked devices › Link a device." It asks again
 every 2 s while open. Notification kind `whatsapp` (the link ended) opens this sheet.
 
-### A chat's Discord captcha: `POST /v1/chats/{chat}/captcha`
+### A chat's Discord captcha
 
-From 0.117 (`404` before, and whenever no captcha waits for that chat). When an agent's Discord
-tool call hits a captcha, its chat gets a `notice` with icon `captcha` and `detail`
-`{"captcha": id, "state": "pending", "guild": …}`; when the captcha ends, a second one with the
-same `captcha` id and the final state (`joined`, `closed`, `timeout`, `stopped`; its `text` says
-it: "Captcha solved: joined X", "Nobody solved the captcha in 10 minutes: didn't join X").
-
-How the phone draws them (Chat.java, CaptchaCard.java), as the desktop does:
-- a `pending` notice with a later notice of the same `captcha` id: nothing;
-- a `pending` one without: the captcha card, "Discord needs a captcha", "To join <guild, or a
-  server>. Only the captcha takes your taps; Harbor never answers it for you.", the frame as wide
-  as the card with its shape kept, the page outside `rect` 35% black, "Being solved on <label>"
-  when `solver` is someone else, and "Don't join". While the call answers `404`: one line, "This
-  captcha isn't waiting any more." It shows even inside a folded run of tool calls;
-- any other state: the notice's `text` as a plain pill (a check for `joined`, a cross otherwise).
-
-The chat's own PC answers (the hub forwards by the chat's global id, as every `/v1/chats/` call).
-The body's `action`:
-- `{"action": "frame", "max": 720, "after": 0, "wait": 2000}` (`max`: the card's width in pixels;
-  the PC never upscales past the crop's width): `{"captcha": id, "seq": n, "guild": …, "data":
-  "<base64 JPEG>" (may be missing: keep the last), "width": w, "height": h, "crop": {x, y, width,
-  height}, "rect": {x, y, width, height}, "solver": {"who", "label"} | null}`. A long-poll: the PC
-  answers as soon as the captcha's area repaints after frame `after` (0: at once), or after `wait`
-  ms with `"same": true` and no `data` (keep the bitmap, ask again at once). The image is w × h and
-  shows `crop` of the page (page pixels); `rect` is the captcha, in page pixels. An image point
-  (ix, iy) is page (crop.x + ix * crop.width / w, crop.y + iy * crop.height / h); the dimmed rect
-  is the inverse. The phone (CaptchaCard.java) keeps one call in flight, `after` the last `seq`,
-  starting one at most every 66 ms (about 15 frames a second), only while the card is on screen
-  and the chat in front (every 2 s while it answers `404` or fails; every 500 ms from a PC whose
-  answers have no `seq`, from before the long-poll). It decodes each JPEG on the network thread
-  into a reused bitmap and only redraws the frame (no layout) on the UI thread, dropping a frame a
-  newer one overtook.
-- `{"action": "input", "kind": "down" | "move" | "up", "x": pageX, "y": pageY, "who": "phone:<id>",
-  "label": "<the phone's name>"}`: only for a press that starts inside `rect`; in order, moves only
-  the newest while pressed, an `up` always after a `down` (at the captcha's edge if the finger left
-  it). `who` is stable for the phone (its key's fingerprint, shortened). → `{"taken": bool,
-  "solver": …}`; `taken` false: someone else is solving it ("Being solved on <solver.label>").
-- `{"action": "cancel", "who": …}`: Don't join. The outcome comes as the chat's next notice.
-
-The "Discord needs a captcha" notification carries `chat` when the PC knows it: it opens that chat
-and scrolls to the card. Without a `chat` (key `discord-captcha`) it opens the captcha screen above.
+Hub never shows, solves or passes on a captcha: a person solves it in Discord itself. `POST /v1/chats/{chat}/captcha`
+answers `404` without asking the chat's own PC. Old chats (and older PCs) have `captcha` notices with the `detail`
+`{"captcha": id, "state": …, "guild": …}`: each is a plain line, except a `pending` one with a later notice of the same
+id, which isn't drawn. Any other `look.captcha` than `none` (an older PC's `card` too) is that line.
 
 ### `GET /v1/app`
 

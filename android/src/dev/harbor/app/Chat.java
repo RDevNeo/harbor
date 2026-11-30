@@ -106,8 +106,6 @@ public class Chat extends Base implements Images.Gallery {
     /** In front (resumed): a captcha card asks for frames only then. */
     private boolean front;
     /** Opened from a captcha's notification: the first load scrolls to its card. */
-    private boolean toCaptcha;
-    private static final String CAPTCHA = "captcha";
     /** A live restart's place (Swap): the lowest item on screen and how far its bottom was above the transcript's
      *  bottom edge (-1: none, the end as usual; older code wrote `off`, the top item's offset from the top, instead),
      *  and the composer's files and mentions still to come from the hub's copy of the draft. */
@@ -124,7 +122,6 @@ public class Chat extends Base implements Images.Gallery {
         super.onCreate(b);
         if (noHub()) return;
         chatId = getIntent().getStringExtra("chat");
-        toCaptcha = b == null && getIntent().getBooleanExtra("captcha", false);
         render = new Render(this, null);
         LinearLayout root = frame("Chat", menuButton(), false);
         // Hub: the team's badge (agents, and how many work now); a tap opens the team, another closes it.
@@ -638,17 +635,14 @@ public class Chat extends Base implements Images.Gallery {
         bars = r.optJSONObject("status");
         if (echo != null && !echo.isEmpty() && echo.settle(seen(), System.currentTimeMillis())) saveEcho(echoKey, echo);
         drawBars();
-        View cap = toCaptcha ? content.findViewWithTag(CAPTCHA) : null;
         View live = liveSeq >= 0 ? views.get(liveSeq) : null;
         if (liveSeq >= 0 && !items.isEmpty()) liveSeq = -1; // once, at the first load
-        ChatFlow.Pos was = firstLoad && live == null && cap == null ? ChatFlow.place(posKey()) : null;
+        ChatFlow.Pos was = firstLoad && live == null ? ChatFlow.place(posKey()) : null;
         View back = was != null && !was.end ? views.get(Integer.parseInt(was.anchor)) : null;
-        if (cap != null) { toCaptcha = false; toView(cap); }
-        else if (live != null) { if (liveBelow != Integer.MIN_VALUE) toBottomOf(live, liveBelow); else toView(live, liveOff); }
+        if (live != null) { if (liveBelow != Integer.MIN_VALUE) toBottomOf(live, liveBelow); else toView(live, liveOff); }
         else if (firstLoad && newLine != null) toView(newLine, Ui.dp(24));
         else if (back != null) toBottomOf(back, was.off);
         else if (atBottom) toEnd(!firstLoad);
-        if (loaded) toCaptcha = false;
     }
 
     /** Scrolls the transcript to v's top once it's laid out. */
@@ -1915,27 +1909,19 @@ public class Chat extends Base implements Images.Gallery {
                 break;
             }
             case "notice": {
-                // A Discord captcha: live while it waits (and no later notice ended it), then
-                // nothing; its outcome is a plain line. The hub's look (0.150) says which.
+                // A Discord captcha's notices are plain lines: Hub never shows a captcha, whichever PC the chat is on.
                 JSONObject cap = captchaOf(it);
                 JSONObject look = it.optJSONObject("look");
                 String role = look == null ? "" : look.optString("captcha");
                 if (cap != null && !role.isEmpty()) {
-                    if ("none".equals(role)) break;
-                    if ("card".equals(role)) {
-                        CaptchaCard card = new CaptchaCard(this, hub, chatId, cap.optString("captcha"), cap.isNull("guild") ? "" : cap.optString("guild"), () -> front);
-                        wrap.addView(card.view, Ui.fill());
-                        wrap.setTag(CAPTCHA);
-                    } else notice(wrap, it, seq);
+                    if (!"none".equals(role)) notice(wrap, it, seq);
                     break;
                 }
                 if (cap == null) { notice(wrap, it, seq); break; }
                 String cid = cap.optString("captcha"), state = cap.optString("state");
                 if ("pending".equals(state)) {
                     if (captchaEnded(cid, seq)) break;
-                    CaptchaCard card = new CaptchaCard(this, hub, chatId, cid, cap.isNull("guild") ? "" : cap.optString("guild"), () -> front);
-                    wrap.addView(card.view, Ui.fill());
-                    wrap.setTag(CAPTCHA);
+                    notice(wrap, it, seq);
                 } else {
                     try {
                         JSONObject line = new JSONObject(it.toString());
@@ -1988,8 +1974,6 @@ public class Chat extends Base implements Images.Gallery {
         }
         if (wrap.getChildCount() == 0) wrap.setVisibility(View.GONE);
         View out = grouped(it, wrap);
-        // A live captcha shows even inside a folded run of tool calls.
-        if (CAPTCHA.equals(wrap.getTag())) wrap.setVisibility(View.VISIBLE);
         return out;
     }
 

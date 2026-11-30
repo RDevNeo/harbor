@@ -47,8 +47,8 @@ export function toolLook(c: { result: string | null; is_error: boolean }): { gly
   return c.is_error ? { glyph: GLYPHS.CIRCLE_X, tone: "red" } : { glyph: GLYPHS.CIRCLE_CHECK, tone: "green" };
 }
 
-/** A notice's pill. `captcha` (a Discord captcha's notices, captchanote.ts): "card" the live captcha
- * card, "outcome" its plain line, "none" nothing (a pending one that has ended since). */
+/** A notice's pill. `captcha` (a Discord captcha's notices, captchanote.ts): "outcome" a plain
+ * line, "none" nothing (a pending one that has ended since). */
 export interface NoticeLook {
   glyph: string;
   text: string;
@@ -62,7 +62,7 @@ export interface NoticeLook {
 
 export function noticeLook(c: Extract<Card, { kind: "notice" }>, role: CaptchaRole | null = null): NoticeLook {
   if (role !== null) {
-    const glyph = role.role === "outcome" ? GLYPHS[role.note.state === "joined" ? "USER_CHECK" : "CIRCLE_SLASH"] : GLYPHS.USER_CHECK;
+    const glyph = role.role === "outcome" ? GLYPHS[["joined", "pending"].includes(role.note.state) ? "USER_CHECK" : "CIRCLE_SLASH"] : GLYPHS.USER_CHECK;
     return { glyph, text: c.text, expandable: false, markdown: false, url: null, captcha: role.role };
   }
   const detail = c.detail !== "" && !c.detail.startsWith("http");

@@ -21,8 +21,7 @@ Usage: scripts/shot [options]        PNGs of the window, paths last on stdout
                 as soon as it has drawn and stopped changing (after the last step)
   --size WxH    the window's size (default 1400x900)
   --env K=V     a HARBOR_* or HUB_* variable for the app (repeatable; no spaces), e.g. HUB_PERSONS_DIR=a copy
-                of ~/.local/share/hub/persons for the Persons tab, or a dev fake like
-                HARBOR_FAKE_CAPTCHA=PNG (ts/packages/ui/src/fakecaptcha.ts)
+                of ~/.local/share/hub/persons for the Persons tab
   --out DIR     where the PNGs go (default ~/.cache/harbor-shots/<time>)
   --empty       fresh empty data instead of a copy of harbor.db (no personal content)
   --db FILE     this database instead (a copy is used): e.g. a cleaned copy with a made-up account in kv
