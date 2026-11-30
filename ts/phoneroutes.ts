@@ -1,4 +1,5 @@
 import { actions, apiMoveTargets, apiPeople, codeState, movePcBlocker, movePcTargets, apiPeopleSet, type Call, confirmOwner, err, gatherVersions, type Hub, type Json, meshPcs, type OwnerSources, ok, type PhoneRoutes, profileCheckJson, project, type ProfileScheduler, type Reply, versionsInput, versionsJson } from "./packages/net/src/index.ts";
+import type { Connections } from "./connections.ts";
 import { type Chat, cost, secrets, type Store, usageCtl } from "./packages/store/src/index.ts";
 import { type Engine, providers } from "./packages/agents/src/index.ts";
 import { forkable } from "./packages/agents/src/fork.ts";
@@ -48,6 +49,8 @@ export interface RouteHost {
   wantPr(chat: number): void;
   /** Keys for agents: the cards' answers (secrettools.ts). */
   secrets?: SecretTools;
+  /** Settings › Connections (connections.ts): only the owner's calls see or change it. */
+  connections?: Connections;
 }
 
 const now = (): number => Math.floor(Date.now() / 1000);
@@ -723,12 +726,21 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       if (p[2] !== "settings") return err(404, "no such screen");
       const b = body(call);
       let say: string | undefined;
-      if (p.length === 4) {
+      const own = h.phone().isOwners(call);
+      const act = typeof b.act === "string" ? b.act : "";
+      if (p.length === 4 && act.startsWith("conn_")) {
+        if (!own || !h.connections) return err(403, "Only this PC's owner, on it or their own phone connected to it, can change its connections");
+        const r = await h.connections.phoneDo(act, b);
+        if (r === null) return err(400, "Unknown setting: update Hub on this PC");
+        if (r !== "") say = r;
+      } else if (p.length === 4) {
         const r = phoneSettingsDo(h.store, typeof b.act === "string" ? b.act : "", b);
         if (r === null) return err(400, "Unknown setting: update Hub on this PC");
         if (r !== "") say = r;
       }
-      const screen = fit(phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) }), known(b.prims));
+      const conn = own ? (h.connections?.phoneSection() ?? null) : null;
+      const base = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
+      const screen = fit(conn ? { ...base, sections: [...base.sections, conn] } : base, known(b.prims));
       return ok(plain(say === undefined ? screen : { ...screen, say }));
     }
     // Keys asked for by agents (secrettools.ts): the cards of a chat (?chat=ID or gid) or of every chat here, and their answers.

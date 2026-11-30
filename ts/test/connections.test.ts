@@ -83,3 +83,38 @@ test("a project that's removed takes its uses along; another one with its row id
   await c.projectGone(3);
   expect(changes.length).toBe(n);
 });
+
+test("the phone's Connections: each account's checklist, Remove with every use said, a default where there are two, AI off", async () => {
+  const { reg, ana, c } = rig();
+  const mail = reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" }).id;
+  await c.setUses(ana, { "persons:stores": true });
+  await c.refresh(true);
+  const s = c.phoneSection()!;
+  expect(s.rows.map((r) => r.id)).toEqual([`conn:${ana}`, `conn_remove:${ana}`, `conn:${mail}`, `conn_remove:${mail}`, "conn_add", "conn_ai"]);
+  const a = s.rows[0]!;
+  expect(a.sub).toBe("Ready · Yours · Discord Host on Mac\nUsed in: Stores (default)");
+  expect(a.tap).toMatchObject({ kind: "multi", act: `conn_uses:${ana}` });
+  // only the places it can be used in: Collector waits for a section's use, and a store for the Stores section's
+  const items = (a.tap as { items: { key: string; on: boolean }[] }).items;
+  expect(items.map((i) => `${i.key}=${i.on}`)).toEqual(["persons:stores=true", "persons:creators=false", "store:s_1=false", "collector:main=false", "project:3=false", "coach:main=false"]);
+  const rm = s.rows[1]!.tap as { value: string; confirm: { text: string } };
+  expect(rm.confirm.text).toContain("It's used in Stores (its default)");
+  expect(s.rows.at(-1)).toMatchObject({ title: "AI access: Off" });
+  // a second Gmail in Creators: its default can be picked there
+  await c.setUses(mail, { "persons:creators": true });
+  const two = reg.addRuntime({ id: "creators-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" }).id;
+  await c.setUses(two, { "persons:creators": true });
+  const pick = c.phoneSection()!.rows.find((r) => r.id === "conn_default:persons:creators:gmail")!;
+  expect(pick.tap).toMatchObject({ kind: "pick", act: "conn_default:persons:creators", selected: mail });
+  expect(await c.phoneDo("conn_default:persons:creators", { value: two })).toContain("Default changed");
+  expect(reg.resolve({ type: "persons", id: "creators" }, "gmail").account.id).toBe(two);
+  // Use in… and Remove from the phone, the list checked again
+  expect(await c.phoneDo(`conn_uses:${ana}`, { values: { "persons:stores": true, "store:s_1": true } })).toBe("Saved. AI gets nothing from it.");
+  expect(await c.phoneDo(`conn_remove:${ana}`, { value: rm.value })).toContain("changed since it was shown");
+  expect(reg.account(ana)?.removed).toBeUndefined();
+  const again = (c.phoneSection()!.rows.find((r) => r.id === `conn_remove:${ana}`)!.tap as { value: string }).value;
+  expect(await c.phoneDo(`conn_remove:${ana}`, { value: again })).toBe("Off Hub's list. Nothing was signed out.");
+  expect(reg.account(ana)?.removed).toBe(true);
+  expect(await c.phoneDo("conn_nope:x", {})).toBeNull();
+  expect(await c.phoneDo(`conn_uses:${ana}`, { values: [] })).toBeNull();
+});

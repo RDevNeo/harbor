@@ -3,7 +3,8 @@
 // `/v1/connections` are this; the rules are @harbor/connections' center.ts. Only this PC's owner calls it (guest.ts
 // `ownersOnly`). Nothing here signs in or out, and no chat gets an account's tools from it.
 import { type Account, Center, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
-import { type Call, err, type Json, ok, type Reply } from "./packages/net/src/index.ts";
+import { type Call, err, GLYPHS, type Json, ok, type Reply } from "./packages/net/src/index.ts";
+import { row, type Row, type Section } from "./packages/ui/src/logic/phoneui.ts";
 
 const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
 /** What a chat could use one day (Instagram has no tools). */
@@ -130,6 +131,100 @@ export class Connections {
 
   restore(id: string): Promise<void> {
     return this.need().restore(id);
+  }
+
+  /**
+   * The phone's Connections (`/v1/ui/settings`, phoneui.ts): each account with how it is and where it's used, its
+   * Use in… as a checklist, Remove with every use said and checked again, the defaults where a place has more than
+   * one, and AI access off. Renaming needs a text field the phone can't draw yet: the PC does it.
+   */
+  phoneSection(): Section | null {
+    const v = this.view();
+    if (!v) return null;
+    const rows: Row[] = [];
+    const places = this.places();
+    for (const k of v.kinds)
+      for (const a of k.accounts) {
+        const used = a.uses.length ? a.uses.map((u) => (u.default ? `${u.name} (default)` : u.name)).join(", ") : "not used anywhere";
+        const items = [...a.uses.map((u) => ({ key: `${u.place.type}:${u.place.id}`, label: `${u.group === "Persons" ? "" : `${u.group} · `}${u.name}`, on: true })), ...a.can.filter((c) => c.why === null).map((c) => ({ key: `${c.place.type}:${c.place.id}`, label: `${c.group === "Persons" ? "" : `${c.group} · `}${c.name}`, on: false }))];
+        rows.push(
+          row({
+            id: `conn:${a.id}`,
+            glyph: GLYPHS.LINK,
+            title: `${k.title} · ${a.name}`,
+            sub: `${a.ready ? "Ready" : a.status} · ${a.owner} · ${a.where}\nUsed in: ${used}`,
+            lines: 3,
+            tone: a.ready ? "" : "amber",
+            chevron: true,
+            tap: { kind: "multi", act: `conn_uses:${a.id}`, title: `Use ${a.name} in…`, items },
+          }),
+        );
+        let plan: ReturnType<typeof removalPlan> | null = null;
+        try {
+          plan = this.removal(a.id);
+        } catch {
+          plan = null;
+        }
+        if (plan)
+          rows.push(
+            row({
+              id: `conn_remove:${a.id}`,
+              glyph: GLYPHS.TRASH,
+              title: `Remove ${a.name} from Hub…`,
+              sub: "Off Hub's list: nothing is signed out",
+              tone: "red",
+              tap: { kind: "do", act: `conn_remove:${a.id}`, value: plan.expect, confirm: { title: `Remove ${a.name}?`, text: plan.text, ok: "Remove from Hub" } },
+            }),
+          );
+      }
+    // A default where a place uses more than one account of a kind.
+    for (const p of places)
+      for (const k of v.kinds) {
+        const here = k.accounts.filter((a) => a.uses.some((u) => u.place.type === p.place.type && u.place.id === p.place.id));
+        if (here.length < 2) continue;
+        const def = here.find((a) => a.uses.some((u) => u.place.type === p.place.type && u.place.id === p.place.id && u.default));
+        rows.push(
+          row({
+            id: `conn_default:${p.place.type}:${p.place.id}:${k.kind}`,
+            glyph: GLYPHS.CHECK,
+            title: `${p.name}: ${k.title} account`,
+            sub: def ? `${def.name} unless you pick another` : "None: you're asked each time",
+            chevron: true,
+            tap: { kind: "pick", act: `conn_default:${p.place.type}:${p.place.id}`, title: `${p.name}'s ${k.title} account`, note: "The one used when you don't pick. Chats already on another account stay on it.", options: here.map((a) => ({ id: a.id, label: a.name, sub: a.ready ? "Ready" : a.status })), selected: def?.id ?? "" },
+          }),
+        );
+      }
+    if (!rows.length) rows.push(row({ id: "conn_none", glyph: GLYPHS.LINK, title: "No accounts yet", sub: "Add one in a Persons section's + menu", lines: 2 }));
+    rows.push(row({ id: "conn_add", glyph: GLYPHS.PLUS, title: "Adding an account", sub: "Gmail, WhatsApp or Instagram: Add in the + menu of the Persons section that will use it. Discord: ask the lead, it's set up on the MacBook.", lines: 4 }));
+    rows.push(row({ id: "conn_ai", glyph: GLYPHS.CIRCLE_SLASH, title: "AI access: Off", sub: v.ai.why, lines: 5, tone: "muted" }));
+    return { id: "connections", title: "Connections", rows };
+  }
+
+  /** A tap of the phone's Connections: what to say, or null for an act that isn't one of them. */
+  async phoneDo(act: string, b: { value?: unknown; values?: unknown }): Promise<string | null> {
+    const [verb = "", id = "", ...rest] = act.split(":");
+    try {
+      if (verb === "conn_uses") {
+        const v = b.values;
+        if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+        const wanted = Object.fromEntries(Object.entries(v).filter(([k, on]) => typeof on === "boolean" && placeOfId(k) !== null)) as Record<string, boolean>;
+        const refused = await this.setUses(id, wanted);
+        return refused.length ? refused.join(" · ") : "Saved. AI gets nothing from it.";
+      }
+      if (verb === "conn_remove") {
+        const r = await this.remove(id, typeof b.value === "string" ? b.value : "");
+        return r.ok ? "Off Hub's list. Nothing was signed out." : "Where it's used changed since it was shown: look again, then confirm.";
+      }
+      if (verb === "conn_default") {
+        const place = placeOfId([id, ...rest].join(":"));
+        if (!place || typeof b.value !== "string") return null;
+        await this.setDefault(b.value, place);
+        return "Default changed. Chats already on another account stay on it.";
+      }
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return null;
   }
 
   /** A project is gone: so are its uses (its row id may be another project's one day). */

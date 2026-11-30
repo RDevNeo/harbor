@@ -266,6 +266,13 @@ test("Hub's accounts and where they're used are read and changed by this PC and 
   await refused("connections", "GET", "v1/connections");
   for (const what of ["rename", "uses", "default", "remove", "restore"]) await refused(what, "POST", `v1/connections/acc_x/${what}`, { label: "x", uses: {}, place: "persons:stores", expect: "" });
   await refused("removal", "GET", "v1/connections/acc_x/removal");
+  // the phone's Settings: the section only for the owner's phones, its taps refused to anyone else
+  const sections = async (call: Caller): Promise<string[]> => ((await call("POST", "v1/ui/settings", {})).body as { sections: { id: string }[] }).sections.map((x) => x.id);
+  for (const [who, call] of OTHERS.filter(([w]) => w !== "forwarded")) {
+    expect([who, (await sections(call)).includes("connections")]).toEqual([who, false]);
+    expect([who, (await call("POST", "v1/ui/settings/do", { act: "conn_uses:acc_x", values: {} })).status]).toEqual([who, 403]);
+  }
+  for (const [who, call] of OWNERS.filter(([w]) => w !== "window")) expect([who, (await sections(call)).includes("connections")]).toEqual([who, true]);
   for (const [who, call] of OWNERS) {
     const r = await call("GET", "v1/connections");
     expect([who, r.status]).toEqual([who, 200]);
