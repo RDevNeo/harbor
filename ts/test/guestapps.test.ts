@@ -122,6 +122,35 @@ for (const [kind, remote] of [["Claude", false], ["Codex", false], ["Claude", tr
   });
 }
 
+test("after Hub restarts, a guest's running turn still has no sign-ins; the owner's has them", async () => {
+  const dir = join(root, "turn");
+  mkdirSync(dir, { recursive: true });
+  const hosts = join(apps.ghDir(), "hosts.yml");
+  apps.writePrivate(hosts, "github.com:\n    oauth_token: made-up\n    user: ana\n");
+  // The command's environment, from the grant as a turn saves it (agent.ts `start`) and Hub serves it again (`reattach`).
+  const restarted = async (who: "owner" | Partial<Guest>): Promise<string> => {
+    const { grant } = await turn("Claude", who, true);
+    if (!grant) throw new Error("no grant");
+    expect(bridge.serving(grant.token)).toBe(false);
+    writeFileSync(join(dir, "bridge.json"), agent.grantJson(grant));
+    expect(agent.savedGrant(dir)).toEqual(JSON.parse(JSON.stringify(grant)) as typeof grant);
+    await agent.integrations.bridge?.resume(dir);
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "run_command", arguments: { command: "printenv GH_CONFIG_DIR", cwd: root } } };
+    const r = await fetch(`http://127.0.0.1:${await bridge.port()}/${grant.token}/origin`, { method: "POST", headers: { accept: "application/json" }, body: JSON.stringify(call) });
+    bridge.revoke(grant.token);
+    return JSON.stringify(await r.json());
+  };
+  try {
+    expect(await restarted({})).toContain("github-signed-out");
+    expect(await restarted({ off: true, github: "" })).toContain("github-signed-out");
+    const own = await restarted("owner");
+    expect(own).toContain("apps/github");
+    expect(own).not.toContain("github-signed-out");
+  } finally {
+    rmSync(hosts, { force: true });
+  }
+});
+
 test("Codex: a guest's local servers are Codex's own to start, not the bridge's", async () => {
   expect(Object.keys((await turn("Codex", {})).grant?.servers ?? {})).toEqual(["hub"]);
   expect((await turn("Codex", {})).names).toContain("blender");

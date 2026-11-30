@@ -575,9 +575,9 @@ function rustDebug(s: string): string {
   return `${out}"`;
 }
 
-/** bridge.json: the grant as serde writes the struct (fields in order, server names sorted). */
+/** bridge.json: the grant as serde writes the struct (fields in order, server names sorted), and a guest's limit, which holds when Hub serves the turn again after a restart. */
 export function grantJson(g: Grant): string {
-  return JSON.stringify({ token: g.token, chat_id: g.chat_id, cwd: g.cwd, servers: JSON.parse(compact(g.servers)) as unknown, commands: g.commands, workspace: g.workspace, machines: g.machines ?? null });
+  return JSON.stringify({ token: g.token, chat_id: g.chat_id, cwd: g.cwd, servers: JSON.parse(compact(g.servers)) as unknown, commands: g.commands, workspace: g.workspace, machines: g.machines ?? null, ...(g.signed_in === undefined ? {} : { signed_in: g.signed_in }) });
 }
 
 export function savedGrant(dir: string): Grant | undefined {
@@ -593,7 +593,9 @@ export function savedGrant(dir: string): Grant | undefined {
   const servers = obj(at(v, "servers"));
   const commands = bool(at(v, "commands"));
   if (token === undefined || chat === undefined || cwd === undefined || !servers || commands === undefined) return undefined;
-  return { token, chat_id: chat, cwd, servers, commands, workspace: arr(at(v, "workspace")).filter((x): x is string => typeof x === "string"), machines: at(v, "machines") };
+  // Anything but true there is a limit, as the bridge reads it.
+  const limit = "signed_in" in (obj(v) ?? {}) && at(v, "signed_in") !== true ? { signed_in: false } : {};
+  return { token, chat_id: chat, cwd, servers, commands, workspace: arr(at(v, "workspace")).filter((x): x is string => typeof x === "string"), machines: at(v, "machines"), ...limit };
 }
 
 /** Gets each event with the turn it came from: the first ones can come before `start` or `reattach` returns it
