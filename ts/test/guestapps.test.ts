@@ -1,12 +1,14 @@
 // A chat commanded from another PC gets none of this PC's app sign-ins, whatever CLI runs it and wherever it runs
 // (meshctx.ts `guestTurn` → agent.build → mcp's servers and the bridge). The sign-ins here are made up, in a temp folder.
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agent, setAgentEnv, signedOutEnv } from "../packages/agents/src/index.ts";
 import { apps, bridge, mcp } from "../packages/mcp/src/index.ts";
 import { type Guest, guestTurn } from "../packages/net/src/index.ts";
+import { blankChat } from "../packages/store/src/index.ts";
+import { MeshTurns } from "../meshturns.ts";
 import { wire } from "../wire.ts";
 
 const integrations = { ...agent.integrations };
@@ -55,7 +57,7 @@ function context(who: "owner" | Partial<Guest>, remote: boolean): agent.Context 
 const SSH: agent.RemoteSpec = { ssh: [], host: "box", name: "box", family: "posix", dir: "~", setup: [], bridge: true, commands: true, workspace: false, token: null, note: "" };
 
 /** The names of the servers the turn's agent can reach, everything it was given as text, and the built turn. */
-async function turn(kind: Kind, who: "owner" | Partial<Guest>, remote = false) {
+async function turn(kind: Kind, who: "owner" | Partial<Guest>, remote = false, over: { role?: "lead" | "sub"; machines?: unknown } = {}) {
   const built = await agent.build({
     chatId: 999_994,
     cwd: root,
@@ -67,12 +69,12 @@ async function turn(kind: Kind, who: "owner" | Partial<Guest>, remote = false) {
     model: "",
     effort: "",
     access: "full",
-    team: { role: "lead", system: "sys" },
+    team: { role: over.role ?? "lead", system: "sys" },
     fast: false,
     base: 0,
     remote: remote ? SSH : null,
     trusted: true,
-    context: context(who, remote),
+    context: { ...context(who, remote), machines: over.machines ?? null },
   });
   if (built.grant) bridge.revoke(built.grant.token);
   const names = new Set(Object.keys(built.grant?.servers ?? {}));
@@ -93,7 +95,7 @@ async function turn(kind: Kind, who: "owner" | Partial<Guest>, remote = false) {
     // The user's own entries that nothing turned off.
     for (const n of ["discord-mine", "blender"]) if (!(n in m)) names.add(n);
   }
-  return { names: [...names].sort(), given, off: built.cmd.env.get("HARBOR_GUEST_APPS") ?? null, grant: built.grant };
+  return { names: [...names].sort(), given, off: built.cmd.env.get("HARBOR_GUEST_APPS") ?? null, grant: built.grant, args: built.cmd.args };
 }
 
 const APPS = ["context7", "discord", "gmail"];
@@ -149,6 +151,70 @@ test("after Hub restarts, a guest's running turn still has no sign-ins; the owne
   } finally {
     rmSync(hosts, { force: true });
   }
+});
+
+describe("hub-machines (the other PCs' shell and files)", () => {
+  // As installed beside Hub, and in the user's own CLI configs: a made-up server that nothing starts.
+  const configs = ["home/.claude.json", "home/.codex/config.toml"];
+  const before: string[] = [];
+  beforeAll(() => {
+    for (const f of configs) before.push(readFileSync(join(root, f), "utf8"));
+    const server = join(root, "hub-machines-server.ts");
+    writeFileSync(server, "");
+    Object.assign(process.env, { HUB_MACHINES_SERVER: server, HUB_MACHINES_NODE: "/bin/made-up-node" });
+    writeFileSync(join(root, "home/.claude.json"), JSON.stringify({ mcpServers: { machines: { type: "stdio", command: "/bin/made-up-node", args: [server] }, blender: { type: "stdio", command: "/bin/blend", args: [] } } }));
+    writeFileSync(join(root, "home/.codex/config.toml"), `[mcp_servers.machines]\ncommand = "/bin/made-up-node"\nargs = ["${server}"]\n[mcp_servers.blender]\ncommand = "/bin/blend"\n`);
+    mcp.resetLocalsCache();
+  });
+  afterAll(() => {
+    delete process.env.HUB_MACHINES_SERVER;
+    delete process.env.HUB_MACHINES_NODE;
+    configs.forEach((f, i) => writeFileSync(join(root, f), before[i] ?? ""));
+    mcp.resetLocalsCache();
+  });
+  // The mesh's own machines server is there too, as with other PCs in the mesh.
+  const mesh = { chat: "g", project: "", tools: ["bash"], commander: "", memory_id: "" };
+
+  for (const [kind, remote] of [["Claude", false], ["Codex", false], ["OpenCode", false], ["Claude", true]] as const)
+    test(`${kind} ${remote ? "over SSH" : "here"}: none for a guest's chat or its sub-agents, nor the mesh's in its place; the owner's are as they were`, async () => {
+      for (const role of ["lead", "sub"] as const) {
+        const guest = await turn(kind, {}, remote, { role, machines: mesh });
+        expect([role, guest.names.includes("machines"), guest.given.includes("made-up-node")]).toEqual([role, false, false]);
+        // (over SSH the mesh's own server goes by each PC's levels, and hub-machines was never there)
+        if (!remote) expect([role, guest.grant?.machines ?? null]).toEqual([role, null]);
+        const own = await turn(kind, "owner", remote, { role, machines: mesh });
+        expect([role, own.names.includes("machines")]).toEqual([role, kind !== "OpenCode" && !remote]);
+      }
+    });
+
+  test("Codex: the same server in the user's own config is turned off for a guest", async () => {
+    const arg = (await turn("Codex", {})).args.find((a) => a.startsWith("mcp_servers=")) ?? "";
+    expect((Bun.TOML.parse(arg) as { mcp_servers: Record<string, unknown> }).mcp_servers.machines).toEqual({ enabled: false });
+  });
+
+  test("a guest's agent is told they're off", async () => {
+    const prompt = (t: Awaited<ReturnType<typeof turn>>): string => t.args[t.args.indexOf("--append-system-prompt") + 1] ?? "";
+    expect(prompt(await turn("Claude", {}))).toContain("machines tools are off in this chat");
+    expect(prompt(await turn("Claude", "owner"))).not.toContain("machines tools are off");
+  });
+});
+
+test("a guest's sub-agents, and theirs alone, are guests too", () => {
+  const kv = new Map<string, string>();
+  const chats = [{ id: 4, parent: null }, { id: 5, parent: 4 }, { id: 6, parent: null }, { id: 7, parent: 6 }].map((c) => ({ ...blankChat(), ...c }));
+  const turns = new MeshTurns({
+    store: { get: (k: string) => kv.get(k) ?? null, set: (k: string, v: string) => void kv.set(k, v) } as never,
+    env: { dataDir: join(root, "data/hub") },
+    pcs: () => [],
+    hostGithub: () => "ana",
+    chat: (id) => chats.find((c) => c.id === id),
+    projectName: () => "",
+    cwd: () => root,
+    peer: () => null,
+    notice: () => {},
+  });
+  turns.adopt(4, { peer: "pc:b", name: "laptop", ctx: { v: 1, owner: "Sam", github: "sam" } });
+  for (const remote of [false, true]) expect(chats.map((c) => turns.context(c, remote)).map((c) => [c.guest, c.signedIn])).toEqual([[true, false], [true, false], [false, false], [false, false]]);
 });
 
 test("Codex: a guest's local servers are Codex's own to start, not the bridge's", async () => {

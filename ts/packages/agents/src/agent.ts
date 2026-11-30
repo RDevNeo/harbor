@@ -388,7 +388,11 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
           args.push(`--disallowedTools=${w.replaced}`);
           note = `${note}\n\n${w.note(ws, spec.cwd)}`.trim();
         }
+        // Hub: the other PCs through hub-machines (hubmachines.ts), not the mesh's machines. Not for a guest's turn: it
+        // acts as this PC's person there. Nor then the mesh's in its place, which has the same name.
+        const hm = spec.remote ? null : hubMachines.entry();
         if (spec.context.note !== "") note = `${note}\n\n${spec.context.note}`.trim();
+        if (hm !== null && !apps) note = `${note}\n\nThe machines tools are off in this chat: they act as this PC's owner on the other PCs.`.trim();
         if (spec.team) args.push("--append-system-prompt", note === "" ? spec.team.system : `${spec.team.system}\n\n${note}`);
         else if (note !== "") args.push("--append-system-prompt", note);
         // Only Harbor's servers: not the user's global, project or claude.ai ones.
@@ -401,10 +405,8 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
           const port = br ? await br.grant(g) : null;
           // Claude expands the variable in its config's URLs; the runner sets it (to its relay's port, relay.ts).
           const via = port === null ? "" : relayed(cmd, br, port);
-          // Hub: the other PCs through hub-machines (hubmachines.ts), not the mesh's machines.
-          const hm = hubMachines.entry();
           if (hm !== null) {
-            extra.push([hubMachines.NAME, hm]);
+            if (apps) extra.push([hubMachines.NAME, hm]);
             g.machines = null;
           } else if (port !== null && g.machines !== null) extra.push([sv.machinesName, { type: "http", url: `http://127.0.0.1:${via}/${g.token}/${sv.machinesName}` }]);
           const lazy = port === null ? null : { servers: g.servers, base: `http://127.0.0.1:${via}/${g.token}/` };
@@ -454,7 +456,7 @@ export async function build(given: TurnSpec): Promise<{ cmd: detach.Cmd; stdin: 
       if (spec.fast) args.push("-c", 'service_tier="priority"');
       // Like a local Claude turn: the stdio servers go on a grant of the turn's own and start only when a tool is called. Codex's config is on its command line, so the URLs carry no token: it comes from the environment.
       const extra: [string, unknown][] = spec.team ? [["hub", teamMcpEntry(spec.team, spec.chatId)]] : [];
-      const hm = hubMachines.entry();
+      const hm = apps ? hubMachines.entry() : null;
       if (hm !== null) extra.push([hubMachines.NAME, hm]);
       const br = integrations.bridge;
       const g: Grant = { token: randomHex(18), chat_id: spec.chatId, cwd: spec.cwd, servers: {}, commands: false, workspace: [], machines: null, ...limit };

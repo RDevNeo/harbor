@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **A chat commanded from someone else's PC doesn't get the `machines` tools where hub-machines is installed.** They
+  act as this PC's owner on the other PCs, so they're off wherever this PC's app sign-ins are, for its sub-agents too.
+  Claude is told so. This PC's own chats keep them. The same on Linux, macOS and Windows.
 - **Notifications of people's messages (Persons) go only to this PC's owner's phones.** The rule is the same as for
   the Persons tab: phones signed in to this PC's account or paired with it. Other phones keep the notifications of
   chats. Nothing to update on the phone.
