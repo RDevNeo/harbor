@@ -757,38 +757,31 @@ final class PersonsSr {
     }
 
     /**
-     * Forward to <owner>: the message's words into the field on the store person's side (under what's there, once) and
-     * its pictures attached as photos. Nothing is sent: the user reads it and taps Send.
+     * Forward to <owner>: their own chat opens over the request (as their row in the list opens it; Back returns here),
+     * with the message's words under its draft to them and its pictures attached (PersonsChat.forward). Nothing is
+     * sent: the user reads it and taps Send.
      */
     private void forwardToOwner(String text, JSONArray fs) {
-        if (toAi) switchTo(false);
-        String t = text.trim();
-        if (!t.isEmpty()) {
-            String d = edit.getText().toString().replaceAll("\\s+$", "");
-            if (!d.endsWith(t)) edit.setText(d.isEmpty() ? t : d + "\n\n" + t);
-            edit.setSelection(edit.getText().length());
-        }
-        edit.requestFocus();
-        composer();
+        JSONObject who = pane == null ? null : PersonsUi.obj(pane, "person");
+        String id = who == null ? "" : PersonsUi.s(who, "id");
+        if (id.isEmpty()) return;
+        List<String> srcs = new ArrayList<>();
         for (int i = 0; i < fs.length(); i++) {
             JSONObject f = fs.optJSONObject(i);
             if (f == null) continue;
             String src = PersonsUi.s(f, "src");
-            if (!f.optBoolean("image") || src.isEmpty()) { Ui.toast(a, "Not attached: " + PersonsUi.s(f, "name") + " (SpokPay takes pictures only)"); continue; }
-            addPhoto(() -> PersonsUi.decode(PersonsUi.bytes(p.hub, src), 1600));
+            if (!f.optBoolean("image") || src.isEmpty()) { Ui.toast(a, "Not attached: " + PersonsUi.s(f, "name")); continue; }
+            srcs.add(src);
         }
+        p.openChat(id, PersonsUi.s(who, "section"));
+        if (p.chat != null) p.chat.forward(text, srcs);
     }
 
     /** A photo from the picker: scaled to 1600 px and sent as JPEG (SpokPay takes up to 5 a message). */
     private void addPhoto(Uri uri) {
-        addPhoto(() -> Images.decode(a.getContentResolver(), uri, 1600));
-    }
-
-    /** A photo for the reply (picked, or a forwarded message's picture read from the PC), as JPEG with its thumbnail. */
-    private void addPhoto(Ui.Job<Bitmap> read) {
         if (files.size() >= 5) { Ui.toast(a, "SpokPay takes up to 5 photos a message"); return; }
         Ui.bg(a, () -> {
-            Bitmap b = read.run();
+            Bitmap b = Images.decode(a.getContentResolver(), uri, 1600);
             if (b == null) throw new java.io.IOException("Couldn't read that image");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             b.compress(Bitmap.CompressFormat.JPEG, 85, out);
@@ -801,8 +794,6 @@ final class PersonsSr {
             return new Object[]{f, thumb};
         }, r -> {
             if (closed) return;
-            // several forwarded at once: the cap holds when they arrive
-            if (files.size() >= 5) { Ui.toast(a, "SpokPay takes up to 5 photos a message"); return; }
             files.add((JSONObject) r[0]);
             thumbBits.add((Bitmap) r[1]);
             composer();

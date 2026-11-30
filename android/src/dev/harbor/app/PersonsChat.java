@@ -1872,16 +1872,59 @@ final class PersonsChat {
     private void addPhoto(Uri uri) {
         String type = a.getContentResolver().getType(uri);
         if (type != null && type.startsWith("video/")) { addVideo(uri, type); return; }
-        if (files.size() >= 6) { Ui.toast(a, "Up to 6 photos at once"); return; }
+        addPhoto(() -> Images.decode(a.getContentResolver(), uri, 1600), () -> {
+            try (android.database.Cursor c = a.getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0).replaceAll("\\.[^.]*$", "") + ".jpg";
+            } catch (RuntimeException ignored) { }
+            return "photo.jpg";
+        }, null);
+    }
+
+    /** Forwarded pictures (Forward to <owner>): the route on the PC each came from, by the file it became here. */
+    private final Map<JSONObject, String> fwdSrc = new java.util.HashMap<>();
+    /** Forwarded pictures still being read. */
+    private final java.util.Set<String> fwdReading = new java.util.HashSet<>();
+
+    /**
+     * Forward to <owner> from a site request (PersonsSr): the words go under this chat's draft to the person (once) and
+     * the pictures (routes on the PC) are attached, each once however often it's forwarded; the field takes the focus.
+     * Nothing is sent: the user reads it and taps Send.
+     */
+    void forward(String text, List<String> srcs) {
+        setMode(false);
+        String t = text.trim();
+        if (!t.isEmpty()) {
+            String d = edit.getText().toString().replaceAll("\\s+$", "");
+            if (!d.endsWith(t)) edit.setText(d.isEmpty() ? t : d + "\n\n" + t);
+            edit.setSelection(edit.getText().length());
+            keepDraft();
+        }
+        edit.requestFocus();
+        for (String src : srcs) {
+            boolean had = fwdReading.contains(src);
+            for (JSONObject f : files) if (src.equals(fwdSrc.get(f))) had = true;
+            if (had) continue;
+            fwdReading.add(src);
+            addPhoto(() -> PersonsUi.decode(PersonsUi.bytes(p.hub, src), 1600), () -> "photo.jpg", src);
+        }
+        composer();
+    }
+
+    /** A photo for the message (picked, or forwarded from a site request: `src`), as JPEG with its thumbnail. */
+    private void addPhoto(Ui.Job<Bitmap> read, Ui.Job<String> named, String src) {
+        if (files.size() >= 6) { if (src != null) fwdReading.remove(src); Ui.toast(a, "Up to 6 photos at once"); return; }
         Ui.bg(a, () -> {
-            Bitmap b = Images.decode(a.getContentResolver(), uri, 1600);
+            Bitmap b;
+            String name;
+            try {
+                b = read.run();
+                name = named.run();
+            } finally {
+                if (src != null) Ui.main.post(() -> fwdReading.remove(src));
+            }
             if (b == null) throw new java.io.IOException("Couldn't read that image");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             b.compress(Bitmap.CompressFormat.JPEG, 85, out);
-            String name = "photo.jpg";
-            try (android.database.Cursor c = a.getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).replaceAll("\\.[^.]*$", "") + ".jpg";
-            } catch (RuntimeException ignored) { }
             JSONObject f = new JSONObject();
             PersonsUi.put(f, "name", name);
             PersonsUi.put(f, "type", "image/jpeg");
@@ -1891,7 +1934,11 @@ final class PersonsChat {
             return new Object[]{f, thumb};
         }, r -> {
             if (closed) return;
-            files.add((JSONObject) r[0]);
+            // several forwarded at once: the cap holds when they arrive
+            if (files.size() >= 6) { Ui.toast(a, "Up to 6 photos at once"); return; }
+            JSONObject f = (JSONObject) r[0];
+            if (src != null) fwdSrc.put(f, src);
+            files.add(f);
             thumbs.add((Bitmap) r[1]);
             composer();
         });

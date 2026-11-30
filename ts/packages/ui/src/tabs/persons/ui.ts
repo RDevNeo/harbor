@@ -7,7 +7,7 @@ import { clipboard, images, picker, sharpLib } from "@harbor/media";
 import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
 import { GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import type { TabCtx, TabUi } from "../api.ts";
 import { sameRow, syncKeyed, syncRows } from "../../modelsync.ts";
 import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
@@ -21,7 +21,7 @@ import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
-import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -3065,45 +3065,60 @@ class PersonsTab {
   }
 
   /**
-   * Forward to <owner> (the store's linked person): the message's words into the composer to them, its pictures
-   * attached (copied under Hub's pastes folder, as a pasted one; SpokPay takes up to 5 pictures of 10 MB), the composer
-   * on their side and focused. Nothing is sent: the user reads it and presses Send.
+   * Forward to <owner> (the store's linked person): their own chat opens (as their row in the list opens it), the
+   * message's words go under its draft to them (not their AI) and its pictures are attached there (copied under Hub's
+   * pastes folder, named after the picture so a second forward doesn't add it again), the field focused. Nothing is
+   * sent: the user reads it and presses Send.
    */
   private async srForwardToOwner(it: { text: string; files: SrFileJson[] }): Promise<void> {
-    const sr = this.sr;
-    if (!sr) return;
-    if (this.aiMode) this.setTo(false);
+    const who = this.sr?.pane?.person;
+    if (!who) return;
+    const at = chatPlace(this.state, who.id, who.section);
+    const opened = this.openPerson(at.id, at.section, at.store);
+    // openPerson's first part ran: the site request is left and the person's chat is the open one
+    const open = this.ui.open;
+    if (!open || open.id !== at.id) return;
+    this.setTo(false);
     this.bus.draft = forwardInto(String(this.bus.draft ?? ""), it.text);
     this.draftsChanged();
     this.focusField();
     this.render();
     const pics = it.files.filter((f) => f.image && f.src);
     const skipped = it.files.filter((f) => !(f.image && f.src)).map((f) => f.name);
+    await opened;
+    if (this.ui.open !== open) return;
+    if (pics.length && this.noFiles()) return;
     const got: string[] = [];
     const dir = join(dataDir(), "pastes");
-    for (const [i, f] of pics.entries()) {
+    for (const f of pics) {
+      const stem = forwardedStem(f.src!);
+      const had = this.files.find((x) => basename(x).startsWith(`${stem}.`));
+      if (had) {
+        got.push(had);
+        continue;
+      }
       try {
         const from = await this.fetchPath(f.src!);
         if (!from) throw new Error("not downloaded");
         const bytes = await readFile(from);
-        const ext = pictureExt(bytes.subarray(0, 12), f.name);
-        if (!ext || bytes.length > 10 << 20) {
+        if (bytes.length > 25 << 20) {
           skipped.push(f.name);
           continue;
         }
+        const ext = pictureExt(bytes.subarray(0, 12), f.name) ?? (extname(f.name).slice(1).toLowerCase() || "jpg");
         await mkdir(dir, { recursive: true });
-        const to = join(dir, `forwarded-${Date.now()}-${i}.${ext}`);
+        const to = join(dir, `${stem}.${ext}`);
         await writeFile(to, bytes);
         got.push(to);
       } catch {
         skipped.push(f.name);
       }
     }
-    if (this.sr !== sr || this.aiMode) return;
-    const all = [...this.srFiles, ...got];
-    if (all.length > 5) this.setToast("SpokPay takes up to 5 pictures a message");
-    else if (skipped.length) this.setToast(`Not attached: ${skipped.join(", ")} (SpokPay takes pictures up to 10 MB)`);
-    this.srFiles = all.slice(0, 5);
+    if (this.ui.open !== open) return;
+    const { files, dropped } = attachOnce(this.files, got, 10);
+    this.files = files;
+    if (dropped) this.setToast("Up to 10 files a message: the rest weren't attached");
+    else if (skipped.length) this.setToast(`Not attached: ${skipped.join(", ")}`);
     this.focusField();
     this.render();
   }

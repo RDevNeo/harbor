@@ -35,8 +35,8 @@ export interface MsgMenuIn {
    */
   siteRequest?: boolean;
   /**
-   * A site request's store owner as linked in Persons (the composer's "To <name>"): Forward to <name> puts the message's
-   * words and pictures into that composer, for the user to send. None (no linked person): no entry.
+   * A site request's store owner as linked in Persons (the composer's "To <name>"): Forward to <name> opens their own
+   * chat with the message's words and pictures in its composer, for the user to send. None (no linked person): no entry.
    */
   forwardTo?: string;
   /** How it can be deleted on its platform (the engine's model/deleteMsg.ts, the message's `del`); none: no Delete. */
@@ -104,6 +104,45 @@ export function forwardInto(draft: string, text: string): string {
   if (!t) return draft;
   if (!d) return t;
   return d.endsWith(t) ? d : `${d}\n\n${t}`;
+}
+
+/**
+ * Where Forward to <owner> opens the person's chat, as their row in the list does: a store's people under the store they
+ * own (else their first), everyone else under no store.
+ */
+export function chatPlace(
+  s: { stores: readonly { id: string; ownerId: string | null }[]; people: readonly { id: string; storeIds: readonly string[] }[] } | null,
+  id: string,
+  section: string,
+): { id: string; section: string; store: string } {
+  if (section !== "stores" || !s) return { id, section, store: "" };
+  const store = s.stores.find((st) => st.ownerId === id)?.id ?? s.people.find((p) => p.id === id)?.storeIds[0] ?? "";
+  return { id, section, store };
+}
+
+/** A forwarded picture's file name without its extension, the same for the same picture: forwarded twice, it's attached once. */
+export function forwardedStem(src: string): string {
+  // two 32-bit FNV-1a hashes of the route (different offsets): 64 bits
+  let a = 0x811c9dc5;
+  let b = 0x050c5d1f;
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193) >>> 0;
+  }
+  return `forwarded-${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+
+/** The composer's files with the forwarded ones added: each once, up to `max`; `dropped` the ones that didn't fit. */
+export function attachOnce(files: readonly string[], add: readonly string[], max: number): { files: string[]; dropped: number } {
+  const out = [...files];
+  let dropped = 0;
+  for (const f of add) {
+    if (out.includes(f)) continue;
+    if (out.length >= max) dropped++;
+    else out.push(f);
+  }
+  return { files: out, dropped };
 }
 
 /** A forwarded picture's file extension, from its bytes (PNG, JPEG, GIF, WebP), else its name's; null: not a picture SpokPay takes. */

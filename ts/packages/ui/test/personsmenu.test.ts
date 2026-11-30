@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiMenu, blockedNote, composerHint, deleteWords, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
+import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
 const base: MsgMenuIn = { fromMe: false, hasText: true, hasFiles: false, canSend: true, aiOn: true, siteRequests: false };
@@ -30,6 +30,22 @@ describe("a site request message's menu (the same menu, as far as SpokPay's admi
     expect(forwardInto("Oi Yagas,  \n", "Segue o print")).toBe("Oi Yagas,\n\nSegue o print");
     expect(forwardInto("Oi\n\nSegue o print", "Segue o print")).toBe("Oi\n\nSegue o print");
     expect(forwardInto("Oi", " ")).toBe("Oi");
+  });
+  test("Forward to <owner> opens the chat their row opens: a store's people under their store, others under none", () => {
+    const s = { stores: [{ id: "st1", ownerId: "luma" }, { id: "st2", ownerId: null }], people: [{ id: "luma", storeIds: ["st2"] }, { id: "ana", storeIds: ["st2"] }] };
+    expect(chatPlace(s, "luma", "spokpay")).toEqual({ id: "luma", section: "spokpay", store: "" });
+    expect(chatPlace(s, "luma", "stores")).toEqual({ id: "luma", section: "stores", store: "st1" });
+    expect(chatPlace(s, "ana", "stores")).toEqual({ id: "ana", section: "stores", store: "st2" });
+    expect(chatPlace(s, "nobody", "stores")).toEqual({ id: "nobody", section: "stores", store: "" });
+    expect(chatPlace(null, "luma", "stores")).toEqual({ id: "luma", section: "stores", store: "" });
+  });
+  test("a forwarded picture keeps one name, and is attached once however often it's forwarded", () => {
+    const a = forwardedStem("v1/persons/sr/file?ref=SR-1&i=0");
+    expect(a).toBe(forwardedStem("v1/persons/sr/file?ref=SR-1&i=0"));
+    expect(a).not.toBe(forwardedStem("v1/persons/sr/file?ref=SR-1&i=1"));
+    expect(a).toMatch(/^forwarded-[0-9a-f]{16}$/);
+    expect(attachOnce(["/p/x.png"], ["/p/x.png", "/p/y.jpg"], 10)).toEqual({ files: ["/p/x.png", "/p/y.jpg"], dropped: 0 });
+    expect(attachOnce(["/a", "/b"], ["/c", "/d", "/a"], 3)).toEqual({ files: ["/a", "/b", "/c"], dropped: 1 });
   });
   test("a forwarded picture's type comes from its bytes, else its name; anything else isn't one", () => {
     const bytes = (...b: number[]): Uint8Array => new Uint8Array(b);
