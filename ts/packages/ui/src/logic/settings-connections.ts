@@ -145,6 +145,23 @@ export function connectionsBlocks(host: ConnectionsHost, s: State): Block[] {
     out.push(title("Removed from Hub"));
     out.push(list(v.removed.map((a) => row(a.name, { key: a.id, desc: `${a.owner} · not used anywhere, still signed in where it was`, buttons: [btn(`restore:${a.id}`, "Put back", { variant: "outline" })] })), ""));
   }
+  // Projects and the Coach: the accounts chosen for each, and that their chats get none of them yet
+  const chats = new Map<string, { name: string; group: string; accounts: string[] }>();
+  for (const k of v.kinds)
+    for (const a of k.accounts)
+      for (const u of a.uses)
+        if (u.group === "Projects" || u.group === "Coach") {
+          const e = chats.get(pk(u.place)) ?? { name: u.name, group: u.group, accounts: [] };
+          e.accounts.push(`${k.title} · ${a.name}${u.default ? " (default)" : ""}`);
+          chats.set(pk(u.place), e);
+        }
+  out.push(title("Projects and Coach"));
+  out.push(
+    list(
+      [...chats.values()].map((e) => row(e.group === "Coach" ? "Coach" : e.name, { icon: e.group === "Coach" ? ICONS.MESSAGE : ICONS.FOLDER, desc: e.accounts.join(", "), line: "AI access: Off. Its chats get none of these accounts' tools yet.", badges: [badge("AI off", "gray")] })),
+      "None chosen yet: use an account's Use in… to choose one for a project or the Coach. Its chats won't get the account's tools yet.",
+    ),
+  );
   out.push(title("AI access"));
   const ag = host.agents();
   out.push(

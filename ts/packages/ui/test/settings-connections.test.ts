@@ -48,7 +48,7 @@ const VIEW = (): CenterView => ({
 test("by kind: each account's name, whose, how, where it's signed in and used; how to add one; AI off, the agents' as before", () => {
   const { host } = fake(VIEW());
   const b = connectionsBlocks(host, { renaming: null, using: null, removing: null, error: "", said: "" });
-  expect(b.filter((x) => x.kind === "title").map((x) => x.title)).toEqual(["Discord", "Gmail", "Removed from Hub", "AI access"]);
+  expect(b.filter((x) => x.kind === "title").map((x) => x.title)).toEqual(["Discord", "Gmail", "Removed from Hub", "Projects and Coach", "AI access"]);
   const [ana, fagner] = b.find((x) => x.kind === "list")!.rows;
   expect(ana).toMatchObject({ title: "Ana · @ana", line: "Used in Stores (default)", badges: [{ text: "Ready", tone: "green" }], side: [] });
   expect(ana!.desc).toBe("Yours · ana (100000000000000001)  ·  Discord Host on MacBook");
@@ -59,6 +59,17 @@ test("by kind: each account's name, whose, how, where it's signed in and used; h
   expect(texts.some((t) => t.includes("Add Gmail in the + menu"))).toBe(true);
   expect(b.flatMap((x) => x.rows).find((r) => r.title === "Accounts chosen here")).toMatchObject({ badges: [{ text: "Off", tone: "gray" }] });
   expect(b.flatMap((x) => x.rows).find((r) => r.title === "Agents' Gmail")?.desc).toBe("As before: made.up@example.com");
+});
+
+test("Projects and Coach: the accounts chosen for each, AI off with why", () => {
+  const v = VIEW();
+  v.kinds[0]!.accounts[0]!.uses.push({ place: { type: "project", id: "3" }, name: "proj", group: "Projects", default: true }, { place: { type: "coach", id: "main" }, name: "Coach", group: "Coach", default: false });
+  const b = connectionsBlocks(fake(v).host, { renaming: null, using: null, removing: null, error: "", said: "" });
+  const i = b.findIndex((x) => x.title === "Projects and Coach");
+  expect(b[i + 1]!.rows.map((r) => [r.title, r.desc, r.badges[0]?.text])).toEqual([["proj", "Discord · Ana · @ana (default)", "AI off"], ["Coach", "Discord · Ana · @ana", "AI off"]]);
+  expect(b[i + 1]!.rows[0]!.line).toContain("get none of these accounts' tools");
+  const none = connectionsBlocks(fake(VIEW()).host, { renaming: null, using: null, removing: null, error: "", said: "" });
+  expect(none[none.findIndex((x) => x.title === "Projects and Coach") + 1]!.empty).toContain("None chosen yet");
 });
 
 test("before Persons has started, it says so", () => {
