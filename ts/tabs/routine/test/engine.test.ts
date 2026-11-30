@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Call } from "../../../packages/net/src/index.ts";
@@ -10,6 +10,8 @@ const call = (method: string, path: string, body: unknown = null): Call => ({ me
 function rig(items: () => unknown[] = () => [], sent: unknown[] = []) {
   const e = createRoutineEngine();
   const dir = mkdtempSync(join(tmpdir(), "routine-"));
+  // The Coach is chat 3, by its permanent id (coachlink.test.ts: how it's linked).
+  writeFileSync(join(dir, "store.json"), JSON.stringify({ "schedule-fixer:coach-hub": JSON.stringify({ gid: "g-3", chat: 3, sent: null }) }));
   void e.start?.({
     store: null as never,
     dir,
@@ -17,7 +19,7 @@ function rig(items: () => unknown[] = () => [], sent: unknown[] = []) {
     changed: () => {},
     log: () => {},
     call: async (method, path, _q, body) => {
-      if (path === "v1/state") return { status: 200, body: { projects: [{ id: 7, name: "creators", path: "/h/creators" }], chats: [{ id: 3, title: "Coach", project_id: 7, role: "lead", updated_ms: 1 }] } };
+      if (path === "v1/state") return { status: 200, body: { projects: [{ id: 7, name: "creators", path: "/h/creators" }], chats: [{ id: 3, gid: "g-3", title: "Coach", project_id: 7, role: "lead", updated_ms: 1 }] } };
       if (path === "v1/chats/3/items") return { status: 200, body: { items: items(), running: false, queued: 0 } };
       sent.push({ method, path, body });
       return { status: 200, body: { id: 3 } };

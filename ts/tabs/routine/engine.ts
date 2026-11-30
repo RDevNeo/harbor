@@ -10,7 +10,7 @@
 //   POST v1/routine/ride/finish     {goal, points: Fix[], movingMs, at}   a finished ride: summarized here, logged, its track kept
 //   POST v1/routine/import          {text} | {code}                       a Schedule Fixer export (JSON, SFX1:, or its code)
 //   GET  v1/routine/export          the export bundle (Schedule Fixer's format)
-//   GET  v1/routine/coach           {messages, running, ready}            the Coach chat (a Hub chat "Coach" in "creators")
+//   GET  v1/routine/coach           {messages, running, ready}            the Coach chat: the Hub chat linked by its gid
 //   POST v1/routine/coach           {text}                                says it to the Coach (today's stats attached)
 //   POST v1/routine/coach/undo      {key}                                 undoes what one of the Coach's actions logged
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -33,10 +33,16 @@ import { fullView, pendingToday, type ActiveRide } from "./view.ts";
 const WALK_KEY = `${ROUTINE_PREFIX}walking`;
 const COACH_KEY = `${ROUTINE_PREFIX}coach-hub`;
 const ACTIONS_KEY = `${ROUTINE_PREFIX}coach-actions`;
+/** What a new Coach chat is called and the project it's made in. Neither says which chat is the Coach: its gid does. */
 export const COACH_TITLE = "Coach";
 export const COACH_PROJECT = "creators";
+/** A chat just made on another PC may take a while to show here: not gone before this. */
+const NEW_CHAT_MS = 10 * 60_000;
 const CTX_OPEN = "\n\n<routine-stats>\n";
 const CTX_CLOSE = "\n</routine-stats>";
+const LOST = "Hub can't tell which chat was your Coach, so it isn't showing one. Nothing was deleted by this: if the chat still exists, it's still in Projects. Your next message here starts a new Coach chat.";
+const TWO_PROJECTS = `More than one project is called “${COACH_PROJECT}”, so Hub won't pick one for a new Coach chat. In Projects, keep that name on only the one to use, then write here.`;
+const WAIT = "Hub can't read the Coach's chat right now: try again in a moment";
 const KEEP_ACTIONS = 400;
 const TIMER_MAX_AGE_MS = 10 * 60_000;
 
@@ -44,11 +50,21 @@ export const withContext = (text: string, context?: string): string => (context 
 export const stripContext = (text: string): string => text.replace(/\s*<routine-stats>[\s\S]*?<\/routine-stats>\s*/g, "").trim();
 
 interface CoachSaved {
-  /** The Coach chat (this PC's id), once found or made. */
+  /** The Coach chat's permanent id, "" for none. Only this says which chat it is. */
+  gid: string;
+  /** Its id on this PC when last seen. Before the gid was kept (no `gid` in what's saved) it was the link. */
   chat: number | null;
+  /** The saved link, from before the gid was kept, is still to be checked (once). */
+  unchecked: boolean;
+  /** There was a Coach chat that can't be told now. */
+  lost: boolean;
+  /** When its chat was made (ms), until it's seen in Hub's list. */
+  made: number;
   /** Today's stats go along once a day, or again when they changed. */
   sent: { day: string; hash: string } | null;
 }
+/** Which chat is the Coach. `wait`: Hub can't tell now, so nothing is decided or made; `none`: there's none (`lost`: not any more). */
+type CoachChat = { kind: "chat"; id: number } | { kind: "wait" } | { kind: "none"; lost: boolean };
 interface ActionRecord {
   ok: boolean;
   label: string;
@@ -186,10 +202,19 @@ export function createRoutineEngine(): TabEngine & { store(): RoutineStore } {
   const coachSaved = (): CoachSaved => {
     const v = obj(s.json<unknown>(COACH_KEY, {}));
     const sent = obj(v.sent);
-    return { chat: typeof v.chat === "number" ? v.chat : null, sent: typeof sent.day === "string" && typeof sent.hash === "string" ? { day: sent.day, hash: sent.hash } : null };
+    const chat = typeof v.chat === "number" ? v.chat : null;
+    return {
+      gid: typeof v.gid === "string" ? v.gid : "",
+      chat,
+      unchecked: typeof v.gid !== "string" && chat !== null,
+      lost: v.lost === true,
+      made: typeof v.made === "number" ? v.made : 0,
+      sent: typeof sent.day === "string" && typeof sent.hash === "string" ? { day: sent.day, hash: sent.hash } : null,
+    };
   };
-  const setCoach = (c: CoachSaved): void => {
-    s.items[COACH_KEY] = JSON.stringify(c);
+  const setCoach = ({ gid, chat, lost, made, sent }: CoachSaved): void => {
+    s.items[COACH_KEY] = JSON.stringify({ gid, chat, sent, ...(lost ? { lost } : {}), ...(made > 0 ? { made } : {}) });
+    s.save();
   };
   const actions = (): ActionsSaved => {
     const v = obj(s.json<unknown>(ACTIONS_KEY, {}));
@@ -201,23 +226,68 @@ export function createRoutineEngine(): TabEngine & { store(): RoutineStore } {
     s.items[ACTIONS_KEY] = JSON.stringify({ ...a, done });
   };
 
-  /** The "creators" project and its "Coach" chat (this PC's ids), from the hub's state. */
-  const findCoach = async (): Promise<{ project: number | null; chat: number | null }> => {
-    if (!ctx) return { project: null, chat: null };
-    const r = await ctx.call("GET", "v1/state");
-    const st = obj(r.body);
-    const projects = (Array.isArray(st.projects) ? st.projects : []).map(obj).filter((p) => {
-      const name = String(p.name ?? "").trim().toLowerCase();
-      const tail = String(p.path ?? "").replace(/\/+$/, "").split("/").pop()?.toLowerCase();
-      return name === COACH_PROJECT || tail === COACH_PROJECT;
-    });
-    const ids = new Set(projects.map((p) => String(p.id)));
-    const chat = (Array.isArray(st.chats) ? st.chats : [])
-      .map(obj)
-      .filter((c) => String(c.title ?? "").trim().toLowerCase() === COACH_TITLE.toLowerCase() && c.role !== "sub" && !c.retired && ids.has(String(c.project_id)))
-      .sort((a, b) => Number(b.updated_ms ?? 0) - Number(a.updated_ms ?? 0))[0];
-    const first = projects[0];
-    return { project: first && typeof first.id === "number" ? first.id : null, chat: chat && typeof chat.id === "number" ? chat.id : null };
+  /** Hub's chats and the projects a new Coach chat could be made in, or null while Hub can't say. */
+  const hubState = async (): Promise<{ chats: Record<string, unknown>[]; projects: number[] } | null> => {
+    const r = await ctx?.call("GET", "v1/state");
+    const st = obj(r?.body);
+    if (!r || r.status >= 300 || !Array.isArray(st.chats) || !Array.isArray(st.projects)) return null;
+    const all = st.projects.map(obj);
+    // By name; by folder only when none has the name, so renaming one is enough to choose between several.
+    const named = all.filter((p) => String(p.name ?? "").trim().toLowerCase() === COACH_PROJECT);
+    const projects = named.length > 0 ? named : all.filter((p) => String(p.path ?? "").replace(/\/+$/, "").split("/").pop()?.toLowerCase() === COACH_PROJECT);
+    return { chats: st.chats.map(obj), projects: projects.flatMap((p) => (typeof p.id === "number" ? [p.id] : [])) };
+  };
+
+  /** A chat that could be the Coach's: a conversation of its own, that Hub still runs and knows for good. */
+  const usable = (c: Record<string, unknown>): boolean => typeof c.id === "number" && typeof c.gid === "string" && c.gid !== "" && c.role !== "sub" && c.retired !== true;
+
+  /**
+   * The Coach's chat among Hub's, by its permanent id. A link saved before that was kept is checked once, as Hub gives
+   * a deleted chat's id to a later one: its chat must be one Routine wrote to (its messages carry the day's stats, as
+   * Person Hub's did). Any doubt: no chat, and never another one by its title or project.
+   */
+  const findCoach = async (chats: Record<string, unknown>[]): Promise<CoachChat> => {
+    const c = coachSaved();
+    if (c.unchecked) {
+      const old = chats.find((x) => x.id === c.chat);
+      let ours = false;
+      if (old && usable(old)) {
+        const r = await ctx?.call("GET", `v1/chats/${c.chat}/items`);
+        const cards = obj(r?.body).items;
+        if (!r || r.status >= 300 || !Array.isArray(cards)) return { kind: "wait" };
+        ours = cards.map(obj).some((x) => x.kind === "user" && String(x.markdown ?? x.text ?? "").includes(CTX_OPEN.trim()));
+      }
+      // (a message may have made the Coach's chat meanwhile)
+      if (coachSaved().unchecked) setCoach(ours ? { ...c, gid: String(old?.gid), made: 0 } : { ...c, gid: "", chat: null, lost: true, sent: null });
+      return findCoach(chats);
+    }
+    if (c.gid === "") return { kind: "none", lost: c.lost };
+    const now = chats.find((x) => x.gid === c.gid && usable(x));
+    if (!now) return c.made > 0 && Date.now() - c.made < NEW_CHAT_MS ? { kind: "wait" } : { kind: "none", lost: true };
+    const id = now.id as number;
+    if (id !== c.chat || c.made > 0) setCoach({ ...c, chat: id, made: 0 });
+    return { kind: "chat", id };
+  };
+
+  /** Makes the Coach's chat, with nothing said yet, and links it before anything else can fail. Its id here, or why not. */
+  const makeCoach = async (projects: number[]): Promise<{ id: number } | Reply> => {
+    const [project, ...more] = projects;
+    if (project === undefined) return err(404, `No Hub project named “${COACH_PROJECT}”: add it in Projects first`);
+    if (more.length > 0) return err(409, TWO_PROJECTS);
+    const r = await ctx?.call("POST", "v1/chats", {}, { project_id: project, text: "", title: COACH_TITLE });
+    if (!r || r.status >= 300) return r ?? err(503, "Routine is starting");
+    const b = obj(r.body);
+    let id = typeof b.id === "number" ? b.id : null;
+    let gid = typeof b.gid === "string" ? b.gid : "";
+    if (id === null || gid === "") {
+      const made = (await hubState())?.chats.find((c) => usable(c) && (gid !== "" ? c.gid === gid : id !== null && c.id === id));
+      if (made) [id, gid] = [made.id as number, made.gid as string];
+    }
+    if (gid === "") return err(502, "Hub made the Coach's chat but didn't say which one it is: look for it in Projects");
+    // Nothing of an earlier chat's counts in this one: not the stats sent there, nor what its messages logged.
+    setActions({ baselined: true, done: {} });
+    setCoach({ gid, chat: id, unchecked: false, lost: false, made: Date.now(), sent: null });
+    return id === null ? err(503, WAIT) : { id };
   };
 
   const timerState = (d: AppData) => (g: { id: string }): TimerState => {
@@ -277,15 +347,15 @@ export function createRoutineEngine(): TabEngine & { store(): RoutineStore } {
 
   const coach = async (): Promise<Reply> => {
     if (!ctx) return err(503, "Routine is starting");
-    let c = coachSaved();
-    const found = await findCoach();
-    if (found.chat !== null && found.chat !== c.chat) {
-      c = { ...c, chat: found.chat };
-      setCoach(c);
-    }
-    if (c.chat === null) return ok(asJson({ messages: [], running: false, ready: found.project !== null, project: COACH_PROJECT }));
-    const r = await ctx.call("GET", `v1/chats/${c.chat}/items`);
-    if (r.status >= 300) return ok(asJson({ messages: [], running: false, ready: found.project !== null, project: COACH_PROJECT }));
+    const empty = (ready: boolean, note = ""): Reply =>
+      ok(asJson({ messages: note === "" ? [] : [{ id: "note", role: "agent", text: note, at: 0, done: true, chips: [] }], running: false, ready, project: COACH_PROJECT }));
+    const st = await hubState();
+    const found = st ? await findCoach(st.chats) : null;
+    if (st === null || found === null || found.kind === "wait") return empty(true);
+    // A note shows as a message, so the PC and every phone show it as they are.
+    if (found.kind === "none") return empty(st.projects.length > 0, [found.lost ? LOST : "", st.projects.length > 1 ? TWO_PROJECTS : ""].filter(Boolean).join("\n\n"));
+    const r = await ctx.call("GET", `v1/chats/${found.id}/items`);
+    if (r.status >= 300) return empty(true);
     const body = obj(r.body);
     const running = body.running === true || Number(body.queued ?? 0) > 0;
     const cards = (Array.isArray(body.items) ? body.items : []).map((x) => obj(x) as unknown as Card);
@@ -308,31 +378,35 @@ export function createRoutineEngine(): TabEngine & { store(): RoutineStore } {
     return ok(asJson({ messages, running, ready: true, project: COACH_PROJECT }));
   };
 
-  const coachSend = async (text: string): Promise<Reply> => {
+  const sendToCoach = async (t: string): Promise<Reply> => {
     if (!ctx) return err(503, "Routine is starting");
-    const t = text.trim();
-    if (t === "") return err(400, "nothing to send");
+    const st = await hubState();
+    const found = st ? await findCoach(st.chats) : null;
+    if (st === null || found === null || found.kind === "wait") return err(503, WAIT);
+    const to = found.kind === "chat" ? found : await makeCoach(st.projects);
+    if (!("id" in to)) return to;
     const d = s.data();
     const goals = activeGoals(d.goals);
     const now = new Date();
     const summary = coachSummary({ now, plan: d.plan, goals, totals: totalsFrom(d.entries), entries: d.entries, walk: s.walking() });
-    let c = coachSaved();
+    const { sent } = coachSaved();
     const day = dateKey(now);
-    const context = !c.sent || c.sent.day !== day || c.sent.hash !== hash(summary) ? summary : undefined;
-    const found = await findCoach();
-    if (found.chat !== null) c = { ...c, chat: found.chat };
-    let r: Reply;
-    if (c.chat !== null) r = await ctx.call("POST", `v1/chats/${c.chat}/send`, {}, { text: withContext(t, context) });
-    else {
-      if (found.project === null) return err(404, `No Hub project named “${COACH_PROJECT}”: add it in Projects first`);
-      r = await ctx.call("POST", "v1/chats", {}, { project_id: found.project, text: withContext(t, context), title: COACH_TITLE });
-      const id = obj(r.body).id;
-      if (r.status < 300 && typeof id === "number") c = { ...c, chat: id };
-    }
+    const context = !sent || sent.day !== day || sent.hash !== hash(summary) ? summary : undefined;
+    const r = await ctx.call("POST", `v1/chats/${to.id}/send`, {}, { text: withContext(t, context) });
     if (r.status >= 300) return r;
-    setCoach({ ...c, sent: context ? { day, hash: hash(context) } : c.sent });
+    if (context) setCoach({ ...coachSaved(), sent: { day, hash: hash(context) } });
     changed();
     return ok({ ok: true });
+  };
+
+  /** One at a time: two messages to a Coach with no chat yet make one chat. */
+  let sending: Promise<unknown> = Promise.resolve();
+  const coachSend = (text: string): Promise<Reply> => {
+    const t = text.trim();
+    if (t === "") return Promise.resolve(err(400, "nothing to send"));
+    const r = sending.then(() => sendToCoach(t));
+    sending = r.catch(() => {});
+    return r;
   };
 
   const coachUndo = (key: string): Reply => {

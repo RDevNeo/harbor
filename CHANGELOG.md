@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Routine: the Coach is always the same chat.** It's now known by its permanent id, not by a title or project name,
+  so renaming or moving it, or another chat called Coach, changes nothing. The Coach you have is kept, with its
+  messages. If Hub can't tell which chat it was, the Coach says so and picks none: the old chat, if it still exists,
+  stays in Projects, and your next message starts one new chat. Two messages at once, a failed send or a restart don't
+  make a second one. If more than one project is called creators, Hub asks you to keep that name on one before making
+  a new Coach chat. An import keeps this PC's Coach. The same on the PC and the phone, with nothing to update there.
 - **Persons, Routine and Collector answer only this PC's owner.** That's its own window, and phones signed in to this
   PC's account or paired with it. Other people's phones and other PCs are told only the owner can use them here. If
   your own phone says so, sign in on it with the PC's account, or pair it (`hub pair`). Other people's phones keep
