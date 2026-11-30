@@ -1,5 +1,5 @@
 import { isDiscordId, isEmail } from './data.ts'
-import { chatsFor, facets, KINDS, normPhone, peerOf, SECTIONS, seenKey, validPeer, type ChannelKind, type ChatRef, type ConnMeta, type SectionId } from './accounts.ts'
+import { chatsFor, KINDS, normPhone, peerOf, SECTIONS, seenKey, validPeer, type ChannelKind, type ChatRef, type ConnMeta, type SectionId } from './accounts.ts'
 import type { AppData, Conversation, Person } from './types.ts'
 
 /**
@@ -40,19 +40,13 @@ export function chatUnread(p: Person, c: BadgeConn, readSince: string | undefine
 }
 
 /**
- * The chats a person's card counts from a section (null = All people: all of their sections;
- * a person in no section: every connection they, or someone linked into them, have an identifier on).
+ * The chats a person's card counts from a section (null = All people: all of their sections): exactly the chats their
+ * page can open there (chatsFor), so every unread it counts can be seen and read. A person whose sections have no
+ * account for their identifiers counts nothing, never another section's chat no page of theirs shows (that was the
+ * tab's ghost badge: someone in Personal counted through the Creators WhatsApp).
  */
 export function badgeChats<T extends ConnMeta>(p: Person, conns: T[], section: SectionId | null): ChatRef<T>[] {
-  if (section) return chatsFor(p, conns, section)
-  const mine = chatsFor(p, conns, null)
-  if (mine.length) return mine
-  const out: ChatRef<T>[] = []
-  for (const f of facets(p)) for (const conn of conns) {
-    const peer = peerOf(f, conn.kind, conn.section)
-    if (validPeer(conn.kind, peer) && !out.some((x) => x.conn.id === conn.id && x.peer === peer)) out.push({ conn, peer })
-  }
-  return out
+  return chatsFor(p, conns, section)
 }
 
 /** The connections of badgeChats (one entry per chat). */

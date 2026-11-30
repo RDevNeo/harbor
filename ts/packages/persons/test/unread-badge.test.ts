@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersonsRoutes } from '../src/routes.ts'
@@ -52,6 +52,34 @@ describe('Mark as unread shows in the counts', () => {
 
     await call('POST', 'chat/py/read', { section: 'spokpay' })
     expect(await total()).toBe(0)
+    await s.stop()
+  })
+})
+
+describe("The tab's total counts only what a page shows", () => {
+  it("someone in Personal isn't counted through the Creators WhatsApp no page of theirs opens", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hub-unread-'))
+    dirs.push(dir)
+    const WA = '5519998546449'
+    writeFileSync(join(dir, 'data.json'), JSON.stringify({
+      version: 7, updatedAt: T0, readSince: T0, stores: [],
+      lists: [{ id: 'personal', name: 'Personal' }],
+      people: [{ id: 'pf', name: 'Filipe', discordId: '', whatsapp: WA, storeIds: [], listIds: ['personal'], createdAt: T0, updatedAt: T0 }],
+    }))
+    writeFileSync(join(dir, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'creators', also: ['neobux', 'stores'] }] }))
+    const m = (id: string, at: string) => ({ id, channelId: WA, authorId: WA, fromMe: false, content: id, timestamp: at })
+    mkdirSync(join(dir, 'whatsapp-creators-whatsapp-452a85'))
+    writeFileSync(join(dir, 'whatsapp-creators-whatsapp-452a85', 'chats.json'), JSON.stringify({ version: 1, chats: { [WA]: [m('w1', '2026-11-24T10:00:00.000Z'), m('w2', '2026-11-24T10:01:00.000Z')] } }))
+    const s = new PersonsService({ dir, offline: true, offlineConnected: true })
+    await s.start()
+    const r = new PersonsRoutes(s)
+    const state = (await r.route({ method: 'GET', path: ['v1', 'persons', 'state'], query: [], body: null }))!.body as { unread: number; people: { rows: Record<string, { unread: number }> }[] }
+    // the chat is there (Stores, which that WhatsApp serves, would show its 2), but no page of Filipe's opens it
+    expect(s.rowInfo(s.person('pf')!, 'stores').unread).toBe(2)
+    expect(s.chatChoices(s.person('pf')!, null).choices).toEqual([])
+    expect(s.totalUnread()).toBe(0)
+    expect(state.unread).toBe(0)
+    expect(state.people[0]!.rows.personal!.unread).toBe(0)
     await s.stop()
   })
 })

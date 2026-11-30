@@ -1745,7 +1745,7 @@ export class PersonsService {
   /** Card info for a person as seen from a section (null: All people). App.tsx `info`. */
   rowInfo(p: Person, section: SectionId | null = null): RowInfo {
     const views = this.views();
-    const chans = badgeChats(p, views, section);
+    const chans = this.chatsOf(p, views, section);
     const readSince = this.data?.readSince;
     let unread = 0;
     let typing: "typing" | "recording" | undefined;
@@ -1794,10 +1794,7 @@ export class PersonsService {
    *  one the composer sends on by default (where their latest message came in). */
   chatChoices(p: Person, section: SectionId | null): { choices: ChatRef<ConnView>[]; current: ChatRef<ConnView> | undefined } {
     const views = this.views();
-    // only the accounts this section uses (and those of the sections they were moved out of), never another section's
-    const all = chatsFor(p, views, section);
-    // in Stores, what the person's stores chose (Settings › Connections), never another account in its place
-    const stores = section === "stores" ? storeChats(p, all, (store, kind) => this.storeChoice(store, kind)) : { chats: all, preferred: null };
+    const stores = this.storeChatsOf(p, views, section);
     const choices = stores.chats;
     // the section's own account first: chats carried from a section they were moved out of only when it has none
     const own = section ? choices.filter((c) => serves(c.conn, section)) : [];
@@ -1806,6 +1803,21 @@ export class PersonsService {
     const quiet = !choices.some((c) => (c.conn.convos[c.peer]?.messages.length ?? 0) > 0);
     const preferred = quiet && stores.preferred ? choices.find((c) => c.conn.id === stores.preferred) : undefined;
     return { choices, current: preferred ?? pick };
+  }
+
+  /**
+   * A person's chats from a section: only the accounts this section uses (and those of the sections they were moved out
+   * of), never another section's; in Stores, what the person's stores chose (Settings › Connections), never another
+   * account in its place. `preferred`: the stores' default account.
+   */
+  private storeChatsOf(p: Person, views: ConnView[], section: SectionId | null): { chats: ChatRef<ConnView>[]; preferred: string | null } {
+    const all = badgeChats(p, views, section);
+    return section === "stores" ? storeChats(p, all, (store, kind) => this.storeChoice(store, kind)) : { chats: all, preferred: null };
+  }
+
+  /** The chats a person's row counts and their page opens (and `read` marks): the same ones, so every unread is clearable. */
+  private chatsOf(p: Person, views: ConnView[], section: SectionId | null): ChatRef<ConnView>[] {
+    return this.storeChatsOf(p, views, section).chats;
   }
 
   /** A store's own accounts of a kind (Settings › Connections): their connections, its default's first. */

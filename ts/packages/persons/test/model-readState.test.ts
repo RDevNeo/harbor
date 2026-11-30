@@ -135,3 +135,26 @@ describe('read marks written from two places (PC page and phone)', () => {
     expect(mergeSeen(d, d, d, d)).toBe(d)
   })
 })
+
+describe('badge counts only chats a page opens', () => {
+  const FILIPE = '5519998546449'
+  const p: Person = { id: 'pf', name: 'Filipe', discordId: '', whatsapp: FILIPE, storeIds: [], listIds: ['personal'], createdAt: READ_SINCE, updatedAt: READ_SINCE }
+  const unread = conv(msg('w1', '2026-11-30T10:00:00.000Z'), msg('w2', '2026-11-30T10:01:00.000Z'))
+  // the Creators WhatsApp (shared with Neobux and Stores, not Personal) has 2 of theirs unread
+  const creatorsWa: BadgeConn = { id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'creators', also: ['neobux', 'stores'], convos: { [FILIPE]: unread } }
+
+  it("someone in Personal, whose section has no WhatsApp, counts nothing of another section's WhatsApp (the ghost badge)", () => {
+    expect(personUnread(p, [creatorsWa], 'personal', READ_SINCE)).toBe(0)
+    expect(personUnread(p, [creatorsWa], null, READ_SINCE)).toBe(0)
+  })
+
+  it('counts once a WhatsApp serves Personal, in Personal and in the total', () => {
+    const personalWa: BadgeConn = { ...creatorsWa, id: 'personal-whatsapp-1', section: 'personal', also: [] }
+    expect(personUnread(p, [creatorsWa, personalWa], 'personal', READ_SINCE)).toBe(2)
+    expect(personUnread(p, [creatorsWa, personalWa], null, READ_SINCE)).toBe(2)
+  })
+
+  it('someone in no section counts nothing (no page of theirs opens a chat)', () => {
+    expect(personUnread({ ...p, listIds: [] }, [creatorsWa], null, READ_SINCE)).toBe(0)
+  })
+})
