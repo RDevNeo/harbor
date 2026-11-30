@@ -1,0 +1,103 @@
+# Connections
+
+Hub's accounts (Discord, Gmail, WhatsApp, Instagram), kept apart from where each is used, for every tab and app. Import
+it as `@harbor/connections`.
+
+## The registry (`src/registry.ts`)
+
+`<hub data>/connections/registry.json` (0600, `version: 1`) holds four kinds of records. Each has a `rev`, and the
+document has one too.
+
+| Record | What it says |
+| --- | --- |
+| `accounts` | `id` (opaque, random, stable), `kind`, `label` (the user's, editable), `identity` (`value` pinned, `username` how it reads; null until verified), `owner` (`me`, `person` + name, or `unknown`), `removed` |
+| `runtimes` | one sign-in, or the service holding it: `id`, `account`, `type` (`discord-host`, `local`, `none`), `host` (the PC, "" = this one), `instance` (`{port}`), `secret` (**where** it's kept, never the secret), `aliases` |
+| `uses` | `place` (`{type, id}`), `account`, `runtime`, `default` |
+| `ai` | `place`, `account`, `access` (`read` or `read_send`) |
+
+A place is `persons` (id: the section), `store`, `project` (their own ids), `collector` or `coach` (id `main`). A store's
+own accounts of a kind win over the Stores section's.
+
+### Rules
+
+1. **Ids.** Never build an id from a label, address, port or section. A runtime's id is the old connection id: it names
+   the cache, the session files and the read marks, so it never changes. `aliases` are the ids merged into it:
+   `runtime(id)` takes either. Store account ids and these ids as they are, and read nothing into them.
+2. **Identity.** Only what the provider itself said: a Discord user id, a Gmail address, a WhatsApp number. The first one
+   is pinned. After that, `sawIdentity` returns false for anyone else, and the account must not be used.
+   A Discord user id or WhatsApp number that's already here is the same account, with its sign-ins kept apart. A Gmail
+   address isn't enough: `sameAddress(id)` is a suggestion for the user.
+3. **Owner.** `unknown` counts as someone else's. `isMine` is true only for `me`.
+4. **Resolve, never guess.** `resolve(place, kind, account?)` returns exactly that account, or the place's default (or its
+   only one), or throws a `ConnectionError` to show. It never returns another account. Don't search for "a connected one".
+   A chat keeps its own account when a default changes.
+5. **AI is separate.** A use never lets AI use an account. `aiAccess(place, account)` is null unless the user chose
+   otherwise there with `setAiAccess`; it's removed with the use. Nothing reads grants yet: see "AI" below.
+6. **Three operations.** `removeUse` takes an account off one place; `removeAccount` takes it off Hub's list
+   (`restoreAccount` brings back the same one, unused). Neither signs out, revokes, or deletes a session, cache or history.
+   Signing out is the provider's own step (Persons: `signOut(connection)`), then `dropRuntime`. Never call it from the
+   other two. Gmail's revokes Hub's access at Google, which can also end the AI's Gmail.
+7. **One owner per session.** Never run one session's files twice, even for one WhatsApp number (two sign-ins are two
+   linked devices). Every place shares the account's one client. `HostClient.hold()` is the Discord lock.
+8. **One writer.** Only the running Hub writes: it holds the one `Registry` (Persons' `service.registry`); other processes
+   use `readRegistry()`. Go through its methods (`update` for anything else). Each change is checked, written in one step,
+   then told to `onChange({rev, accounts})`. A damaged file throws: never replace it.
+9. **No secrets**, and no port in `REFUSED_PORTS`.
+
+### API
+
+- Read: `accounts(kind?)`, `account(id)`, `byIdentity`, `runtimes(account?)`, `runtime(id)`, `accountOf(connection)`,
+  `usesOf(account)`, `usesIn(place, kind?)`, `resolve`, `aiAccess`, `sameAddress`, `data`, `rev`.
+- Change: `addUse(place, account, {runtime?, instead?})`, `removeUse`, `setDefault`, `setAiAccess`, `addRuntime`,
+  `sawIdentity`, `setLabel`, `removeAccount`, `restoreAccount`, `dropRuntime`, `update(fn)`.
+- `addUse` needs `runtime` when the account has more than one sign-in. `instead` swaps one account for another in that
+  place, along with its default.
+
+## Discord (`src/host.ts`, `channel.ts`, `relay.ts`)
+
+Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login and never calls Discord's API or gateway.
+
+- **Setup.** `<hub data>/connections/discord-hosts.json` (0600, no secrets) lists the instances. It isn't in the repo,
+  and Hub looks for no others. `user` must match **both** the id and the username. Each entry is matched to its account
+  by user id when Hub starts:
+
+  ```json
+  {"version": 1, "machine": "<name in hub-machines' machines.json>", "hosts": [
+    {"port": 9001, "tokenFile": ".config/<folder>/token", "name": "Ana",
+     "user": {"id": "100000000000000001", "username": "ana"}, "owner": {"who": "me"}}]}
+  ```
+
+- **Transport.** One SSH session per PC (hub-machines' user, addresses and key; only known host keys; no forwards, so
+  nothing listens). It runs the relay, whose source is constant. Requests are JSON lines on stdin. For each call the relay
+  reads the token there, checks who's signed in, and calls 127.0.0.1. It removes the token from anything it returns. It
+  refuses unlisted tools, local paths, calls with no channel id, and everything while a captcha shows.
+- **Files** go through the same session into a private folder on that PC, removed after their one call, on any error,
+  when the session ends, or by the next relay if one was killed.
+- **`DiscordHosts.client(account)`** gives that account's one `HostClient`: `status`, `read`, `write`, `can(tool)`. Writes
+  go one at a time and are never retried. `hostFailure(e).unsure` means it may have been done: say so, don't resend.
+- **Someone else's account** (`owner` isn't `me`) is limited to `SHARED`, because another program uses the same page.
+  No opening DMs, no marking read, no sign-in picture.
+- **Pacing** (`src/pace.ts`): one log per real account (kind + pinned identity) in `<connections>/pace/`, shared by
+  everything. A place is saved before the call. If the log can't be read or written, nothing is sent.
+
+## AI
+
+AI's Discord tools are **off for every account**, with no setting to turn them on: `persons/src/agent/index.ts` (route)
+and `mcp/src/discord.ts` (`hub app discord`) both refuse. The tools on the new transport are in
+`persons/src/agent/discord.ts`, and nothing reaches them. Before turning them on, check `aiAccess` for the chat's place
+and account **on every call**. Gmail's and WhatsApp's AI access doesn't use the registry yet and hasn't changed.
+
+## Migration and rollback (`persons/src/connmigrate.ts`)
+
+It runs once, at the first start, and can safely run again. First comes a backup in `<connections>/before-registry/`
+(`manifest.json` marks it complete), then `connections.json` without Discord, then the merged caches, transcripts, read
+marks and pacing, and last `registry.json`. `connections.json` then stays as a copy for older Hubs, **always without
+Discord**. Dry run on a copy: `bun packages/persons/scripts/connections-dry-run.ts`.
+
+To roll back:
+1. Quit Hub.
+2. Put the older version back. It reads `connections.json`, so Gmail, WhatsApp and Instagram work and no Discord login
+   starts. **Don't** restore the backup's `connections.json`: its Discord entries would sign in directly.
+3. To restore the old caches or read marks too, copy only `data.json`, `audio.json` and `discord-cache-*.json` from the
+   backup. That drops changes made since.
+4. Keep `registry.json`: the next newer version goes on from it.

@@ -13,12 +13,9 @@ ts/packages/persons/            @harbor/persons (new workspace package; engine s
   src/store.ts                  data.json / connections.json in <hub data>/persons (atomic writes,
                                 normalizeData on load, external-edit watch)
   src/conn/types.ts             the Connection interface (= Person Hub's DiscordBridge, one per account)
-  src/conn/discord*.ts          port of shell/discord.cjs + discord-core.cjs (REST + gateway in Bun);
-  src/conn/remoteauth.ts        new Discord sign-ins: Discord's QR remote-auth (scanned in the Discord app),
-                                no browser engine anywhere; the QR is drawn by Slint and by the Android tab
-  src/tokens.ts                 Discord logins in the desktop keyring (Secret Service), else an AES-GCM sealed file
-  src/import/leveldb.ts         read-only LevelDB + snappy reader: the import reads Person Hub's saved Discord
-                                logins from its session storage once, without running Chromium
+  src/conn/discord*.ts          Discord through Discord Host on the MacBook (packages/connections), with Headquarters' reads;
+                                Hub has no Discord login, API or gateway of its own (since the port below)
+  src/connmigrate.ts            connections.json → Hub's connections registry, once
   src/conn/gmail*.ts            port of shell/gmail.cjs + gmail-core.cjs (OAuth PKCE loopback, REST, history poll)
   src/conn/whatsapp*.ts         port of shell/whatsapp.cjs on Hub's own Baileys engine (whatsapp/engine.mjs,
                                 plus Person Hub's extra ops: presence, profile_picture, add_contact)

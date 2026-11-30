@@ -196,8 +196,8 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   stays on the lead (the phone: the same, back to the list at its end).
 - **To opens on the lead's own contact** (`composeChannel` in engine.ts): the channel picked last when the lead has
   someone valid there; else their best way of contact that can send, in the card's order (Reach first), with its value
-  in To (a Discord contact found as a username counts: Send passes it to Persons, which looks up its user ID on that
-  Discord, "No Discord user @x found" when it can't; an invite is nobody to write to); a lead with no contact at all
+  in To (a Discord contact found as a username counts: Send passes it to Persons, which finds its user ID among
+  whom that Discord account already knows, "No Discord user @x found" when it can't; an invite is nobody to write to); a lead with no contact at all
   opens on the channel picked last; one whose contacts can't send yet still opens on the best one, with its value and
   why. Picking another channel fills To with their contact there, when they have one.
 - **A template sends to a Persons place** (`Template.place` in templates.json; `templatePlace`): SpokPay's go to
@@ -276,23 +276,16 @@ Send message's To, "Sent a Discord message … to". Saving or sending to the sho
 Never guessed from a handle, a bio or a display name. A legacy name keeps its discriminator ("Ana#0420"); a
 "deleted_user…" is unresolved. The filter box finds the username, not the ID behind it.
 
-`POST v1/collector/discord-names` (`hub api POST v1/collector/discord-names`; the same with GET says how the last run
-went, kept in state.json's `discordNames`) fills in the missing ones in the background. Only that call starts it: no
-timer, no start with Hub, none while typing; one at a time (409), and IDs already resolved are skipped. Persons' own
-usernames first (no network), then one ID at a time, 5 s before every request, on a connected **Stores** (else
-**Creators**) Discord. Never SpokPay's (Fagner's account) nor another one instead (`lookupConn`, checked again before
-every request). It uses `Connection.userOnce` (the profile, else `/users/{id}`), not Persons' usual lookup, which waits
-out a 429, reads the login again on a 401 and hides a refused profile read: here each request is made once, and
-**anything but a user or a 404 Unknown User (10013) ends the whole run** (401, 403, 429, a captcha, a verification asked
-of the account, no answer), as do 5 not found in a row. An answer about another ID isn't taken. Each result is saved as
-it's found; a restart leaves the run "Interrupted".
+`POST v1/collector/discord-names` fills in the ones **Persons already has**, and answers as the import below does.
+Nothing is asked of Discord, and no account is used. Hub no longer looks usernames up there: `GET` (state.json's
+`discordNames`) is the record of the last run that did.
 
 `POST v1/collector/discord-names/import` with `{"names": {"<user ID>": "<username>"}}` keeps usernames found elsewhere.
 No network, and only `discord_names` changes, for IDs a lead has in its Reach or contacts. A username is a current one
 ("ana.b") or a legacy one with its discriminator ("Ana B#0420"), never "deleted_user…". It's saved before it answers
 `{saved, unchanged, skipped, conflicts}`: `unchanged` already had that username; `skipped` says why (a bad ID or
 username, no lead has the ID); a different username already saved is never overwritten (`conflicts`, with the saved
-one). 409 while a lookup run goes, 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GET
+one). 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GET
 discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,

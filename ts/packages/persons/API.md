@@ -107,15 +107,14 @@ one of them into the mention.
 ## POST /v1/persons/chat/{personId}/send  { section, account?, text, replyTo?, subject?, files?: [{ name, type, data: base64 } | { name, type, upload: id }] }
 A file too large for a JSON body (a video from the phone) goes ahead with `POST /v1/upload?name=` (raw body, up to
 200 MB) and is named here by the `id` that answered (only files of the uploads folder are taken).
-→ `{ ok, message?, error?, open? }`. A Discord send that Discord answers with a captcha isn't retried and Hub never shows
-the captcha: it fails with "Discord wants a captcha. Open it in the Discord app." and `open`, the path to open in
-Discord's app (`/channels/@me/<channel>`, or `/users/<id>` without a DM yet: `discord://-<open>` on the PC,
-`https://discord.com<open>` on the phone or without the app); the failed item in `outgoing` carries it too.
-Discord chats carry `relation` (friend | sent | incoming | blocked | none, from the gateway).
-## POST /v1/persons/chat/{personId}/friend { section, account? } → `{ ok, relation?, error?, open? }`
-Discord's Add friend (PUT /users/@me/relationships/{id}, as the client's profile button). A captcha is never shown or
-retried in Hub: it answers `ok: false`, "Discord wants a captcha: finish adding them in the Discord app." and
-`open: "/users/<id>"`, which the PC and the phone open in Discord's app (discord.com without it).
+→ `{ ok, message?, error?, unsure? }`. `unsure`: nobody knows whether it went (no answer in time, the MacBook went
+away). It's never sent again by itself, the apps ask before a retry, and the failed item (also `unsure`) goes away when
+its message shows up. `account` names the chat it goes on: one that isn't used there any more is a 404, never another one.
+Discord chats carry `from` ("Discord · Ana · @ana", whose account it goes from), `account.error` (why it can't) and
+`relation`: "none" while they haven't written there (Add friend shows), else null.
+## POST /v1/persons/chat/{personId}/friend { section, account? } → `{ ok: false, open: "/users/<id>", error }`
+Their Discord profile, for Discord's app or website, where the user adds them. Hub never sends a friend request. (The apps
+open it themselves; this answers older phone apps.)
 ## POST /v1/persons/chat/{personId}/previews  { section, account?, ids: [message id] } → `{ ok }`
 These messages are on screen: the links of those with `preview: true` are fetched (linkpreview.ts: Discord and WhatsApp
 only, never mail or links that look single-use; safeget.ts: public addresses only, checked at each redirect, limited,
@@ -146,7 +145,7 @@ the store's site; `icon` is an `img/url` path.
 ## GET /v1/persons/person/{id}/stores → `{ storeCards }`
 The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h; a failed read keeps what is known).
 ## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials? } → `{ ok, person }`
-Another `discordUsername` without a `discordId` drops the old id; the new one is looked up as POST people does.
+Another `discordUsername` without a `discordId` drops the old id; the new one is matched as POST people does: among whom its sections' accounts already know, asking Discord nothing.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay
 (Add contact, Move to, a send from Collector or Persons) is a Lead; data.json version 8 made the people already there
 Clients (`model/spokpay-group.ts`; the version 7 file is kept as `data.before-v8.json`). The state's people and the
@@ -169,22 +168,37 @@ matches only), then the person is saved either way; an id found later is added t
   viewer's poster `/v1/image?path=…&max=2048`.
 On the PC (in-process) rows also carry `avatarPath` / `imagePath`: a local file for Slint.
 
+## Accounts
+Hub's accounts and which sections use them (packages/connections/README.md). Choosing one never signs in or out.
+- `GET /v1/persons/accounts?section=stores&kind=discord` → `{ accounts: [{ id, kind, label, username, owner, ready, note,
+  used, default, sections, runtimes, canSignIn }] }`. `note` says why one isn't `ready`.
+- `POST /v1/persons/accounts/use { section, account, instead?, runtime? }`: the section uses it (`instead`: in that
+  account's place; `runtime`: which sign-in, when it has several). `accounts/unuse { section, account }` takes it off that
+  section only: it stays signed in, with its chats. `accounts/default { section, account }`. → `{ ok, error? }`
+- `GET /v1/persons/accounts/{id}/status` → `{ state, note }` (Discord: `ready`, `login`, `captcha`, `wrong`, `loading`,
+  `down`, `offline` or `setup`). Only its status is asked.
+- `POST /v1/persons/accounts/{id}/picture` → `{ ok, data, mime }`: Discord's sign-in page as a picture, for the user's own
+  account only and only while it's at that page (checked before and after). Ask only when the user taps, never in a loop;
+  keep it in memory and drop it when its dialog closes. The phone doesn't ask: it can't scan its own screen.
+
 ## Connections
-- `POST /v1/persons/connections { section, kind }` adds one and starts its sign-in.
-- `POST /v1/persons/connections/{id}/connect` starts a sign-in (Discord, WhatsApp: a QR code appears in the state's
-  `qr` / `qrRows`; Discord's is scanned in the Discord app: You › Scan QR code).
-- `POST /v1/persons/connections/{id}/cancel` stops a sign-in under way. `DELETE /v1/persons/connections/{id}` signs out and removes it.
+A section's sign-ins (`connections` in the state: `account` is the account's id, `host` how its Discord is).
+- `POST /v1/persons/connections { section, kind }` adds a new sign-in (Gmail, WhatsApp, Instagram; Discord is a 400).
+- `POST /v1/persons/connections/{id}/connect` starts its sign-in (WhatsApp: a QR code in the state's `qr` / `qrRows`);
+  Discord: looks at the MacBook again.
+- `POST /v1/persons/connections/{id}/cancel` stops a sign-in under way. `DELETE /v1/persons/connections/{id}` is the
+  provider's sign-out: it forgets the session and its cache everywhere. Discord refuses it: that's done in Discord itself.
 - `POST /v1/persons/connections/{id}/session { cookie }` (Instagram): the session pasted from a browser signed in to
   Instagram (`sessionid=…; ds_user_id=…`), checked with Instagram before it's kept → `{ ok, status }` or `{ ok: false, error }`.
   `POST /v1/persons/connections/{id}/disconnect` signs out and forgets the session; the connection stays, signed out.
+- `GET /v1/persons/agent/discord` says AI's Discord tools are off; `POST` answers any tool call with why.
 
 ## Personal
-The user's own contacts. Personal talks through the Stores Discord and WhatsApp (the same logins: those connections
-list `personal` in `also`, set once at start when no connection of that kind serves Personal) and its own Instagram
+The user's own contacts. Personal talks through the accounts chosen for it (Stores' Discord and WhatsApp when it was set up) and its own Instagram
 connection (Instagram's app API on a pasted session: the inbox read every 30 s while connected, one call at a time).
 - `POST /v1/persons/contacts { kind: "discord"|"whatsapp"|"instagram", handle, name? }`: `handle` is a WhatsApp number,
-  a Discord username (or id) or an Instagram username / profile link, found on that platform first (WhatsApp: on
-  WhatsApp; Discord and Instagram: that exact username). → `{ ok: true, person, existed }` (someone already in Persons
+  a Discord username (or id) or an Instagram username / profile link, found on that platform first, on the section's own
+  account (Discord: among whom that account already knows; an id: one profile). → `{ ok: true, person, existed }` (someone already in Persons
   with that id joins Personal: `existed`), or `{ ok: false, error }` with the reason, and nothing saved. Their chat is
   `GET chat/{id}?section=personal` as any other.
 

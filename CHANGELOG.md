@@ -5,6 +5,33 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 
 ## [Unreleased]
 
+### Changed
+- **Discord runs on the MacBook, and a section uses an account that's already signed in (PC and phone).** Every personal
+  Discord account goes through Discord Host there, as in Headquarters. The direct connection, its QR sign-in and the import
+  of saved logins are gone: Hub has no Discord login and no other way in. If the MacBook is offline, chats stay readable
+  and a send says why it can't go. Who's signed in is checked before every call. Sends go one at a time and are never
+  repeated: if one may have gone, Hub says so and asks before sending again.
+  - A section's + lists the accounts and how each one is. Choosing, changing or removing one changes only that section, and
+    signs nothing in or out. Signing out of Gmail, WhatsApp or Instagram is now separate. The composer says whose Discord
+    account a message goes from. A section never uses an account it wasn't given.
+  - All accounts are in one registry (`packages/connections`), apart from where they're used. Existing connections move
+    there once, after a backup. Two sign-ins of one Discord account become one, with its chats, transcripts and read marks.
+    Personal's and Neobux's shares are saved as they are, and no longer added back by Hub.
+  - The PC can show your own account's sign-in page as a picture to scan. It's never saved.
+  - **Add friend** opens their Discord profile, where you add them. It shows until they've written to you.
+  - Not on Discord any more: online status, typing (both ways), members of servers, link previews from Discord itself,
+    voice messages as such (they go as audio files), and deleted messages disappearing by themselves. Marking unread stays
+    in Hub, and someone else's account is never marked read on Discord. An edit further down the list shows up when that
+    chat next has something new.
+  - No new APK: phones update by themselves.
+
+### Removed
+- **AI's Discord tools are off, for every account,** until Hub can check what you let AI do with each account. Every way to
+  them says so. A Discord server in your own CLI config stays out of Hub's chats (the config isn't changed). Gmail and
+  WhatsApp are unchanged.
+- **Looking people up on Discord by itself**: the Collector's username lookup, the search when a username is saved, and
+  the background profile refresh. Saved usernames, the import and matching people Hub already knows stay.
+
 ### Fixed
 - **Persons: someone saved by Discord username gets their chat, and Add person keeps their socials (PC and phone).**
   Saving a username now finds its user ID at once (exact match only, the section's Discord first; up to 4 s, and the
