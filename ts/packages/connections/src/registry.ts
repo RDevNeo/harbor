@@ -73,7 +73,8 @@ export interface Use {
   default: boolean;
 }
 
-/** What AI may do with an account in one place: only by the user's own choice. Not there = nothing. */
+/** Kept only so the file stays one an older Hub reads (its check wants the list): nothing reads or adds grants now, since
+ *  Hub's AI may use every account (README.md "AI"). Old ones are dropped with their account or use. */
 export interface AiGrant {
   rev: number;
   place: Place;
@@ -437,21 +438,5 @@ export class Registry {
     if (!pick) throw new ConnectionError("That account isn't used here");
     const key = useKey(pick);
     this.update((d) => ({ ...d, uses: d.uses.map((u) => (samePlace(u.place, place) && this.account(u.account)?.kind === kind ? { ...u, default: useKey(u) === key } : u)) }));
-  }
-
-  // ---------- AI ----------
-
-  /** What the user let AI do with an account in one place; null: nothing. Being used there is never enough. */
-  aiAccess(place: Place, account: string): AiGrant["access"] | null {
-    return this.d.ai.find((g) => samePlace(g.place, place) && g.account === account)?.access ?? null;
-  }
-
-  /** The user's own choice (null: none). The account must be used there. */
-  setAiAccess(place: Place, account: string, access: AiGrant["access"] | null): void {
-    if (access && !this.usesIn(place).some((u) => u.account === account)) throw new ConnectionError("That account isn't used here");
-    this.update((d) => {
-      const rest = d.ai.filter((g) => !(samePlace(g.place, place) && g.account === account));
-      return { ...d, ai: access ? [...rest, { rev: 0, place, account, access }] : rest };
-    });
   }
 }

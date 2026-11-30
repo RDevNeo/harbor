@@ -3,7 +3,7 @@
 // connections (Discord, Gmail, WhatsApp), their conversations, presence, typing and the outgoing
 // queue, and refreshes profiles and photos in the background. Every change bumps `rev`.
 import { randomBytes } from "node:crypto";
-import { connectionsDir, DiscordHosts, hostFailure, isMine, noteOf, Registry, readHosts, registerHosts, type Account, type HostStatus, type Place as UsePlace, type Runtime } from "@harbor/connections";
+import { connectionsDir, DiscordHosts, hostFailure, isMine, noteOf, Registry, readHosts, readRegistry, registerHosts, type Account, type HostClient, type HostStatus, type Place as UsePlace, type Runtime } from "@harbor/connections";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, storeChats, validPeer, type ChatRef } from "./model/accounts.ts";
@@ -239,7 +239,13 @@ export class PersonsService {
     const dir = this.o.connections ?? (this.dir === personsDir() ? connectionsDir() : join(this.dir, "connections"));
     try {
       if (this.o.offline) {
-        // (the screenshot rig: nothing is written)
+        // (the screenshot rig and previews: nothing is written) the registry as it is, read only, when there's one
+        const have = readRegistry(dir);
+        if (have) {
+          this.registry = new Registry(null, have);
+          this.metas = metasOf(this.registry);
+          return;
+        }
         this.metas = loadConnections(this.dir);
         this.registry.update((d) => {
           for (const m of this.metas) {
@@ -502,13 +508,29 @@ export class PersonsService {
   }
 
   private open(m: ConnMeta): void {
-    const f = this.o.factories?.[m.kind];
-    if (!f) {
+    const conn = this.make(m);
+    if (!conn) {
       this.patch(m.id, (s) => ({ ...s, state: { status: "signed-out", me: null, gateway: "down", error: `${KIND_LABEL[m.kind]} isn't available in this build` } }));
       return;
     }
+    this.conns.set(m.id, conn);
+    this.patch(m.id, (s) => ({ ...s, state: conn.state() }));
+    void conn.start().then(
+      () => {
+        this.patch(m.id, (s) => ({ ...s, state: conn.state() }));
+        this.trackedKey = "";
+        this.retrack();
+      },
+      (e) => this.log(`start ${m.id} failed`, errText(e)),
+    );
+  }
+
+  /** A connection, not started. */
+  private make(m: ConnMeta): Connection | null {
+    const f = this.o.factories?.[m.kind];
+    if (!f) return null;
     const a = m.kind === "discord" ? this.registry.accountOf(m.id) : undefined;
-    const conn = f({
+    return f({
       ...m,
       dir: this.dir,
       ...(a?.identity ? { discord: { me: { id: a.identity.value, username: a.identity.username ?? "", name: a.label ?? a.identity.username ?? "Discord" }, client: this.discord?.client(a.id) ?? null } } : {}),
@@ -521,16 +543,6 @@ export class PersonsService {
         return p && (kind === "discord" && p.discordId === value ? p.displayName || personLabel(p) : personLabel(p));
       },
     });
-    this.conns.set(m.id, conn);
-    this.patch(m.id, (s) => ({ ...s, state: conn.state() }));
-    void conn.start().then(
-      () => {
-        this.patch(m.id, (s) => ({ ...s, state: conn.state() }));
-        this.trackedKey = "";
-        this.retrack();
-      },
-      (e) => this.log(`start ${m.id} failed`, errText(e)),
-    );
   }
 
   /** Sign-ins that turned out to be someone else than their account's pinned identity: nothing is read nor sent on them. */
@@ -833,10 +845,12 @@ export class PersonsService {
     await this.changeConnections((r) => r.setDefault(placeOf(section), account));
   }
 
-  /** How an account is now, wherever it's used (Settings › Connections). */
-  async statusOf(a: Account): Promise<{ ready: boolean; note: string }> {
-    const s = await this.accountStatus(a, this.views().find((x) => x.account === a.id));
-    return { ready: s.ready, note: s.note };
+  /** How an account is now, wherever it's used (Settings › Connections): `host` is Discord Host's state, `live` whether a
+   *  section runs one of its sign-ins here (so Connect and a pasted session can reach it). */
+  async statusOf(a: Account): Promise<{ ready: boolean; note: string; host?: HostStatus["state"]; live: boolean }> {
+    const v = this.views().find((x) => x.account === a.id);
+    const s = await this.accountStatus(a, v);
+    return { ready: s.ready, note: s.note, ...(s.host ? { host: s.host } : {}), live: v !== undefined };
   }
 
   /** A change of the registry from Settings › Connections: checked there, then made as the sections' own are. */
@@ -854,6 +868,34 @@ export class PersonsService {
     } catch (e) {
       throw new Error(hostFailure(e).error);
     }
+  }
+
+  /** The Gmail addresses Persons has connected now, for Hub's AI (the `gmail` app reaches them over agent/gmail). */
+  gmailAgentAccounts(): string[] {
+    const out: string[] = [];
+    for (const v of this.views()) {
+      const a = v.kind === "gmail" && v.connected ? this.registry.account(v.account) : undefined;
+      const addr = a?.identity?.value.toLowerCase();
+      if (addr && !out.includes(addr) && this.conns.get(v.id)?.agentToken) out.push(addr);
+    }
+    return out;
+  }
+
+  /** A fresh access token of that address for Hub's AI, from Persons' own connection (its client, its refresh token,
+   *  which stays here). Throws when that address isn't connected here. */
+  async gmailAgentToken(address: string): Promise<string> {
+    const want = address.trim().toLowerCase();
+    for (const v of this.views()) {
+      if (v.kind !== "gmail" || !v.connected || this.registry.account(v.account)?.identity?.value.toLowerCase() !== want) continue;
+      const c = this.conns.get(v.id);
+      if (c?.agentToken) return c.agentToken();
+    }
+    throw new Error(`${address} isn't a Gmail connected in Hub's Persons`);
+  }
+
+  /** That Discord account's one client (Persons' own, so the agents' calls share its pace log); null when none here. */
+  discordClient(account: string): HostClient | null {
+    return this.discord?.client(account) ?? null;
   }
 
   /** How that account's Discord is now (its status alone). */
@@ -1010,6 +1052,33 @@ export class PersonsService {
     if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
     await c.disconnect().catch((e) => this.log("sign-out failed", id, errText(e)));
     await this.changeConnections((r) => r.dropRuntime(id));
+  }
+
+  /** Persons' Gmail signs in with Hub's own Google client (no google-client.json of its own): the AI's Gmail does too. */
+  usesHubGoogleClient(): boolean {
+    return !existsSync(join(this.dir, "google-client.json"));
+  }
+
+  /**
+   * Settings › Connections' Remove, for one sign-in: signed out with its provider (Gmail revoked at Google, WhatsApp
+   * unlinked, Instagram's session forgotten) and forgotten here, its chats' cache and files kept. One that isn't running
+   * is opened from disk for it, never started. Never Discord. The registry is changed by the caller.
+   */
+  async signOutKeepChats(id: string): Promise<void> {
+    if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
+    const r = this.registry.runtime(id);
+    if (!r || r.type !== "local") throw new Error("That sign-in isn't on this PC");
+    if (r.kind === "discord") throw new Error("Hub doesn't sign Discord out: that's done in Discord on the MacBook");
+    const running = this.conns.get(r.id);
+    const c = running ?? this.make({ id: r.id, kind: r.kind, section: "creators" } as ConnMeta);
+    if (!c) throw new Error(`${KIND_LABEL[r.kind]} isn't available in this build`);
+    try {
+      const st = await (c.signOut ? c.signOut() : c.disconnect());
+      if (running) this.patch(r.id, (s) => ({ ...s, state: st }));
+    } finally {
+      if (!running) await c.stop().catch(() => {});
+    }
+    this.log("signed out", r.kind, r.id);
   }
 
   /** Signs out and forgets the session; the connection stays in its section, signed out (Instagram's way). */

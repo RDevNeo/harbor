@@ -344,7 +344,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
   const discordInfo = async (): Promise<Json> => discord.phoneInfo() as Json;
 
   /** (older phones' captcha and sign-in calls) */
-  const discordCall = (action: string): Reply => (action.startsWith("captcha") ? err(404, "Solve it in Discord on the MacBook") : err(409, discord.OFF));
+  const discordCall = (action: string): Reply => (action.startsWith("captcha") ? err(404, "Solve it in Discord on the MacBook") : err(409, discord.NO_SIGNIN));
 
   /** WhatsApp's link on this PC as the phone shows it: the desktop card's line, and and a running link's QR drawn as rows. */
   const whatsappInfo = async (): Promise<Json> => {

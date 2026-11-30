@@ -1,8 +1,9 @@
 // Settings › Connections on this PC: every account Hub has and where it's used (Persons' sections and stores, Collector,
 // projects, the Coach), over the registry Persons holds (its one writer). The PC's page, the phone's screen and
 // `/v1/connections` are this; the rules are @harbor/connections' center.ts. Only this PC's owner calls it (guest.ts
-// `ownersOnly`). Nothing here signs in or out, and no chat gets an account's tools from it.
-import { type Account, Center, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
+// `ownersOnly`). Nothing here signs out; a card's action (Discord's sign-in picture, Connect again, Instagram's session)
+// goes to Persons, which runs the sign-ins. Hub's AI may use every account: nothing here turns that on or off.
+import { type Account, type CardAction, cardOf, cardRemoval, Center, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
 import { type Call, err, GLYPHS, type Json, ok, type Reply } from "./packages/net/src/index.ts";
 import { row, type Row, type Section } from "./packages/ui/src/logic/phoneui.ts";
 
@@ -16,8 +17,24 @@ export interface ConnectionsPersons {
   registry: Registry;
   sections(): { id: string; name: string }[];
   stores(): { id: string; name: string }[];
-  status(a: Account): Promise<{ ready: boolean; note: string }>;
+  status(a: Account): Promise<{ ready: boolean; note: string; host?: string; live?: boolean }>;
   change(fn: (r: Registry) => void): Promise<void>;
+  /** Discord's sign-in page as a picture (your own account, at its sign-in page only). */
+  signInPicture(account: string): Promise<{ data: string; mime: string }>;
+  /** Connects that sign-in again (Gmail, WhatsApp). */
+  connect(connection: string): void;
+  /** Instagram's session, pasted from a browser: checked before it's kept. */
+  setSession(connection: string, cookie: string): Promise<unknown>;
+  /** One sign-in signed out with its provider and forgotten here, its chats kept (not Discord). */
+  signOut(connection: string): Promise<void>;
+}
+
+/** What a card offers for how its account is: only what can work from here. */
+export function actionFor(a: Account, s: { ready: boolean; host?: string; live?: boolean }): CardAction {
+  if (s.ready) return "";
+  if (a.kind === "discord") return s.host === "login" && isMine(a) ? "signin" : "";
+  if (!s.live) return "";
+  return a.kind === "instagram" ? "session" : "reconnect";
 }
 
 export interface ConnectionsDeps {
@@ -28,13 +45,17 @@ export interface ConnectionsDeps {
   collector: boolean;
   coach: boolean;
   pcName(id: string): string;
+  /** Whether the AI's own Gmail has that address on the same Google client as Persons' (one sign-out ends both). */
+  aiGmail?(address: string): boolean;
+  /** The AI's own Gmail sign-in of that address taken off (its token is revoked with Persons'). */
+  aiGmailSignOut?(address: string): void;
 }
 
 export const projectPlace = (repo: number): Place => ({ type: "project", id: String(repo) });
 
 export class Connections {
   /** How each account was when last asked (its sign-in may be on another PC): the page draws from it at once. */
-  private statuses = new Map<string, { ready: boolean; note: string }>();
+  private statuses = new Map<string, { ready: boolean; note: string; action: CardAction }>();
   private listeners = new Set<() => void>();
   private asking: Promise<void> | null = null;
   private asked = 0;
@@ -63,7 +84,7 @@ export class Connections {
   }
 
   private facts(): CenterFacts {
-    return { places: this.places(), status: (a) => this.statuses.get(a.id) ?? { ready: false, note: "Checking…" }, pcName: (id) => this.d.pcName(id) };
+    return { places: this.places(), status: (a) => this.statuses.get(a.id) ?? { ready: false, note: "Checking…", action: "" }, pcName: (id) => this.d.pcName(id), aiGmail: (x) => this.d.aiGmail?.(x) ?? false };
   }
 
   private center(): Center | null {
@@ -85,9 +106,10 @@ export class Connections {
     this.asking ??= (async () => {
       let changed = false;
       for (const a of p.registry.accounts()) {
-        const s = await p.status(a).catch((e: unknown) => ({ ready: false, note: e instanceof Error ? e.message : String(e) }));
+        const got = await p.status(a).catch((e: unknown) => ({ ready: false, note: e instanceof Error ? e.message : String(e) }));
+        const s = { ready: got.ready, note: got.note, action: actionFor(a, got) };
         const was = this.statuses.get(a.id);
-        if (was?.ready !== s.ready || was.note !== s.note) changed = true;
+        if (was?.ready !== s.ready || was.note !== s.note || was.action !== s.action) changed = true;
         this.statuses.set(a.id, s);
       }
       if (changed) this.told();
@@ -133,10 +155,65 @@ export class Connections {
     return this.need().restore(id);
   }
 
+  /** A card's Remove (the PC's page): its one question, saying what will happen, and the sum the server checks again. */
+  cardRemoval(key: string): { expect: string; text: string } {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const { expect, text } = cardRemoval(p.registry, key, this.facts());
+    return { expect, text };
+  }
+
+  /** Its sign-ins here signed out (Gmail, WhatsApp, Instagram; the AI's Gmail of that address too when it shares the
+   *  Google client), then off Hub's list with all its uses. Discord: off Hub only. Chats stay. */
+  async removeCard(key: string, expect: string): Promise<{ ok: true; said: string } | { ok: false; plan: { expect: string; text: string } }> {
+    const p = this.d.persons();
+    const login = p ? cardOf(p.registry, key, this.facts()).login : "";
+    const r = await this.need().removeCard(key, expect, (runtime) => p!.signOut(runtime));
+    if (!r.ok) return { ok: false, plan: { expect: r.plan.expect, text: r.plan.text } };
+    if (p && key.startsWith("gmail:") && this.d.aiGmail?.(login)) this.d.aiGmailSignOut?.(login);
+    return r;
+  }
+
+  private card(key: string): { card: ReturnType<typeof cardOf>; p: ConnectionsPersons } {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    return { card: cardOf(p.registry, key, this.facts()), p };
+  }
+
+  /** The sign-ins Persons runs here for a card's accounts. */
+  private localRuntimes(key: string): { ids: string[]; p: ConnectionsPersons; kind: Kind } {
+    const { card, p } = this.card(key);
+    return { ids: card.ids.flatMap((id) => p.registry.runtimes(id).filter((r) => r.type === "local").map((r) => r.id)), p, kind: card.kind };
+  }
+
+  /** Discord's sign-in picture for the card (your own account only; Persons refuses any other). */
+  signInPicture(key: string): Promise<{ data: string; mime: string }> {
+    const { card, p } = this.card(key);
+    if (card.kind !== "discord" || card.action !== "signin") return Promise.reject(new ConnectionError("Discord isn't at its sign-in page"));
+    return p.signInPicture(card.ids[0]!);
+  }
+
+  /** Connect again (Gmail, WhatsApp): each of its sign-ins here. */
+  reconnect(key: string): void {
+    const { ids, p, kind } = this.localRuntimes(key);
+    if (kind !== "gmail" && kind !== "whatsapp") throw new ConnectionError("That account connects another way");
+    if (!ids.length) throw new ConnectionError("It isn't used in any Persons section, so it doesn't run here");
+    for (const id of ids) p.connect(id);
+    void this.refresh(true);
+  }
+
+  /** Instagram's session for the card's sign-in. */
+  async session(key: string, cookie: string): Promise<void> {
+    const { ids, p, kind } = this.localRuntimes(key);
+    if (kind !== "instagram" || !ids[0]) throw new ConnectionError("Only an Instagram used in a Persons section takes a session");
+    await p.setSession(ids[0], cookie);
+    await this.refresh(true);
+  }
+
   /**
    * The phone's Connections (`/v1/ui/settings`, phoneui.ts): each account with how it is and where it's used, its
    * Use in… as a checklist, Remove with every use said and checked again, the defaults where a place has more than
-   * one, and AI access off. Renaming needs a text field the phone can't draw yet: the PC does it.
+   * one. Renaming needs a text field the phone can't draw yet: the PC does it.
    */
   phoneSection(): Section | null {
     const v = this.view();
@@ -196,7 +273,6 @@ export class Connections {
       }
     if (!rows.length) rows.push(row({ id: "conn_none", glyph: GLYPHS.LINK, title: "No accounts yet", sub: "Add one in a Persons section's + menu", lines: 2 }));
     rows.push(row({ id: "conn_add", glyph: GLYPHS.PLUS, title: "Adding an account", sub: "Gmail, WhatsApp or Instagram: Add in the + menu of the Persons section that will use it. Discord: ask the lead, it's set up on the MacBook.", lines: 4 }));
-    rows.push(row({ id: "conn_ai", glyph: GLYPHS.CIRCLE_SLASH, title: "AI access: Off", sub: v.ai.why, lines: 5, tone: "muted" }));
     return { id: "connections", title: "Connections", rows };
   }
 
@@ -209,7 +285,7 @@ export class Connections {
         if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
         const wanted = Object.fromEntries(Object.entries(v).filter(([k, on]) => typeof on === "boolean" && placeOfId(k) !== null)) as Record<string, boolean>;
         const refused = await this.setUses(id, wanted);
-        return refused.length ? refused.join(" · ") : "Saved. AI gets nothing from it.";
+        return refused.length ? refused.join(" · ") : "Saved.";
       }
       if (verb === "conn_remove") {
         const r = await this.remove(id, typeof b.value === "string" ? b.value : "");

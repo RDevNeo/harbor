@@ -13,7 +13,16 @@ export interface SettingsRuntime {
   /** This Harbor's own version (the mesh advertises an older one to old peers). */
   version: string;
   /** Settings › Connections (the hub's connections.ts); absent: the page says Persons isn't there. */
-  connections?: Omit<ConnectionsHost, "agents" | "open" | "changed"> & { onChange(f: () => void): () => void };
+  connections?: {
+    view: ConnectionsHost["view"];
+    refresh(): unknown;
+    onChange(f: () => void): () => void;
+    cardRemoval: ConnectionsHost["removal"];
+    removeCard: ConnectionsHost["remove"];
+    signInPicture(key: string): Promise<{ data: string; mime: string }>;
+    reconnect: ConnectionsHost["reconnect"];
+    session: ConnectionsHost["session"];
+  };
 }
 
 export function devicesHost(store: Store, refresh: () => void, myFp: () => string, copy: (text: string) => void, runtime?: SettingsRuntime): DevicesHost {

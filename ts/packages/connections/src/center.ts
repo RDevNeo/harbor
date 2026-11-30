@@ -1,14 +1,11 @@
 // Settings › Connections: every account Hub has, how it is, and where it's used, over the registry (registry.ts). The
-// same rules for the PC page, the phone's screen and the routes: what a place may use, removing a use or an account
-// (said in full, then checked again by the server), and AI access, which stays off. Nothing here signs in or out.
+// same rules for the PC page, the phone's screen and the routes: what a place may use, and removing a use or an account
+// (checked again by the server). The PC's page shows one card per login (`cards`). Nothing here signs in or out. Hub's
+// AI may use every account (README.md "AI"): there's no setting for it.
 import { createHash } from "node:crypto";
 import { type Account, ConnectionError, isMine, type Kind, KINDS, type Place, type Registry, samePlace } from "./registry.ts";
 
 export const KIND_TITLE: Record<Kind, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram" };
-
-/** Why no place gives AI an account yet: shown wherever AI access would be. */
-export const AI_OFF =
-  "Off for every account for now: Hub can't yet keep a chat's tools apart from the rest of this PC, so no chat gets an account's tools from here. Gmail and WhatsApp keep the access they have in Settings › Integrations.";
 
 /** A place an account can be used in, as the user knows it. */
 export interface CenterPlace {
@@ -51,19 +48,39 @@ export interface CenterAccount {
   removed: boolean;
 }
 
+/** What a card offers when its login isn't ready: Discord's sign-in picture (your own, at its sign-in page), Gmail's or
+ *  WhatsApp's connect again, Instagram's session pasted. "" none (it's said, and done elsewhere). */
+export type CardAction = "" | "signin" | "reconnect" | "session";
+
+/** One login on the PC's page: every account with the same verified identity (two sign-ins of one Gmail) is one card. */
+export interface CenterCard {
+  /** `<kind>:<identity>`, or `id:<account>` for one not verified yet. */
+  key: string;
+  kind: Kind;
+  /** The Discord username, the address, the number: as the provider says it. */
+  login: string;
+  /** The accounts it stands for (one, unless the same login was signed in to more than once). */
+  ids: string[];
+  ready: boolean;
+  /** Why not, when it isn't ready ("" when it is). */
+  status: string;
+  action: CardAction;
+}
+
 export interface CenterView {
   rev: number;
-  kinds: { kind: Kind; title: string; accounts: CenterAccount[] }[];
+  kinds: { kind: Kind; title: string; accounts: CenterAccount[]; cards: CenterCard[] }[];
   removed: CenterAccount[];
-  ai: { on: false; why: string };
 }
 
 export interface CenterFacts {
   places: CenterPlace[];
-  /** How an account is now, from what runs it. */
-  status(a: Account): { ready: boolean; note: string };
+  /** How an account is now, from what runs it, and what its card offers then. */
+  status(a: Account): { ready: boolean; note: string; action?: CardAction };
   /** A PC's name by its id ("" this PC). */
   pcName?(id: string): string;
+  /** Whether the AI's own Gmail is that address with the same Google client: signing it out ends the AI's too. */
+  aiGmail?(address: string): boolean;
 }
 
 export const accountName = (a: Account): string => {
@@ -115,13 +132,49 @@ function accountView(reg: Registry, a: Account, f: CenterFacts): CenterAccount {
   };
 }
 
+/** The login as the provider says it: never Hub's own label when there's an identity. */
+export const loginOf = (a: Account): string => {
+  const who = a.identity?.username || a.identity?.value || "";
+  if (!who) return a.label || `${KIND_TITLE[a.kind]} account`;
+  return a.kind === "discord" && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
+};
+
+/** The same real login: the kind and the identity the provider gave (an address in any case). */
+export const loginKey = (a: Account): string => (a.identity?.value ? `${a.kind}:${a.identity.value.toLowerCase()}` : `id:${a.id}`);
+
+/** The page's cards: one per login, in the registry's order. Ready only when every sign-in of it is. */
+export function cardsOf(reg: Registry, kind: Kind, f: Pick<CenterFacts, "status">): CenterCard[] {
+  const out = new Map<string, CenterCard>();
+  for (const a of reg.data.accounts) {
+    if (a.kind !== kind || a.removed) continue;
+    const st = f.status(a);
+    const key = loginKey(a);
+    const c = out.get(key);
+    if (!c) {
+      out.set(key, { key, kind, login: loginOf(a), ids: [a.id], ready: st.ready, status: st.ready ? "" : st.note || "Not ready", action: st.ready ? "" : (st.action ?? "") });
+      continue;
+    }
+    c.ids.push(a.id);
+    if (c.ready && !st.ready) Object.assign(c, { ready: false, status: st.note || "Not ready", action: st.action ?? "" });
+  }
+  return [...out.values()];
+}
+
+/** The card with that key, as it is now; throws when it's gone. */
+export function cardOf(reg: Registry, key: string, f: Pick<CenterFacts, "status">): CenterCard {
+  for (const k of KINDS) {
+    const c = cardsOf(reg, k, f).find((x) => x.key === key);
+    if (c) return c;
+  }
+  throw new ConnectionError("That account isn't on Hub's list any more");
+}
+
 export function centerView(reg: Registry, f: CenterFacts): CenterView {
   const all = reg.data.accounts;
   return {
     rev: reg.rev,
-    kinds: KINDS.map((kind) => ({ kind, title: KIND_TITLE[kind], accounts: all.filter((a) => a.kind === kind && !a.removed).map((a) => accountView(reg, a, f)) })),
+    kinds: KINDS.map((kind) => ({ kind, title: KIND_TITLE[kind], accounts: all.filter((a) => a.kind === kind && !a.removed).map((a) => accountView(reg, a, f)), cards: cardsOf(reg, kind, f) })),
     removed: all.filter((a) => a.removed).map((a) => accountView(reg, a, f)),
-    ai: { on: false, why: AI_OFF },
   };
 }
 
@@ -146,12 +199,27 @@ export function removalPlan(reg: Registry, id: string, f: CenterFacts): { accoun
   const a = reg.account(id);
   if (!a || a.removed) throw new ConnectionError("That account isn't on Hub's list");
   const v = accountView(reg, a, f);
-  const expect = createHash("sha256")
-    .update(JSON.stringify([a.id, reg.usesOf(a.id).map((u) => [u.place.type, u.place.id, u.runtime, u.default]), reg.data.ai.filter((g) => g.account === a.id).map((g) => [g.place.type, g.place.id, g.access])]))
-    .digest("hex")
-    .slice(0, 16);
+  const expect = sumOf([a.id, reg.usesOf(a.id).map((u) => [u.place.type, u.place.id, u.runtime, u.default])]);
   const where = v.uses.length ? `It's used in ${v.uses.map((u) => (u.default ? `${u.name} (its default)` : u.name)).join(", ")}, and won't be any more.` : "It isn't used anywhere.";
   return { account: v, uses: v.uses, expect, text: `${where} ${KEEPS[a.kind]}` };
+}
+
+const sumOf = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
+
+/** A card's Remove: one question, and a sum of the accounts it stands for and their uses, which the server checks again. */
+export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card: CenterCard; expect: string; text: string; signOut: string[] } {
+  const card = cardOf(reg, key, f);
+  const expect = sumOf(card.ids.map((id) => removalPlan(reg, id, f).expect));
+  // the sign-ins on this PC that Remove signs out (never Discord's: those are Discord Host's, on the MacBook)
+  const signOut = card.kind === "discord" ? [] : card.ids.flatMap((id) => reg.runtimes(id).filter((r) => r.type === "local").map((r) => r.id));
+  const mine = card.ids.some((id) => isMine(reg.account(id)!));
+  const what: Record<Kind, string> = {
+    gmail: `This signs ${card.login} out of Hub${f.aiGmail?.(card.login) ? ", for you and the AI" : ""}.`,
+    whatsapp: "This unlinks Hub from that WhatsApp.",
+    instagram: "Hub forgets its Instagram session.",
+    discord: mine ? "Hub stops using it. Discord Host on the MacBook stays signed in: it has no sign-out Hub can use." : "Hub stops using it. It stays signed in on the MacBook.",
+  };
+  return { card, expect, signOut, text: `Remove ${card.login}? ${what[card.kind]} Its chats stay in Hub.` };
 }
 
 /** What removing an account keeps: said every time. */
@@ -240,6 +308,21 @@ export class Center {
     if (plan.expect !== expect) return { ok: false, plan };
     await this.change((r) => r.removeAccount(id));
     return { ok: true };
+  }
+
+  /** A card's Remove, only when `expect` is the sum the page had (else it's asked again): each of its sign-ins on this
+   *  PC signed out by `signOut` (the provider's own sign-out; never Discord's), then every account it stands for off
+   *  Hub's list with all their uses, in one change. Its chats stay. */
+  async removeCard(key: string, expect: string, signOut?: (runtime: string) => Promise<void>): Promise<{ ok: true; said: string } | { ok: false; plan: ReturnType<typeof cardRemoval> }> {
+    const plan = cardRemoval(this.reg(), key, this.facts());
+    if (plan.expect !== expect) return { ok: false, plan };
+    if (plan.signOut.length && !signOut) throw new ConnectionError("Hub can't sign it out here, so nothing was changed");
+    for (const r of plan.signOut) await signOut!(r);
+    await this.change((r) => {
+      for (const id of plan.card.ids) r.removeAccount(id);
+    });
+    const login = plan.card.login;
+    return { ok: true, said: plan.card.kind === "discord" ? `${login} is off Hub. It stays signed in on the MacBook.` : `${login} is signed out and off Hub. Its chats stay.` };
   }
 
   async restore(id: string): Promise<void> {

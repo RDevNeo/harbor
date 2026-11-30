@@ -83,7 +83,6 @@ test("changing to an account already there keeps one use of it, with the default
 test("removing an account keeps its ids and sign-ins, and adding it again gives it back unused", () => {
   const { reg, a } = two();
   reg.addUse(stores, a);
-  reg.setAiAccess(stores, a, "read");
   const rt = reg.runtimes(a)[0]!.id;
   reg.removeAccount(a);
   expect(reg.accounts("discord").some((x) => x.id === a)).toBe(false);
@@ -91,19 +90,17 @@ test("removing an account keeps its ids and sign-ins, and adding it again gives 
   registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana")] });
   expect(reg.account(a)?.removed).toBe(true);
   reg.restoreAccount(a);
-  expect([reg.usesOf(a), reg.runtimes(a)[0]!.id, reg.aiAccess(stores, a)]).toEqual([[], rt, null]);
+  expect([reg.usesOf(a), reg.runtimes(a)[0]!.id]).toEqual([[], rt]);
 });
 
-test("AI gets nothing by a use: only the user's choice, for that place, gone with the use", () => {
+test("AI grants are gone: a use makes none, and one an older Hub left goes with its use", () => {
   const { reg, a, b } = two();
   reg.addUse(stores, a);
   reg.addUse(creators, a);
-  expect(reg.aiAccess(stores, a)).toBeNull();
-  expect(() => reg.setAiAccess(stores, b, "read")).toThrow("isn't used here");
-  reg.setAiAccess(stores, a, "read_send");
-  expect([reg.aiAccess(stores, a), reg.aiAccess(creators, a)]).toEqual(["read_send", null]);
+  expect(reg.data.ai).toEqual([]);
+  reg.update((d) => ({ ...d, ai: [{ rev: 0, place: stores, account: a, access: "read" }] }));
   reg.addUse(stores, b, { instead: a });
-  expect([reg.aiAccess(stores, a), reg.aiAccess(stores, b)]).toEqual([null, null]);
+  expect(reg.data.ai).toEqual([]);
 });
 
 test("the first identity is pinned; someone else later is refused, a new username isn't", () => {
@@ -123,7 +120,6 @@ test("one WhatsApp number is one account with its sign-ins apart; a Gmail addres
     reg.addRuntime(local(id, kind));
     reg.addUse(id.endsWith("1") ? stores : creators, reg.accountOf(id)!.id);
   }
-  reg.setAiAccess(creators, reg.accountOf("wa2")!.id, "read");
   for (const id of ["wa1", "wa2"]) expect(reg.sawIdentity(id, { value: "5511900000001" })).toBe(true);
   for (const id of ["g1", "g2"]) expect(reg.sawIdentity(id, { value: "a@example.com" })).toBe(true);
   const wa = reg.accountOf("wa1")!;
@@ -131,7 +127,6 @@ test("one WhatsApp number is one account with its sign-ins apart; a Gmail addres
   expect(reg.runtimes(wa.id).map((r) => r.id)).toEqual(["wa1", "wa2"]);
   expect(reg.resolve(stores, "whatsapp").runtime.id).toBe("wa1");
   expect(reg.resolve(creators, "whatsapp").runtime.id).toBe("wa2");
-  expect(reg.aiAccess(creators, wa.id)).toBeNull();
   expect(reg.accountOf("g1")!.id).not.toBe(reg.accountOf("g2")!.id);
   expect(reg.sameAddress(reg.accountOf("g1")!.id).map((x) => x.id)).toEqual([reg.accountOf("g2")!.id]);
   // two sign-ins: which one must be said

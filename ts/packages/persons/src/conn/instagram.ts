@@ -250,6 +250,9 @@ export function createInstagram(ctx: ConnContext, opts: InstagramOptions = {}): 
       return st;
     },
 
+    signOut() {
+      return this.disconnect();
+    },
     async disconnect() {
       stopPoll();
       session = null;

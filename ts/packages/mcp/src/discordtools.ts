@@ -1,5 +1,5 @@
-// The agents' Discord tools as the `discord` MCP app will list them (names and input schemas of Discord Host's own).
-// NOT listed now: the tools are off (discord.ts). What runs them is persons/src/agent/discord.ts.
+// The agents' Discord tools as the `discord` MCP app lists them (names and input schemas of Discord Host's own; discord.ts
+// `tools` adds `account` and Hub's rules for a send). What runs them is persons/src/agent/discord.ts.
 import type { Json } from "./discordjson.ts";
 
 export const TOOLS: Json[] = [

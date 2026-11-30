@@ -179,6 +179,7 @@ export class PersonsRoutes {
         if (m === "DELETE" && rest[1]) return await this.connRemove(rest[1]);
       }
       if (rest[0] === "agent" && rest[1] === "discord" && rest.length === 2) return await this.agentDiscord(m, obj(c.body));
+      if (rest[0] === "agent" && rest[1] === "gmail" && rest.length === 2) return await this.agentGmail(m, obj(c.body));
       if (rest[0] === "audio") return await this.audioRoute(m, rest[1] ?? "", obj(c.body));
       if (m === "GET" && rest[0] === "img") return await this.img(rest, c);
       if (m === "GET" && rest[0] === "file") return await this.file(c);
@@ -190,13 +191,25 @@ export class PersonsRoutes {
     return err(404, "no such call");
   }
 
-  /** The agents' Discord (agent/index.ts): GET says how it is, POST {tool, args} answers as it does: it's off. */
+  /** The agents' Discord (agent/index.ts): GET its accounts, POST {tool, args} runs one on the account it names or yours. */
   private async agentDiscord(m: string, b: Record<string, unknown>): Promise<Reply> {
     const a = this.extra.agent;
     if (!a) return err(503, "Hub's agents have no Discord here");
     if (m === "GET") return ok(a.info() as unknown as Json);
     if (m !== "POST") return err(405, "GET or POST");
     return ok((await a.run(String(b.tool ?? ""), b.args ?? null)) as unknown as Json);
+  }
+
+  /** Hub's AI's Gmail (`hub app gmail`) on Persons' Gmail logins: GET the addresses connected here, POST {account} a
+   *  fresh access token of one, made by Persons' own connection (the refresh token never leaves it). */
+  private async agentGmail(m: string, b: Record<string, unknown>): Promise<Reply> {
+    if (m === "GET") return ok({ accounts: this.s.gmailAgentAccounts() });
+    if (m !== "POST") return err(405, "GET or POST");
+    try {
+      return ok({ token: await this.s.gmailAgentToken(str(b.account) ?? "") });
+    } catch (e) {
+      return ok({ error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /** A QR code as rows of "0"/"1" for the phone to draw (computed once per code by the engine's encoder). */

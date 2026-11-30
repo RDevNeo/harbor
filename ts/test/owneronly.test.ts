@@ -276,7 +276,7 @@ test("Hub's accounts and where they're used are read and changed by this PC and 
   for (const [who, call] of OWNERS) {
     const r = await call("GET", "v1/connections");
     expect([who, r.status]).toEqual([who, 200]);
-    expect((r.body as { ai: { on: boolean } }).ai.on).toBe(false);
+    expect("ai" in (r.body as object)).toBe(false);
   }
 });
 
@@ -376,4 +376,23 @@ test("while a chat is limited, its agent has no keys, not even one allowed befor
     h.engine.host.adopt?.(chat.id, null);
   }
   expect(await tool("list_secrets", {})).toContain(KEY_NAME);
+});
+
+test("the agents' account tools: this PC's own chats over its own socket alone; a guest's, limited or unknown chat gets none", async () => {
+  const GATE = "This chat gets no account tools";
+  const own = h.store.createChat({ ...blankChat(), role: "lead", name: "lead", title: "Accounts" });
+  h.engine.reload();
+  const body = (c: number) => ({ tool: "discord_status", args: {}, chat: c });
+  // the window (this PC itself) for its own chat: past the gate (Persons answers, whatever it has)
+  for (const path of ["v1/persons/agent/discord", "v1/persons/agent/gmail"]) expect(JSON.stringify((await window("POST", path, body(own.id))).body)).not.toContain(GATE);
+  // anyone else, even the owner's own phone, and any forwarded call: refused
+  for (const [who, call] of [...OTHERS, ["owner", phone("owner")] as [string, Caller]]) expect([who, (await call("POST", "v1/persons/agent/discord", body(own.id))).status]).toEqual([who, 403]);
+  // a chat that isn't here, and one another PC's person wrote in (limited)
+  expect(JSON.stringify((await window("POST", "v1/persons/agent/discord", body(987654))).body)).toContain(GATE);
+  const guest = h.store.createChat({ ...blankChat(), role: "lead", name: "lead", title: "Guest's" });
+  h.engine.reload();
+  h.engine.host.adopt?.(guest.id, { peer: "pc:mate", name: "mate-pc", ctx: { v: 1, github: "mate" }, fp: "f-mate" });
+  expect(h.engine.host.limitOf?.(h.engine.chat(guest.id)!)).not.toBeNull();
+  const r = await window("POST", "v1/persons/agent/gmail", body(guest.id));
+  expect([r.status, JSON.stringify(r.body)]).toEqual([403, expect.stringContaining(GATE)]);
 });

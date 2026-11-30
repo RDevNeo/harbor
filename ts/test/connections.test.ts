@@ -12,6 +12,7 @@ function rig(o: { started?: boolean } = {}) {
   registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana")] });
   const ana = reg.byIdentity("discord", "100000000000000001")!.id;
   const changes: string[] = [];
+  const asked: string[] = [];
   let projects = [{ id: 3, name: "proj" }];
   const c = new Connections({
     persons: () =>
@@ -21,20 +22,29 @@ function rig(o: { started?: boolean } = {}) {
             registry: reg,
             sections: () => [{ id: "stores", name: "Stores" }, { id: "creators", name: "Creators" }],
             stores: () => [{ id: "s_1", name: "Made-up store" }, { id: "bad id!", name: "Not a place" }],
-            status: async (a: Account) => ({ ready: a.id === ana, note: a.id === ana ? "" : "Signed out" }),
+            status: async (a: Account) => (a.id === ana ? { ready: true, note: "" } : a.kind === "discord" ? { ready: false, note: "Sign in on the MacBook", host: "login" } : { ready: false, note: "Signed out", live: true }),
             change: async (fn) => {
               changes.push("change");
               fn(reg);
             },
+            signInPicture: async (account: string) => {
+              asked.push(`picture ${account}`);
+              return { data: "AAAA", mime: "image/png" };
+            },
+            connect: (connection: string) => void asked.push(`connect ${connection}`),
+            setSession: async (connection: string, cookie: string) => void asked.push(`session ${connection} ${cookie}`),
+            signOut: async (connection: string) => void asked.push(`sign out ${connection}`),
           },
     projects: () => projects,
     collector: true,
     coach: true,
     pcName: (id) => (id === "pc:mac" ? "Fagner's MacBook" : id),
+    aiGmail: (x) => x === "made.up@example.com",
+    aiGmailSignOut: (x) => void asked.push(`ai gmail out ${x}`),
   });
   const call = (method: string, path: string, body: unknown = null): Promise<{ status: number; body: unknown }> =>
     c.route({ method, path: path.split("/"), query: [], body, token: "", device: "", global: false } as Call).then((r) => r ?? { status: 0, body: null });
-  return { reg, ana, c, call, changes, setProjects: (p: typeof projects) => (projects = p) };
+  return { reg, ana, c, call, changes, asked, setProjects: (p: typeof projects) => (projects = p) };
 }
 
 test("the places: the sections, the stores with an id that can be one, Collector, the projects and the Coach", () => {
@@ -42,13 +52,13 @@ test("the places: the sections, the stores with an id that can be one, Collector
   expect(c.places().map((p) => `${p.group}/${p.name}/${p.kinds.length}`)).toEqual(["Persons/Stores/4", "Persons/Creators/4", "Stores/Made-up store/4", "Collector/Collector/4", "Projects/proj/3", "Coach/Coach/3"]);
 });
 
-test("the routes: list, Use in…, default, rename, remove with the list shown, restore; AI stays off", async () => {
+test("the routes: list, Use in…, default, rename, remove with the list shown, restore; no AI setting", async () => {
   const { reg, ana, call } = rig();
   const list = await call("GET", "v1/connections");
   expect(list.status).toBe(200);
-  const v = list.body as { kinds: { accounts: { id: string; status: string; can: unknown[] }[] }[]; ai: { on: boolean } };
+  const v = list.body as { kinds: { accounts: { id: string; status: string; can: unknown[] }[] }[] };
   expect(v.kinds[0]!.accounts[0]).toMatchObject({ id: ana, status: "Ready" });
-  expect(v.ai.on).toBe(false);
+  expect("ai" in v).toBe(false);
   expect((await call("POST", `v1/connections/${ana}/uses`, { uses: { "persons:stores": true, "store:s_1": true, "project:3": true, "coach:main": true, "store:nope": true } })).body).toEqual({ ok: true, refused: [] });
   expect(reg.usesOf(ana).map((u) => `${u.place.type}:${u.place.id}`)).toEqual(["persons:stores", "store:s_1", "project:3", "coach:main"]);
   expect(reg.data.ai).toEqual([]);
@@ -84,13 +94,13 @@ test("a project that's removed takes its uses along; another one with its row id
   expect(changes.length).toBe(n);
 });
 
-test("the phone's Connections: each account's checklist, Remove with every use said, a default where there are two, AI off", async () => {
+test("the phone's Connections: each account's checklist, Remove with every use said, a default where there are two", async () => {
   const { reg, ana, c } = rig();
   const mail = reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" }).id;
   await c.setUses(ana, { "persons:stores": true });
   await c.refresh(true);
   const s = c.phoneSection()!;
-  expect(s.rows.map((r) => r.id)).toEqual([`conn:${ana}`, `conn_remove:${ana}`, `conn:${mail}`, `conn_remove:${mail}`, "conn_add", "conn_ai"]);
+  expect(s.rows.map((r) => r.id)).toEqual([`conn:${ana}`, `conn_remove:${ana}`, `conn:${mail}`, `conn_remove:${mail}`, "conn_add"]);
   const a = s.rows[0]!;
   expect(a.sub).toBe("Ready · Yours · Discord Host on Mac\nUsed in: Stores (default)");
   expect(a.tap).toMatchObject({ kind: "multi", act: `conn_uses:${ana}` });
@@ -99,7 +109,6 @@ test("the phone's Connections: each account's checklist, Remove with every use s
   expect(items.map((i) => `${i.key}=${i.on}`)).toEqual(["persons:stores=true", "persons:creators=false", "store:s_1=false", "collector:main=false", "project:3=false", "coach:main=false"]);
   const rm = s.rows[1]!.tap as { value: string; confirm: { text: string } };
   expect(rm.confirm.text).toContain("It's used in Stores (its default)");
-  expect(s.rows.at(-1)).toMatchObject({ title: "AI access: Off" });
   // a second Gmail in Creators: its default can be picked there
   await c.setUses(mail, { "persons:creators": true });
   const two = reg.addRuntime({ id: "creators-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" }).id;
@@ -109,7 +118,7 @@ test("the phone's Connections: each account's checklist, Remove with every use s
   expect(await c.phoneDo("conn_default:persons:creators", { value: two })).toContain("Default changed");
   expect(reg.resolve({ type: "persons", id: "creators" }, "gmail").account.id).toBe(two);
   // Use in… and Remove from the phone, the list checked again
-  expect(await c.phoneDo(`conn_uses:${ana}`, { values: { "persons:stores": true, "store:s_1": true } })).toBe("Saved. AI gets nothing from it.");
+  expect(await c.phoneDo(`conn_uses:${ana}`, { values: { "persons:stores": true, "store:s_1": true } })).toBe("Saved.");
   expect(await c.phoneDo(`conn_remove:${ana}`, { value: rm.value })).toContain("changed since it was shown");
   expect(reg.account(ana)?.removed).toBeUndefined();
   const again = (c.phoneSection()!.rows.find((r) => r.id === `conn_remove:${ana}`)!.tap as { value: string }).value;
@@ -117,4 +126,44 @@ test("the phone's Connections: each account's checklist, Remove with every use s
   expect(reg.account(ana)?.removed).toBe(true);
   expect(await c.phoneDo("conn_nope:x", {})).toBeNull();
   expect(await c.phoneDo(`conn_uses:${ana}`, { values: [] })).toBeNull();
+});
+
+test("the PC's cards: the action each one offers, done through Persons, and Remove by card checked again", async () => {
+  const { reg, ana, c, asked } = rig();
+  registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana"), { ...host(9002, "200000000000000002", "fagner"), owner: { who: "person" as const, name: "Fagner" } }, { ...host(9003, "300000000000000003", "bia"), owner: { who: "me" as const } }] });
+  const mail = reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" }).id;
+  reg.sawIdentity("creators-gmail-aa", { value: "made.up@example.com" });
+  reg.addRuntime({ id: "personal-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" });
+  reg.sawIdentity("personal-gmail-bb", { value: "made.up@example.com" });
+  const ig = reg.addRuntime({ id: "personal-instagram-cc", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/z" }).id;
+  await c.refresh(true);
+  const v = c.view()!;
+  const cards = v.kinds.flatMap((k) => k.cards.map((x) => `${x.login}:${x.action}`));
+  // someone else's Discord at its sign-in page isn't signed in from here; your own is
+  expect(cards).toEqual(["@ana:", "@fagner:", "@bia:signin", "made.up@example.com:reconnect", "Instagram account:session"]);
+  const key = (login: string): string => v.kinds.flatMap((k) => k.cards).find((x) => x.login === login)!.key;
+  expect(await c.signInPicture(key("@bia"))).toEqual({ data: "AAAA", mime: "image/png" });
+  await expect(c.signInPicture(key("@fagner"))).rejects.toThrow("sign-in page");
+  c.reconnect(key("made.up@example.com"));
+  await c.session(key("Instagram account"), "sessionid=x");
+  expect(() => c.reconnect(key("@ana"))).toThrow("another way");
+  expect(asked).toEqual([`picture ${reg.byIdentity("discord", "300000000000000003")!.id}`, "connect creators-gmail-aa", "connect personal-gmail-bb", "session personal-instagram-cc sessionid=x"]);
+  // Remove: one question saying the AI's Gmail ends too; both sign-ins of the address signed out, then off Hub
+  asked.length = 0;
+  const plan = c.cardRemoval(key("made.up@example.com"));
+  expect(plan.text).toBe("Remove made.up@example.com? This signs made.up@example.com out of Hub, for you and the AI. Its chats stay in Hub.");
+  expect((await c.removeCard(key("made.up@example.com"), "not it")).ok).toBe(false);
+  expect(asked).toEqual([]);
+  expect(await c.removeCard(key("made.up@example.com"), plan.expect)).toMatchObject({ ok: true });
+  expect(asked).toEqual(["sign out creators-gmail-aa", "sign out personal-gmail-bb", "ai gmail out made.up@example.com"]);
+  // someone else's Discord: off Hub only
+  asked.length = 0;
+  const f = c.cardRemoval(key("@fagner"));
+  expect(f.text).toContain("It stays signed in on the MacBook");
+  expect(await c.removeCard(key("@fagner"), f.expect)).toMatchObject({ ok: true });
+  expect(asked).toEqual([]);
+  expect(reg.accounts("gmail")).toEqual([]);
+  expect(reg.account(mail)?.removed).toBe(true);
+  expect(reg.account(ig)?.removed).toBeUndefined();
+  expect(reg.account(ana)?.removed).toBeUndefined();
 });

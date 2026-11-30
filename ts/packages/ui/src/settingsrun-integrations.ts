@@ -1,4 +1,4 @@
-import { mcp } from "@harbor/mcp";
+import { discord, mcp } from "@harbor/mcp";
 import { appTiles } from "./applogos.ts";
 import { type AppsView, integrationsAct, integrationsData, realApi, realView, type Form, type IntData, type IntHost } from "./logic/settings-integrations.ts";
 import type { Pixels } from "./logos.ts";
@@ -35,7 +35,7 @@ function signedView(real: AppsView): AppsView {
     account: (id) => who[id],
     error: () => undefined,
     googleAccounts: (id) => (id === "gmail" ? ["sam.rivera@example.com", "sam.rivera.work@example.org"] : []),
-    discordLine: () => ({ text: "Off for AI for now", tone: 0 }),
+    discordLine: () => discord.card(),
     whatsappLine: () => ({ text: "Signed in as +1 555 123 4567", tone: 0 }),
   };
 }

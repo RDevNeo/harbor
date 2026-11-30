@@ -664,6 +664,19 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
       await forget();
       return state();
     },
+    async agentToken() {
+      if (status !== "connected") throw new ApiError("That Gmail isn't connected in Hub", 0);
+      return accessToken();
+    },
+    async signOut() {
+      flow?.abort.abort();
+      if (!refresh) await loadAccount();
+      const tok = refresh;
+      if (tok) await http(`${REVOKE}?token=${encodeURIComponent(tok)}`, { method: "POST", signal: AbortSignal.timeout(15_000) }).catch(() => {});
+      // (its cache and files stay: the chats stay readable)
+      await forget();
+      return state();
+    },
     /** Sign in again for contact photos, keeping the session until it succeeds. */
     async reconnect() {
       if (status !== "connected" || flow) return state();

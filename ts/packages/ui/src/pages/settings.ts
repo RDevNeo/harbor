@@ -123,7 +123,7 @@ export async function mountSettings(bus: SettingsView, deps: SettingsDeps, first
   const logos = await providerLogos();
   const integrationsTab = await integrationsFeed({ changed: () => show(), openUrl: (u) => mcp.openUrl(u), copy: deps.copy, open: (t) => show(t) }, deps.qr);
   const providersTab = await providersFeed(store, { ...deps.providers, modelsFor: providers.staticModels }, logos);
-  const blocks = await blockTabs(store, () => show(), deps.copy, deps.runtime, (t) => show(t));
+  const blocks = await blockTabs(store, () => show(), deps.copy, deps.runtime);
 
   // Whether Harbor has administrator rights (its default; @harbor/os admin.ts), read-only (`harbor admin off|on`).
   const adminView = (): AdminView | undefined => {

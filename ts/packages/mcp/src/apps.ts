@@ -107,6 +107,8 @@ export interface Integrations {
   discord?: { signedIn(): boolean; available?(): boolean; accountName(): string | undefined; signOut(): void; login(signal: AbortSignal, update: (p: Pending) => void): Promise<void> };
   whatsapp?: { signedIn(): boolean; accountName(): string | undefined; signOut(): void; login(signal: AbortSignal, update: (p: Pending) => void): Promise<void> };
   profileEmail?: (token: string) => Promise<string>;
+  /** The running Hub's Persons has Gmail logins the `gmail` app reaches through it: turns get the app even with none of its own. */
+  gmailHub?: () => boolean;
 }
 
 export const integrations: Integrations = {};
@@ -312,7 +314,8 @@ export async function token(id: string): Promise<string | undefined> {
       return freshToken(id, false);
     case "google": {
       const first = googleAccounts(id)[0];
-      return first === undefined ? undefined : loadAccount(id, first)?.access_token;
+      if (first === undefined) return id === GMAIL && integrations.gmailHub?.() === true ? "" : undefined;
+      return loadAccount(id, first)?.access_token;
     }
     case "discord":
       return (integrations.discord?.available?.() ?? integrations.discord?.signedIn()) ? "" : undefined;

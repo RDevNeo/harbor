@@ -1,11 +1,12 @@
 // The `discord` app: its tool list, which calls go to Hub (a stand-in for the control socket's route) and which it
-// answers itself (the notebook, an attachment's bytes from Discord's CDN), and the gate in front of them: they're off.
+// answers itself (the notebook, an attachment's bytes from Discord's CDN), the account each answer used, and which
+// files a send may take.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { type HubCall, call as gated, callTool as call, decode, fromDiscord, notes, OFF, phoneInfo, sendFiles, serve, tools } from "../src/discord.ts";
+import { type HubCall, callTool as call, decode, fromDiscord, NO_SIGNIN, notes, phoneInfo, sendable, sendFiles, serve, tools } from "../src/discord.ts";
 import { TOOLS } from "../src/discordtools.ts";
 import { integrations, token } from "../src/apps.ts";
 import type { Json } from "../src/discordjson.ts";
@@ -27,19 +28,16 @@ test("the tools' schemas: no page, screen, sign-in, local path or fake typing in
   for (const t of list) expect([t.inputSchema.type, "typing" in t.inputSchema.properties, "savePath" in t.inputSchema.properties]).toEqual(["object", false, false]);
 });
 
-test("off: every tool answers why, through the server too, and turns get it in place of any other Discord server", async () => {
-  for (const name of [...TOOL_NAMES, "discord_login", "anything"]) expect(await gated(name, { action: "recall" })).toEqual({ content: [{ type: "text", text: OFF }], isError: true });
-  expect((tools() as { name: string; description: string }[]).map((t) => [t.name, t.description])).toEqual([["discord_status", OFF]]);
-  const input = new PassThrough();
-  const output = new PassThrough();
-  let out = "";
-  output.on("data", (d: Buffer) => void (out += d.toString()));
-  const done = serve(input, output);
-  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "discord_send", arguments: { channelId: "1", content: "x" } } })}\n`);
-  await Bun.sleep(20);
-  input.end();
-  await done;
-  expect(JSON.parse(out).result).toEqual({ content: [{ type: "text", text: OFF }], isError: true });
+test("on: every tool but nothing to sign in; each takes `account`, a send its one person; turns get the server", async () => {
+  const listed = tools() as { name: string; description: string; inputSchema: { properties: Record<string, { description?: string }>; required?: string[] } }[];
+  expect(listed.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
+  for (const t of listed) expect([t.name, "account" in t.inputSchema.properties]).toEqual([t.name, t.name !== "discord_notes"]);
+  const send = listed.find((t) => t.name === "discord_send")!;
+  expect(Object.keys(send.inputSchema.properties).sort()).toEqual(["account", "channelId", "content", "files", "replyToMessageId", "toUserId", "tts"]);
+  expect(send.description).not.toContain("discord_open");
+  expect(listed.find((t) => t.name === "discord_status")!.description).toContain("Every Discord account");
+  // the list in discordtools.ts itself stays Discord Host's
+  expect("account" in (TOOLS[0] as { inputSchema: { properties: object } }).inputSchema.properties).toBe(false);
   // (wired as the app does, and taken back: the other test files share these)
   const was = { ...integrations };
   await import("../src/wire.ts");
@@ -48,8 +46,34 @@ test("off: every tool answers why, through the server too, and turns get it in p
   for (const k of Object.keys(integrations) as (keyof typeof integrations)[]) delete integrations[k];
   Object.assign(integrations, was);
   expect([wired.signedIn(), wired.available?.(), tok]).toEqual([false, true, ""]);
-  await expect(wired.login(new AbortController().signal, () => {})).rejects.toThrow("off for now");
+  await expect(wired.login(new AbortController().signal, () => {})).rejects.toThrow(NO_SIGNIN);
   expect(phoneInfo()).toMatchObject({ off: true, account: null, captcha: null, signin: { active: false, qr: null } });
+});
+
+test("each answer starts with the account it used; an error from Hub is the tool's error", async () => {
+  const via: HubCall = async (tool, args) =>
+    tool === "discord_dms" ? { status: 200, body: { json: { dms: [] }, account: "@ana.test (yours)" } } : tool === "discord_status" ? { status: 200, body: { text: "all of them", account: "" } } : { status: 200, body: { error: `nope ${JSON.stringify(args)}` } };
+  expect(textOf(await call("discord_dms", {}, via))).toBe('Discord account: @ana.test (yours)\n{\n  "dms": []\n}');
+  expect(textOf(await call("discord_status", {}, via))).toBe("all of them");
+  expect(await call("discord_history", { account: "bob" }, via)).toEqual({ content: [{ type: "text", text: 'nope {"account":"bob"}' }], isError: true });
+});
+
+test("a send's files: only this chat's folder or the temporary folder, no hidden folder, no link out of them", () => {
+  const chat = mkdtempSync(join(tmpdir(), "discord-chat-"));
+  try {
+    writeFileSync(join(chat, "a.txt"), "hi");
+    mkdirSync(join(chat, ".secret"));
+    writeFileSync(join(chat, ".secret", "k"), "x");
+    writeFileSync(join(chat, ".env"), "x");
+    symlinkSync("/etc/hostname", join(chat, "out"));
+    expect(sendable(join(chat, "a.txt"), chat)).toBe(realpathSync(join(chat, "a.txt")));
+    for (const p of [join(chat, ".secret", "k"), join(chat, ".env"), join(chat, "out"), "/etc/hostname", join(homedir(), ".ssh", "id_ed25519")]) expect(() => sendable(p, chat)).toThrow();
+    const o = sendFiles({ content: "x", files: [join(chat, "a.txt")] }, chat) as { files: { name: string; base64: string }[] };
+    expect(o.files.map((f) => [f.name, Buffer.from(f.base64, "base64").toString()])).toEqual([["a.txt", "hi"]]);
+    expect(() => sendFiles({ content: "x", files: ["/etc/passwd"] }, chat)).toThrow("isn't in this chat's folder");
+  } finally {
+    rmSync(chat, { recursive: true, force: true });
+  }
 });
 
 test("the server answers initialize, tools/list, tools/call and ping", async () => {
@@ -70,7 +94,7 @@ test("the server answers initialize, tools/list, tools/call and ping", async () 
   await done;
   const byId = new Map(lines.map((l) => [l.id, l]));
   expect((byId.get(1)?.result as { serverInfo: { name: string }; instructions: string }).serverInfo.name).toBe("discord");
-  expect(((byId.get(2)?.result as { tools: unknown[] }).tools).length).toBe(1);
+  expect(((byId.get(2)?.result as { tools: unknown[] }).tools).length).toBe(TOOL_NAMES.length);
   expect(textOf(byId.get(3)?.result as Json)).toBe("ran discord_dms");
   expect(byId.get(4)?.result).toEqual({});
   expect((byId.get(5)?.error as { code: number }).code).toBe(-32601);

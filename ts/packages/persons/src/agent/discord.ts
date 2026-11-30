@@ -1,5 +1,4 @@
-// The agents' Discord tools on Discord Host, for one given account. NOT reachable (index.ts): they wait for the user's
-// grants to be checked on every call. Each call names its channel itself (Discord Host's open channel is never used or
+// The agents' Discord tools on Discord Host, for one given account (index.ts picks it). Each call names its channel itself (Discord Host's open channel is never used or
 // changed), everything that changes something takes its place in the account's one log, profiles are read one at a time
 // up to a daily cap, and Discord's first refusal of a profile or a join ends those for a day. There's no way to sign in
 // or out, to show or hide the window, to take its picture, or to name a file on either PC.
@@ -123,6 +122,10 @@ export class DiscordTools {
     const files = checkUploads(given.map((f) => ({ name: String(f.name ?? "file"), type: String(f.mime ?? ""), data: new Uint8Array(Buffer.from(f.base64 as string, "base64")) })));
     if (!str(a.content)?.trim() && !files.length) throw new Error("`content` is required when no `files` are provided.");
     if ((str(a.content)?.length ?? 0) > 2000) throw new Error("Discord messages are at most 2000 characters.");
-    return c.write(name, a, { pace: files.length ? "upload" : "send", ...(files.length ? { files: files.map((f) => ({ name: f.name, data: f.data })) } : {}) });
+    // who it goes to: always on someone else's account, where the MacBook checks that the channel is the direct chat with them
+    const to = raw.toUserId === undefined || raw.toUserId === "" ? undefined : raw.toUserId;
+    if (to !== undefined && !isSnowflake(to)) throw new Error("`toUserId` is one Discord user id.");
+    if (c.shared && to === undefined) throw new Error("On someone else's account a message goes only to one person in your direct chat with them: give `toUserId` (their user id) and that chat's `channelId`. Nothing was sent.");
+    return c.write(name, a, { pace: files.length ? "upload" : "send", ...(to ? { to: String(to) } : {}), ...(files.length ? { files: files.map((f) => ({ name: f.name, data: f.data })) } : {}) });
   }
 }

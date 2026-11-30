@@ -1,32 +1,29 @@
+// Settings › Connections on the PC (settings-connections.ts): one simple card per login, by kind, and what its buttons do.
+// A made-up hub; nothing signs in or out.
 import { expect, test } from "bun:test";
-import { type CenterAccount, type CenterView, connectionsBlocks, connectionsTab, type ConnectionsHost } from "../src/logic/settings-connections.ts";
+import { type CenterCard, type CenterView, connectionsBlocks, connectionsTab, type ConnectionsHost, PICTURE_MS } from "../src/logic/settings-connections.ts";
 
-const acct = (over: Partial<CenterAccount>): CenterAccount => ({
-  id: "acc_a", kind: "discord", name: "Ana · @ana", label: null, identity: "100000000000000001", username: "ana", owner: "Yours", mine: true, ready: true, status: "Ready",
-  where: "Discord Host on MacBook", uses: [], can: [], ...over,
-});
+const card = (over: Partial<CenterCard>): CenterCard => ({ key: "discord:100000000000000001", kind: "discord", login: "@ana", ids: ["acc_a"], ready: true, status: "", action: "", ...over });
+const PX = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 
 function fake(v: CenterView | null) {
   const log: string[] = [];
-  let plan = { expect: "e1", text: "It's used in Stores (its default), and won't be any more. Discord Host on the MacBook stays signed in and nothing there is deleted." };
+  let plan = { expect: "e1", text: "Remove made.up@example.com? This signs made.up@example.com out of Hub. Its chats stay in Hub." };
   const host: ConnectionsHost = {
     view: () => v,
     refresh: () => log.push("refresh"),
-    rename: async (id, l) => void log.push(`rename ${id} ${l}`),
-    setUses: async (id, w) => (log.push(`uses ${id} ${JSON.stringify(w)}`), w["store:s1"] ? ["Made-up store: Use it in the Stores section first"] : []),
-    setDefault: async (id, p) => void log.push(`default ${id} ${p.type}:${p.id}`),
     removal: () => plan,
-    remove: async (id, e) => {
-      log.push(`remove ${id} ${e}`);
+    remove: async (key, e) => {
+      log.push(`remove ${key} ${e}`);
       if (e === "e1") {
-        plan = { expect: "e2", text: "It's used in Stores, Creators, and won't be any more." };
+        plan = { expect: "e2", text: "Remove made.up@example.com? This signs made.up@example.com out of Hub, for you and the AI. Its chats stay in Hub." };
         return { ok: false, plan };
       }
-      return { ok: true };
+      return { ok: true, said: "made.up@example.com is signed out and off Hub. Its chats stay." };
     },
-    restore: async (id) => void log.push(`restore ${id}`),
-    agents: () => ({ gmail: ["made.up@example.com"], whatsapp: "" }),
-    open: (t) => log.push(`open ${t}`),
+    picture: async (key) => (log.push(`picture ${key}`), PX),
+    reconnect: (key) => void log.push(`reconnect ${key}`),
+    session: async (key, cookie) => void log.push(`session ${key} ${cookie}`),
     changed: () => log.push("changed"),
   };
   return { host, log };
@@ -35,87 +32,86 @@ function fake(v: CenterView | null) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const VIEW = (): CenterView => ({
   kinds: [
-    { kind: "discord", title: "Discord", accounts: [
-      acct({ uses: [{ place: { type: "persons", id: "stores" }, name: "Stores", group: "Persons", default: true }], can: [{ place: { type: "store", id: "s1" }, name: "Made-up store", group: "Stores", why: null }, { place: { type: "project", id: "3" }, name: "proj", group: "Projects", why: null }] }),
-      acct({ id: "acc_f", name: "Fagner · @fagner", owner: "Fagner's", mine: false, ready: false, status: "Waiting for sign-in" }),
-    ] },
-    { kind: "gmail", title: "Gmail", accounts: [] },
+    { kind: "discord", title: "Discord", cards: [card({}), card({ key: "discord:2", login: "@bia", ready: false, status: "Sign in on the MacBook", action: "signin" }), card({ key: "discord:3", login: "@fagner", ready: false, status: "Sign in on the MacBook" })] },
+    { kind: "gmail", title: "Gmail", cards: [card({ key: "gmail:made.up@example.com", kind: "gmail", login: "made.up@example.com", ids: ["acc_g1", "acc_g2"], ready: false, status: "Signed out", action: "reconnect" })] },
+    { kind: "whatsapp", title: "WhatsApp", cards: [] },
+    { kind: "instagram", title: "Instagram", cards: [card({ key: "id:acc_i", kind: "instagram", login: "Instagram account", ready: false, status: "Paste your Instagram session to connect", action: "session" })] },
   ],
-  removed: [acct({ id: "acc_old", name: "Old" })],
-  ai: { on: false, why: "Off for every account for now." },
 });
+const state = () => ({ removing: null, pasting: null, picture: null, error: "", said: "" });
 
-test("by kind: each account's name, whose, how, where it's signed in and used; how to add one; AI off, the agents' as before", () => {
+test("one card per login: the brand, the login whole, a status and its action only when not ready, and Remove; nothing else", () => {
   const { host } = fake(VIEW());
-  const b = connectionsBlocks(host, { renaming: null, using: null, removing: null, error: "", said: "" });
-  expect(b.filter((x) => x.kind === "title").map((x) => x.title)).toEqual(["Discord", "Gmail", "Removed from Hub", "Projects and Coach", "AI access"]);
-  const [ana, fagner] = b.find((x) => x.kind === "list")!.rows;
-  expect(ana).toMatchObject({ title: "Ana · @ana", line: "Used in Stores (default)", badges: [{ text: "Ready", tone: "green" }], side: [] });
-  expect(ana!.desc).toBe("Yours · ana (100000000000000001)  ·  Discord Host on MacBook");
-  expect(ana!.buttons.map((x) => x.label)).toEqual(["Rename", "Use in…", "Remove…"]);
-  expect(fagner).toMatchObject({ badges: [{ text: "Waiting for sign-in", tone: "amber" }], side: [{ text: "Fagner's", tone: "gray" }], line: "Not used anywhere" });
-  const texts = b.filter((x) => x.kind === "copy").map((x) => x.text);
-  expect(texts.some((t) => t.includes("ask the lead"))).toBe(true);
-  expect(texts.some((t) => t.includes("Add Gmail in the + menu"))).toBe(true);
-  expect(b.flatMap((x) => x.rows).find((r) => r.title === "Accounts chosen here")).toMatchObject({ badges: [{ text: "Off", tone: "gray" }] });
-  expect(b.flatMap((x) => x.rows).find((r) => r.title === "Agents' Gmail")?.desc).toBe("As before: made.up@example.com");
+  const b = connectionsBlocks(host, state());
+  expect(b.filter((x) => x.kind === "title").map((x) => x.title)).toEqual(["Discord", "Gmail", "WhatsApp", "Instagram"]);
+  const rows = b.filter((x) => x.kind === "list").map((x) => x.rows);
+  expect(rows.every((r) => r.length === 1)).toBe(true);
+  const shown = rows.map(([r]) => [r!.brand, r!.title, r!.note, r!.buttons.map((x) => x.label).join("+")]);
+  expect(shown).toEqual([
+    ["discord", "@ana", "", "Remove"],
+    ["discord", "@bia", "Sign in on the MacBook", "Sign in+Remove"],
+    ["discord", "@fagner", "Sign in on the MacBook", "Remove"],
+    ["gmail", "made.up@example.com", "Signed out", "Reconnect+Remove"],
+    ["instagram", "Instagram account", "Paste your Instagram session to connect", "Paste session…+Remove"],
+  ]);
+  // no owner, ids, where, uses, badges, rename, Use in… or AI section
+  for (const [r] of rows) expect([r!.desc, r!.line, r!.badges, r!.side]).toEqual(["", "", [], []]);
+  const text = JSON.stringify(b);
+  for (const gone of ["Someone else", "This PC", "Used in", "Rename", "Use in", "AI access", "Projects and Coach", "acc_g1"]) expect(text).not.toContain(gone);
+  // how to add: only for a kind with none
+  expect(b.filter((x) => x.kind === "copy").map((x) => x.text).slice(1)).toEqual(["None yet. Add one from a Persons section's + menu."]);
 });
 
-test("Projects and Coach: the accounts chosen for each, AI off with why", () => {
-  const v = VIEW();
-  v.kinds[0]!.accounts[0]!.uses.push({ place: { type: "project", id: "3" }, name: "proj", group: "Projects", default: true }, { place: { type: "coach", id: "main" }, name: "Coach", group: "Coach", default: false });
-  const b = connectionsBlocks(fake(v).host, { renaming: null, using: null, removing: null, error: "", said: "" });
-  const i = b.findIndex((x) => x.title === "Projects and Coach");
-  expect(b[i + 1]!.rows.map((r) => [r.title, r.desc, r.badges[0]?.text])).toEqual([["proj", "Discord · Ana · @ana (default)", "AI off"], ["Coach", "Discord · Ana · @ana", "AI off"]]);
-  expect(b[i + 1]!.rows[0]!.line).toContain("get none of these accounts' tools");
-  const none = connectionsBlocks(fake(VIEW()).host, { renaming: null, using: null, removing: null, error: "", said: "" });
-  expect(none[none.findIndex((x) => x.title === "Projects and Coach") + 1]!.empty).toContain("None chosen yet");
-});
-
-test("before Persons has started, it says so", () => {
-  const { host } = fake(null);
-  expect(connectionsBlocks(host, { renaming: null, using: null, removing: null, error: "", said: "" }).map((x) => x.text).join(" ")).toContain("Persons hasn't started yet");
-});
-
-test("Use in…: a switch per place, each change on the hub, a refused one said; Make default", async () => {
+test("Remove: one question saying what happens, then the hub signs out and removes; a list that changed is asked again", async () => {
   const { host, log } = fake(VIEW());
   const tab = connectionsTab(host);
-  tab.pressed("use:acc_a");
-  const uses = tab.blocks().find((x) => x.title === "Where Ana · @ana is used")!;
-  expect(uses.rows.map((r) => [r.title, r.on, r.desc])).toEqual([["Stores", true, "Its default here"], ["Stores · Made-up store", false, ""], ["Projects · proj", false, "AI access stays off"]]);
-  tab.toggled("use:acc_a:project:3", true);
-  await tick();
-  tab.toggled("use:acc_a:store:s1", true);
-  await tick();
-  expect(log.filter((l) => l.startsWith("uses"))).toEqual(['uses acc_a {"project:3":true}', 'uses acc_a {"store:s1":true}']);
-  expect(tab.blocks().find((x) => x.kind === "status")).toMatchObject({ badge: { text: "Not done" }, text: "Made-up store: Use it in the Stores section first" });
-  tab.pressed("default:acc_a:persons:stores");
-  await tick();
-  expect(log).toContain("default acc_a persons:stores");
-});
-
-test("Remove: what it changes and keeps is shown first; a list that changed is shown again; Put back; Rename; Integrations", async () => {
-  const { host, log } = fake(VIEW());
-  const tab = connectionsTab(host);
-  tab.pressed("remove:acc_a");
-  const row = () => tab.blocks().find((x) => x.kind === "list")!.rows[0]!;
-  expect(row().edit[0]!.text).toContain("Discord Host on the MacBook stays signed in");
+  const key = "gmail:made.up@example.com";
+  tab.pressed(`remove:${key}`);
+  const row = () => tab.blocks().flatMap((x) => x.rows).find((r) => r.key === key)!;
   expect(row().buttons).toEqual([]);
-  tab.pressed("confirm:acc_a");
+  expect(row().edit.map((e) => e.text || e.buttons.map((x) => x.label).join("+"))).toEqual(["Remove made.up@example.com? This signs made.up@example.com out of Hub. Its chats stay in Hub.", "Remove+Cancel"]);
+  tab.pressed(`confirm:${key}`);
   await tick();
-  expect(row().edit[0]!.text).toContain("Creators");
-  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("changed since it was shown");
-  tab.pressed("confirm:acc_a");
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("It changed since it was shown: confirm again.");
+  expect(row().edit[0]!.text).toContain("for you and the AI");
+  tab.pressed(`confirm:${key}`);
   await tick();
-  expect(log.filter((l) => l.startsWith("remove"))).toEqual(["remove acc_a e1", "remove acc_a e2"]);
-  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("is off Hub's list");
-  tab.pressed("restore:acc_old");
-  tab.pressed("rename:acc_a");
-  expect(row().edit[0]!.kind).toBe("replace");
-  expect(tab.submitted("save:acc_a", ["Mine"])).toBe("");
-  tab.pressed("integrations");
+  expect(log.filter((l) => l.startsWith("remove"))).toEqual([`remove ${key} e1`, `remove ${key} e2`]);
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("made.up@example.com is signed out and off Hub. Its chats stay.");
+  expect(row().edit).toEqual([]);
+});
+
+test("the actions: Reconnect, Instagram's session pasted, Discord's sign-in picture shown until signed in or a while", async () => {
+  const v = VIEW();
+  const { host, log } = fake(v);
+  let at = 1000;
+  const tab = connectionsTab(host, () => at);
+  tab.pressed("reconnect:gmail:made.up@example.com");
+  expect(log).toContain("reconnect gmail:made.up@example.com");
+  tab.pressed("session:id:acc_i");
+  const ig = tab.blocks().flatMap((x) => x.rows).find((r) => r.key === "id:acc_i")!;
+  expect(ig.edit[0]!.fields[0]).toMatchObject({ password: true });
+  expect(tab.submitted("save:id:acc_i", [" "])).toContain("Paste");
+  expect(tab.submitted("save:id:acc_i", ["sessionid=x; ds_user_id=1"])).toBe("");
   await tick();
-  expect(log).toContain("restore acc_old");
-  expect(log).toContain("rename acc_a Mine");
-  expect(log).toContain("open integrations");
+  expect(log).toContain("session id:acc_i sessionid=x; ds_user_id=1");
+  tab.pressed("signin:discord:2");
+  await tick();
+  expect(log).toContain("picture discord:2");
+  expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(1);
+  at += PICTURE_MS + 1;
+  expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(0);
+  // signed in meanwhile: gone too
+  at = 1000;
+  tab.pressed("signin:discord:2");
+  await tick();
+  v.kinds[0]!.cards[1] = card({ key: "discord:2", login: "@bia" });
+  expect(tab.blocks().filter((x) => x.kind === "picture")).toHaveLength(0);
+});
+
+test("before Persons has started: said, no cards", () => {
+  const { host } = fake(null);
+  const b = connectionsBlocks(host, state());
+  expect(b.map((x) => x.kind)).toEqual(["copy", "copy"]);
+  expect(b[1]!.text).toContain("Persons hasn't started yet");
 });

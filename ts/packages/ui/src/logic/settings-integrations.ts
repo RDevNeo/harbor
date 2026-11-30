@@ -116,7 +116,7 @@ function card(a: mcp.App, i: IntInput): IntApp {
   let actionText = "Sign in";
   let primary = true;
   let gear = false;
-  // Discord's tools are off for AI: its accounts are in Settings › Connections
+  // Discord is signed in on the MacBook, nothing here: its accounts are in Settings › Connections, and AI uses them
   if (discord) [action, actionText, primary] = ["connections", "Connections…", false];
   else if (pending) [action, actionText, primary] = ["cancel", "Cancel", false];
   else if (form) [action, actionText, primary] = ["cancel-form", "Cancel", false];

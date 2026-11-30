@@ -73,10 +73,12 @@ export interface BlockRow {
   /** A person's round photo in the icon's place, when `has_photo`. */
   photo: BlockImage;
   has_photo: boolean;
+  /** A brand's logo before the name (an account's kind); the name then wraps rather than being cut. */
+  brand: string;
 }
 
 export interface Block {
-  kind: "title" | "copy" | "status" | "rows" | "list" | "form" | "buttons" | "qr" | "gap";
+  kind: "title" | "copy" | "status" | "rows" | "list" | "form" | "buttons" | "qr" | "picture" | "gap";
   key: string;
   before: number;
   title: string;
@@ -147,6 +149,7 @@ export const row = (title: string, p: Partial<BlockRow> = {}): BlockRow => ({
   mark: "",
   photo: noImage(),
   has_photo: false,
+  brand: "",
   ...p,
 });
 
@@ -195,3 +198,6 @@ export const gap = (height: number): Block => block("gap", { height });
 export const form = (key: string, fields: BlockField[], submit: BlockBtn, p: Partial<Block> = {}): Block => block("form", { key, fields, submit, ...p });
 
 export const qr = (text: string, image: BlockImage, bs: BlockBtn[], p: Partial<Block> = {}): Block => block("qr", { text, image, buttons: bs, ...p });
+
+/** A picture to look at (`height` tall, whole), with its line and buttons. */
+export const picture = (text: string, image: BlockImage, height: number, bs: BlockBtn[], p: Partial<Block> = {}): Block => block("picture", { text, image, height, buttons: bs, ...p });

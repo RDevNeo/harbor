@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Badge, Btn, BtnSize, Card, Glyph, Input, Separator, Toggle, Tone, Variant, Well } from "widgets.slint";
+import { BrandMark } from "brands.slint";
 
 export struct BlockBtn {
     key: string,
@@ -71,6 +72,8 @@ export struct BlockRow {
     mark: string,
     photo: image,
     has-photo: bool,
+    // A brand's logo before the name (an account's: "discord", "gmail"…); its name then wraps rather than being cut.
+    brand: string,
 }
 
 export struct Block {
@@ -401,6 +404,13 @@ component ListLine inherits VerticalLayout {
                     size: 14px;
                     color: Theme.fg;
                 }
+                if root.r.brand != "": VerticalLayout {
+                    alignment: center;
+                    BrandMark {
+                        kind: root.r.brand;
+                        size: 18px;
+                    }
+                }
                 Text {
                     text: root.r.title;
                     font-size: root.r.mono-title ? 13px : 14px;
@@ -408,7 +418,8 @@ component ListLine inherits VerticalLayout {
                     font-weight: root.r.mono-title ? 400 : 500;
                     color: Theme.fg;
                     vertical-alignment: center;
-                    overflow: elide;
+                    overflow: root.r.brand != "" ? TextOverflow.clip : TextOverflow.elide;
+                    wrap: root.r.brand != "" ? TextWrap.word-wrap : TextWrap.no-wrap;
                 }
                 BBadges {
                     list: root.r.badges;
@@ -828,6 +839,35 @@ component BlockView inherits VerticalLayout {
                                 root.pressed(c.key);
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    // A picture to look at (Discord's sign-in page): its line, the picture at `height`, whole, and buttons.
+    if root.b.kind == "picture": Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            alignment: start;
+            if root.b.text != "": Text {
+                text: root.b.text;
+                font-size: 13px;
+                color: Theme.subtle;
+                wrap: word-wrap;
+            }
+            Image {
+                height: root.b.height;
+                source: root.b.image;
+                image-fit: contain;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for c in root.b.buttons: BBtn {
+                    b: c;
+                    clicked => {
+                        root.pressed(c.key);
                     }
                 }
             }

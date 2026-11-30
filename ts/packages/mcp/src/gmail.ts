@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import { cost, randomHex } from "@harbor/store";
+import { cost, randomHex, single } from "@harbor/store";
 import { enc, freshTokenFor, googleAccounts } from "./mcp.ts";
 
 export const NAME = "gmail";
@@ -1191,8 +1191,45 @@ export async function serve(gmail: Gmail, input: AsyncIterable<string>, write: (
   }
 }
 
-export function harborAuth(): Auth {
-  return { accounts: () => googleAccounts(NAME), token: (email, force) => freshTokenFor(NAME, email, force) };
+/** The Gmail logins Hub's Persons has (Settings › Connections), reached through the running Hub: an access token comes
+ *  from Persons' own connection, renewed with its own client, so no refresh token moves to this app's. */
+export interface HubGmail {
+  accounts(): Promise<string[]>;
+  token(email: string): Promise<string | undefined>;
+}
+
+const ownChat = (): number | null => {
+  const n = Number.parseInt(process.env.HARBOR_CHAT_ID ?? "", 10);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+};
+
+export const hubGmail: HubGmail = {
+  async accounts() {
+    const r = await single.apiCall({ method: "GET", path: "v1/persons/agent/gmail", body: { chat: ownChat() } }, process.env, 10_000);
+    const list = r?.status === 200 ? (r.body as { accounts?: unknown }).accounts : undefined;
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  },
+  async token(email) {
+    const r = await single.apiCall({ method: "POST", path: "v1/persons/agent/gmail", body: { account: email, chat: ownChat() } }, process.env, 45_000);
+    const b = (r?.body ?? {}) as { token?: unknown; error?: unknown };
+    if (r?.status === 200 && typeof b.token === "string" && b.token) return b.token;
+    if (typeof b.error === "string") throw new Error(b.error);
+    return undefined;
+  },
+};
+
+/** This app's own sign-ins (Settings › Integrations) first and as they were; then the Gmail logins Persons has, each
+ *  used through Persons' own connection. */
+export function harborAuth(hub: HubGmail = hubGmail): Auth {
+  const own = (email: string): boolean => googleAccounts(NAME).some((o) => o.toLowerCase() === email.toLowerCase());
+  return {
+    accounts: async () => {
+      const mine = googleAccounts(NAME);
+      const more = await hub.accounts().catch(() => []);
+      return [...mine, ...more.filter((e) => !mine.some((o) => o.toLowerCase() === e.toLowerCase()))];
+    },
+    token: (email, force) => (own(email) ? freshTokenFor(NAME, email, force) : hub.token(email)),
+  };
 }
 
 export async function run(opts: Options = { auth: harborAuth() }): Promise<void> {

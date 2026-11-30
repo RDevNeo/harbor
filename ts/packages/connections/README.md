@@ -13,7 +13,7 @@ document has one too.
 | `accounts` | `id` (opaque, random, stable), `kind`, `label` (the user's, editable), `identity` (`value` pinned, `username` how it reads; null until verified), `owner` (`me`, `person` + name, or `unknown`), `removed` |
 | `runtimes` | one sign-in, or the service holding it: `id`, `account`, `type` (`discord-host`, `local`, `none`), `host` (the PC, "" = this one), `instance` (`{port}`), `secret` (**where** it's kept, never the secret), `aliases` |
 | `uses` | `place` (`{type, id}`), `account`, `runtime`, `default` |
-| `ai` | `place`, `account`, `access` (`read` or `read_send`) |
+| `ai` | always empty now: kept so an older Hub reads the file (grants are gone: see "AI") |
 
 A place is `persons` (id: the section), `store`, `project` (their own ids), `collector` or `coach` (id `main`). A store's
 own accounts of a kind win over the Stores section's.
@@ -31,12 +31,13 @@ own accounts of a kind win over the Stores section's.
 4. **Resolve, never guess.** `resolve(place, kind, account?)` returns exactly that account, or the place's default (or its
    only one), or throws a `ConnectionError` to show. It never returns another account. Don't search for "a connected one".
    A chat keeps its own account when a default changes.
-5. **AI is separate.** A use never lets AI use an account. `aiAccess(place, account)` is null unless the user chose
-   otherwise there with `setAiAccess`; it's removed with the use. Nothing reads grants yet: see "AI" below.
+5. **AI uses every account.** There are no grants or switches (see "AI" below); a use is only where Persons, stores and
+   Collector work.
 6. **Three operations.** `removeUse` takes an account off one place; `removeAccount` takes it off Hub's list
    (`restoreAccount` brings back the same one, unused). Neither signs out, revokes, or deletes a session, cache or history.
-   Signing out is the provider's own step (Persons: `signOut(connection)`), then `dropRuntime`. Never call it from the
-   other two. Gmail's revokes Hub's access at Google, which can also end the AI's Gmail.
+   Signing out is the provider's own step (Persons: `signOut(connection)`, then `dropRuntime`; or Settings › Connections'
+   Remove: `signOutKeepChats` on each sign-in here, then `removeAccount`, the runtime and its chats kept). Gmail's revokes
+   Hub's access at Google, which also ends the AI's Gmail of that address when it shares the Google client.
 7. **One owner per session.** Never run one session's files twice, even for one WhatsApp number (two sign-ins are two
    linked devices). Every place shares the account's one client. `HostClient.hold()` is the Discord lock.
 8. **One writer.** Only the running Hub writes: it holds the one `Registry` (Persons' `service.registry`); other processes
@@ -48,8 +49,8 @@ own accounts of a kind win over the Stores section's.
 ### API
 
 - Read: `accounts(kind?)`, `account(id)`, `byIdentity`, `runtimes(account?)`, `runtime(id)`, `accountOf(connection)`,
-  `usesOf(account)`, `usesIn(place, kind?)`, `resolve`, `aiAccess`, `sameAddress`, `data`, `rev`.
-- Change: `addUse(place, account, {runtime?, instead?})`, `removeUse`, `setDefault`, `setAiAccess`, `addRuntime`,
+  `usesOf(account)`, `usesIn(place, kind?)`, `resolve`, `sameAddress`, `data`, `rev`.
+- Change: `addUse(place, account, {runtime?, instead?})`, `removeUse`, `setDefault`, `addRuntime`,
   `sawIdentity`, `setLabel`, `removeAccount`, `restoreAccount`, `dropRuntime`, `update(fn)`.
 - `addUse` needs `runtime` when the account has more than one sign-in. `instead` swaps one account for another in that
   place, along with its default.
@@ -64,8 +65,11 @@ The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL
   or Collector still uses it (`useRemovalBlocker`): no use is taken off as a side effect.
 - **Removing** (`removalPlan`, `Center.remove`): every use and what stays (`KEEPS`) is said, with a sum of them; only
   that same sum removes it, so a list that changed is shown again. It's `removeAccount`: nothing is signed out.
-- **Projects and the Coach** are places like the others, and nothing reads them for a chat. `AI_OFF` is what every
-  screen says about AI access until it's enforced.
+- **The PC's page** shows `cards`: one per login (`loginKey`: kind + verified identity), the login as the provider says
+  it, why not and its `action` only when not ready. A card's Remove (`cardRemoval`, `Center.removeCard`) asks one
+  question saying what happens, signs out its sign-ins on this PC (never Discord's), then removes every account of it;
+  the same `expect` sum is checked again.
+- **Projects and the Coach** are places like the others, and nothing reads them for a chat.
 - Persons' composer keeps to a store's own accounts (`model/accounts.ts` `storeChats`), and Collector to its own
   (`persons-bridge.ts` `collectorAllows`), each refusing any other.
 
@@ -99,10 +103,22 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
 
 ## AI
 
-AI's Discord tools are **off for every account**, with no setting to turn them on: `persons/src/agent/index.ts` (route)
-and `mcp/src/discord.ts` (`hub app discord`) both refuse. The tools on the new transport are in
-`persons/src/agent/discord.ts`, and nothing reaches them. Before turning them on, check `aiAccess` for the chat's place
-and account **on every call**. Gmail's and WhatsApp's AI access doesn't use the registry yet and hasn't changed.
+Hub's AI may use every account in the registry, always: no grant, switch or place decides it (the user's choice).
+
+- **Discord** (`persons/src/agent/index.ts`, `hub app discord` in `mcp/src/discord.ts`, over `POST
+  v1/persons/agent/discord`): every Discord account through its one `HostClient` (Persons' own, so one pace log). The
+  default is the one account whose owner is `me`; another only when a call names it (`account`: username or user id).
+  One that isn't signed in is said, never replaced; every answer says which account it used. Someone else's account
+  keeps to `SHARED`, and a send there must name its one person (`toUserId`), checked by the relay against the DM list.
+  Sends' files come from the chat's own folder or the temporary folder only. No sign-in, sign-out, `/show`, screenshot
+  or captcha tool exists.
+- **Gmail**: the `gmail` app keeps its own sign-ins, and reaches Persons' connected Gmail logins over `v1/persons/agent/gmail`:
+  Persons' connection gives a fresh access token, renewed with its own client (`agentToken`); the refresh token never
+  leaves it.
+- **WhatsApp**: the AI's WhatsApp app keeps its own linked device. Persons' WhatsApp isn't bridged: never run one session
+  twice.
+- Guests' and limited chats get no apps (`claudeServers(…, false)`), and the hub refuses `v1/persons/agent/*` for a chat
+  that's a guest's, limited or another PC's.
 
 ## Going live, migration and rollback
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AI_OFF, Center, type CenterFacts, centerView, type Kind, type Place, Registry, registerHosts, removalPlan } from "../src/index.ts";
+import { Center, type CenterFacts, cardRemoval, centerView, type Kind, type Place, Registry, registerHosts, removalPlan } from "../src/index.ts";
 
 const stores: Place = { type: "persons", id: "stores" };
 const creators: Place = { type: "persons", id: "creators" };
@@ -34,7 +34,7 @@ function rig() {
   return { reg, ana, fagner, mail, facts, center, changes };
 }
 
-test("the accounts by kind: who each is, whose, how, where it's signed in and where it's used; AI stays off", async () => {
+test("the accounts by kind: who each is, whose, how, where it's signed in and where it's used", async () => {
   const { reg, ana, fagner, mail, facts, center } = rig();
   await center.use(ana, stores, true);
   await center.use(mail, creators, true);
@@ -45,83 +45,78 @@ test("the accounts by kind: who each is, whose, how, where it's signed in and wh
   expect(a!.uses).toEqual([{ place: stores, name: "Stores", group: "Persons", default: true }]);
   expect(f).toMatchObject({ owner: "Fagner's", mine: false, ready: false, status: "Waiting for sign-in", uses: [] });
   expect(v.kinds[1]!.accounts[0]).toMatchObject({ where: "This PC", owner: "Someone else's (not known)" });
-  expect(v.ai).toEqual({ on: false, why: AI_OFF });
+  expect("ai" in v).toBe(false);
   expect(reg.data.ai).toEqual([]);
 });
 
-test("a store chooses among the Stores section's accounts, Collector among the sections'; both refused otherwise, nothing changed", async () => {
-  const { reg, ana, center, changes } = rig();
-  for (const p of [shop, collector]) await expect(center.use(ana, p, true)).rejects.toThrow(p === shop ? "Stores section first" : "Persons section first");
-  expect(changes).toEqual([]);
-  await center.use(ana, creators, true);
-  await expect(center.use(ana, shop, true)).rejects.toThrow("Stores section first");
-  await center.use(ana, collector, true);
-  await center.use(ana, stores, true);
-  await center.use(ana, shop, true);
-  expect(reg.usesOf(ana).map((u) => u.place.id)).toEqual(["creators", "main", "stores", "s1"]);
-  // what depends on it goes first
-  await expect(center.use(ana, stores, false)).rejects.toThrow("Made-up store uses it through the Stores section");
-  await center.use(ana, shop, false);
-  await center.use(ana, stores, false);
-  await expect(center.use(ana, creators, false)).rejects.toThrow("Collector uses it");
-  // projects and Coach take it as a place; no AI grant comes with it
-  await center.use(ana, project, true);
-  await center.use(ana, coach, true);
-  expect(reg.aiAccess(project, ana)).toBeNull();
-  expect(reg.data.ai).toEqual([]);
+test("the page's cards: one per login, the login as the provider says it, why not and what to do only when not ready", () => {
+  const { reg, ana, fagner, mail, facts } = rig();
+  // the same address signed in to twice: two accounts, one card; a WhatsApp and an Instagram not verified yet
+  reg.addRuntime({ id: "personal-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" });
+  reg.sawIdentity("personal-gmail-bb", { value: "made.up@example.com" });
+  const second = reg.accountOf("personal-gmail-bb")!.id;
+  reg.addRuntime({ id: "stores-whatsapp-cc", kind: "whatsapp", type: "local", host: "", instance: null, secret: "persons/z" });
+  reg.sawIdentity("stores-whatsapp-cc", { value: "5511900000001", username: "+5511900000001" });
+  const ig = reg.addRuntime({ id: "personal-instagram-dd", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/w" }).id;
+  const f: CenterFacts = {
+    ...facts,
+    status: (a) => (a.id === fagner ? { ready: false, note: "Sign in on the MacBook", action: "" } : a.id === second ? { ready: false, note: "Signed out", action: "reconnect" } : a.id === ig ? { ready: false, note: "Paste your Instagram session to connect", action: "session" } : { ready: true, note: "" }),
+  };
+  const v = centerView(reg, f);
+  const cards = Object.fromEntries(v.kinds.map((k) => [k.kind, k.cards.map((c) => [c.login, c.ids.length, c.ready, c.status, c.action])]));
+  expect(cards).toEqual({
+    discord: [["@ana", 1, true, "", ""], ["@fagner", 1, false, "Sign in on the MacBook", ""]],
+    gmail: [["made.up@example.com", 2, false, "Signed out", "reconnect"]],
+    whatsapp: [["+5511900000001", 1, true, "", ""]],
+    instagram: [["Instagram account", 1, false, "Paste your Instagram session to connect", "session"]],
+  });
+  expect(v.kinds[1]!.cards[0]!.ids).toEqual([mail, second]);
+  expect(v.kinds[0]!.cards[0]!.ids).toEqual([ana]);
 });
 
-test("the ticks of Use in…: added before taken off, each refused one said, the others done", async () => {
-  const { reg, ana, center } = rig();
-  await center.use(ana, collector, true).catch(() => {});
-  const refused = await center.setUses(ana, { "persons:stores": true, "store:s1": true, "collector:main": true, "coach:main": true, "project:nope": true });
-  expect(refused).toEqual([]);
-  expect(reg.usesOf(ana).map((u) => `${u.place.type}:${u.place.id}`).sort()).toEqual(["coach:main", "collector:main", "persons:stores", "store:s1"]);
-  expect(await center.setUses(ana, { "persons:stores": false, "store:s1": true })).toEqual(["Stores: Made-up store uses it through the Stores section: take it off that store first"]);
-  expect(await center.setUses(ana, { "persons:stores": false, "store:s1": false, "collector:main": false })).toEqual([]);
-  expect(reg.usesOf(ana).map((u) => u.place.id)).toEqual(["main"]);
-});
-
-test("removing an account says every place and what stays, and only the same list removes it", async () => {
-  const { reg, ana, mail, facts, center } = rig();
-  await center.use(ana, stores, true);
-  await center.use(ana, shop, true);
-  const plan = removalPlan(reg, ana, facts);
-  expect(plan.text).toBe("It's used in Stores (its default), Made-up store (its default), and won't be any more. Discord Host on the MacBook stays signed in and nothing there is deleted. Its chats stay in Hub, and adding it back gives the same account.");
-  // the places changed after it was shown: asked again, nothing removed
-  await center.use(ana, creators, true);
-  const again = await center.remove(ana, plan.expect);
+test("a card's Remove: says what will happen, signs out its sign-ins here (never Discord's), then every account and use goes", async () => {
+  const { reg, ana, fagner, mail, facts, center } = rig();
+  reg.addRuntime({ id: "personal-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" });
+  reg.sawIdentity("personal-gmail-bb", { value: "Made.Up@example.com" });
+  const second = reg.accountOf("personal-gmail-bb")!.id;
+  await center.use(mail, creators, true);
+  await center.use(second, stores, true);
+  const plan = cardRemoval(reg, "gmail:made.up@example.com", facts);
+  expect(plan.text).toBe("Remove made.up@example.com? This signs made.up@example.com out of Hub. Its chats stay in Hub.");
+  expect(plan.signOut).toEqual(["creators-gmail-aa", "personal-gmail-bb"]);
+  expect(cardRemoval(reg, "gmail:made.up@example.com", { ...facts, aiGmail: (x) => x === "made.up@example.com" }).text).toContain("out of Hub, for you and the AI.");
+  // a use added after it was shown: asked again, nothing signed out or removed
+  const out: string[] = [];
+  const signOut = async (r: string): Promise<void> => void out.push(r);
+  await center.use(second, collector, true);
+  const again = await center.removeCard(plan.card.key, plan.expect, signOut);
   expect(again.ok).toBe(false);
-  expect(reg.account(ana)?.removed).toBeUndefined();
+  expect(out).toEqual([]);
+  expect([reg.account(mail)?.removed, reg.account(second)?.removed]).toEqual([undefined, undefined]);
   if (again.ok) return;
-  expect(again.plan.text).toContain("Creators");
-  expect(await center.remove(ana, again.plan.expect)).toEqual({ ok: true });
-  expect(reg.account(ana)?.removed).toBe(true);
-  expect(reg.usesOf(ana)).toEqual([]);
-  // its runtime (Discord Host) stays: nothing was signed out
-  expect(reg.runtimes(ana).length).toBe(1);
-  expect(centerView(reg, facts).removed.map((a) => a.id)).toEqual([ana]);
-  await center.restore(ana);
-  expect(reg.account(ana)?.removed).toBeUndefined();
-  expect(removalPlan(reg, mail, facts).text).toContain("Nothing is signed out at Google and Hub's access isn't revoked");
-});
-
-test("renaming changes only Hub's name for it, and the identity stays pinned", async () => {
-  const { reg, ana, center } = rig();
-  await center.rename(ana, "  Mine  ");
-  expect(reg.account(ana)).toMatchObject({ label: "Mine", identity: { value: "100000000000000001" } });
-  await center.rename(ana, "");
-  expect(reg.account(ana)?.label).toBeNull();
-  await expect(center.rename(ana, "x".repeat(61))).rejects.toThrow("60 characters");
-  await expect(center.rename("acc_none", "x")).rejects.toThrow("isn't on Hub's list");
-});
-
-test("a default is chosen only among the place's own accounts", async () => {
-  const { reg, ana, fagner, center } = rig();
-  await center.use(ana, stores, true);
-  await center.use(fagner, stores, true);
-  expect(reg.resolve(stores, "discord").account.id).toBe(ana);
-  await center.setDefault(fagner, stores);
-  expect(reg.resolve(stores, "discord").account.id).toBe(fagner);
-  await expect(center.setDefault(fagner, creators)).rejects.toThrow("isn't used here");
+  // no way to sign out: nothing changed
+  await expect(center.removeCard(plan.card.key, again.plan.expect)).rejects.toThrow("can't sign it out");
+  expect(reg.account(mail)?.removed).toBeUndefined();
+  // a sign-out that fails: nothing taken off the list
+  await expect(center.removeCard(plan.card.key, again.plan.expect, async () => Promise.reject(new Error("disk full")))).rejects.toThrow("disk full");
+  expect(reg.account(mail)?.removed).toBeUndefined();
+  const done = await center.removeCard(plan.card.key, again.plan.expect, signOut);
+  expect(done).toEqual({ ok: true, said: "made.up@example.com is signed out and off Hub. Its chats stay." });
+  expect(out).toEqual(["creators-gmail-aa", "personal-gmail-bb"]);
+  expect([reg.account(mail)?.removed, reg.account(second)?.removed]).toEqual([true, true]);
+  expect([...reg.usesOf(mail), ...reg.usesOf(second)]).toEqual([]);
+  expect(centerView(reg, facts).kinds[1]!.cards).toEqual([]);
+  await expect(center.removeCard(plan.card.key, again.plan.expect, signOut)).rejects.toThrow("isn't on Hub's list");
+  // Discord: nothing is signed out, yours or someone else's, and the question says where it stays signed in
+  out.length = 0;
+  const mine = cardRemoval(reg, "discord:100000000000000001", facts);
+  expect(mine.signOut).toEqual([]);
+  expect(mine.text).toBe("Remove @ana? Hub stops using it. Discord Host on the MacBook stays signed in: it has no sign-out Hub can use. Its chats stay in Hub.");
+  const theirs = cardRemoval(reg, "discord:200000000000000002", facts);
+  expect(theirs.text).toBe("Remove @fagner? Hub stops using it. It stays signed in on the MacBook. Its chats stay in Hub.");
+  expect(await center.removeCard(theirs.card.key, theirs.expect, signOut)).toEqual({ ok: true, said: "@fagner is off Hub. It stays signed in on the MacBook." });
+  expect(await center.removeCard(mine.card.key, mine.expect)).toMatchObject({ ok: true });
+  expect(out).toEqual([]);
+  expect([reg.account(ana)?.removed, reg.account(fagner)?.removed]).toEqual([true, true]);
+  expect(reg.runtimes(ana).length + reg.runtimes(fagner).length).toBe(2);
 });

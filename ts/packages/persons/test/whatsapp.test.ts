@@ -210,3 +210,40 @@ describe("WhatsApp connection", () => {
     expect(existsSync(join(dir, "whatsapp-stores-wa", "auth"))).toBe(false);
   });
 });
+
+describe("WhatsApp sign-out from Settings › Connections", () => {
+  it("unlinks a linked session, forgets it, and keeps its chats; an unstarted one is forgotten here", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "persons-wa-out-"));
+    try {
+      const wdir = join(dir, "whatsapp-stores-wa");
+      const link = (): void => {
+        mkdirSync(join(wdir, "auth"), { recursive: true });
+        writeFileSync(join(wdir, "auth", "creds.json"), JSON.stringify({ me: { id: "1@s.whatsapp.net" } }));
+        writeFileSync(join(wdir, "chats.json"), JSON.stringify({ version: 1, chats: {}, raws: {}, lids: {}, contacts: {}, contactsAt: "", lastSeen: {} }));
+      };
+      let engine: FakeEngine | undefined;
+      const make = (): Connection =>
+        createWhatsapp({ id: "stores-wa", kind: "whatsapp", section: "stores", dir, emit: () => {}, log: () => {}, openExternal: () => {} }, { engine: (o) => (engine = new FakeEngine(o.authDir)), fetch: async () => new Response(new Uint8Array()) });
+      link();
+      const conn = make();
+      await conn.start();
+      for (let i = 0; i < 5; i++) await Bun.sleep(1);
+      engine?.emit("open", { id: "1@s.whatsapp.net", name: "Igor" });
+      expect(conn.state().status).toBe("connected");
+      expect((await conn.signOut!()).status).toBe("signed-out");
+      expect(engine?.ops.map((o) => o.op)).toContain("logout");
+      expect([existsSync(join(wdir, "auth")), existsSync(join(wdir, "chats.json"))]).toEqual([false, true]);
+      await conn.stop();
+      // never started: nothing to ask the phone, the session goes here, the chats stay
+      link();
+      engine = undefined;
+      const cold = make();
+      expect((await cold.signOut!()).status).toBe("signed-out");
+      expect(engine).toBeUndefined();
+      expect([existsSync(join(wdir, "auth")), existsSync(join(wdir, "chats.json"))]).toEqual([false, true]);
+      await cold.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

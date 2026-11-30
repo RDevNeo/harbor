@@ -22,7 +22,7 @@ import { FolderTracker } from "./foldertrack.ts";
 import { statusBars, waitJson } from "./statusbars.ts";
 import { type Account, agent, chatpr, commits, memory, noderuntime, openchat, Engine, type EngineHost, oauth, providers, recap, worktree } from "./packages/agents/src/index.ts";
 import { clipboard, devicespeech, dictate, dictwords, favicon, files, media, parakeet, voice } from "./packages/media/src/index.ts";
-import { computer, Funnel, hookcert, machines, mcp, whatsapp } from "./packages/mcp/src/index.ts";
+import { apps, computer, Funnel, hookcert, machines, mcp, whatsapp } from "./packages/mcp/src/index.ts";
 import {
   AccountService,
   type ChatCloud,
@@ -624,13 +624,22 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
         stores: () => data.stores.map((x) => ({ id: x.id, name: x.name || "A store" })),
         status: (a) => s.statusOf(a),
         change: (fn) => s.changeRegistry(fn),
+        signInPicture: (account) => s.signInPicture(account),
+        connect: (connection) => s.connect(connection),
+        setSession: (connection, cookie) => s.setSession(connection, cookie),
+        signOut: (connection) => s.signOutKeepChats(connection),
       };
     },
     projects: () => store.repos().map((r) => ({ id: r.id, name: r.name })),
     collector: TAB_ENGINES.some((t) => t.id === "collector"),
     coach: TAB_ENGINES.some((t) => t.id === "routine"),
     pcName: (id) => (id === "" ? "this PC" : hub.mesh.peer(id)?.name || id),
+    // the AI's Gmail of that address on the same Google client as Persons': one revoke at Google ends both
+    aiGmail: (address) => (personsService()?.usesHubGoogleClient() ?? false) && apps.googleAccounts("gmail").some((e) => e.toLowerCase() === address.toLowerCase()),
+    aiGmailSignOut: (address) => apps.signOutAccount("gmail", address),
   });
+  // the AI's Gmail app reaches Persons' Gmail logins through this Hub (Persons' agent/gmail): turns get it for those too
+  apps.integrate({ gmailHub: () => (personsService()?.gmailAgentAccounts().length ?? 0) > 0 });
   const projects = new ProjectsApi({
     moves,
     store,
@@ -1620,6 +1629,16 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     // a new tab's routes are too, with nothing for it to do.
     const conn = await connections.route(call);
     if (conn !== null) return conn;
+    // The agents' account tools (Persons' `agent/…` routes, `hub app discord` and `hub app gmail`): this PC's own chats'
+    // alone, over its control socket. A guest's chat, a limited one or another PC's gets none (guest.ts).
+    if (call.path[0] === "v1" && call.path[1] === "persons" && call.path[2] === "agent") {
+      if (call.local !== true) return err(403, "Only this PC's own chats use its accounts' tools");
+      const chat = typeof call.body === "object" && call.body !== null ? (call.body as { chat?: unknown }).chat : undefined;
+      if (typeof chat === "number") {
+        const c = store.chat(chat);
+        if (c === undefined || hub.mesh.foreign.has(chat) || live.limitOf(c) !== null) return err(403, "This chat gets no account tools: it's a guest's, limited, or not this PC's own. Tell the user.");
+      }
+    }
     if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
       if (!ownersOwn(call)) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
     }

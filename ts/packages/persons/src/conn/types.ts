@@ -40,6 +40,13 @@ export interface Connection extends ConnMeta {
   /** Signs out with the provider and forgets the session, its cache with it (not Discord: Hub never signs it out). Only
    *  ever the user's own "Sign out": taking an account off a section never calls it. */
   disconnect(): Promise<ConnState>;
+  /** Settings › Connections' Remove: signs out with the provider (Gmail: revoked at Google; WhatsApp: unlinked) and
+   *  forgets the session here, keeping its chats' cache and files so they stay readable. Works on a connection that
+   *  was never started (it reads the session from disk). Not Discord. */
+  signOut?(): Promise<ConnState>;
+  /** Gmail: a fresh access token for Hub's AI (the `gmail` app), renewed here with this session's own client: the
+   *  refresh token never leaves this connection. Throws when it isn't connected. */
+  agentToken?(): Promise<string>;
   /** Gmail: sign in again for more scopes. Others: same as connect. */
   reconnect?(): Promise<ConnState>;
   /** The identifiers of the people in the app (live updates and presence are kept for these). Returns cached conversations. */

@@ -61,7 +61,9 @@ export const personsEngine: TabEngine = {
           uploads: r.uploads.slice(0, 3).map((u) => ({ title: u.title ?? "", url: u.url, thumb: u.thumb ?? null, meta: [formatAge(u.at), u.views != null ? `${formatCount(u.views)} views` : ""].filter(Boolean).join(" · ") })),
         };
       }));
-    const agent = new AgentDiscord();
+    // the agents' Discord: every account of the registry, through Persons' own clients (one pace log per account)
+    const own = service;
+    const agent = new AgentDiscord({ accounts: () => own.registry.accounts("discord"), client: (id) => own.discordClient(id) });
     // SpokPay (the admin key in <dir>/spokpay.json): the message menu's Open Site Request and the proposals' cards
     const svc = service;
     // the SpokPay section's Site requests list (Headquarters'): read again when the key changes or a proposal opens one

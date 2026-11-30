@@ -93,9 +93,9 @@ test("integrations opens the form each kind of sign-in needs", () => {
   expect(find(d, "gmail")).toMatchObject({ sub: "Add your Google OAuth client below", form: "google", client_id: "id", client_secret: "sec" });
 });
 
-test("Discord's card says its AI tools are off, with nothing to sign in to or out of", () => {
+test("Discord's card says AI uses its accounts, with nothing to sign in to or out of", () => {
   for (const signed of [false, true]) expect(find(data(view({ signedIn: () => signed })), "discord")).toMatchObject({ sub: "Off", action: "connections", action_text: "Connections…", form: "" });
-  expect(discord.card().text).toContain("Off for AI");
+  expect(discord.card().text).toBe("Hub's AI uses your Discord accounts through the MacBook. They're listed in Settings › Connections");
 });
 
 test("integrations shows Discord's trouble in amber", () => {

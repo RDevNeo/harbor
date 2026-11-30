@@ -631,6 +631,16 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
       await rm(FILES, { recursive: true, force: true }).catch(() => {});
       return state();
     },
+    async signOut() {
+      try {
+        if (engine && status === "connected") await call("logout");
+      } catch {
+        // unlinked here anyway
+      }
+      // (chats.json, media and files stay: the chats stay readable)
+      await forget();
+      return state();
+    },
     async track(peers) {
       tracked.clear();
       for (const n of peers) {
