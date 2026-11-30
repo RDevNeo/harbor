@@ -1,7 +1,5 @@
-// The agents' Discord tools as the `discord` MCP app lists them: the names and input schemas of the Discord shell's
-// tools.json (agents call them as before). They run in the hub on a Persons Discord connection (persons/src/agent/
-// discord.ts), over Discord's API: no Discord page, so the descriptions of view, open, screenshot and onboarding say so.
-// discord_notes and discord_attachment's bytes run in the app itself (discord.ts).
+// The agents' Discord tools as the `discord` MCP app will list them (names and input schemas of Discord Host's own).
+// NOT listed now: the tools are off (discord.ts). What runs them is persons/src/agent/discord.ts.
 import type { Json } from "./discordjson.ts";
 
 export const TOOLS: Json[] = [
@@ -11,72 +9,6 @@ export const TOOLS: Json[] = [
     "inputSchema": {
       "type": "object",
       "properties": {}
-    }
-  },
-  {
-    "name": "discord_view",
-    "description": "Read the channel open in this chat (`discord_open` picks it): the channel and its newest messages, oldest first — or the ones around the message `discord_open` jumped to. Hub talks to Discord over its API, with no Discord page, so this is the channel's real latest history, not what someone scrolled to. Each message includes author info (id, username, display name, bot flag), content, timestamp, attachments, reply ref, and mentions. Each message's top-level `id` is the value to pass as `replyToMessageId` to `discord_send` when replying to that specific message. `scroll` is always null (there's no page to scroll). Use this as the default \"what's happening here?\" lookup.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200,
-          "description": "Cap on messages returned (default 50, max 200)."
-        },
-        "includeEmbeds": {
-          "type": "boolean",
-          "description": "Include embed details (title/desc/url). Default false — only an `embedCount`."
-        },
-        "includeReactions": {
-          "type": "boolean",
-          "description": "Include reaction details (emoji/count/me). Default false — only a `reactionCount`."
-        },
-        "resolveReplies": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 20,
-          "description": "For each message with `replyTo`, walk up to N parents and embed them inline as `replyChain` (oldest→newest). REST-fetches parents that aren't in the local store, so this also resolves the `{unloaded: true}` case. Default 0 (no expansion). 2–3 is plenty for normal threads."
-        }
-      }
-    }
-  },
-  {
-    "name": "discord_screenshot",
-    "description": "Hub's Discord has no page or screen (it talks to Discord over its API, with no browser), so this takes no picture: it says so and gives the channel open in this chat as text instead (what `discord_view` returns). `savePath` writes nothing. Prefer `discord_view`.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "selector": {
-          "type": "string",
-          "description": "CSS selector of one element to capture; omit for the full window."
-        },
-        "format": {
-          "type": "string",
-          "enum": [
-            "png",
-            "jpeg"
-          ],
-          "description": "Image format (default jpeg — smaller; png is lossless)."
-        },
-        "maxWidth": {
-          "type": "integer",
-          "minimum": 64,
-          "maximum": 4096,
-          "description": "Scale down so width ≤ this many px (default 1280)."
-        },
-        "quality": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100,
-          "description": "JPEG quality 1–100 (default 70; ignored for png)."
-        },
-        "savePath": {
-          "type": "string",
-          "description": "Absolute path to write the image bytes to. When set, the image is NOT inlined in the reply — only the path + dimensions text comes back."
-        }
-      }
     }
   },
   {
@@ -117,54 +49,6 @@ export const TOOLS: Json[] = [
       },
       "required": [
         "action"
-      ]
-    }
-  },
-  {
-    "name": "discord_onboarding",
-    "description": "Complete a Discord server's onboarding — the \"Question X of Y\" questionnaire Discord shows right after you join a community server — through Discord's API: a Required question gets its first option, an optional question is skipped (set `answerOptional` to answer it with its first option instead). Then agrees to the \"Read & Agree to Server Rules\" gate that follows it, when that's all the server's entry form asks (a form with written answers is left for the user). Applies to `guildId`, else the server of the channel open in this chat, else the server `discord_join` joined last; `allServers` also does every other server joined in this session. Returns a per-question log; a step that did not take is reported as such rather than as success. Safe no-op (reports it) when the server has no onboarding.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "answerOptional": {
-          "type": "boolean",
-          "description": "Also select the first option on OPTIONAL questions instead of skipping them (default false — optional questions are skipped)."
-        },
-        "allServers": {
-          "type": "boolean",
-          "description": "Also complete the onboarding of every other server joined in this session (default false)."
-        },
-        "maxQuestions": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100,
-          "description": "Safety cap on how many questions to process (default 40)."
-        },
-        "guildId": {
-          "type": "string",
-          "pattern": "^\\d{15,25}$",
-          "description": "Server whose onboarding to complete. Default: the server of the channel open in this chat, else the one discord_join joined last."
-        }
-      }
-    }
-  },
-  {
-    "name": "discord_open",
-    "description": "Open a channel (DM, group DM, or guild channel) for this chat: it becomes the channel `discord_view` reads and the default for every tool called without `channelId`. Optionally `messageId` makes `discord_view` show the messages around it. There's no Discord page in Hub: nothing visible changes in anyone's Discord. Result includes the resolved channel + recipients.\n\nRULE: when the user names the target by phrase rather than ID (\"my group\", \"the gamers chat\", a nickname), call `discord_notes` `recall` FIRST — the user stores aliases there mapping phrases → channelIds. Only fall back to `discord_dms` / `discord_guilds` search if no alias matches.\n\nTypical flow: `discord_notes(recall)` → if alias hit, use its channelId → else `discord_dms({query})` → `discord_open({channelId})` → `discord_view()`.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "channelId": {
-          "type": "string",
-          "description": "Channel ID to switch to (from `discord_dms`, `discord_view`, or elsewhere)."
-        },
-        "messageId": {
-          "type": "string",
-          "description": "Optional message ID to scroll-jump to within the channel."
-        }
-      },
-      "required": [
-        "channelId"
       ]
     }
   },
@@ -215,16 +99,6 @@ export const TOOLS: Json[] = [
         "tts": {
           "type": "boolean",
           "description": "Send as text-to-speech (default false)."
-        },
-        "typing": {
-          "type": "boolean",
-          "description": "Show the typing indicator before sending; duration auto-derived from content length (~60ms/char, clamped 800ms–6000ms). Ignored if `typingMs` is set."
-        },
-        "typingMs": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 30000,
-          "description": "Explicit typing duration in ms (overrides `typing`). Capped at 30s."
         }
       }
     }
@@ -456,7 +330,7 @@ export const TOOLS: Json[] = [
       "properties": {
         "messageId": {
           "type": "string",
-          "description": "Message to react to. Pull from a fresh `discord_view`/`discord_history` result."
+          "description": "Message to react to. Pull from a fresh `discord_history` result."
         },
         "emoji": {
           "type": "string",
@@ -489,7 +363,7 @@ export const TOOLS: Json[] = [
       "properties": {
         "messageId": {
           "type": "string",
-          "description": "Message to edit — must be one you sent. Pull from `discord_view`/`discord_history`."
+          "description": "Message to edit — must be one you sent. Pull from `discord_history`."
         },
         "content": {
           "type": "string",
@@ -514,7 +388,7 @@ export const TOOLS: Json[] = [
       "properties": {
         "messageId": {
           "type": "string",
-          "description": "Message to delete — must be one you sent. Pull from `discord_view`/`discord_history`."
+          "description": "Message to delete — must be one you sent. Pull from `discord_history`."
         },
         "channelId": {
           "type": "string",
@@ -684,14 +558,6 @@ export const TOOLS: Json[] = [
         "userId": {
           "type": "string",
           "description": "Single recipient user ID. Use this for a 1:1 DM."
-        },
-        "userIds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "description": "Recipient user IDs for a group DM (2+ recommended)."
         }
       }
     }

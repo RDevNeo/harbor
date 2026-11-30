@@ -1,10 +1,9 @@
-// Someone saved by Discord username: their id found while saving, later, or when a Discord connects or learns of them.
-// Stand-in connections first, then the real Discord connection against a stand-in gateway. Nothing reaches Discord.
+// Someone saved by Discord username: their id found among whom their sections'
+// Discords already know, when saved or later. Nothing is ever asked of Discord (discord-host.test.ts: the real connection).
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDiscord } from "../src/conn/discord.ts";
 import { normalizeQuery, rankUsers } from "../src/conn/discord-core.ts";
 import type { ConnContext, Connection } from "../src/conn/types.ts";
 import { cleanUsername, exactUser } from "../src/model/data.ts";
@@ -41,7 +40,6 @@ async function setup(people: Partial<Person>[] = [], o: { connected?: boolean; u
   const order: string[] = [];
   const s = new PersonsService({
     dir,
-    discordWaitMs: 40,
     factories: {
       discord: (ctx): Connection => {
         const f: Fake = { ctx, connected: o.connected ?? true, users: o.users ?? [], seen: [], awaited: [], lookups: [], gate: null, fail: false };
@@ -94,33 +92,34 @@ it("a leading dot stays in the username, and only exact, unique names match", ()
 });
 
 describe("adding someone by username", () => {
-  it("found: the person and their chat have the channel at once; the section's Discord is asked first", async () => {
+  it("already known: the person and their chat have the channel at once, with no search", async () => {
     const { call, fake, order } = await setup();
-    fake("stores").users = [user("999999999999999999", ".fay_test2"), user(FAY, ".fay_test", { globalName: "Fay A" })];
+    fake("stores").seen = [user("999999999999999999", ".fay_test2"), user(FAY, ".fay_test", { globalName: "Fay A" })];
     const r = await call("POST", "people", { ...fay, discordUsername: "@.fay_test", socials: ["tiktok.com/@faytestvids", "https://youtube.com/@fay"] });
     expect(r.body.person).toMatchObject({ discordId: FAY, discordUsername: ".fay_test", displayName: "Fay A", name: "Fay", socials: ["https://www.tiktok.com/@faytestvids", "https://www.youtube.com/@fay"] });
-    expect(order).toEqual(["stores"]);
+    expect(order).toEqual([]);
     const chat = (await call("GET", `chat/${r.body.person.id}`)).body;
     expect(chat.account).toMatchObject({ conn: "stores", kind: "discord" });
     expect(chat.peer).toBe(FAY);
     expect((await call("GET", `person/${r.body.person.id}`)).body.socials.map((x: { url: string }) => x.url)).toEqual(["https://www.tiktok.com/@faytestvids", "https://www.youtube.com/@fay"]);
   });
 
-  it("already seen by another Discord: no search; someone in no section gets the id but no chat through it", async () => {
+  it("known only to another section's Discord: not used", async () => {
     const { call, fake, order } = await setup();
     fake("spokpay").seen = [user(FAY, ".fay_test")];
-    const r = await call("POST", "people", { ...fay, storeIds: [] });
-    expect(r.body.person.discordId).toBe(FAY);
+    const r = await call("POST", "people", fay);
+    expect(r.body.person.discordId).toBe("");
     expect(order).toEqual([]);
-    expect((await call("GET", `chat/${r.body.person.id}`, null, "")).body.account).toBeNull();
+    fake("spokpay").ctx.emit({ type: "users", users: fake("spokpay").seen });
+    expect((await call("GET", `person/${r.body.person.id}`)).body.discordId ?? "").toBe("");
   });
 
-  it("not found, paced or offline: saved anyway, and the chat says why where there's a Discord", async () => {
+  it("not known, or offline: saved anyway, and the chat says why where there's a Discord", async () => {
     const a = await setup();
-    a.fake("stores").fail = true;
+    a.fake("stores").users = [user(FAY, ".fay_test")];
     const r = await a.call("POST", "people", fay);
     expect(r.body).toMatchObject({ ok: true, person: { discordId: "", discordUsername: ".fay_test" } });
-    expect(a.order).toEqual(["stores", "spokpay"]);
+    expect(a.order).toEqual([]);
     expect((await a.call("GET", `chat/${r.body.person.id}`)).body).toMatchObject({ account: null, noDiscord: { username: ".fay_test", owner: null } });
     const lone = await a.call("POST", "people", { discordUsername: "lone" });
     expect((await a.call("GET", `chat/${lone.body.person.id}`, null, "")).body.noDiscord).toBeNull();
@@ -135,44 +134,26 @@ describe("adding someone by username", () => {
       { id: "pi", name: "Ivo", identities: [{ kind: "discord", value: FAY, section: "stores" }] },
       { id: "pk", name: "Kim", links: [{ person: linked, at: T0, added: { fields: {}, identities: [], storeIds: [], listIds: [], socials: [], notes: "", owned: [] } }] },
     ]);
-    fake("stores").users = [user(FAY, ".fay_test"), user(OTHER, "other")];
+    fake("stores").seen = [user(FAY, ".fay_test"), user(OTHER, "other")];
     expect((await call("POST", "people", fay)).body).toEqual({ ok: false, existing: "pi", error: "Ivo already has that" });
-    expect((await call("POST", "people", { discordUsername: "other" })).body.existing).toBe("pk");
+    expect((await call("POST", "people", { discordUsername: "other", storeIds: ["s1"] })).body.existing).toBe("pk");
     expect(s.data!.people.map((p) => p.id)).toEqual(["pi", "pk"]);
   });
 
   it("submitted twice at once: one person, found or not", async () => {
     const { s, call, fake } = await setup();
     for (const users of [[user(FAY, ".fay_test")], []]) {
-      fake("stores").users = users;
+      fake("stores").seen = users;
       const body = { ...fay, discordUsername: users.length ? ".fay_test" : "nobody" };
       const two = await Promise.all([call("POST", "people", body), call("POST", "people", body)]);
       expect(two.map((x) => x.body.ok).sort()).toEqual([false, true]);
     }
     expect(s.data!.people).toHaveLength(2);
   });
-
-  it("found after the wait: saved without it, then added (a new revision), unless they changed meanwhile", async () => {
-    const { s, call, fake } = await setup();
-    const f = fake("stores");
-    f.users = [user(FAY, ".fay_test"), user(OTHER, "other")];
-    let open = (): void => {};
-    f.gate = new Promise<void>((r) => (open = r));
-    const a = (await call("POST", "people", fay)).body.person;
-    const b = (await call("POST", "people", { name: "B", discordUsername: "other" })).body.person;
-    expect([a.discordId, b.discordId]).toEqual(["", ""]);
-    s.updatePerson(b.id, (p) => ({ ...p, discordUsername: "renamed" }));
-    const rev = s.rev;
-    open();
-    await Bun.sleep(20);
-    expect(s.person(a.id)!.discordId).toBe(FAY);
-    expect(s.person(b.id)).toMatchObject({ discordId: "", discordUsername: "renamed" });
-    expect(s.rev).toBeGreaterThan(rev);
-  });
 });
 
 describe("editing the username", () => {
-  const ana = { id: "pa", name: "Ana", discordId: OTHER, discordUsername: "ana", avatar: "x", displayName: "Ana S", profileAt: new Date().toISOString() };
+  const ana = { id: "pa", name: "Ana", storeIds: ["s1"], discordId: OTHER, discordUsername: "ana", avatar: "x", displayName: "Ana S", profileAt: new Date().toISOString() };
 
   it("the same one keeps the id; another drops the old account and finds the new one", async () => {
     const { s, call, fake, order } = await setup([ana]);
@@ -182,7 +163,7 @@ describe("editing the username", () => {
     const gone = (await call("PATCH", "person/pa", { discordUsername: "nobody" })).body.person;
     expect(gone).toMatchObject({ discordId: "", discordUsername: "nobody" });
     expect([gone.avatar, gone.displayName, gone.profileAt]).toEqual([undefined, undefined, undefined]);
-    fake("stores").users = [user(FAY, ".fay_test")];
+    fake("stores").seen = [user(FAY, ".fay_test")];
     expect((await call("PATCH", "person/pa", { discordUsername: ".fay_test" })).body.person.discordId).toBe(FAY);
   });
 
@@ -202,7 +183,7 @@ describe("editing the username", () => {
 
   it("another person's account leaves them without one, and the chat says whose it is", async () => {
     const { s, call, fake } = await setup([ana, { id: "pb", name: "Bia", discordId: FAY, discordUsername: ".fay_test" }]);
-    fake("stores").users = [user(FAY, ".fay_test")];
+    fake("stores").seen = [user(FAY, ".fay_test")];
     await call("PATCH", "person/pa", { discordUsername: ".fay_test" });
     expect(s.person("pa")!.discordId).toBe("");
     expect((await call("GET", "chat/pa")).body.noDiscord).toEqual({ username: ".fay_test", owner: "Bia" });
@@ -222,60 +203,11 @@ describe("someone waiting for their id, however recent profileAt is", () => {
     expect(order).toEqual([]);
   });
 
-  it("the real connection: READY, a friend request and a new DM each give it, only for the names waited for", async () => {
-    const ME = "100000000000000001";
-    const sockets: { send(x: string): void }[] = [];
-    const ops: number[] = [];
-    const dispatch = (t: string, d: unknown): void => sockets.at(-1)!.send(JSON.stringify({ op: 0, s: 2, t, d }));
-    const server: ReturnType<typeof Bun.serve> = Bun.serve({
-      port: 0,
-      fetch(req, srv) {
-        if (req.headers.get("upgrade") === "websocket") return srv.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 });
-        const p = new URL(req.url).pathname.replace(/^\/api\/v9/, "");
-        if (p === "/users/@me") return Response.json({ id: ME, username: "me" });
-        if (p === "/gateway") return Response.json({ url: `ws://127.0.0.1:${server.port}` });
-        return Response.json({ message: "Unknown", code: 0 }, { status: 404 });
-      },
-      websocket: {
-        open(ws) {
-          sockets.push(ws);
-          ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 45_000 } }));
-        },
-        message(_ws, m) {
-          const { op } = JSON.parse(String(m)) as { op: number };
-          ops.push(op);
-          if (op === 2) dispatch("READY", { session_id: "s", user: { id: ME, username: "me" }, users: [], guilds: [{ id: "300000000000000001" }], private_channels: [], relationships: [{ id: FAY, type: 4, user: { id: FAY, username: ".fay_test" } }], read_state: { entries: [] } });
-        },
-      },
-    });
-    cleanup.push(() => server.stop(true));
-    const dir = mkdtempSync(join(tmpdir(), "persons-username-"));
-    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const person = (id: string, discordUsername: string) => ({ id, name: id, discordId: "", discordUsername, profileAt: new Date().toISOString(), storeIds: [], listIds: [], createdAt: T0, updatedAt: T0 });
-    writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: T0, readSince: T0, stores: [], lists: [], people: [person("pg", ".fay_test"), person("pf", "Friend"), person("pd", "dm.er")] }));
-    writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "stores", kind: "discord", section: "stores" }] }));
-    const told: string[] = [];
-    const s = new PersonsService({
-      dir,
-      factories: {
-        discord: (ctx) =>
-          createDiscord({ ...ctx, emit: (e) => { if (e.type === "users") told.push(...e.users.map((u) => u.username)); ctx.emit(e); } }, { origin: `http://127.0.0.1:${server.port}`, session: async (mode) => (mode === "token" ? { token: "test-token" } : { ok: true }) }),
-      },
-    });
-    cleanup.push(() => s.stop());
-    const until = async (f: () => boolean): Promise<void> => {
-      for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(10);
-    };
-    await s.start();
-    await until(() => !!s.person("pg")!.discordId);
+  it("learned later by a Discord of their sections", async () => {
+    const { s, fake, order } = await setup([waiting]);
+    expect(fake("stores").awaited).toEqual([".fay_test"]);
+    fake("stores").ctx.emit({ type: "users", users: [user(FAY, ".fay_test")] });
     expect(s.person("pg")!.discordId).toBe(FAY);
-    dispatch("RELATIONSHIP_ADD", { id: "400000000000000002", type: 4, user: { id: "400000000000000002", username: "stranger" } });
-    dispatch("RELATIONSHIP_ADD", { id: OTHER, type: 4, user: { id: OTHER, username: "friend" } });
-    dispatch("CHANNEL_CREATE", { id: "500000000000000001", type: 1, recipients: [{ id: "400000000000000001", username: "dm.er" }] });
-    await until(() => !!s.person("pf")!.discordId && !!s.person("pd")!.discordId);
-    expect(s.person("pf")!.discordId).toBe(OTHER);
-    expect(s.person("pd")!.discordId).toBe("400000000000000001");
-    expect(told).not.toContain("stranger");
-    expect(ops).not.toContain(8); // no member search
+    expect(order).toEqual([]);
   });
 });

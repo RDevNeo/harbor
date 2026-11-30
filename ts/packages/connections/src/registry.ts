@@ -99,6 +99,7 @@ export interface RegistryChange {
 export class ConnectionError extends Error {}
 
 const TYPES: readonly PlaceType[] = ["persons", "store", "collector", "project", "coach"];
+const KIND_NAME: Record<Kind, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram" };
 const ID = /^[\w-]{1,60}$/;
 export const isPlace = (p: unknown): p is Place => !!p && typeof p === "object" && TYPES.includes((p as Place).type) && ID.test(String((p as Place).id));
 export const samePlace = (a: Place, b: Place): boolean => a.type === b.type && a.id === b.id;
@@ -386,7 +387,7 @@ export class Registry {
     const uses = this.effective(place, kind);
     const found = account ? uses.filter((u) => u.account === account) : uses;
     if (account && !found.length) throw new ConnectionError("That account isn't used here: choose it in the section's + menu.");
-    if (!found.length) throw new ConnectionError("No account of that kind is used here: choose one in the section's + menu.");
+    if (!found.length) throw new ConnectionError(`No ${KIND_NAME[kind]} account is used here: choose one in the section's + menu.`);
     const use = found.find((u) => u.default) ?? (found.length === 1 ? found[0] : undefined);
     if (!use) throw new ConnectionError("More than one account could be used here: choose which one.");
     return { account: this.account(use.account)!, runtime: this.runtime(use.runtime)!, use };

@@ -3,13 +3,13 @@
 // connections (Discord, Gmail, WhatsApp), their conversations, presence, typing and the outgoing
 // queue, and refreshes profiles and photos in the background. Every change bumps `rev`.
 import { randomBytes } from "node:crypto";
+import { connectionsDir, DiscordHosts, hostFailure, isMine, noteOf, Registry, readHosts, registerHosts, type Account, type HostStatus, type Place as UsePlace, type Runtime } from "@harbor/connections";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { freshIncoming, type IncomingLine } from "./incoming.ts";
-import { contactConflict, personalShares, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
+import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
 import { linkPeople, unlinkPerson } from "./model/link.ts";
-import { neobuxShares } from "./model/neobux.ts";
 import { lastMessage, mergeMessages } from "./model/conversation.ts";
 import { movePerson, type Place } from "./model/move.ts";
 import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
@@ -17,10 +17,12 @@ import { DEFAULT_LISTS } from "./model/data.ts";
 import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
 import { mergePresence, PRESENCE_RANK, rowStatus, type RowStatus } from "./model/presence.ts";
 import { badgeChats, chatUnread, defaultChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
-import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, FriendResult, LookupResult, Message, OutgoingFile, Person, PresenceStatus, Relation, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
+import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, Message, OutgoingFile, Person, PresenceStatus, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
-import { attachmentFileName } from "./conn/discord-core.ts";
-import { DataFile, loadConnections, personsDir, saveConnections } from "./store.ts";
+import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
+import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
+import { localRuntime, metasOf, openRegistry, renameSeen, writeMirror } from "./connmigrate.ts";
+import { DataFile, loadConnections, personsDir } from "./store.ts";
 
 export interface Outgoing {
   key: string;
@@ -30,8 +32,10 @@ export interface Outgoing {
   subject?: string;
   status: "sending" | "failed";
   error?: string;
-  /** Discord's captcha: where to open it in Discord's app (SendResult.open). */
-  open?: string;
+  /** It may have gone (SendResult.unsure): it leaves by itself once its message shows up. */
+  unsure?: boolean;
+  /** The chat's newest messages before it: none of them is it. */
+  before?: string[];
   at: string;
 }
 
@@ -44,12 +48,12 @@ export interface Slice {
   presence: Record<string, PresenceStatus>;
   lastSeen: Record<string, number>;
   typing: Typing;
-  /** Discord: friends, pending requests and blocks by id (none = absent). */
-  relations: Record<string, Relation>;
 }
 
 /** A connection as the views see it (meta + live slice). */
 export interface ConnView extends ConnMeta, Slice {
+  /** The registry's account (packages/connections). */
+  account: string;
   label: string;
   connected: boolean;
 }
@@ -97,6 +101,36 @@ export interface Sent {
   at: string;
 }
 
+/** An account in a section's picker. */
+export interface AccountInfo {
+  id: string;
+  kind: ChannelKind;
+  /** "Ana · @ana" */
+  label: string;
+  username: string | null;
+  /** "me", a person's name, or "unknown" (someone else's, as far as Hub knows). */
+  owner: string;
+  ready: boolean;
+  /** Why it can't be used now ("" when it can). */
+  note: string;
+  /** This section uses it; it's the section's default of its kind. */
+  used: boolean;
+  default: boolean;
+  /** Every section that uses it. */
+  sections: SectionId[];
+  /** Its sign-ins (more than one: which to use must be said). */
+  runtimes: string[];
+  /** The user's own, at Discord's sign-in page: its picture can be asked for. */
+  canSignIn: boolean;
+}
+
+/** "Ana · @ana", else whichever is known. */
+export function accountLabel(a: Account): string {
+  const who = a.identity?.username ?? a.identity?.value ?? "";
+  const name = a.kind === "discord" && who ? `@${who}` : who;
+  return [a.label, name].filter((x, i, l) => x && l.indexOf(x) === i).join(" · ") || KIND_LABEL[a.kind];
+}
+
 export interface ServiceOptions {
   dir?: string;
   factories?: Partial<Record<ChannelKind, ConnFactory>>;
@@ -107,14 +141,18 @@ export interface ServiceOptions {
   offline?: boolean;
   /** Offline, the connections drawn as connected (the screenshot rig's composer); nothing is sent. */
   offlineConnected?: boolean;
-  /** How long saving a person waits for their Discord account to be found (DISCORD_WAIT_MS; tests). */
-  discordWaitMs?: number;
+  /** Hub's connections registry's folder: <hub data>/connections, or one inside `dir` when that isn't Hub's own. */
+  connections?: string;
+  /** Where Hub is installed (hub-machines, which knows the MacBook, is beside it). */
+  installDir?: string;
+  /** Tests: the Discord accounts' clients. */
+  discord?: (registry: Registry) => Pick<DiscordHosts, "client" | "stop">;
 }
 
 const REFRESH_EVERY_MS = 30 * 60_000;
-/** Saving someone by username waits this long for their id (a member search gives up at 3.5 s); found later, it still applies. */
-const DISCORD_WAIT_MS = 4000;
-const emptySlice = (): Slice => ({ state: { status: "starting", me: null, gateway: "down" }, convos: {}, outgoing: {}, presence: {}, lastSeen: {}, typing: {}, relations: {} });
+/** A Persons section, as a place in the registry. */
+const placeOf = (section: SectionId): UsePlace => ({ type: "persons", id: section });
+const emptySlice = (): Slice => ({ state: { status: "starting", me: null, gateway: "down" }, convos: {}, outgoing: {}, presence: {}, lastSeen: {}, typing: {} });
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const without = <T>(o: Record<string, T>, k: string): Record<string, T> => {
@@ -126,6 +164,11 @@ export class PersonsService {
   readonly dir: string;
   data: AppData | null = null;
   metas: ConnMeta[] = [];
+  /** Hub's accounts and where they're used; what Persons shows as its connections is worked out from it. */
+  registry = new Registry(null);
+  private discord: Pick<DiscordHosts, "client" | "stop"> | null = null;
+  /** Nothing may be saved over a registry that couldn't be read. */
+  private registryBroken = false;
   private conns = new Map<string, Connection>();
   private slices = new Map<string, Slice>();
   private file: DataFile;
@@ -165,19 +208,12 @@ export class PersonsService {
   // ---------- lifecycle ----------
 
   async start(): Promise<void> {
-    this.data = this.file.load();
-    this.metas = loadConnections(this.dir);
-    // Personal talks through the Stores Discord and WhatsApp (the user's own logins) and its own Instagram
-    // Neobux talks through Creators' logins until it connects its own (model/neobux.ts)
-    const shared = neobuxShares(personalShares(this.metas, `personal-instagram-${randomBytes(3).toString("hex")}`));
-    if (shared !== this.metas) {
-      this.metas = shared;
-      if (!this.o.offline) saveConnections(this.dir, this.metas);
-    }
-    this.data = migrateAllSeen(this.data, this.metas);
+    this.openConnections();
+    const load = (d: AppData): AppData => migrateAllSeen(renameSeen(d, (id) => this.registry.runtime(id)?.id ?? id), this.metas);
+    this.data = load(this.file.load());
     for (const m of this.metas) this.slices.set(m.id, emptySlice());
     this.file.watch(() => this.data, (d) => {
-      this.data = migrateAllSeen(d, this.metas);
+      this.data = load(d);
       this.changed(false);
       this.retrack();
     });
@@ -189,15 +225,80 @@ export class PersonsService {
     }
     for (const m of this.metas) this.open(m);
     this.retrack();
-    this.timers.push(setTimeout(() => void this.refreshProfiles(), 4000), setInterval(() => void this.refreshProfiles(), REFRESH_EVERY_MS));
     this.timers.push(setTimeout(() => void this.refreshPhotos(), 6000), setInterval(() => void this.refreshPhotos(), REFRESH_EVERY_MS));
     this.timers.push(setTimeout(() => void this.refreshSocialPhotos(), 8000), setInterval(() => void this.refreshSocialPhotos(), REFRESH_EVERY_MS));
     this.changed(false);
   }
 
+  /** The registry, and Persons' connections from it (migrated the first time: connmigrate.ts). */
+  private openConnections(): void {
+    const dir = this.o.connections ?? (this.dir === personsDir() ? connectionsDir() : join(this.dir, "connections"));
+    try {
+      if (this.o.offline) {
+        // (the screenshot rig: nothing is written)
+        this.metas = loadConnections(this.dir);
+        this.registry.update((d) => {
+          for (const m of this.metas) {
+            d.accounts.push({ id: `acc_${m.id}`, rev: 0, kind: m.kind, label: null, identity: null, owner: { who: "unknown" } });
+            d.runtimes.push({ ...localRuntime(m.kind, m.id), rev: 0, account: `acc_${m.id}`, aliases: [] });
+          }
+          return d;
+        });
+        return;
+      }
+      const { registry, report } = openRegistry(this.dir, dir);
+      this.registry = registry;
+      if (!report.already) for (const c of report.connections) this.log("connection", c.id, "is now", c.runtime, "of", c.account, c.verified ? "(verified)" : "(not verified)");
+      try {
+        const hosts = readHosts(dir);
+        if (hosts) registerHosts(registry, hosts);
+      } catch (e) {
+        this.log("discord hosts:", errText(e));
+      }
+      this.metas = metasOf(registry);
+      this.discord = this.o.discord?.(registry) ?? new DiscordHosts({ dir, registry, installDir: this.o.installDir ?? "", log: (...a) => this.log("discord:", ...a) });
+    } catch (e) {
+      // never written over, and never worked around for Discord: the others go on as the file says
+      this.registryBroken = true;
+      this.log("connections registry:", errText(e));
+      this.metas = loadConnections(this.dir).filter((m) => m.kind !== "discord");
+      this.registry = new Registry(null);
+      for (const m of this.metas) {
+        this.registry.addRuntime(localRuntime(m.kind, m.id));
+        for (const x of [m.section, ...(m.also ?? [])]) this.registry.addUse(placeOf(x), this.registry.accountOf(m.id)!.id);
+      }
+    }
+  }
+
+  /** Changes the registry, then opens and stops what that changed. Stopping signs nothing out and deletes nothing. */
+  private async changeConnections(fn: (r: Registry) => void): Promise<void> {
+    if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
+    fn(this.registry);
+    const metas = metasOf(this.registry);
+    const gone = this.metas.filter((m) => !metas.some((x) => x.id === m.id));
+    const added = metas.filter((m) => !this.metas.some((x) => x.id === m.id));
+    this.metas = metas;
+    writeMirror(this.dir, metas);
+    const stopping = gone.map((m) => {
+      const c = this.conns.get(m.id);
+      this.conns.delete(m.id);
+      this.slices.delete(m.id);
+      this.ready.delete(m.id);
+      return c?.stop().catch(() => {});
+    });
+    await Promise.all(stopping);
+    for (const m of added) {
+      this.slices.set(m.id, emptySlice());
+      this.open(m);
+    }
+    this.trackedKey = "";
+    this.retrack();
+    this.changed(false);
+  }
+
   /** A connection's conversations from its cache file, without starting it (offline: the screenshot rig). */
   private cachedConvos(m: ConnMeta): Record<string, Conversation> {
-    const name = m.kind === "discord" ? (m.id === "stores" ? "discord-cache.json" : m.id === "spokpay" ? "discord-cache-spokpay.json" : `discord-cache-${m.id}.json`) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" ? `instagram-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
+    const name = m.kind === "discord" ? discordCacheFile(m.id) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" ? `instagram-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
     try {
       const raw = JSON.parse(readFileSync(join(this.dir, name), "utf8")) as { conversations?: Record<string, Conversation>; chats?: Record<string, Message[]> };
       const out: Record<string, Conversation> = {};
@@ -216,6 +317,7 @@ export class PersonsService {
     this.flush();
     this.file.close();
     await Promise.all([...this.conns.values()].map((c) => c.stop().catch(() => {})));
+    this.discord?.stop();
   }
 
   /** Writes data.json now (Hub quitting). */
@@ -386,9 +488,11 @@ export class PersonsService {
       this.patch(m.id, (s) => ({ ...s, state: { status: "signed-out", me: null, gateway: "down", error: `${KIND_LABEL[m.kind]} isn't available in this build` } }));
       return;
     }
+    const a = m.kind === "discord" ? this.registry.accountOf(m.id) : undefined;
     const conn = f({
       ...m,
       dir: this.dir,
+      ...(a?.identity ? { discord: { me: { id: a.identity.value, username: a.identity.username ?? "", name: a.label ?? a.identity.username ?? "Discord" }, client: this.discord?.client(a.id) ?? null } } : {}),
       emit: (ev) => this.onEvent(m.id, ev),
       log: (...a) => this.log(`${m.kind}[${m.id}]`, ...a),
       openExternal: (url) => this.o.openExternal?.(url),
@@ -410,21 +514,47 @@ export class PersonsService {
     );
   }
 
+  /** Sign-ins that turned out to be someone else than their account's pinned identity: nothing is read nor sent on them. */
+  private blocked = new Set<string>();
+
+  /** Who a sign-in turns out to be is pinned the first time; someone else later blocks the account. */
+  private pinned(id: string, st: ConnState): ConnState {
+    const m = this.metas.find((x) => x.id === id);
+    if (st.status !== "connected" || !st.me || !m || m.kind === "discord" || this.registryBroken) return st;
+    const value = m.kind === "whatsapp" ? (st.me.username.replace(/\D/g, "") || "") : m.kind === "gmail" ? st.me.id.toLowerCase() : st.me.id;
+    if (!value) return st;
+    try {
+      if (this.registry.sawIdentity(id, { value, username: st.me.username || value })) {
+        this.blocked.delete(id);
+        return st;
+      }
+    } catch (e) {
+      this.log("identity not saved", id, errText(e));
+      return st;
+    }
+    this.blocked.add(id);
+    return { ...st, status: "signed-out", gateway: "down", error: "It's signed in to another account than before, so it isn't used" };
+  }
+
   private onEvent(id: string, ev: ConnEvent): void {
     if (this.stopped) return;
     if (ev.type === "state") {
+      const state = this.pinned(id, ev.state);
       const was = this.slices.get(id)?.state.status;
-      this.patch(id, (s) => ({ ...s, state: ev.state }));
-      if (ev.state.status === "connected" && was !== "connected") {
+      this.patch(id, (s) => ({ ...s, state }));
+      if (state.status === "connected" && was !== "connected") {
         this.trackedKey = "";
         this.retrack();
       }
+    } else if (this.blocked.has(id)) {
+      // another account's: none of it is this one's
     } else if (ev.type === "messages") {
       const before = this.slices.get(id)?.convos[ev.peerId];
       this.patch(id, (s) => {
         const t = ev.messages.some((x) => !x.fromMe) && s.typing[ev.peerId] ? without(s.typing, ev.peerId) : s.typing;
         return { ...s, typing: t, convos: { ...s.convos, [ev.peerId]: mergeMessages(s.convos[ev.peerId], ev.messages) } };
       });
+      this.arrived(id, ev.peerId, ev.messages);
       this.wake();
       if (this.ready.has(id) && this.incoming.size > 0) this.announce(id, ev.peerId, before, ev.messages);
     } else if (ev.type === "typing") {
@@ -442,20 +572,11 @@ export class PersonsService {
         return presence === s.presence && lastSeen === s.lastSeen ? s : { ...s, presence, lastSeen };
       });
     } else if (ev.type === "users") {
-      this.applyUsers(ev.users);
-    } else if (ev.type === "relations") {
-      this.patch(id, (s) => {
-        const r: Record<string, Relation> = ev.all ? {} : { ...s.relations };
-        for (const [k, v] of Object.entries(ev.relations)) {
-          if (v) r[k] = v;
-          else delete r[k];
-        }
-        return { ...s, relations: r };
-      });
+      this.applyUsers(ev.users, id);
     }
   }
 
-  private applyUsers(users: ChannelUser[]): void {
+  private applyUsers(users: ChannelUser[], connId: string): void {
     const byId = new Map(users.map((u) => [u.id, u]));
     this.update((d) => {
       let changed = false;
@@ -480,7 +601,9 @@ export class PersonsService {
       return changed ? { ...d, people } : d;
     });
     // someone waited for by username (checkAwaited told the connections which)
+    const m = this.metas.find((x) => x.id === connId);
     for (const p of this.data?.people ?? []) {
+      if (!m || ![...personSections(p), ...(p.carried ?? [])].some((x) => serves(m, x))) continue;
       const u = awaitsDiscord(p) ? exactUser(users, p.discordUsername!) : null;
       if (u) this.adoptDiscord(p.id, p.discordUsername!, u);
     }
@@ -500,56 +623,18 @@ export class PersonsService {
     });
   }
 
-  /** The connected Discords to find someone on: those serving their sections first, then the others (usernames are global). */
-  private discordsFor(p: Person): Connection[] {
+  /**
+   * The account of `p`'s username among the people the Discords of their sections have already seen. Nothing is asked of
+   * Discord, and no other account is looked in.
+   */
+  knownDiscord(p: Person): ChannelUser | null {
     const mine = [...personSections(p), ...(p.carried ?? [])];
-    const all = this.connectedOf("discord");
-    const own = (c: ConnView): boolean => mine.some((s) => serves(c, s));
-    return [...all.filter(own), ...all.filter((c) => !own(c))].map((c) => this.conns.get(c.id)).filter((c): c is Connection => !!c);
-  }
-
-  /** The account of `p`'s username among those the connections have already seen; nothing is asked of Discord. */
-  private knownDiscord(p: Person): ChannelUser | null {
-    for (const c of this.discordsFor(p)) {
-      const u = c.known?.(p.discordUsername ?? "");
+    for (const m of this.metas) {
+      if (m.kind !== "discord" || !mine.some((s) => serves(m, s))) continue;
+      const u = this.conns.get(m.id)?.known?.(cleanUsername(p.discordUsername ?? ""));
       if (u) return u;
     }
     return null;
-  }
-
-  /**
-   * The account with exactly `p`'s username: one already seen, else looked up on each Discord in turn (each with its
-   * own pace). `tried`: a lookup answered. Never throws; nothing is saved (adoptDiscord does).
-   */
-  async findDiscord(p: Person): Promise<{ user: ChannelUser | null; tried: boolean }> {
-    const name = cleanUsername(p.discordUsername ?? "");
-    if (!name) return { user: null, tried: false };
-    const known = this.knownDiscord(p);
-    if (known) return { user: known, tried: true };
-    let tried = false;
-    for (const c of this.discordsFor(p)) {
-      if (this.stopped) break;
-      try {
-        const user = exactUser((await c.lookup(name)).matches, name);
-        tried = true;
-        if (user) return { user, tried };
-      } catch {
-        // offline or paced: the next one, or the next round
-      }
-    }
-    return { user: null, tried };
-  }
-
-  /** findDiscord within the time a save may wait; `late` is the rest of it when that wasn't enough (null: it was). */
-  async findDiscordSoon(p: Person): Promise<{ user: ChannelUser | null; late: Promise<ChannelUser | null> | null }> {
-    const find = this.findDiscord(p).then((r) => r.user);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const slow = new Promise<"slow">((resolve) => {
-      timer = setTimeout(() => resolve("slow"), this.o.discordWaitMs ?? DISCORD_WAIT_MS);
-    });
-    const got = await Promise.race([find, slow]);
-    clearTimeout(timer);
-    return got === "slow" ? { user: null, late: find } : { user: got, late: null };
   }
 
   /**
@@ -574,7 +659,7 @@ export class PersonsService {
   private checkAwaited(): void {
     const waiting = (this.data?.people ?? []).filter(awaitsDiscord);
     const names = [...new Set(waiting.map((p) => cleanUsername(p.discordUsername!).toLowerCase()))].sort();
-    const key = JSON.stringify([names, waiting.map((p) => p.id), this.connectedOf("discord").map((c) => c.id)]);
+    const key = JSON.stringify([names, waiting.map((p) => [p.id, personSections(p)]), this.metas.filter((m) => m.kind === "discord"), this.connectedOf("discord").map((c) => c.id)]);
     if (key === this.awaitedKey) return;
     this.awaitedKey = key;
     for (const c of this.conns.values()) c.waitFor?.(names);
@@ -649,7 +734,10 @@ export class PersonsService {
   views(): ConnView[] {
     return this.metas.map((m) => {
       const s = this.slices.get(m.id) ?? emptySlice();
-      return { ...m, ...s, label: `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`, connected: s.state.status === "connected" };
+      const a = this.registry.accountOf(m.id);
+      // a Discord account is named for itself: several sections may use it
+      const label = m.kind === "discord" && a?.identity?.username ? `${KIND_LABEL[m.kind]} (${accountLabel(a)})` : `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`;
+      return { ...m, ...s, account: a?.id ?? "", label, connected: s.state.status === "connected" };
     });
   }
 
@@ -657,16 +745,106 @@ export class PersonsService {
     return this.views().find((v) => v.id === id);
   }
 
+  /** "Discord · Ana · @ana": whose account a connection is, whatever its state. */
+  accountName(id: string): string {
+    const a = this.registry.accountOf(id);
+    return a ? `${KIND_LABEL[a.kind]} · ${accountLabel(a)}` : "";
+  }
+
+  /** A connection by its id, or by one that was merged into it. */
+  idNow(id: string): string {
+    return this.registry.runtime(id)?.id ?? id;
+  }
+
+  // ---------- accounts and the sections that use them ----------
+
+  /** Hub's accounts of a kind, for a section's picker: each one, how it is, and whether the section uses it. */
+  async accountsFor(section: SectionId, kind: ChannelKind): Promise<AccountInfo[]> {
+    const uses = this.registry.usesIn(placeOf(section), kind);
+    return Promise.all(
+      this.registry.accounts(kind).map(async (a): Promise<AccountInfo> => {
+        const runtimes = this.registry.runtimes(a.id);
+        const v = this.views().find((x) => x.account === a.id);
+        const status = await this.accountStatus(a, v);
+        return {
+          id: a.id,
+          kind,
+          label: accountLabel(a),
+          username: a.identity?.username ?? null,
+          owner: a.owner.who === "person" ? a.owner.name : a.owner.who === "me" ? "me" : "unknown",
+          ready: status.ready,
+          note: status.note,
+          used: uses.some((u) => u.account === a.id),
+          default: uses.some((u) => u.account === a.id && u.default),
+          sections: this.registry.usesOf(a.id).filter((u) => u.place.type === "persons").map((u) => u.place.id as SectionId),
+          runtimes: runtimes.map((r) => r.id),
+          canSignIn: kind === "discord" && isMine(a) && status.host === "login",
+        };
+      }),
+    );
+  }
+
+  private async accountStatus(a: Account, v: ConnView | undefined): Promise<{ ready: boolean; note: string; host?: HostStatus["state"] }> {
+    if (a.kind === "discord") {
+      const host = v?.state.host;
+      if (v && host) return { ready: host === "ready", note: v.state.error ?? "", host };
+      const c = this.discord?.client(a.id);
+      const s = c ? await c.status() : { state: "setup" as const, note: noteOf("setup") };
+      return { ready: s.state === "ready", note: s.note, host: s.state };
+    }
+    if (!v) return { ready: false, note: "Not used anywhere" };
+    return { ready: v.connected, note: v.connected ? "" : (v.state.error ?? "Signed out") };
+  }
+
+  /** The section uses that account from now on (`instead` of another one there). No sign-in, no new session. */
+  async addUse(section: SectionId, account: string, o: { instead?: string; runtime?: string } = {}): Promise<void> {
+    await this.changeConnections((r) => r.addUse(placeOf(section), account, o));
+    this.log("account used", section, account, o.instead ? `instead of ${o.instead}` : "");
+  }
+
+  /** The section doesn't use that account any more. It stays signed in, with its chats, wherever else it's used. */
+  async removeUse(section: SectionId, account: string): Promise<void> {
+    await this.changeConnections((r) => r.removeUse(placeOf(section), account));
+    this.log("account not used any more", section, account);
+  }
+
+  /** The section's account of that kind when none is named. */
+  async setDefault(section: SectionId, account: string): Promise<void> {
+    await this.changeConnections((r) => r.setDefault(placeOf(section), account));
+  }
+
+  /** The sign-in page's picture (the user's own Discord account, at its sign-in page): given to whoever asked, kept nowhere. */
+  async signInPicture(account: string): Promise<{ data: string; mime: string }> {
+    const a = this.registry.account(account);
+    const c = a && !a.removed && isMine(a) ? this.discord?.client(a.id) : null;
+    if (!c) throw new Error("Only your own account can be signed in from Hub");
+    try {
+      return await c.signInPicture();
+    } catch (e) {
+      throw new Error(hostFailure(e).error);
+    }
+  }
+
+  /** How that account's Discord is now (its status alone). */
+  async discordStatus(account: string): Promise<HostStatus> {
+    return (await this.discord?.client(account)?.status(true)) ?? { state: "setup", note: noteOf("setup") };
+  }
+
+  /** The connection a section uses: its default, or exactly `account`; throws why there's none. Never another one. */
+  connFor(section: SectionId, kind: ChannelKind, account?: string): ConnView {
+    const r: Runtime = this.registry.resolve(placeOf(section), kind, account ?? null).runtime;
+    const v = this.view(r.id);
+    if (!v) throw new Error("That connection is gone");
+    return v;
+  }
+
+  /** A new sign-in for a section (Gmail, WhatsApp, Instagram). Discord's accounts are chosen, not signed in to here. */
   async addConnection(section: SectionId, kind: ChannelKind): Promise<ConnMeta> {
-    const m: ConnMeta = { id: `${section}-${kind}-${randomBytes(3).toString("hex")}`, kind, section };
-    this.metas = neobuxShares([...this.metas, m]);
-    saveConnections(this.dir, this.metas);
-    this.slices.set(m.id, emptySlice());
-    this.open(m);
-    this.changed(false);
-    const c = this.conns.get(m.id);
-    if (c) void c.connect().then((st) => this.patch(m.id, (s) => ({ ...s, state: st })), (e) => this.log("connect failed", errText(e)));
-    return m;
+    if (kind === "discord") throw new Error("Choose one of the Discord accounts on the MacBook");
+    const id = `${section}-${kind}-${randomBytes(3).toString("hex")}`;
+    await this.changeConnections((r) => r.addUse(placeOf(section), r.addRuntime(localRuntime(kind, id)).id));
+    this.connect(id);
+    return this.metas.find((m) => m.id === id)!;
   }
 
   /** Instagram: the session pasted from a browser's cookies (sessionid=…; ds_user_id=…), checked before it's kept. */
@@ -699,11 +877,8 @@ export class PersonsService {
     let r: { id: string; username: string; displayName?: string; avatar?: string | null; photo?: string };
     if (kind === "gmail") r = await resolveContact(kind, handle, async () => ({ matches: [] }));
     else {
-      const all = this.views().filter((v) => v.kind === kind);
-      const views = all.filter((v) => serves(v, section));
-      // the section's own connection first; else any of that kind (only to find who they are)
-      const conn = views.find((v) => v.connected) ?? all.find((v) => v.connected) ?? views[0] ?? all[0];
-      if (!conn) throw new Error(`No ${KIND_LABEL[kind]} connection in ${where}`);
+      // the section's own account, never another one's
+      const conn = this.connFor(section, kind);
       if (!conn.connected) throw new Error(`${KIND_LABEL[kind]} isn't connected${conn.state.error ? `: ${conn.state.error}` : ""}`);
       const c = this.conns.get(conn.id);
       if (!c) throw new Error("That connection is gone");
@@ -792,39 +967,41 @@ export class PersonsService {
     );
   }
 
-  async removeConnection(id: string): Promise<void> {
+  /**
+   * The user's own "Sign out" (Gmail, WhatsApp, Instagram): the provider's sign-out, and its session, cache and record
+   * go. Nothing else calls it: taking an account off a section is removeUse. Never Discord's.
+   */
+  async signOut(id: string): Promise<void> {
     const c = this.conns.get(id);
-    this.conns.delete(id);
-    this.metas = neobuxShares(this.metas.filter((m) => m.id !== id));
-    this.slices.delete(id);
-    saveConnections(this.dir, this.metas);
-    this.changed(false);
-    if (c) {
-      await c.disconnect().catch(() => {});
-      await c.stop().catch(() => {});
-    }
+    const m = this.metas.find((x) => x.id === id);
+    if (!c || !m) throw new Error("That connection is gone");
+    if (m.kind === "discord") throw new Error("Hub doesn't sign Discord out: that's done in Discord on the MacBook");
+    if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
+    await c.disconnect().catch((e) => this.log("sign-out failed", id, errText(e)));
+    await this.changeConnections((r) => r.dropRuntime(id));
   }
 
   /** Signs out and forgets the session; the connection stays in its section, signed out (Instagram's way). */
   async disconnect(id: string): Promise<void> {
     const c = this.conns.get(id);
     if (!c) return;
+    if (c.kind === "discord") throw new Error("Hub doesn't sign Discord out: that's done in Discord on the MacBook");
     const st = await c.disconnect();
     this.patch(id, (s) => ({ ...s, state: st }));
   }
 
   connect(id: string): void {
     const c = this.conns.get(id);
-    if (c) void c.connect().then((st) => this.patch(id, (s) => ({ ...s, state: st })), (e) => this.log("connect failed", errText(e)));
+    if (c) void c.connect().then((st) => this.patch(id, (s) => ({ ...s, state: this.pinned(id, st) })), (e) => this.log("connect failed", errText(e)));
   }
 
-  /** The sign-in dialog was closed: Discord stops its QR code; a WhatsApp link never made is removed (Person Hub's way). */
+  /** The sign-in dialog was closed: a WhatsApp link never made is removed (Person Hub's way). */
   async cancelSignIn(id: string): Promise<void> {
     const c = this.conns.get(id);
     const v = this.view(id);
     if (!c || !v || v.state.status !== "signing-in") return;
     if (c.cancelSignIn) c.cancelSignIn();
-    else if (v.kind === "whatsapp") await this.removeConnection(id);
+    else if (v.kind === "whatsapp") await this.signOut(id);
   }
 
   reconnect(id: string): void {
@@ -833,24 +1010,10 @@ export class PersonsService {
     if (c && f) void f.call(c).then((st) => this.patch(id, (s) => ({ ...s, state: st })), (e) => this.log("reconnect failed", errText(e)));
   }
 
-  /** A Discord connection to look people up with: the section's connected one, else any connected one. */
-  discordFor(section?: SectionId | null): ConnView | undefined {
-    const d = this.views().filter((c) => c.kind === "discord");
-    const mine = (c: ConnView): boolean => !!section && serves(c, section);
-    return d.find((c) => mine(c) && c.connected) ?? d.find((c) => c.connected) ?? d.find(mine) ?? d[0];
-  }
-
   async lookup(connId: string, q: string): Promise<LookupResult> {
     const c = this.conns.get(connId);
     if (!c) throw new Error("That connection is gone");
     return c.lookup(q);
-  }
-
-  /** Connection.userOnce on exactly this connection (never another one instead). */
-  async userOnce(connId: string, id: string, before: () => Promise<void>): Promise<ChannelUser | null> {
-    const c = this.conns.get(connId);
-    if (!c?.userOnce) throw new Error("That connection can't look up a user ID");
-    return c.userOnce(id, before);
   }
 
   async loadHistory(connId: string, peer: string, before?: string): Promise<number> {
@@ -883,7 +1046,13 @@ export class PersonsService {
 
   private async deliver(m: ConnMeta, pid: string, key: string, item: Outgoing): Promise<SendResult> {
     const c = this.conns.get(m.id);
-    if (!c) return { ok: false, error: "That connection is gone" };
+    if (!c || this.blocked.has(m.id)) {
+      const error = c ? "It's signed in to another account than before, so nothing was sent" : "That account isn't used here any more, so nothing was sent";
+      this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? { ...x, status: "failed", error } : x)));
+      return { ok: false, error };
+    }
+    const before = (this.slices.get(m.id)?.convos[pid]?.messages ?? []).slice(-SENT_LOOKUP * 2).map((x) => x.id);
+    this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? { ...x, before } : x)));
     let r: SendResult;
     try {
       r = await c.send(pid, item.text, item.files, item.replyTo, item.subject);
@@ -895,18 +1064,36 @@ export class PersonsService {
       this.patch(m.id, (s) => ({ ...s, convos: { ...s.convos, [pid]: mergeMessages(s.convos[pid], [msg]) } }));
       this.setOut(m.id, pid, (l) => l.filter((x) => x.key !== key));
     } else if (r.ok) this.setOut(m.id, pid, (l) => l.filter((x) => x.key !== key));
-    else this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? { ...x, status: "failed", error: r.error ?? "Not sent", ...(r.open ? { open: r.open } : {}) } : x)));
-    if (r.ok) {
-      const ev: Sent = { connId: m.id, kind: m.kind, section: m.section, peer: pid, at: new Date().toISOString() };
-      for (const f of [...this.sentTo]) {
-        try {
-          f(ev);
-        } catch (e) {
-          this.log("sent listener failed", errText(e));
-        }
+    else this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? { ...x, status: "failed", error: r.error ?? "Not sent", ...(r.unsure ? { unsure: true } : {}) } : x)));
+    if (r.ok) this.tellSent(m, pid);
+    // its message may have come while the answer was awaited
+    else if (r.unsure) this.arrived(m.id, pid, this.slices.get(m.id)?.convos[pid]?.messages.slice(-SENT_LOOKUP) ?? []);
+    return r;
+  }
+
+  private tellSent(m: ConnMeta, peer: string): void {
+    const ev: Sent = { connId: m.id, kind: m.kind, section: m.section, peer, at: new Date().toISOString() };
+    for (const f of [...this.sentTo]) {
+      try {
+        f(ev);
+      } catch (e) {
+        this.log("sent listener failed", errText(e));
       }
     }
-    return r;
+  }
+
+  /** A message nobody knew had gone shows up in the chat: it went. */
+  private arrived(id: string, peer: string, messages: Message[]): void {
+    const m = this.metas.find((x) => x.id === id);
+    const unsure = (this.slices.get(id)?.outgoing[peer] ?? []).filter((o) => o.unsure && o.status === "failed");
+    const taken = new Set<string>();
+    for (const o of m ? unsure : []) {
+      const got = findSent(messages, { text: o.text, files: o.files?.length ?? 0, after: Date.parse(o.at), had: (x) => taken.has(x) || !!o.before?.includes(x) });
+      if (!got) continue;
+      taken.add(got.id);
+      this.setOut(id, peer, (l) => l.filter((x) => x.key !== o.key));
+      this.tellSent(m!, peer);
+    }
   }
 
   /** Hears every message that went out (a send or a retry that the platform took; never a failed one): Collector
@@ -938,18 +1125,6 @@ export class PersonsService {
     return r;
   }
 
-  /** Discord: sends `peer` a friend request (or accepts theirs) on that connection; on the user's click only. */
-  async addFriend(connId: string, peer: string): Promise<FriendResult> {
-    const c = this.conns.get(connId);
-    if (!c?.addFriend) return { ok: false, error: "Friend requests are Discord's only" };
-    if (!this.view(connId)?.connected) return { ok: false, error: "Connect Discord first" };
-    try {
-      return await c.addFriend(peer);
-    } catch (e) {
-      return { ok: false, error: errText(e) };
-    }
-  }
-
   retry(personId: string, connId: string, key: string, peer?: string): void {
     const p = this.person(personId);
     const m = this.metas.find((x) => x.id === connId);
@@ -959,7 +1134,7 @@ export class PersonsService {
     if (!item) return;
     const next: Outgoing = { ...item, status: "sending", at: new Date().toISOString() };
     delete next.error;
-    delete next.open;
+    delete next.unsure;
     this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? next : x)));
     void this.deliver(m, pid, key, next);
   }
@@ -1013,10 +1188,10 @@ export class PersonsService {
   /** An attachment's bytes on disk (downloaded through the connection of its kind). */
   async fetchAttachment(url: string, name: string, connId?: string): Promise<string | null> {
     const kind: ChannelKind = url.startsWith("chmail:") ? "gmail" : url.startsWith("chwa:") ? "whatsapp" : /^https:\/\/[^/]*(cdninstagram\.com|fbcdn\.net)\//.test(url) ? "instagram" : "discord";
-    const views = this.views();
-    const cid = connId?.split(":")[0];
-    const c = (cid ? views.find((x) => x.id === cid) : undefined) ?? views.find((x) => x.kind === kind && x.connected) ?? views.find((x) => x.kind === kind);
-    const conn = c ? this.conns.get(c.id) : undefined;
+    // through the connection whose message has it, never another one's
+    const named = connId ? this.idNow(connId.split(":")[0]!) : undefined;
+    const c = named ? this.view(named) : this.views().find((x) => x.kind === kind && Object.values(x.convos).some((v) => v.messages.some((m) => m.attachments?.some((a) => a.url === url) || m.reply?.attachment?.url === url)));
+    const conn = c?.kind === kind ? this.conns.get(c.id) : undefined;
     if (!conn?.fetchAttachment) return this.o.offline ? this.offlineFile(url, name) : null;
     return conn.fetchAttachment(url, name);
   }
@@ -1084,8 +1259,8 @@ export class PersonsService {
    *  one the composer sends on by default (where their latest message came in). */
   chatChoices(p: Person, section: SectionId | null): { choices: ChatRef<ConnView>[]; current: ChatRef<ConnView> | undefined } {
     const views = this.views();
-    let choices = chatsFor(p, views, section);
-    if (!choices.length) choices = chatsFor(p, views, null);
+    // only the accounts this section uses (and those of the sections they were moved out of), never another section's
+    const choices = chatsFor(p, views, section);
     // the section's own account first: chats carried from a section they were moved out of only when it has none
     const own = section ? choices.filter((c) => serves(c.conn, section)) : [];
     return { choices, current: defaultChat(p, own.length ? own : choices, this.data?.readSince) };
@@ -1143,79 +1318,15 @@ export class PersonsService {
     return this.views().filter((c) => c.kind === kind && c.connected);
   }
 
-  private async refreshProfiles(): Promise<void> {
-    if (this.stopped || !this.connectedOf("discord").length || !this.data) return;
-    for (const p of this.data.people) for (const i of p.identities ?? []) {
-      if (this.stopped) return;
-      if (i.kind !== "discord" || (i.profileAt && Date.now() - Date.parse(i.profileAt) < 24 * 3600_000)) continue;
-      const v0 = this.connectedOf("discord");
-      const cv = v0.find((x) => x.section === i.section) ?? v0[0];
-      const c = cv ? this.conns.get(cv.id) : undefined;
-      if (!c) break;
-      let v: ChannelUser | null = null;
-      try {
-        v = await c.user(i.value);
-      } catch {
-        continue;
-      }
-      const at = new Date().toISOString();
-      this.updatePerson(p.id, (x) => ({
-        ...x,
-        identities: (x.identities ?? []).map((y) => {
-          if (y.kind !== "discord" || y.value !== i.value) return y;
-          const n = { ...y, profileAt: at };
-          if (v) {
-            n.username = v.username;
-            n.avatar = v.avatar ?? null;
-            if (v.globalName) n.displayName = v.globalName;
-            else delete n.displayName;
-          }
-          return n;
-        }),
-      }));
-      await sleep(1500);
-    }
-    for (const p of staleProfiles(this.data?.people ?? []).slice(0, 40)) {
-      if (this.stopped) return;
-      if (!p.discordId) {
-        const r = await this.findDiscord(p);
-        if (!(r.user && this.adoptDiscord(p.id, p.discordUsername ?? "", r.user)) && r.tried) {
-          const at = new Date().toISOString();
-          this.updatePerson(p.id, (x) => (!x.discordId && x.discordUsername === p.discordUsername ? { ...x, profileAt: at } : x));
-        }
-        await sleep(1500);
-        continue;
-      }
-      let u: ChannelUser | null = null;
-      let tried = false;
-      for (const a of this.connectedOf("discord")) {
-        if (u) break;
-        const c = this.conns.get(a.id);
-        if (!c) continue;
-        tried = true;
-        try {
-          u = await c.user(p.discordId);
-        } catch {
-          // offline or paced: next round
-        }
-      }
-      if (tried) {
-        const at = new Date().toISOString();
-        const found = u;
-        // (their id may have been changed meanwhile: this was the old account)
-        this.updatePerson(p.id, (x) => (x.discordId !== p.discordId ? x : found ? applyDiscordUser(x, found, at) : { ...x, profileAt: at }));
-      }
-      await sleep(1500);
-    }
-  }
-
   private async refreshPhotos(): Promise<void> {
-    const g = this.connectedOf("gmail")[0];
-    const c = g ? this.conns.get(g.id) : undefined;
-    if (this.stopped || !g || !c || !this.data) return;
-    const contacts = !!g.state.contacts;
-    for (const p of this.data.people.filter((x) => photoStale(x, contacts)).slice(0, 40)) {
+    if (this.stopped || !this.data) return;
+    // each person's, on a Gmail their own sections use
+    const gmailOf = (p: Person): ConnView | undefined => this.views().find((v) => v.kind === "gmail" && v.connected && personSections(p).some((s) => serves(v, s)));
+    for (const p of this.data.people.filter((x) => photoStale(x, !!gmailOf(x)?.state.contacts)).slice(0, 40)) {
       if (this.stopped) return;
+      const g = gmailOf(p);
+      const c = g ? this.conns.get(g.id) : undefined;
+      if (!c) continue;
       let photo: string | undefined;
       let searched = false;
       try {

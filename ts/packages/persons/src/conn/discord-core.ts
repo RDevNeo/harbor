@@ -2,7 +2,7 @@
 // upload/attachment rules of its shell/files.cjs): no network, so the unit tests load it.
 import { embedTexts, slimEmbeds } from "../model/embeds.ts";
 import { cleanName, mentionTokens } from "../model/richtext.ts";
-import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, PresenceStatus, Relation, ReplyRef } from "../model/types.ts";
+import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, ReplyRef } from "../model/types.ts";
 
 const CDN = "https://cdn.discordapp.com";
 
@@ -64,20 +64,6 @@ export function stickerAttachment(s: RawSticker): Attachment | null {
   if (!s.id || s.format_type === 3) return null;
   const ext = s.format_type === 4 ? "gif" : "png";
   return { name: `${s.name || "sticker"}.${ext}`, url: `https://media.discordapp.net/stickers/${s.id}.${ext}?size=160`, type: `image/${ext}`, width: 160, height: 160 };
-}
-
-export interface RawChannel {
-  id?: string;
-  type?: number;
-  recipient_ids?: string[];
-  recipients?: RawUser[];
-  last_message_id?: string | null;
-}
-
-export interface RawPresence {
-  user_id?: string;
-  user?: { id?: string };
-  status?: string;
 }
 
 /** A user without its picture URL (what the connection keeps; `withAvatar` adds the URL). */
@@ -161,27 +147,6 @@ function withEmbeds(m: Message, raw: unknown, off: boolean): Message {
   const embeds = slimEmbeds(raw);
   // (one with nothing to draw still says there's something: "(embed)")
   return { ...rest, ...(!rest.content && Array.isArray(raw) && raw.length ? { embed: true } : {}), ...(embeds.length ? { embeds } : {}) };
-}
-
-/**
- * A MESSAGE_UPDATE on the message kept. It's often partial (a link's embeds coming in carry nothing else): only what
- * it says changes.
- */
-export function updateMessage(prev: Message, m: RawMessage, meId: string | null | undefined, nameOf?: NameOf): Message {
-  const snap = m.message_snapshots?.[0]?.message ?? null;
-  let next: Message = { ...prev };
-  // a forward's own content and embeds are empty: what's shown is its snapshot's
-  if (m.content !== undefined && m.content !== null && (m.content || !prev.forwarded)) next.content = String(m.content);
-  if (m.edited_timestamp) next.edited = true;
-  const off = m.flags !== undefined ? ((m.flags ?? 0) & NO_EMBEDS) !== 0 : !!prev.embedsOff;
-  const embeds = Array.isArray(m.embeds) && (m.embeds.length || !prev.forwarded) ? m.embeds : Array.isArray(snap?.embeds) ? snap.embeds : null;
-  if (off || embeds) next = withEmbeds(next, embeds, off);
-  else {
-    delete next.embedsOff;
-    if (next.embeds && !next.content) next.embed = true;
-    else delete next.embed;
-  }
-  return renamed(next, meId, nameOf, m.mentions ?? snap?.mentions);
 }
 
 /** A copy of a message that came without the embeds Discord made meanwhile (the answer to a send arrives after the
@@ -280,9 +245,6 @@ export function cmpId(a: string | null | undefined, b: string | null | undefined
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/** A nonce / snowflake for "now" (what the client sends with a message). */
-export const nowSnowflake = (now = Date.now()): string => ((BigInt(now) - DISCORD_EPOCH) << 22n).toString();
-
 export const isSnowflake = (s: unknown): s is string => typeof s === "string" && /^\d{15,21}$/.test(s);
 
 /** A username query as typed: "@Name", "name#1234", spaces. */
@@ -324,47 +286,6 @@ export function rankUsers<U extends { id: string; username: string; globalName: 
     if (res.length >= limit) break;
   }
   return res;
-}
-
-export interface Pacer {
-  /** ms to wait before this send, and books the slot. */
-  reserve(): number;
-}
-
-/**
- * Gentle pacing for sends: a lone message goes right away; one that follows another closely waits a
- * human-ish random gap. `now`/`random` are injectable for tests.
- */
-export function createPacer({ minGap = 1800, maxGap = 4200, now = () => Date.now(), random = Math.random }: { minGap?: number; maxGap?: number; now?: () => number; random?: () => number } = {}): Pacer {
-  let next = 0;
-  return {
-    reserve() {
-      const t = now();
-      const wait = Math.max(0, next - t);
-      next = t + wait + minGap + Math.round(random() * (maxGap - minGap));
-      return wait;
-    },
-  };
-}
-
-export interface Bucket {
-  take(n?: number): boolean;
-}
-
-/** Token bucket for gateway member searches (Discord allows ~120 gateway commands a minute). */
-export function createBucket({ capacity = 60, perMs = 60_000, now = () => Date.now() }: { capacity?: number; perMs?: number; now?: () => number } = {}): Bucket {
-  let tokens = capacity;
-  let at = now();
-  return {
-    take(n = 1) {
-      const t = now();
-      tokens = Math.min(capacity, tokens + ((t - at) / perMs) * capacity);
-      at = t;
-      if (tokens < n) return false;
-      tokens -= n;
-      return true;
-    },
-  };
 }
 
 export interface StoredConversation {
@@ -463,127 +384,6 @@ export function createConversations(max = 200): Conversations {
   };
 }
 
-/** The 1:1 DM partner of a private channel (gateway READY shapes: recipient_ids + users, or recipients). */
-export function dmPeer(channel: RawChannel | null | undefined, usersById?: Map<string, SlimUser>): { id: string; user: SlimUser | null | undefined } | null {
-  if (!channel || channel.type !== 1) return null;
-  const rid = channel.recipient_ids?.[0];
-  if (Array.isArray(channel.recipient_ids) && channel.recipient_ids.length === 1 && rid !== undefined) return { id: String(rid), user: usersById?.get(String(rid)) };
-  const r = channel.recipients?.[0];
-  if (Array.isArray(channel.recipients) && channel.recipients.length === 1 && r) return { id: String(r.id), user: slimUser(r) };
-  return null;
-}
-
-/** Parses the x-super-properties header (base64 JSON) without throwing. */
-export function decodeSuperProps(b64: unknown): Record<string, unknown> | null {
-  try {
-    const v: unknown = JSON.parse(Buffer.from(String(b64), "base64").toString("utf8"));
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-// ---------- presence ----------
-const STATUSES = new Set<string>(["online", "idle", "dnd", "offline", "invisible"]);
-
-/** A gateway presence object (deduped `user_id`, or `user.id`) as [userId, status], or null. */
-export function presenceEntry(x: RawPresence | null | undefined): [string, PresenceStatus] | null {
-  const uid = String(x?.user_id ?? x?.user?.id ?? "");
-  const st = x?.status;
-  return isSnowflake(uid) && st !== undefined && STATUSES.has(st) ? [uid, st as PresenceStatus] : null;
-}
-
-const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
-
-/**
- * Every presence a READY or READY_SUPPLEMENTAL payload carries: `presences` (friends and implicit
- * relationships) and `merged_presences` ({ friends: [...], guilds: [[...], ...] }). With the
- * PRIORITIZED_READY_PAYLOAD capability the merged ones only come in READY_SUPPLEMENTAL.
- */
-export function readyPresences(d: { presences?: unknown; merged_presences?: { friends?: unknown; guilds?: unknown } } | null | undefined): Map<string, PresenceStatus> {
-  const all = [...list<RawPresence>(d?.presences), ...list<RawPresence>(d?.merged_presences?.friends)];
-  for (const g of list<unknown>(d?.merged_presences?.guilds)) if (Array.isArray(g)) all.push(...(g as RawPresence[]));
-  const out = new Map<string, PresenceStatus>();
-  for (const x of all) {
-    const e = presenceEntry(x);
-    if (e) out.set(e[0], e[1]);
-  }
-  return out;
-}
-
-/** Friends (relationship type 1) from READY's relationships. */
-export function friendIds(relationships: unknown): Set<string> {
-  const out = new Set<string>();
-  for (const r of list<{ id?: string; user_id?: string; user?: { id?: string }; type?: number }>(relationships)) {
-    const id = String(r?.id ?? r?.user_id ?? r?.user?.id ?? "");
-    if (r?.type === 1 && isSnowflake(id)) out.add(id);
-  }
-  return out;
-}
-
-/**
- * GUILD_MEMBERS_CHUNK of a request with presences: each returned member's status (no presence entry
- * for a member = offline, as Discord only lists non-offline ones).
- */
-export function chunkPresences(d: { presences?: unknown; members?: unknown } | null | undefined): Map<string, PresenceStatus> {
-  const st = new Map<string, PresenceStatus>();
-  for (const x of list<RawPresence>(d?.presences)) {
-    const e = presenceEntry(x);
-    if (e) st.set(e[0], e[1]);
-  }
-  const out = new Map<string, PresenceStatus>();
-  for (const m of list<{ user?: { id?: string }; user_id?: string }>(d?.members)) {
-    const uid = String(m?.user?.id ?? m?.user_id ?? "");
-    if (isSnowflake(uid)) out.set(uid, st.get(uid) ?? "offline");
-  }
-  return out;
-}
-
-/** `list` in pieces of at most `n`. */
-export function chunk<T>(items: readonly T[], n: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n));
-  return out;
-}
-
-/**
- * Which guild to follow each person's presence in (gateway op 37 member subscriptions), given the
- * guilds each one shares with the account. Every person needs one guild only: guilds already used
- * (`current`, { guildId: [userIds] }) come first, then the ones that cover the most people, so the
- * subscription stays small. At most `perGuild` members per guild and `total` overall.
- * Returns { guildId: [userIds] } (current ones included).
- */
-export function planMemberSubscriptions(
-  guildsOf: Map<string, readonly string[]>,
-  current: Record<string, readonly string[]> = {},
-  { perGuild = 100, total = 300 }: { perGuild?: number; total?: number } = {},
-): Record<string, string[]> {
-  const plan: Record<string, string[]> = {};
-  let n = 0;
-  const placed = new Set<string>();
-  for (const [g, ids] of Object.entries(current)) {
-    plan[g] = [...ids];
-    for (const id of ids) {
-      placed.add(id);
-      n++;
-    }
-  }
-  const count = new Map<string, number>();
-  for (const [uid, gs] of guildsOf) if (!placed.has(uid)) for (const g of gs) count.set(g, (count.get(g) ?? 0) + 1);
-  const order = [...guildsOf.keys()].filter((u) => !placed.has(u));
-  for (const uid of order) {
-    if (n >= total) break;
-    const gs = [...(guildsOf.get(uid) ?? [])].filter((g) => (plan[g]?.length ?? 0) < perGuild);
-    if (!gs.length) continue;
-    gs.sort((a, b) => (plan[b] ? 1 : 0) - (plan[a] ? 1 : 0) || (count.get(b) ?? 0) - (count.get(a) ?? 0) || (a < b ? -1 : a > b ? 1 : 0));
-    const g = gs[0] as string;
-    (plan[g] ??= []).push(uid);
-    placed.add(uid);
-    n++;
-  }
-  return plan;
-}
-
 // ---------- files (Person Hub's shell/files.cjs, the parts Discord uses) ----------
 
 /** Discord's upload limit for accounts without Nitro, and our cap per message. */
@@ -635,11 +435,10 @@ export function checkUploads(files: readonly OutgoingFile[] | null | undefined):
   });
 }
 
-/** Attachment links that may be downloaded: Discord's CDN only (plus a test origin's host). */
-export function isAttachmentUrl(url: string, extraHost?: string | null): boolean {
+/** Attachment links that may be downloaded: Discord's CDN only. */
+export function isAttachmentUrl(url: string): boolean {
   try {
     const u = new URL(url);
-    if (extraHost && u.host === extraHost) return true;
     return u.protocol === "https:" && ["cdn.discordapp.com", "media.discordapp.net"].includes(u.hostname);
   } catch {
     return false;
@@ -660,66 +459,5 @@ export function attachmentFileName(url: string, name?: string | null): string {
   return `${id}-${safeFileName(name || base)}`;
 }
 
-/** A send Discord answered with a captcha: never solved nor retried in Hub; Discord's own app shows it. */
-export const CAPTCHA_SEND = "Discord wants a captcha. Open it in the Discord app.";
-/** A friend request Discord answered with a captcha: their profile opens in Discord's app, where the person adds them. */
-export const CAPTCHA_FRIEND = "Discord wants a captcha: finish adding them in the Discord app.";
-
-/** Errors Discord answers sends with, in the user's words. */
-export const SEND_ERRORS: Readonly<Record<number, string>> = {
-  50007: "Discord blocked it: you’re not friends and share no server. Add friend first.",
-  40002: "Discord wants this account verified first",
-  20026: "Discord flagged this account; open Discord",
-  40005: "The file is too big for Discord",
-  50006: "Discord says the message is empty",
-};
-
-/** A relationship's type in Discord's numbers (READY, RELATIONSHIP_ADD) as Persons says it; null = none. */
-export function relationOf(type: unknown): Relation | null {
-  return type === 1 ? "friend" : type === 2 ? "blocked" : type === 3 ? "incoming" : type === 4 ? "sent" : null;
-}
-
-/** Errors Discord answers a friend request with, in the user's words. */
-export const FRIEND_ERRORS: Readonly<Record<number, string>> = {
-  80000: "They don’t take friend requests from people they share no server with",
-  80001: "Discord didn’t send it: they don’t take requests from this account",
-  80003: "That’s this account",
-  80004: "Discord doesn’t know that user",
-  80007: "You’re already friends",
-  40002: "Discord wants this account verified first",
-  20026: "Discord flagged this account; open Discord",
-};
-
-/** X-Context-Properties of the web client's Add Friend on a user's profile (base64 JSON). */
-export const FRIEND_CONTEXT = btoa(JSON.stringify({ location: "User Profile" }));
-
-// ---------- the account's files (and Person Hub's session folder names, for the import) ----------
-
-/** The original two connections keep Person Hub's names, so their logins and caches carry over. */
-const ACCOUNTS: Readonly<Record<string, { partition: string; cache: string; client: string }>> = {
-  stores: { partition: "persist:discord", cache: "discord-cache.json", client: "discord-client.json" },
-  spokpay: { partition: "persist:discord-spokpay", cache: "discord-cache-spokpay.json", client: "discord-client-spokpay.json" },
-};
-
-/** Person Hub's names for a connection's session, cache and client-headers files. */
-export const discordFiles = (id: string): { partition: string; cache: string; client: string } =>
-  ACCOUNTS[id] ?? { partition: `persist:conn-${id}`, cache: `discord-cache-${id}.json`, client: `discord-client-${id}.json` };
-
-/** Person Hub's session (partition) of a connection ("persist:discord" for "stores"…): where the import reads its login. */
-export const partitionOf = (id: string): string => discordFiles(id).partition;
-
-/** That session's folder name under Person Hub's Partitions/ (without "persist:"). */
-export const partitionFolder = (id: string): string => partitionOf(id).replace(/^persist:/, "");
-
-/** What reading or getting a login gives (the token store, a QR sign-in). */
-export interface SessionResult {
-  token?: string;
-  superProps?: string | null;
-  locale?: string | null;
-  timezone?: string | null;
-  signedOut?: boolean;
-  cancelled?: boolean;
-  ok?: boolean;
-  error?: string;
-}
-
+/** A connection's cache of conversations (the original two keep Person Hub's names). */
+export const discordCacheFile = (id: string): string => (id === "stores" ? "discord-cache.json" : `discord-cache-${id}.json`);

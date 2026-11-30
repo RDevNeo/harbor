@@ -53,7 +53,7 @@ async function setup() {
 }
 
 describe("Personal over the API", () => {
-  it("is a section with the shared Stores Discord and its own Instagram (connections.json keeps both)", async () => {
+  it("is a section with the shared Stores Discord and its own Instagram (shared once, kept in the registry)", async () => {
     const { dir, call } = await setup();
     const st = (await call("GET", "state")).body as Record<string, any>;
     expect(st.lists.map((l: { id: string }) => l.id)).toEqual(["creators", "spokpay", "neobux", "personal"]);
@@ -62,8 +62,9 @@ describe("Personal over the API", () => {
     expect(conns[1]).toEqual(["spokpay", "spokpay", []]);
     expect(conns[2][1]).toBe("personal");
     const saved = JSON.parse(readFileSync(join(dir, "connections.json"), "utf8")).connections;
-    expect(saved[0]).toEqual({ id: "stores", kind: "discord", section: "stores", also: ["personal"] });
-    expect(saved[2].kind).toBe("instagram");
+    expect(saved.map((c: { kind: string }) => c.kind)).toEqual(["instagram"]);
+    const reg = JSON.parse(readFileSync(join(dir, "connections", "registry.json"), "utf8"));
+    expect(reg.uses.filter((u: { runtime: string }) => u.runtime === "stores").map((u: { place: { id: string } }) => u.place.id)).toEqual(["stores", "personal"]);
   });
 
   it("adds a Discord contact by username and shows their conversation in Personal", async () => {
@@ -135,7 +136,7 @@ describe("Personal over the API", () => {
     const r2 = (await call("POST", "contacts", { kind: "instagram", handle: "ana.s" })).body as Record<string, any>;
     expect(r2).toEqual({ ok: false, error: "Instagram isn't connected: Paste your Instagram session to connect" });
     const r3 = (await call("POST", "contacts", { kind: "whatsapp", handle: "+55 11 91234-5678" })).body as Record<string, any>;
-    expect(r3).toEqual({ ok: false, error: "No WhatsApp connection in Personal" });
+    expect(r3).toEqual({ ok: false, error: "No WhatsApp account is used here: choose one in the section's + menu." });
     expect((await call("POST", "contacts", { kind: "telegram", handle: "ana" })).status).toBe(400);
     const r4 = (await call("POST", "contacts", { kind: "gmail", handle: "not an email", section: "creators" })).body as Record<string, any>;
     expect(r4).toEqual({ ok: false, error: "That isn’t an email address" });

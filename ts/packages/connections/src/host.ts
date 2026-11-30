@@ -2,7 +2,8 @@
 // Headquarters' rules (its daemon's discord.ts): who's signed in is checked before each write, writes go one at a time,
 // and a write is never made again by itself.
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { lock } from "@harbor/os";
 import { Channel, HostError, machinesFile, OFFLINE, readMachine, sshCommand, type ChannelOptions, type RelayHost } from "./channel.ts";
 import { Pace, paceFile, Paced, type PaceKind } from "./pace.ts";
@@ -98,6 +99,11 @@ export class HostClient {
 
   /** This Hub is the one running this account (another Hub process on this PC may be); null when it isn't. */
   hold(): { release(): void } | null {
+    try {
+      mkdirSync(dirname(this.lockFile), { recursive: true, mode: 0o700 });
+    } catch {
+      // no folder, no lock: it isn't run
+    }
     return lock.hold(this.lockFile, false) ?? null;
   }
 

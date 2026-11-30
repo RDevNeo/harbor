@@ -1,14 +1,11 @@
 // The usernames of the Discord user IDs a lead has (its Reach, its contacts): kept beside them (`discord_names`, ID →
 // username), so the ID stays what a send, the sent-message matching and the CRM's import use, and shown in its place
-// (a username is what Discord's Add Friend takes). Filled only by POST v1/collector/discord-names. Never a guess.
+// (a username is what Discord's Add Friend takes). Filled from what Persons knows and by import
+// (POST v1/collector/discord-names, …/import), never by asking Discord. Never a guess.
 import type { CreatorRecord } from "./types.ts";
 
 const SNOWFLAKE = /^\d{17,20}$/;
 export const isUserId = (v: string): boolean => SNOWFLAKE.test(v);
-
-/** Pause between two requests, and the IDs in a row Discord may not know before a run stops. */
-export const LOOKUP_PAUSE_MS = 5_000;
-export const NOT_FOUND_MAX = 5;
 
 type Names = Pick<CreatorRecord, "discord_names">;
 
@@ -78,7 +75,7 @@ export interface DiscordNameResult {
   why: string;
 }
 
-/** The last (or current) run of POST discord-names. */
+/** A run that looked usernames up on Discord, as older Hubs did: kept as a record. */
 export interface DiscordNamesRun {
   running: boolean;
   startedAt: string;
@@ -105,12 +102,4 @@ export function parseNamesRun(raw: unknown): DiscordNamesRun | undefined {
   if (!raw || typeof raw !== "object" || !Array.isArray((raw as DiscordNamesRun).results)) return undefined;
   const r = raw as DiscordNamesRun;
   return r.running ? { ...r, running: false, endedAt: r.endedAt || new Date().toISOString(), stopped: r.stopped || "Interrupted: Hub restarted." } : r;
-}
-
-/** A refusal in full: "HTTP 403, code 20001: Only bots can use this endpoint". */
-export function lookupError(e: unknown): string {
-  const x = (e ?? {}) as { message?: unknown; status?: unknown; code?: unknown; captcha?: unknown };
-  const tags = [x.captcha ? "captcha" : "", typeof x.status === "number" && x.status ? `HTTP ${x.status}` : "", typeof x.code === "number" ? `code ${x.code}` : ""].filter(Boolean);
-  const msg = typeof x.message === "string" ? x.message : String(e);
-  return tags.length ? `${tags.join(", ")}: ${msg}` : msg;
 }

@@ -16,7 +16,7 @@ function view(over: Partial<AppsView> = {}): AppsView {
     googleBuiltin: () => false,
     googleClient: () => ({ id: "", secret: "" }),
     googleAccounts: () => [],
-    discordLine: (about: string) => ({ text: about, tone: 0 }),
+    discordLine: () => ({ text: "Off", tone: 0 }),
     whatsappLine: (about: string) => ({ text: about, tone: 0 }),
     locals: () => [
       { id: "discord", label: "Discord", found: false },
@@ -86,35 +86,21 @@ test("integrations lists a Google app's accounts, the first as the default when 
 test("integrations opens the form each kind of sign-in needs", () => {
   const forms = new Map<string, Form>([
     ["context7", { kind: "key" }],
-    ["discord", { kind: "discord" }],
     ["gmail", { kind: "google", clientId: "id", secret: "sec" }],
   ]);
   const d = data(view(), forms);
   expect([find(d, "context7")?.sub, find(d, "context7")?.form, find(d, "context7")?.action]).toEqual(["Paste an API key below", "key", "cancel-form"]);
-  expect([find(d, "discord")?.sub, find(d, "discord")?.form]).toEqual(["Read this first", "discord"]);
   expect(find(d, "gmail")).toMatchObject({ sub: "Add your Google OAuth client below", form: "google", client_id: "id", client_secret: "sec" });
 });
 
-test("integrations shows Discord's QR code, with no sign-in window button (Persons' QR sign-in only)", () => {
-  const d = find(data(view({ pending: (id) => (id === "discord" ? { qr: "https://discord.com/ra/abc" } : undefined) })), "discord");
-  expect(d).toMatchObject({ form: "discord-qr", has_qr: true, window_btn: false });
+test("Discord's card says its AI tools are off, with nothing to sign in to or out of", () => {
+  for (const signed of [false, true]) expect(find(data(view({ signedIn: () => signed })), "discord")).toMatchObject({ sub: "Off", action: "", action_text: "", form: "" });
+  expect(discord.card().text).toContain("Off for AI");
 });
 
 test("integrations shows Discord's trouble in amber", () => {
   const d = find(data(view({ discordLine: () => ({ text: "Repairing the tools for a new Discord\u{2026}", tone: 2 }) })), "discord");
   expect([d?.sub, d?.sub_tone]).toEqual(["Repairing the tools for a new Discord\u{2026}", 2]);
-});
-
-test("the Discord card's line, which the phone shows too: the agents' Persons connection", () => {
-  const about = "About";
-  const base = { connection: "stores", label: "Stores Discord", status: "connected", account: { id: "1", username: "ana", name: "Ana" }, error: null, qr: null };
-  expect(discord.cardLine(base, about)).toEqual({ text: "Signed in as Ana (Persons › Stores Discord)", tone: 0 });
-  expect(discord.cardLine({ ...base, connection: null }, about)).toEqual({ text: "About", tone: 0 });
-  expect(discord.cardLine({ ...base, status: "signing-in", account: null }, about).tone).toBe(1);
-  expect(discord.cardLine({ ...base, status: "connecting" }, about)).toEqual({ text: "Connecting (Persons › Stores Discord)…", tone: 1 });
-  const out = discord.cardLine({ ...base, status: "signed-out", account: null }, about);
-  expect(out.tone).toBe(2);
-  expect(out.text).toContain("Persons › Stores › + › Discord");
 });
 
 test("integrations lists errors and the local servers with what a click does", () => {
@@ -156,14 +142,12 @@ function rig() {
   return { calls, api, host, forms, act: (what: string, id: string, a = "", b = "") => integrationsAct(api, forms, host, what, id, a, b) };
 }
 
-test("integrations' Sign in opens a key form, Discord's warning or Google's client form, and signs the rest in at once", () => {
+test("integrations' Sign in opens a key form or Google's client form, and signs the rest in at once", () => {
   const r = rig();
   r.act("signin", "context7");
-  r.act("signin", "discord");
   r.act("signin", "gmail");
   r.act("signin", "github");
   expect(r.forms.get("context7")).toEqual({ kind: "key" });
-  expect(r.forms.get("discord")).toEqual({ kind: "discord" });
   expect(r.forms.get("gmail")).toEqual({ kind: "google", clientId: "saved", secret: "pw" });
   expect(r.forms.has("github")).toBe(false);
   expect(r.calls.filter((c) => c.startsWith("signIn"))).toEqual(["signIn github"]);
@@ -196,7 +180,6 @@ test("integrations' Add account asks for a client only when there is none to sig
 
 test("integrations' remaining buttons reach mcp and the host", () => {
   const r = rig();
-  r.act("discord-ok", "discord");
   r.act("make-default", "gmail", "b@example.test");
   r.act("signout-account", "gmail", "b@example.test");
   r.act("get-key", "context7");
@@ -207,7 +190,6 @@ test("integrations' remaining buttons reach mcp and the host", () => {
   r.act("harbors", "gmail");
   r.act("nope", "gmail");
   expect(r.calls.filter((c) => c !== "changed")).toEqual([
-    "signIn discord",
     "default gmail b@example.test",
     "signOutAccount gmail b@example.test",
     "open https://context7.com/dashboard",

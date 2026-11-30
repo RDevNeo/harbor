@@ -1,32 +1,49 @@
 // The `discord` app: its tool list, which calls go to Hub (a stand-in for the control socket's route) and which it
-// answers itself (the notebook, an attachment's bytes from Discord's CDN), and the card's line from Persons.
+// answers itself (the notebook, an attachment's bytes from Discord's CDN), and the gate in front of them: they're off.
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { type HubCall, call, cardLine, decode, fromDiscord, notes, phoneInfo, provide, sendFiles, serve, tools, available, signedIn, accountName } from "../src/discord.ts";
+import { type HubCall, call as gated, callTool as call, decode, fromDiscord, notes, OFF, phoneInfo, sendFiles, serve, tools } from "../src/discord.ts";
+import { TOOLS } from "../src/discordtools.ts";
+import { integrations, token } from "../src/apps.ts";
+import "../src/wire.ts";
 import type { Json } from "../src/discordjson.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "discord-app-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const TOOL_NAMES = [
-  "discord_status", "discord_view", "discord_screenshot", "discord_notes", "discord_onboarding", "discord_open", "discord_dms", "discord_send", "discord_history", "discord_search",
+  "discord_status", "discord_notes", "discord_dms", "discord_send", "discord_history", "discord_search",
   "discord_user_messages", "discord_stats", "discord_react", "discord_edit", "discord_delete", "discord_pins", "discord_threads", "discord_find_user", "discord_member", "discord_resolveMessage",
   "discord_attachment", "discord_dm_open", "discord_emoji", "discord_unread", "discord_ack", "discord_guilds", "discord_mute_guild", "discord_organize", "discord_leave", "discord_join", "discord_waitForMessage",
 ];
 
 const textOf = (r: Json): string => ((r as { content: { text?: string }[] }).content.find((c) => c.text !== undefined)?.text ?? "");
 
-test("the same 31 tools as before, with no page or browser left in their descriptions", () => {
-  const list = tools() as { name: string; description: string; inputSchema: { type: string } }[];
+test("the tools' schemas: no page, screen, sign-in, local path or fake typing in them", () => {
+  const list = TOOLS as { name: string; description: string; inputSchema: { type: string; properties: object } }[];
   expect(list.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
-  for (const t of list) {
-    expect(t.inputSchema.type).toBe("object");
-    expect(t.description).not.toMatch(/Vencord|webpack|MessageStore|Harbor/);
-  }
-  expect(list.find((t) => t.name === "discord_screenshot")?.description).toContain("has no page or screen");
+  for (const t of list) expect([t.inputSchema.type, "typing" in t.inputSchema.properties, "savePath" in t.inputSchema.properties]).toEqual(["object", false, false]);
+});
+
+test("off: every tool answers why, through the server too, and turns get it in place of any other Discord server", async () => {
+  for (const name of [...TOOL_NAMES, "discord_login", "anything"]) expect(await gated(name, { action: "recall" })).toEqual({ content: [{ type: "text", text: OFF }], isError: true });
+  expect((tools() as { name: string; description: string }[]).map((t) => [t.name, t.description])).toEqual([["discord_status", OFF]]);
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let out = "";
+  output.on("data", (d: Buffer) => void (out += d.toString()));
+  const done = serve(input, output);
+  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "discord_send", arguments: { channelId: "1", content: "x" } } })}\n`);
+  await Bun.sleep(20);
+  input.end();
+  await done;
+  expect(JSON.parse(out).result).toEqual({ content: [{ type: "text", text: OFF }], isError: true });
+  expect([integrations.discord!.signedIn(), await token("discord")]).toEqual([false, ""]);
+  await expect(integrations.discord!.login(new AbortController().signal, () => {})).rejects.toThrow("off for now");
+  expect(phoneInfo()).toMatchObject({ off: true, account: null, captcha: null, signin: { active: false, qr: null } });
 });
 
 test("the server answers initialize, tools/list, tools/call and ping", async () => {
@@ -47,7 +64,7 @@ test("the server answers initialize, tools/list, tools/call and ping", async () 
   await done;
   const byId = new Map(lines.map((l) => [l.id, l]));
   expect((byId.get(1)?.result as { serverInfo: { name: string }; instructions: string }).serverInfo.name).toBe("discord");
-  expect(((byId.get(2)?.result as { tools: unknown[] }).tools).length).toBe(31);
+  expect(((byId.get(2)?.result as { tools: unknown[] }).tools).length).toBe(1);
   expect(textOf(byId.get(3)?.result as Json)).toBe("ran discord_dms");
   expect(byId.get(4)?.result).toEqual({});
   expect((byId.get(5)?.error as { code: number }).code).toBe(-32601);
@@ -59,12 +76,12 @@ test("tool calls go to Hub's route; objects come back as sorted JSON, errors as 
     seen.push([tool, args, waitMs]);
     if (tool === "discord_dms") return { status: 200, body: { json: { total: 1, dms: [{ name: "Ana", channelId: "2" }] } } };
     if (tool === "discord_status") return { status: 200, body: { text: "Signed in as me" } };
-    if (tool === "discord_view") return { status: 200, body: { error: "No channel is open in this chat" } };
+    if (tool === "discord_search") return { status: 200, body: { error: "No channel is open in this chat" } };
     return { status: 503, body: { error: "Persons is starting" } };
   };
   expect(textOf(await call("discord_dms", { query: "ana" }, hub))).toBe(JSON.stringify({ dms: [{ channelId: "2", name: "Ana" }], total: 1 }, null, 2));
   expect(textOf(await call("discord_status", {}, hub))).toBe("Signed in as me");
-  const v = (await call("discord_view", {}, hub)) as { isError: boolean };
+  const v = (await call("discord_search", {}, hub)) as { isError: boolean };
   expect(v.isError).toBe(true);
   expect(textOf(v as unknown as Json)).toBe("No channel is open in this chat");
   expect(textOf(await call("discord_pins", {}, hub))).toBe("Persons is starting");
@@ -113,25 +130,4 @@ test("base64 and Discord's URLs", () => {
   expect(decode("a*b=")).toBeUndefined();
   expect(fromDiscord("https://media.discordapp.net/x")).toBe(true);
   expect(fromDiscord("https://cdn.discordapp.com.example.org/a.png")).toBe(false);
-});
-
-test("the card and the phone read the Persons connection Persons provides", async () => {
-  provide(null);
-  expect([available(), signedIn(), accountName()]).toEqual([false, false, undefined]);
-  let status = "connected";
-  const calls: string[] = [];
-  provide({
-    info: () => ({ connection: "stores", label: "Stores Discord", status, account: status === "connected" ? { id: "1", name: "Ana", username: "ana" } : null, error: null, qr: status === "signing-in" ? "https://discord.com/ra/x" : null }),
-    signIn: async () => void calls.push("signIn"),
-    cancel: async () => void calls.push("cancel"),
-    signOut: async () => void calls.push("signOut"),
-  });
-  expect([available(), signedIn(), accountName()]).toEqual([true, true, "Ana"]);
-  expect(phoneInfo("About")).toMatchObject({ account: { name: "Ana", username: "ana" }, captcha: null, card: { text: "Signed in as Ana (Persons › Stores Discord)", tone: 0 } });
-  status = "signing-in";
-  expect(phoneInfo("About")).toMatchObject({ account: null, signin: { active: true, qr: "https://discord.com/ra/x" } });
-  status = "signed-out";
-  expect([available(), signedIn()]).toEqual([true, false]);
-  expect(cardLine({ connection: null, label: null, status: "signed-out", account: null, error: null, qr: null }, "About")).toEqual({ text: "About", tone: 0 });
-  provide(null);
 });

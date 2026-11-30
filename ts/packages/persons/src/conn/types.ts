@@ -1,7 +1,9 @@
 // One connection = one account on one platform in one section (Person Hub's DiscordBridge, shell/main.cjs
 // "ch:conn" calls). Discord, Gmail and WhatsApp all implement it; the service (../service.ts) owns them.
 // Tokens and keys stay inside the implementation: nothing here returns them, and nothing may log them.
-import type { ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, FriendResult, OutgoingFile, SectionId, SendResult } from "../model/types.ts";
+// Discord's is one account however many sections use it, on Discord Host on the MacBook (discord.ts).
+import type { HostClient, HostMe } from "@harbor/connections";
+import type { ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, OutgoingFile, SectionId, SendResult } from "../model/types.ts";
 
 export interface ConnMeta {
   /** "stores", "spokpay", "creators-gmail-8ce5c1"… (Person Hub's ids, kept by the migration). */
@@ -23,17 +25,20 @@ export interface ConnContext extends ConnMeta {
   personName?: (kind: ChannelKind, value: string) => string | undefined;
   /** Opens a URL in the user's browser (Google sign-in). */
   openExternal: (url: string) => void;
+  /** Discord: whose account it is (pinned), and its client; none when nothing signs it in here. */
+  discord?: { me: HostMe; client: HostClient | null };
 }
 
 export interface Connection extends ConnMeta {
   state(): ConnState;
   /** Starts (or resumes) the session from what's on disk; never opens a sign-in by itself. */
   start(): Promise<void>;
-  /** Sign in (Discord and WhatsApp: a QR code in the state; Gmail: Google's page in the user's own browser). */
+  /** Sign in (WhatsApp: a QR code in the state; Gmail: Google's page in the user's own browser). Discord: looks again. */
   connect(): Promise<ConnState>;
-  /** Stops a sign-in under way (Discord's QR code); the account stays as it was before it. */
+  /** Stops a sign-in under way; the account stays as it was before it. */
   cancelSignIn?(): void;
-  /** Signs out and forgets the session. */
+  /** Signs out with the provider and forgets the session, its cache with it (not Discord: Hub never signs it out). Only
+   *  ever the user's own "Sign out": taking an account off a section never calls it. */
   disconnect(): Promise<ConnState>;
   /** Gmail: sign in again for more scopes. Others: same as connect. */
   reconnect?(): Promise<ConnState>;
@@ -45,15 +50,9 @@ export interface Connection extends ConnMeta {
   known?(username: string): ChannelUser | null;
   /** Discord: the usernames (lowercase) whose id Persons waits for: an account learned with one comes in a "users" event. */
   waitFor?(usernames: string[]): void;
-  /** Discord: who an ID is, each request asked once (`before` runs before each) and every refusal thrown; null only for
-   *  Discord's Unknown User. For lookups started by hand that must stop at the first refusal. */
-  userOnce?(id: string, before: () => Promise<void>): Promise<ChannelUser | null>;
   /** Newest page, or the page before message `before`. */
   history(peer: string, before?: string): Promise<Conversation>;
   /** `subject`: Gmail, starts a new thread. */
-  /** Discord: a friend request (or accepts theirs); only on the user's click. `relation`: where it stands after;
-   *  `open`: Discord asked for a captcha, the path to open in Discord's app instead. */
-  addFriend?(peer: string): Promise<FriendResult>;
   send(peer: string, text: string, files?: OutgoingFile[], replyTo?: string, subject?: string): Promise<SendResult>;
   /** Downloads an attachment into the cache; returns the local file path. */
   fetchAttachment?(url: string, name: string): Promise<string>;

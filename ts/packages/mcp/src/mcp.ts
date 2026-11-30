@@ -11,6 +11,7 @@ import {
   ghDir,
   ghOutDir,
   ghToken,
+  DISCORD,
   isOff,
   loadAccount,
   localFor,
@@ -150,9 +151,12 @@ export function tokenVar(id: string): string {
   return `HARBOR_TOKEN_${id.toUpperCase()}`;
 }
 
-/** A local server that a signed-in app of the same name replaces, so agents never get both sets of tools. */
+/**
+ * A local server that a signed-in app of the same name replaces, so agents never get both sets of tools. Discord's
+ * always: a Discord server of the user's own (their CLI's config, which Hub never changes) stays out of Hub's chats.
+ */
 function shadowed(local: string): boolean {
-  return app(local) !== undefined && signedIn(local);
+  return local === DISCORD || (app(local) !== undefined && signedIn(local));
 }
 
 let refresher: ReturnType<typeof setInterval> | undefined;

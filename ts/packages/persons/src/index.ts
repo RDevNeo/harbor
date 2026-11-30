@@ -1,7 +1,7 @@
-export { PersonsService, type ConnView, type RowInfo, type ServiceOptions } from "./service.ts";
+export { PersonsService, type AccountInfo, type ConnView, type RowInfo, type ServiceOptions } from "./service.ts";
 export { PersonsRoutes, type AiPort, type Call as PersonsCall, type Reply as PersonsReply } from "./routes.ts";
 export { LinkPreviews } from "./linkpreview.ts";
-export { personsDir, loadConnections, saveConnections } from "./store.ts";
+export { personsDir } from "./store.ts";
 export type { Connection, ConnContext, ConnFactory, ConnMeta } from "./conn/types.ts";
 export * from "./model/types.ts";
 export { PersonAi } from "./ai.ts";
@@ -12,6 +12,6 @@ export { createSpokpay } from "./spokpay.ts";
 export { SiteRequests } from "./siterequests.ts";
 export { PersonStores } from "./storecards.ts";
 export { SiteRequestBoard } from "./srboard.ts";
-export { AgentDiscord, cardLine as discordCardLine, DiscordTools, type AgentDiscordInfo } from "./agent/index.ts";
+export { AgentDiscord, type AgentDiscordInfo } from "./agent/index.ts";
 export { AudioService, audioKey, waveBars, type AudioMeta, type PlayState } from "./audio.ts";
 export { VoiceQueue, voiceJobs, type VoiceJob } from "./voicequeue.ts";

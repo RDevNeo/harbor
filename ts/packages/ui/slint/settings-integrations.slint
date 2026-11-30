@@ -109,28 +109,6 @@ component Note inherits Text {
     wrap: word-wrap;
 }
 
-component DiscordForm {
-    callback clicked;
-    VerticalLayout {
-        padding-top: 8px;
-        spacing: 6px;
-        Note {
-            text: "Discord's rules forbid automating personal accounts, and this account can be banned for it. Agents use the Discord account of the Persons tab (Stores), signed in by QR code, and Hub paces new DMs, uploads and messages, but that doesn't make it allowed. Use an account you can afford to lose.";
-        }
-        HorizontalLayout {
-            alignment: start;
-            Btn {
-                text: "I understand, sign in";
-                size: sm;
-                variant: primary;
-                clicked => {
-                    root.clicked();
-                }
-            }
-        }
-    }
-}
-
 component WhatsAppLink {
     in property <IntApp> app;
     VerticalLayout {
@@ -282,20 +260,6 @@ component AppCard {
                     }
                 }
             }
-            if root.app.form == "discord-qr": VerticalLayout {
-                padding-top: 8px;
-                spacing: 6px;
-                if root.app.has-qr: Image {
-                    source: root.app.qr;
-                    width: 180px;
-                    height: 180px;
-                    image-fit: contain;
-                    image-rendering: pixelated;
-                }
-                Note {
-                    text: "In the Discord app on your phone: Settings \u{203a} Scan QR Code.";
-                }
-            }
             if root.app.form == "whatsapp-qr": WhatsAppLink {
                 app: root.app;
             }
@@ -359,11 +323,6 @@ component AppCard {
                 padding-top: 6px;
                 Note {
                     text: "If Google says it hasn't verified this app, click Advanced, then Go to Hub.";
-                }
-            }
-            if root.app.form == "discord": DiscordForm {
-                clicked => {
-                    root.act("discord-ok", root.app.id, "", "");
                 }
             }
             if root.app.form == "google": GoogleForm {

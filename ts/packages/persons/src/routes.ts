@@ -135,7 +135,7 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "ai-seen") return this.aiSeen(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "unread") return this.unread(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "typing") return this.typing(rest[1], obj(c.body));
-        if (m === "POST" && rest[2] === "friend") return await this.friend(rest[1], obj(c.body));
+        if (m === "POST" && rest[2] === "friend") return this.friend(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "retry") return this.retry(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "ai") return await this.ai(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "site-request") return this.siteRequest(rest[1], obj(c.body));
@@ -163,6 +163,7 @@ export class PersonsRoutes {
         if (m === "PATCH" && rest[1]) return this.saveStore(rest[1], obj(c.body));
         if (m === "DELETE" && rest[1]) return this.deleteStore(rest[1]);
       }
+      if (rest[0] === "accounts") return await this.accounts(m, rest.slice(1), c);
       if (rest[0] === "connections") {
         if (m === "POST" && rest.length === 1) return await this.addConn(obj(c.body));
         if (m === "POST" && rest[1] && rest[2] === "connect") return this.connConnect(rest[1]);
@@ -189,21 +190,13 @@ export class PersonsRoutes {
     return err(404, "no such call");
   }
 
-  /**
-   * The agents' Discord (agent/index.ts): POST {tool, args, chat} runs a tool (`hub app discord` calls it over the
-   * control socket), GET says which connection they use and how it is, PUT {connection} picks another (null: default).
-   */
+  /** The agents' Discord (agent/index.ts): GET says how it is, POST {tool, args} answers as it does: it's off. */
   private async agentDiscord(m: string, b: Record<string, unknown>): Promise<Reply> {
     const a = this.extra.agent;
     if (!a) return err(503, "Hub's agents have no Discord here");
     if (m === "GET") return ok(a.info() as unknown as Json);
-    if (m === "PUT") {
-      a.pick(typeof b.connection === "string" && b.connection !== "" ? b.connection : null);
-      return ok(a.info() as unknown as Json);
-    }
-    if (m !== "POST") return err(405, "GET, PUT or POST");
-    const chat = typeof b.chat === "number" && Number.isInteger(b.chat) ? b.chat : null;
-    return ok((await a.run(String(b.tool ?? ""), b.args ?? null, chat)) as unknown as Json);
+    if (m !== "POST") return err(405, "GET or POST");
+    return ok((await a.run(String(b.tool ?? ""), b.args ?? null)) as unknown as Json);
   }
 
   /** A QR code as rows of "0"/"1" for the phone to draw (computed once per code by the engine's encoder). */
@@ -408,6 +401,7 @@ export class PersonsRoutes {
     const who = v.state.me?.globalName || v.state.me?.username || "";
     return {
       id: v.id,
+      account: v.account,
       kind: v.kind,
       section: v.section,
       // the sections it serves besides its own (Personal shares the Stores Discord and WhatsApp)
@@ -417,6 +411,7 @@ export class PersonsRoutes {
       label: who ? `${KIND_LABEL[v.kind]} · ${who}` : KIND_LABEL[v.kind],
       who,
       error: v.state.error ?? null,
+      host: v.state.host ?? null,
       qr: v.state.qr ?? null,
       qrRows: v.state.qr ? this.qrRowsOf(v.state.qr) : null,
       contacts: v.state.contacts ?? null,
@@ -677,7 +672,14 @@ export class PersonsRoutes {
   /** The chat the composer uses: `account` (a chat key, or a connection id) if it's one of the person's, else the default. */
   private chatConn(p: Person, section: SectionId | null, account?: string | null): { chat: ChatRef<ConnView> | undefined; choices: ChatRef<ConnView>[] } {
     const { choices, current } = this.s.chatChoices(p, section);
-    return { chat: pickChat(choices, account) ?? current, choices };
+    return { chat: pickChat(choices, this.accountNow(account)) ?? current, choices };
+  }
+
+  /** A chat's key (or a connection id) as it's called now: one merged into another still means it. */
+  private accountNow(account: string | null | undefined): string | null {
+    if (!account) return null;
+    const i = account.indexOf(":");
+    return i < 0 ? this.s.idNow(account) : this.s.idNow(account.slice(0, i)) + account.slice(i);
   }
 
   /** Every message of a person's chats (oldest first), each with the chat it is in: their page's one timeline. */
@@ -706,6 +708,8 @@ export class PersonsRoutes {
     if (same.length < 2) return KIND_LABEL[ch.conn.kind];
     const twoConns = new Set(same.map((c) => c.conn.id)).size > 1;
     const who = ch.conn.kind === "whatsapp" ? `+${ch.peer}` : ch.conn.kind === "discord" ? ch.peer.slice(-4).padStart(5, "…") : ch.peer;
+    // two accounts of Hub's with the same person: which one, always
+    if (ch.conn.kind === "discord" && twoConns) return this.s.accountName(ch.conn.id);
     return `${KIND_LABEL[ch.conn.kind]} · ${twoConns && new Set(same.map((c) => c.peer)).size < 2 ? (ch.conn.state.me?.globalName || ch.conn.state.me?.username || ch.conn.section) : who}`;
   }
 
@@ -864,7 +868,7 @@ export class PersonsRoutes {
     };
     const typing = typingOf(picked) ?? choices.map(typingOf).find(Boolean);
     const status = headerStatus(conn.kind, this.s.presenceOf(picked.peer), cur.lastSeen[picked.peer], typing);
-    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => ({ key: o.key, text: ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))).text : o.text, status: o.status, error: o.error ?? null, open: o.open ?? null, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) })));
+    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => ({ key: o.key, text: ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))).text : o.text, status: o.status, error: o.error ?? null, unsure: !!o.unsure, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) })));
     return ok({
       person: { ...personJson, status: status ? { text: status.text, tone: TONE[status.tone] ?? "muted" } : null },
       // `id` is the chat's key ("<connection>:<who>"): what `account` takes back; `conn` the connection
@@ -873,8 +877,10 @@ export class PersonsRoutes {
       peer: picked.peer,
       // Discord: who the composer's @ offers (`send` turns "@Name" into the mention)
       mentionables: json(this.mentionables(p, picked)),
-      // Discord: where this account stands with them (the header's Add friend); null on the other channels
-      relation: conn.kind === "discord" && cur.connected ? (cur.relations?.[picked.peer] ?? "none") : null,
+      // Discord: "none" while they haven't written here (the header's Add friend, which opens their profile in Discord)
+      relation: conn.kind === "discord" && !(cur.convos[picked.peer]?.messages ?? []).some((m) => !m.fromMe) ? "none" : null,
+      // who a message goes from: always said for Discord, whose accounts are chosen per section
+      from: conn.kind === "discord" ? this.s.accountName(conn.id) : null,
       typing: typing ?? null,
       more: all.length > 0,
       unreadFrom: firstUnread?.m.id ?? null,
@@ -896,6 +902,7 @@ export class PersonsRoutes {
   }
 
   private connLabel(v: ConnView): string {
+    if (v.kind === "discord") return this.s.accountName(v.id);
     const who = v.state.me?.globalName || v.state.me?.username || "";
     return who ? `${KIND_LABEL[v.kind]} · ${who}` : KIND_LABEL[v.kind];
   }
@@ -903,13 +910,16 @@ export class PersonsRoutes {
   private resolve(personId: string, b: Record<string, unknown>): { p: Person; conn: ConnView; peer: string; choices: ChatRef<ConnView>[] } | null {
     const p = this.s.person(decodeURIComponent(personId));
     if (!p) return null;
-    const { chat, choices } = this.chatConn(p, sectionOf(str(b.section)), str(b.account));
+    const named = this.accountNow(str(b.account));
+    const { chat, choices } = this.chatConn(p, sectionOf(str(b.section)), named);
+    // the account named, or none: never another one in its place
+    if (named && !pickChat(choices, named)) return null;
     return chat ? { p, conn: chat.conn, peer: chat.peer, choices } : null;
   }
 
   private async send(personId: string, b: Record<string, unknown>): Promise<Reply> {
     const r = this.resolve(personId, b);
-    if (!r) return err(404, "no channel to send through");
+    if (!r) return err(404, str(b.account) ? "That account isn’t used here any more, so nothing was sent" : "no channel to send through");
     const text = withMentions(str(b.text) ?? "", this.mentionables(r.p, { conn: r.conn, peer: r.peer }));
     const files: OutgoingFile[] = (Array.isArray(b.files) ? b.files : []).map((x) => {
       const f = obj(x);
@@ -964,12 +974,15 @@ export class PersonsRoutes {
     return ok({ ok: !!r });
   }
 
-  /** Add friend in a Discord chat's header: a friend request to the person on the chat's connection. */
-  private async friend(personId: string, b: Record<string, unknown>): Promise<Reply> {
+  /**
+   * Add friend in a Discord chat's header: their profile, for the official Discord app or website, where the user adds
+   * them. Hub never sends a friend request. (`error` is what an older phone app says as it opens it.)
+   */
+  private friend(personId: string, b: Record<string, unknown>): Reply {
     const r = this.resolve(personId, b);
     if (!r) return err(404, "no channel");
-    if (r.conn.kind !== "discord") return err(400, "friend requests are Discord's only");
-    return ok(json(await this.s.addFriend(r.conn.id, r.peer)));
+    if (r.conn.kind !== "discord") return err(400, "friends are Discord's only");
+    return ok({ ok: false, open: `/users/${r.peer}`, error: "Add them on their Discord profile." });
   }
 
   /** A failed message: retried or dismissed in the chat it was sent on (`key` is the outgoing item's). */
@@ -1360,9 +1373,8 @@ export class PersonsRoutes {
     const p = this.s.person(id);
     if (typeof b.discordUsername === "string" && p && awaitsDiscord(p)) {
       const name = p.discordUsername!;
-      const r = await this.s.findDiscordSoon(p);
-      if (r.user) this.s.adoptDiscord(id, name, r.user);
-      void r.late?.then((u) => u && this.s.adoptDiscord(id, name, u));
+      const u = this.s.knownDiscord(p);
+      if (u) this.s.adoptDiscord(id, name, u);
     }
     return ok({ ok: true, person: json(this.s.person(id) ?? null) });
   }
@@ -1406,25 +1418,19 @@ export class PersonsRoutes {
     for (const sid of Array.isArray(b.storeIds) ? b.storeIds : []) if (typeof sid === "string" && d.stores.some((s) => s.id === sid)) p = joinScope(p, { kind: "store", id: sid }, at);
     for (const lid of Array.isArray(b.listIds) ? b.listIds : []) if (typeof lid === "string" && d.lists.some((l) => l.id === lid)) p = joinScope(p, { kind: "list", id: lid }, at);
     if (!p.name && !p.discordId && !p.discordUsername && !p.email && !p.whatsapp) return err(400, NOBODY);
-    // a username alone: their id is found first, so the chat opens with its channel. It's saved without one when that
-    // takes too long or finds nobody. Meanwhile someone else may have been saved (a double submit, a sign-in's refresh).
-    let late: Promise<ChannelUser | null> | null = null;
+    // a username alone: their id, when Hub already knows it (nothing is asked of Discord)
     if (awaitsDiscord(p)) {
-      const r = await this.s.findDiscordSoon(p);
-      late = r.late;
-      if (r.user) p = applyDiscordUser(p, r.user, at);
+      const u = this.s.knownDiscord(p);
+      if (u) p = applyDiscordUser(p, u, at);
       const same = this.s.discordOwner(p.discordId, uname);
       // they were waiting for this very id
-      if (same && r.user) this.s.adoptDiscord(same.id, uname, r.user);
-      const now = taken(sameContact() ?? same);
+      if (same && u) this.s.adoptDiscord(same.id, uname, u);
+      const now = taken(same);
       if (now) return now;
-      const { stores, lists } = this.s.data ?? d;
-      p = { ...p, storeIds: p.storeIds.filter((x) => stores.some((s) => s.id === x)), listIds: p.listIds.filter((x) => lists.some((l) => l.id === x)) };
     }
     const person = p;
     this.s.update((x) => ({ ...x, people: [...x.people, person] }));
     this.s.saveWhatsAppContact(undefined, person);
-    void late?.then((u) => u && this.s.adoptDiscord(person.id, uname, u));
     return ok({ ok: true, person: json(this.s.person(person.id) ?? person) });
   }
 
@@ -1466,9 +1472,14 @@ export class PersonsRoutes {
     const kind = (q(c, "kind") ?? "discord") as ChannelKind;
     const text = (q(c, "q") ?? "").trim();
     if (!text) return ok({ matches: [] });
-    const views = this.s.views();
-    const conn = kind === "discord" ? this.s.discordFor(section) : views.find((v) => v.kind === kind && !!section && serves(v, section) && v.connected) ?? views.find((v) => v.kind === kind && v.connected);
-    if (!conn) return ok({ matches: [], error: `No ${KIND_LABEL[kind]} connected` });
+    // on the section's own account (Discord: whom it already knows), never another one
+    if (!section) return ok({ matches: [], error: "Open a section to look someone up" });
+    let conn: ConnView;
+    try {
+      conn = this.s.connFor(section, kind, str(q(c, "account")) ?? undefined);
+    } catch (e) {
+      return ok({ matches: [], error: e instanceof Error ? e.message : String(e) });
+    }
     const r = await this.s.lookup(conn.id, kind === "whatsapp" ? normWhatsApp(text) || text : text);
     const known = (id: string): string | null => this.s.data?.people.find((p) => (kind === "discord" ? p.discordId === id : kind === "gmail" ? p.email === id : kind === "instagram" ? p.instagram === id : p.whatsapp === id))?.id ?? null;
     return ok({
@@ -1484,8 +1495,40 @@ export class PersonsRoutes {
     const section = sectionOf(str(b.section));
     const kind = str(b.kind) as ChannelKind | undefined;
     if (!section || !kind || !["discord", "gmail", "whatsapp", "instagram"].includes(kind)) return err(400, "section and kind");
+    if (kind === "discord") return err(400, "Choose one of the Discord accounts on the MacBook (update Hub on this device)");
     const m = await this.s.addConnection(section, kind);
     return ok({ ok: true, id: m.id });
+  }
+
+  /**
+   * Hub's accounts and the sections that use them (API.md "Accounts"): `GET accounts?section&kind` lists a kind's, with
+   * how each is; `POST accounts/use {section, account, instead?, runtime?}`, `accounts/unuse {section, account}` and
+   * `accounts/default {section, account}` change what a section uses, and nothing else; `POST accounts/{id}/picture` is
+   * the sign-in page's picture and `GET accounts/{id}/status` how that account's Discord is now.
+   */
+  private async accounts(m: string, rest: string[], c: Call): Promise<Reply> {
+    const b = obj(c.body);
+    if (m === "GET" && rest.length === 0) {
+      const section = sectionOf(q(c, "section"));
+      const kind = q(c, "kind") ?? "discord";
+      if (!section || !["discord", "gmail", "whatsapp", "instagram"].includes(kind)) return err(400, "section and kind");
+      return ok({ accounts: json(await this.s.accountsFor(section, kind as ChannelKind)) });
+    }
+    if (m === "GET" && rest[0] && rest[1] === "status") return ok(json(await this.s.discordStatus(decodeURIComponent(rest[0]))));
+    if (m !== "POST") return err(405, "GET or POST");
+    try {
+      if (rest[0] && rest[1] === "picture") return ok({ ok: true, ...(await this.s.signInPicture(decodeURIComponent(rest[0]))) });
+      const section = sectionOf(str(b.section));
+      const account = str(b.account);
+      if (!section || !account) return err(400, "section and account");
+      if (rest[0] === "use") await this.s.addUse(section, account, { ...(str(b.instead) ? { instead: str(b.instead)! } : {}), ...(str(b.runtime) ? { runtime: str(b.runtime)! } : {}) });
+      else if (rest[0] === "unuse") await this.s.removeUse(section, account);
+      else if (rest[0] === "default") await this.s.setDefault(section, account);
+      else return err(404, "no such call");
+      return ok({ ok: true });
+    } catch (e) {
+      return ok({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /**
@@ -1528,7 +1571,7 @@ export class PersonsRoutes {
   }
 
   private async connRemove(id: string): Promise<Reply> {
-    await this.s.removeConnection(decodeURIComponent(id));
+    await this.s.signOut(decodeURIComponent(id));
     return ok({ ok: true });
   }
 }

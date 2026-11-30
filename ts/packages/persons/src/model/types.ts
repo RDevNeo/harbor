@@ -248,6 +248,8 @@ export interface ConnState {
   me: ChannelUser | null;
   gateway: "up" | "down";
   error?: string | null;
+  /** Discord: how Discord Host is (packages/connections host.ts HostState). */
+  host?: "ready" | "login" | "captcha" | "wrong" | "loading" | "down" | "offline" | "setup";
   /** WhatsApp, while linking: the QR payload to draw (the raw string, not an image). */
   qr?: string | null;
   /** Gmail: contacts granted; upgrading = the reconnect sign-in is open. */
@@ -257,18 +259,13 @@ export interface ConnState {
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline" | "invisible";
 
-/** Discord: where the account stands with someone (no entry = none). `sent`: our friend request waits; `incoming`: theirs. */
-export type Relation = "friend" | "sent" | "incoming" | "blocked";
-
 export type ConnEvent =
   | { type: "state"; state: ConnState }
   | { type: "messages"; peerId: string; messages: Message[] }
   | { type: "delete"; peerId: string; messageId: string }
   | { type: "users"; users: ChannelUser[] }
   | { type: "presence"; presence: Record<string, PresenceStatus | null>; lastSeen?: Record<string, number> }
-  | { type: "typing"; peerId: string; kind: "typing" | "recording"; until: number }
-  /** Discord relationships: `all` replaces every one (a new session), else only these change (null = none now). */
-  | { type: "relations"; relations: Record<string, Relation | null>; all?: boolean };
+  | { type: "typing"; peerId: string; kind: "typing" | "recording"; until: number };
 
 export interface LookupResult {
   matches: ChannelUser[];
@@ -276,7 +273,6 @@ export interface LookupResult {
   contacts?: boolean;
   searched?: boolean;
   notes?: string[];
-  searchedServers?: boolean;
   saved?: boolean;
 }
 
@@ -284,14 +280,6 @@ export interface SendResult {
   ok: boolean;
   message?: Message;
   error?: string;
-  /** Discord's captcha: the path to open in Discord's app ("/channels/@me/<id>" or "/users/<id>"), where it's sent instead. */
-  open?: string;
-}
-
-/** Add friend (Discord): where it stands after; `open` = Discord asked for a captcha, their profile to open in its app. */
-export interface FriendResult {
-  ok: boolean;
-  relation?: Relation;
-  error?: string;
-  open?: string;
+  /** Not known whether it went (no answer in time, the MacBook went away): never sent again by itself. */
+  unsure?: boolean;
 }

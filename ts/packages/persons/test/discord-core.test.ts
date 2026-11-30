@@ -65,26 +65,6 @@ describe("Discord helpers", () => {
     expect(core.rankUsers(users, "")).toEqual([]);
   });
 
-  it("paces sends: the first goes at once, close ones wait a human gap", () => {
-    let t = 1000;
-    const p = core.createPacer({ minGap: 2000, maxGap: 4000, now: () => t, random: () => 0.5 });
-    expect(p.reserve()).toBe(0);
-    expect(p.reserve()).toBe(3000);
-    expect(p.reserve()).toBe(6000);
-    t += 60_000;
-    expect(p.reserve()).toBe(0);
-  });
-
-  it("limits gateway member searches", () => {
-    let t = 0;
-    const b = core.createBucket({ capacity: 2, perMs: 1000, now: () => t });
-    expect(b.take()).toBe(true);
-    expect(b.take()).toBe(true);
-    expect(b.take()).toBe(false);
-    t = 500;
-    expect(b.take()).toBe(true);
-  });
-
   it("merges conversations by peer without duplicates, in snowflake order", () => {
     const c = core.createConversations(3);
     const msg = (id: string, content = id): Message => ({ id, channelId: "c1", authorId: "u", fromMe: false, content, timestamp: "" });
@@ -106,57 +86,12 @@ describe("Discord helpers", () => {
     expect(copy.peerOf("c2")).toBe("ok");
   });
 
-  it("finds the partner of a DM in both READY shapes", () => {
-    const users = new Map([["7", { id: "7", username: "z", globalName: null, avatar: null }]]);
-    expect(core.dmPeer({ type: 1, recipient_ids: ["7"] }, users)).toEqual({ id: "7", user: { id: "7", username: "z", globalName: null, avatar: null } });
-    expect(core.dmPeer({ type: 1, recipients: [{ id: "8", username: "y" }] })?.id).toBe("8");
-    expect(core.dmPeer({ type: 3, recipient_ids: ["7", "8"] }, users)).toBeNull();
-  });
-
-  it("reads super properties safely", () => {
-    expect(core.decodeSuperProps(Buffer.from(JSON.stringify({ os: "Linux" })).toString("base64"))).toEqual({ os: "Linux" });
-    expect(core.decodeSuperProps("%%%")).toBeNull();
-  });
-
-  it("reads presences from READY / READY_SUPPLEMENTAL, friends and member chunks", () => {
-    const a = "100000000000000001";
-    const b = "100000000000000002";
-    const c = "100000000000000003";
-    const ready = core.readyPresences({
-      presences: [{ user: { id: a }, status: "idle" }],
-      merged_presences: { friends: [{ user_id: b, status: "online" }], guilds: [[{ user_id: c, status: "dnd" }, { user_id: "x", status: "online" }], []] },
-    });
-    expect(Object.fromEntries(ready)).toEqual({ [a]: "idle", [b]: "online", [c]: "dnd" });
-    expect(core.readyPresences({}).size).toBe(0);
-    expect(core.presenceEntry({ user_id: a, status: "weird" })).toBeNull();
-    expect([...core.friendIds([{ id: a, type: 1 }, { id: b, type: 2 }, { user_id: c, type: 1 }])]).toEqual([a, c]);
-    const chunk = core.chunkPresences({ members: [{ user: { id: a } }, { user: { id: b } }], presences: [{ user: { id: a }, status: "online" }] });
-    expect(Object.fromEntries(chunk)).toEqual({ [a]: "online", [b]: "offline" });
-  });
-
-  it("plans member subscriptions: one guild each, shared guilds first, bounded", () => {
-    expect(core.chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-    const guildsOf = new Map<string, string[]>([
-      ["u1", ["g1", "g2"]],
-      ["u2", ["g2"]],
-      ["u3", ["g3", "g2"]],
-      ["u4", []],
-    ]);
-    expect(core.planMemberSubscriptions(guildsOf)).toEqual({ g2: ["u1", "u2", "u3"] });
-    // already following someone in g1: it's reused, and kept
-    expect(core.planMemberSubscriptions(new Map([["u5", ["g1", "g2"]]]), { g1: ["u1"] })).toEqual({ g1: ["u1", "u5"] });
-    // per-guild cap moves people to their other guild; the total cap stops
-    expect(core.planMemberSubscriptions(guildsOf, {}, { perGuild: 2 })).toEqual({ g2: ["u1", "u2"], g3: ["u3"] });
-    expect(Object.values(core.planMemberSubscriptions(guildsOf, {}, { total: 1 })).flat()).toHaveLength(1);
-  });
-
-  it("compares and makes snowflakes", () => {
+  it("compares snowflakes and reads their time", () => {
     expect(core.cmpId("9", "10")).toBe(-1);
     expect(core.cmpId("10", "10")).toBe(0);
     expect(core.isSnowflake("581633588764606504")).toBe(true);
     expect(core.isSnowflake("12")).toBe(false);
-    const t = Date.UTC(2026, 0, 1);
-    expect(core.snowflakeTime(core.nowSnowflake(t))).toBe(new Date(t).toISOString());
+    expect(core.snowflakeTime("0")).toBe("2015-01-01T00:00:00.000Z");
   });
 });
 
@@ -185,22 +120,13 @@ describe("files", () => {
     expect(core.isAttachmentUrl("https://media.discordapp.net/attachments/1/2/a.png")).toBe(true);
     expect(core.isAttachmentUrl("http://cdn.discordapp.com/a")).toBe(false);
     expect(core.isAttachmentUrl("https://evil.example/a")).toBe(false);
-    expect(core.isAttachmentUrl("http://127.0.0.1:9/a", "127.0.0.1:9")).toBe(true);
+    expect(core.isAttachmentUrl("http://127.0.0.1:9/a")).toBe(false);
     expect(core.isAttachmentUrl("not a url")).toBe(false);
     expect(core.attachmentFileName("https://cdn.discordapp.com/attachments/1/222/photo.png?ex=1", null)).toBe("222-photo.png");
     expect(core.attachmentFileName("https://cdn.discordapp.com/attachments/1/222/photo.png", "My file.png")).toBe("222-My file.png");
   });
 });
 
-describe("session", () => {
-  it("keeps Person Hub's partitions and file names", () => {
-    expect(core.partitionOf("stores")).toBe("persist:discord");
-    expect(core.partitionOf("spokpay")).toBe("persist:discord-spokpay");
-    expect(core.partitionOf("creators-discord-1a2b")).toBe("persist:conn-creators-discord-1a2b");
-    expect(core.partitionFolder("spokpay")).toBe("discord-spokpay");
-    expect(core.discordFiles("stores").cache).toBe("discord-cache.json");
-    expect(core.discordFiles("spokpay").cache).toBe("discord-cache-spokpay.json");
-    expect(core.discordFiles("x1").cache).toBe("discord-cache-x1.json");
-  });
-
+it("keeps the caches' names", () => {
+  expect(["stores", "spokpay", "x1"].map(core.discordCacheFile)).toEqual(["discord-cache.json", "discord-cache-spokpay.json", "discord-cache-x1.json"]);
 });

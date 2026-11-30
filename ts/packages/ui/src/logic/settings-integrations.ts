@@ -13,9 +13,9 @@ export interface IntAccount {
 export type IntegrationAction = "" | "signin" | "google" | "signout" | "cancel" | "cancel-form" | "add";
 
 /** What opens under the card's head. */
-export type IntegrationForm = "" | "pending" | "discord-qr" | "discord" | "whatsapp-qr" | "google" | "key" | "accounts";
+export type IntegrationForm = "" | "pending" | "whatsapp-qr" | "google" | "key" | "accounts";
 
-const ACTS = ["signin", "google", "signout", "cancel", "cancel-form", "add", "own-client", "save-key", "save-google", "get-key", "google-help", "harbors", "discord-ok", "discord-window", "copy", "open-page", "make-default", "signout-account", "dismiss", "chip"] as const;
+const ACTS = ["signin", "google", "signout", "cancel", "cancel-form", "add", "own-client", "save-key", "save-google", "get-key", "google-help", "harbors", "copy", "open-page", "make-default", "signout-account", "dismiss", "chip"] as const;
 
 /** One app's card, as slint/settings-integrations.slint draws it (`IntApp`). */
 export interface IntApp {
@@ -69,7 +69,7 @@ export interface IntData {
 }
 
 /** The form a card has open, which the Rust app keeps in the page's memory. */
-export type Form = { kind: "key" } | { kind: "google"; clientId: string; secret: string } | { kind: "discord" };
+export type Form = { kind: "key" } | { kind: "google"; clientId: string; secret: string };
 
 /** What the page reads of the apps; `mcp` answers it for real, a test answers it with canned values. */
 export interface AppsView {
@@ -83,7 +83,7 @@ export interface AppsView {
   googleClient(id: string): { id: string; secret: string };
   googleAccounts(id: string): string[];
   /** The Discord card's line (discord.ts `cardLine`, which the phone shows too). */
-  discordLine(about: string): { text: string; tone: number };
+  discordLine(): { text: string; tone: number };
   /** The WhatsApp card's line (whatsapp.ts `cardLine`, which the phone shows too). */
   whatsappLine(about: string): { text: string; tone: number };
   /** `note`: why one that isn't found isn't set up yet (Playwright: Node.js being installed, or why that failed). */
@@ -111,13 +111,15 @@ function card(a: mcp.App, i: IntInput): IntApp {
   const wa = a.auth.kind === "whatsapp";
   const builtin = google && view.googleBuiltin() && view.googleClient(a.id).id === "";
   const accounts = google ? view.googleAccounts(a.id) : [];
-  const line = discord ? view.discordLine(a.about) : wa ? view.whatsappLine(a.about) : undefined;
+  const line = discord ? view.discordLine() : wa ? view.whatsappLine(a.about) : undefined;
 
   let action: IntegrationAction = "signin";
   let actionText = "Sign in";
   let primary = true;
   let gear = false;
-  if (pending) [action, actionText, primary] = ["cancel", "Cancel", false];
+  // Discord's tools are off for AI: nothing to sign in to or out of here
+  if (discord) [action, actionText, primary] = ["", "", false];
+  else if (pending) [action, actionText, primary] = ["cancel", "Cancel", false];
   else if (form) [action, actionText, primary] = ["cancel-form", "Cancel", false];
   else if (signed && google) [action, actionText, primary] = ["add", "Add account", false];
   else if (signed) [action, actionText, primary] = ["signout", "Sign out", false];
@@ -129,17 +131,15 @@ function card(a: mcp.App, i: IntInput): IntApp {
   else if (pending?.code !== undefined) [sub, tone] = ["Enter the code below in your browser", 1];
   else if (pending && wa) [sub, tone] = ["Getting WhatsApp ready\u{2026}", 1];
   else if (pending) [sub, tone] = ["Finish in your browser\u{2026}", 1];
-  else if (form?.kind === "discord") sub = "Read this first";
   else if (form?.kind === "google") sub = "Add your Google OAuth client below";
   else if (form) sub = "Paste an API key below";
   else if (accounts.length > 1) sub = `${accounts.length} accounts`;
-  else if (line !== undefined && (signed || line.tone !== 0)) [sub, tone] = [line.text, line.tone === 2 ? 2 : line.tone === 1 ? 1 : 0];
+  else if (line !== undefined && (discord || signed || line.tone !== 0)) [sub, tone] = [line.text, line.tone === 2 ? 2 : line.tone === 1 ? 1 : 0];
   else if (signed) sub = view.account(a.id) !== undefined ? `Signed in as ${view.account(a.id)}` : a.about;
   else if (view.expired(a.id)) [sub, tone] = ["Sign-in expired: sign in again", 2];
 
   let open: IntegrationForm = "";
-  if (pending && discord) open = pending.qr !== undefined ? "discord-qr" : "";
-  else if (pending && wa) open = pending.qr !== undefined ? "whatsapp-qr" : "";
+  if (pending && wa) open = pending.qr !== undefined ? "whatsapp-qr" : "";
   else if (pending) open = pending.code !== undefined || pending.url !== undefined ? "pending" : "";
   else if (form) open = form.kind;
   else if (accounts.length > 0) open = "accounts";
@@ -160,9 +160,8 @@ function card(a: mcp.App, i: IntInput): IntApp {
     has_url: pending?.url !== undefined,
     qr: pending?.qr !== undefined ? i.qr(pending.qr) : blank,
     has_qr: pending?.qr !== undefined,
-    // Discord signs in by QR code only (Persons' connection): no sign-in window to open.
     window_btn: false,
-    builtin_hint: pending !== undefined && !discord && !wa && builtin,
+    builtin_hint: pending !== undefined && !wa && builtin,
     builtin: view.googleBuiltin(),
     client_id: form?.kind === "google" ? form.clientId : "",
     client_secret: form?.kind === "google" ? form.secret : "",
@@ -202,7 +201,7 @@ export function realView(): AppsView {
     googleBuiltin: mcp.googleBuiltin,
     googleClient: mcp.googleClient,
     googleAccounts: mcp.googleAccounts,
-    discordLine: (about) => discord.card(about),
+    discordLine: () => discord.card(),
     whatsappLine: (about) => whatsapp.card(about),
     // A local server that Harbor has its own app for (Discord) isn't a chip: the app's card is it.
     locals: () =>
@@ -251,7 +250,6 @@ export function integrationsAct(api: AppsApi, forms: Map<string, Form>, host: In
   switch (pick(what, ACTS)) {
     case "signin":
       if (app?.auth.kind === "key") forms.set(id, { kind: "key" });
-      else if (app?.auth.kind === "discord") forms.set(id, { kind: "discord" });
       else if (app?.auth.kind === "google") {
         const c = api.googleClient(id);
         forms.set(id, { kind: "google", clientId: c.id, secret: c.secret });
@@ -288,10 +286,6 @@ export function integrationsAct(api: AppsApi, forms: Map<string, Form>, host: In
       break;
     case "harbors":
       api.forgetGoogleClient(id);
-      forms.delete(id);
-      break;
-    case "discord-ok":
-      api.signIn(id, changed);
       forms.delete(id);
       break;
     case "get-key":

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { reachState } from "../../../packages/ui/src/tabs/collector/ui.ts";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
 import { refreshContacts } from "../lib/contacts.ts";
-import { importedUsername, knownUsername, usernameOf, type DiscordNamesRun } from "../lib/discord-names.ts";
+import { importedUsername, knownUsername, usernameOf } from "../lib/discord-names.ts";
 import { exportText, migrate, type CreatorRecord } from "../lib/types.ts";
-import { fakePersons, livePersons, lookupConn, type DiscordUser, type PersonsBridge, type SendInput } from "../persons-bridge.ts";
+import { fakePersons, type PersonsBridge, type SendInput } from "../persons-bridge.ts";
 import type { DetailView, RowView } from "../view.ts";
 
 const id = (n: number): string => String(100000000000000000n + BigInt(n));
@@ -34,33 +34,15 @@ const lead = (n: number, over: Partial<CreatorRecord> = {}): CreatorRecord => ({
   ...over,
 });
 
-function make(leads: CreatorRecord[], answer: (x: string) => DiscordUser | null = () => null, over: Partial<PersonsBridge> = {}, sent: SendInput[] = []) {
+function make(leads: CreatorRecord[], over: Partial<PersonsBridge> = {}, sent: SendInput[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "collector-names-"));
-  const asked: [string, string][] = [];
-  const sleeps: number[] = [];
-  const persons = fakePersons({
-    sent,
-    discord: {
-      discordLookup: () => ({ id: "stores-d", label: "Stores Discord" }),
-      discordUser: async (conn, x, before) => {
-        await before();
-        asked.push([conn, x]);
-        return answer(x);
-      },
-      ...over,
-    },
-  });
-  const deps: CollectorDeps = { offline: false, changed: () => {}, log: () => {}, persons, sleep: async (ms) => void sleeps.push(ms), fetch: async () => new Response("", { status: 404 }) };
+  const persons = fakePersons({ sent, discord: over });
+  const deps: CollectorDeps = { offline: false, changed: () => {}, log: () => {}, persons, fetch: async () => new Response("", { status: 404 }) };
   const c = new Collector(dir, deps);
   c.data.creators.push(...leads);
   const call = async (method: string, path: string, body: unknown = null, query: [string, string][] = []) => (await collectorRoute(c, { method, path: ["v1", "collector", path], query, body } as never))!;
-  const run = async (): Promise<DiscordNamesRun> => {
-    expect((await call("POST", "discord-names")).status).toBe(200);
-    await c.named();
-    return ((await call("GET", "discord-names")).body as unknown as { run: DiscordNamesRun }).run;
-  };
   const row = (n: number): RowView => (c.view() as { creators: RowView[] }).creators.find((r) => r.id === `youtube:UC${n}`)!;
-  return { dir, deps, c, call, run, row, asked, sleeps };
+  return { dir, deps, c, call, row };
 }
 
 describe("Discord usernames: kept beside the ID", () => {
@@ -78,7 +60,7 @@ describe("Discord usernames: kept beside the ID", () => {
 
   it("shows and copies the username everywhere; Reach saved and sent to as shown keeps the ID", async () => {
     const sent: SendInput[] = [];
-    const { c, call, row } = make([lead(1, { discord_names: { [A]: "ana.b" }, contacts: [{ kind: "discord", value: "ana.b", source: "YouTube About" }] }), lead(2)], undefined, {}, sent);
+    const { c, call, row } = make([lead(1, { discord_names: { [A]: "ana.b" }, contacts: [{ kind: "discord", value: "ana.b", source: "YouTube About" }] }), lead(2)], {}, sent);
     // shown once, and copied (no href) as any username
     expect(row(1).contacts.map((x) => [x.text, x.value, x.href])).toEqual([["ana.b", "ana.b", ""]]);
     expect(row(1).reachValue).toBe("ana.b");
@@ -117,82 +99,16 @@ describe("Discord usernames: kept beside the ID", () => {
   });
 });
 
-describe("Discord usernames: the run", () => {
-  it("Persons' first, the rest once each, 5 s apart, saved; resolved ones are skipped; not twice at once; never by itself", async () => {
-    const leads = [lead(1), lead(2), lead(3), lead(4), lead(5, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: id(3), source: "SpokPay CRM" }] }), lead(6, { discord_names: { [id(6)]: "six" } })];
-    const answers: Record<string, DiscordUser> = { [B]: { id: B, username: "bea" }, [id(3)]: { id: id(3), username: "Cy", discriminator: "1234" }, [id(4)]: { id: B, username: "wrong" } };
-    const t = make(leads, (x) => answers[x] ?? null, { discordKnown: (x) => (x === A ? "ana.b" : "") });
-    expect([t.asked, t.c.discordNamesRun()]).toEqual([[], null]);
-    expect((await t.call("POST", "discord-names")).status).toBe(200);
-    expect((await t.call("POST", "discord-names")).status).toBe(409);
-    await t.c.named();
-    const r = t.c.discordNamesRun()!;
-    expect(r).toMatchObject({ running: false, stopped: "", lookups: 3, requests: 3, connection: "Stores Discord (stores-d)" });
-    expect(r.results.map((x) => [x.id, x.state, x.username, x.from])).toEqual([[A, "resolved", "ana.b", "persons"], [B, "resolved", "bea", "discord"], [id(3), "resolved", "Cy#1234", "discord"], [id(4), "unresolved", "", ""]]);
-    expect(r.results[2]!.who).toBe("@lead3, @lead5");
-    expect(t.asked).toEqual([["stores-d", B], ["stores-d", id(3)], ["stores-d", id(4)]]);
-    expect(t.sleeps).toEqual([5000, 5000]);
-    expect(t.row(5).contacts.map((x) => x.text)).toEqual(["a@b.co", "Cy#1234"]);
-    const again = new Collector(t.dir, t.deps);
-    expect(again.data.creators.map((c) => c.discord_names)).toEqual([{ [A]: "ana.b" }, { [B]: "bea" }, { [id(3)]: "Cy#1234" }, undefined, { [id(3)]: "Cy#1234" }, { [id(6)]: "six" }] as never);
-    expect(again.data.creators[0]!.reach).toEqual({ kind: "discord", value: A });
-    expect(again.discordNamesRun()).toMatchObject({ running: false, lookups: 3 });
-    expect(t.asked.length).toBe(3);
-  });
-
-  it("the first refusal ends the whole run, with what was found kept", async () => {
-    for (const e of [{ status: 401 }, { status: 403, code: 20001 }, { status: 429 }, { status: 400, captcha: true }, { status: 403, code: 40002 }, { status: 0 }, {}]) {
-      const t = make([lead(1), lead(2), lead(3)], (x) => {
-        if (x === B) throw Object.assign(new Error("No."), e);
-        return { id: x, username: "ana.b" };
-      });
-      const r = await t.run();
-      expect(t.asked.map((x) => x[1])).toEqual([A, B]);
-      expect(r.results.map((x) => x.state)).toEqual(["resolved", "failed", "not attempted"]);
-      expect(r.stopped).toContain("No.");
-      if (e.status) expect(r.stopped).toContain(`HTTP ${e.status}`);
-      if ("captcha" in e) expect(r.stopped).toContain("captcha");
-      const saved = JSON.parse(readFileSync(join(t.dir, "state.json"), "utf8")) as { creators: CreatorRecord[] };
-      expect(saved.creators[0]!.discord_names).toEqual({ [A]: "ana.b" });
-    }
-  });
-
-  it("stops after 5 not found in a row, not 5 in all", async () => {
-    const t = make([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => lead(n)), (x) => (x === id(5) ? { id: x, username: "five" } : null));
-    const r = await t.run();
-    expect(r.results.map((x) => x.state).join()).toBe([...Array(4).fill("unresolved"), "resolved", ...Array(5).fill("unresolved"), "not attempted"].join());
-    expect(r.stopped).toContain("5 IDs in a row");
-  });
-
-  it("a run cut by a restart is interrupted and isn't started again", async () => {
-    const t = make([lead(1)], () => ({ id: A, username: "ana.b" }));
-    await t.run();
-    t.c.data.discordNames!.running = true;
-    await t.c.flush();
-    expect(new Collector(t.dir, t.deps).discordNamesRun()).toMatchObject({ running: false, stopped: "Interrupted: Hub restarted." });
-    expect(t.asked.length).toBe(1);
-  });
-
-  it("only a connected Stores or Creators Discord, never SpokPay's (nor its account elsewhere); none: it doesn't start", async () => {
-    const v = (x: string, section: string, over = {}) => ({ id: x, kind: "discord", section, connected: true, label: x, state: { me: { id: `me-${x}` } }, ...over }) as never as Parameters<typeof lookupConn>[0][number];
-    const spok = v("spokpay", "spokpay");
-    expect(lookupConn([spok, v("c", "creators"), v("s", "stores")])?.id).toBe("s");
-    expect(lookupConn([spok, v("s", "stores", { connected: false }), v("c", "creators")])?.id).toBe("c");
-    expect(lookupConn([spok, v("g", "stores", { kind: "gmail" }), v("n", "neobux")])).toBeNull();
-    expect(lookupConn([v("spokpay", "stores"), v("x", "spokpay", { also: ["stores"] }), v("y", "stores", { also: ["spokpay"] })])).toBeNull();
-    expect(lookupConn([spok, v("s", "stores", { state: { me: { id: "me-spokpay" } } })])).toBeNull();
-    const t = make([lead(1)], undefined, { discordLookup: () => null });
-    expect((await t.call("POST", "discord-names")).status).toBe(409);
-    expect([t.asked, t.c.discordNamesRun()]).toEqual([[], null]);
-    // asked for SpokPay's, or one that went away between two requests: nothing is asked of another
-    const views = [spok, v("s", "stores")] as unknown as { id: string; connected: boolean }[];
-    const asked: string[] = [];
-    const svc = { views: () => views, view: (x: string) => views.find((y) => y.id === x), userOnce: async (c: string, x: string, before: () => Promise<void>) => (await before(), asked.push(c), { id: x, username: "ana" }) };
-    const b = livePersons(() => svc as never);
-    await expect(b.discordUser("spokpay", A, async () => {})).rejects.toThrow("isn't connected");
-    expect(await b.discordUser("s", A, async () => {})).toEqual({ id: A, username: "ana" });
-    await expect(b.discordUser("s", A, async () => void (views[1]!.connected = false))).rejects.toThrow("isn't connected");
-    expect(asked).toEqual(["s"]);
+describe("Discord usernames: what Persons knows", () => {
+  it("fills in the ones Persons has; asks nobody, and the old run's record stays as it was", async () => {
+    const t = make([lead(1), lead(2), lead(3, { discord_names: { [id(3)]: "kept" } })], { discordKnown: (x) => (x === A ? "ana.b" : x === B ? "" : "other") });
+    t.c.data.discordNames = { running: false, startedAt: "s", endedAt: "e", connection: "c", lookups: 1, requests: 2, stopped: "x", results: [] };
+    const was = JSON.stringify(t.c.data.discordNames);
+    const r = await t.call("POST", "discord-names");
+    expect([r.status, (r.body as unknown as { saved: unknown }).saved]).toEqual([200, [{ id: A, username: "ana.b", who: "@lead1" }]]);
+    expect(t.c.data.creators.map((c) => c.discord_names)).toEqual([{ [A]: "ana.b" }, undefined, { [id(3)]: "kept" }]);
+    expect(JSON.stringify(((await t.call("GET", "discord-names")).body as unknown as { run: unknown }).run)).toBe(was);
+    expect(((await t.call("POST", "discord-names")).body as unknown as { saved: unknown }).saved).toEqual([]);
   });
 });
 
@@ -201,8 +117,7 @@ describe("Discord usernames: import", () => {
   const file = (t: ReturnType<typeof make>) => JSON.parse(readFileSync(join(t.dir, "state.json"), "utf8")) as { creators: CreatorRecord[] };
 
   it("saves at once for every lead with the ID, asks nobody, changes nothing else; again: no change", async () => {
-    const t = make([lead(1), lead(2, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: A, source: "SpokPay CRM" }] }), lead(3, { discord_names: { [id(3)]: "fake.user3" } }), lead(4), lead(5)], undefined, {
-      discordLookup: () => { throw new Error("asked"); },
+    const t = make([lead(1), lead(2, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: A, source: "SpokPay CRM" }] }), lead(3, { discord_names: { [id(3)]: "fake.user3" } }), lead(4), lead(5)], {
       discordKnown: () => { throw new Error("asked"); },
     });
     t.c.data.discordNames = { running: false, startedAt: "s", endedAt: "e", connection: "Stores Discord", lookups: 1, requests: 2, stopped: "HTTP 403, code 40333: internal network error", results: [{ id: A, leads: [], who: "@lead1", state: "failed", username: "", from: "", why: "HTTP 403" }] };
@@ -223,7 +138,7 @@ describe("Discord usernames: import", () => {
     expect(t.c.rev).toBeGreaterThan(rev);
     expect(t.row(1).contacts.map((x) => [x.text, x.value, x.href])).toEqual([["ana.b", "ana.b", ""]]);
     expect((t.c.detail("youtube:UC4") as DetailView).drafts.discord).toBe("Ana B#0420");
-    expect([rest(), exportText(t.c.data), JSON.stringify(t.c.discordNamesRun()), t.asked]).toEqual([was, exported, history, []]);
+    expect([rest(), exportText(t.c.data), JSON.stringify(t.c.discordNamesRun())]).toEqual([was, exported, history]);
     const [saved, rev2] = [readFileSync(join(t.dir, "state.json"), "utf8"), t.c.rev];
     const again = (await post(t, names))!.body as unknown as { saved: unknown[]; unchanged: { id: string }[] };
     expect([again.saved, again.unchanged.map((x) => x.id).sort()]).toEqual([[], [A, id(4)].sort()]);
@@ -243,17 +158,9 @@ describe("Discord usernames: import", () => {
     for (const bad of ["", "a", "Ana B", "Ana", "@ana", "x".repeat(33), "ana#12", "ana#0000#1", "Ana#0000", "a\nb#1234", "deleted_user_1", "Deleted User 1a#1234", A, 5, null, {}]) expect(importedUsername(bad)).toMatchObject({ name: "", why: expect.stringMatching(/./) });
   });
 
-  it("refuses a bad body, and while a lookup run goes (409) without changing anything", async () => {
-    let go = (): void => {};
-    const wait = new Promise<void>((r) => (go = r));
-    const t = make([lead(1), lead(2)], undefined, { discordUser: async () => (await wait, null) });
+  it("refuses a bad body", async () => {
+    const t = make([lead(1)]);
     for (const bad of [undefined, null, "x", [A]]) expect((await post(t, bad))!.status).toBe(400);
-    expect((await t.call("POST", "discord-names")).status).toBe(200);
-    expect((await post(t, { [A]: "ana.b" }))!.status).toBe(409);
-    expect(t.c.data.creators[0]!.discord_names).toBeUndefined();
-    go();
-    await t.c.named();
-    expect((await post(t, { [A]: "ana.b" }))!.status).toBe(200);
   });
 
   it("says so when it can't be saved, and takes it back", async () => {

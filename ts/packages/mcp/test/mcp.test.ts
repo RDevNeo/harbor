@@ -311,7 +311,8 @@ test("Codex: with a grant, stdio servers are the bridge's and Codex gets their U
   expect(m.Blender).toEqual({ enabled: false });
   expect(m.blender).toEqual({ ...at("blender"), startup_timeout_sec: 20, tools: { desktop: { approval_mode: "approve" } } });
   expect(m.harbor).toEqual(at("harbor"));
-  expect(m.discord).toBeUndefined();
+  // a Discord server of the user's own never comes into Hub's chats (their config isn't changed)
+  expect(m.discord).toEqual({ enabled: false });
   expect(m.playwright).toBeUndefined();
   expect(m.convex).toEqual({ enabled: false });
   expect(lazy.servers).toEqual({

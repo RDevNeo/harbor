@@ -29,7 +29,7 @@ test("ids are opaque and stable, and registering the hosts again changes nothing
 
 test("resolve gives exactly the account, or an error, never another one", () => {
   const { reg, a, b } = two();
-  expect(() => reg.resolve(stores, "discord")).toThrow("No account of that kind");
+  expect(() => reg.resolve(stores, "discord")).toThrow("No Discord account is used here");
   reg.addUse(stores, a);
   expect(reg.resolve(stores, "discord").account.id).toBe(a);
   expect(() => reg.resolve(stores, "discord", b)).toThrow("isn't used here");

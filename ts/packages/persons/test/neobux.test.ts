@@ -145,7 +145,7 @@ async function setup() {
 }
 
 describe("Neobux over the API", () => {
-  it("is in the state with the Creators Gmail shared; its own Gmail takes over, and leaving gives it back", async () => {
+  it("is in the state with the Creators Gmail shared; connecting one there, or signing it out, changes nothing else", async () => {
     const { dir, call } = await setup();
     const st = (await call("GET", "state")).body as Record<string, any>;
     expect(st.lists.map((l: { id: string }) => l.id)).toEqual(["creators", "spokpay", "neobux", "personal"]);
@@ -155,8 +155,7 @@ describe("Neobux over the API", () => {
 
     const added = (await call("POST", "connections", { section: "neobux", kind: "gmail" })).body as Record<string, any>;
     expect(String(added.id)).toMatch(/^neobux-gmail-/);
-    expect(saved().find((c) => c.id === "creators-gmail-1")!.also).toBeUndefined();
-    expect(servingNeobux(saved())).toEqual([String(added.id)]);
+    expect(servingNeobux(saved())).toEqual(["creators-gmail-1", String(added.id)]);
 
     await call("DELETE", `connections/${added.id}`);
     expect(servingNeobux(saved())).toEqual(["creators-gmail-1"]);

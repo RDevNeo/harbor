@@ -1,8 +1,9 @@
 // Persons tab, engine side: @harbor/persons' service and routes (`v1/persons/…`), data in <data dir>/persons/.
-// Also Hub's agents' Discord tools (persons/src/agent): they run on a Persons Discord connection.
+// Also the answer Hub's agents' Discord tools give (persons/src/agent): they're off.
 // HUB_PERSONS_OFFLINE=1 (or Hub's HARBOR_OFFLINE=1) starts it without connections or background reads, conversations from
 // the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data).
-import { desktop } from "../../packages/os/src/index.ts";
+import { dirname } from "node:path";
+import { desktop, spawn } from "../../packages/os/src/index.ts";
 import { AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
@@ -11,7 +12,6 @@ import { personLabel } from "../../packages/persons/src/model/data.ts";
 import type { Call, Reply } from "../../packages/net/src/index.ts";
 import type { TabEngine } from "../api.ts";
 import { qrRows } from "../../packages/ui/src/qr.ts";
-import { discord as agentsDiscord } from "../../packages/mcp/src/index.ts";
 
 let service: PersonsService | null = null;
 let socials: Socials | null = null;
@@ -44,6 +44,8 @@ export const personsEngine: TabEngine = {
       // the screenshot rig's composer (HUB_PERSONS_SHOT_CONNECTED=1): offline connections drawn as connected
       offlineConnected: offline && ctx.env.HUB_PERSONS_SHOT_CONNECTED === "1",
       openExternal: (url) => desktop.open(url),
+      // hub-machines, which knows how to reach the MacBook, is beside Hub's executable
+      installDir: dirname(spawn.selfArgv()[0] ?? ""),
     });
     // the panel's Socials: each profile with its latest uploads ("22d ago · 140K views"); offline: what's cached
     const panelSocials = async (urls: string[], fresh: boolean) =>
@@ -59,10 +61,7 @@ export const personsEngine: TabEngine = {
           uploads: r.uploads.slice(0, 3).map((u) => ({ title: u.title ?? "", url: u.url, thumb: u.thumb ?? null, meta: [formatAge(u.at), u.views != null ? `${formatCount(u.views)} views` : ""].filter(Boolean).join(" · ") })),
         };
       }));
-    // Hub's agents' Discord tools run on a Persons Discord connection (the Stores one unless agents.json picks another):
-    // `hub app discord` calls them through v1/persons/agent/discord; the Settings card and the phone read it here.
-    const agent = new AgentDiscord(service);
-    agentsDiscord.provide({ info: () => agent.info(), signIn: () => agent.signIn(), cancel: () => agent.cancel(), signOut: () => agent.signOut() });
+    const agent = new AgentDiscord();
     // SpokPay (the admin key in <dir>/spokpay.json): the message menu's Open Site Request and the proposals' cards
     const svc = service;
     // the SpokPay section's Site requests list (Headquarters'): read again when the key changes or a proposal opens one
@@ -125,7 +124,6 @@ export const personsEngine: TabEngine = {
     return (await routes.route(call)) as Reply | null;
   },
   async stop() {
-    agentsDiscord.provide(null);
     boardRef?.stop();
     voice?.stop();
     audio?.close();

@@ -335,35 +335,11 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
     return ok({ ...done, ...gmailInfo() });
   };
 
-  /** Discord's status as the phone shows it: the agents' Persons connection (the desktop card's line), and its sign-in's QR drawn as rows. */
-  const discordInfo = async (): Promise<Json> => {
-    const s = discord.phoneInfo(mcp.app("discord")?.about ?? "") as Record<string, Json>;
-    const url = (s.signin as Record<string, Json> | null)?.qr;
-    const qr = typeof url === "string" && url !== "" ? ((await qrRows(url)) ?? null) : null;
-    return { ...s, qr };
-  };
+  /** Discord's status as the phone shows it: its tools are off for AI. Nothing signs in or out of Discord from here. */
+  const discordInfo = async (): Promise<Json> => discord.phoneInfo() as Json;
 
-  const discordCall = async (action: string, b: Record<string, unknown>): Promise<Reply> => {
-    try {
-      switch (action) {
-        case "signin":
-          if (b.accept !== true) throw new Error("Sign-in needs the warning accepted first.");
-          await discord.signIn();
-          break;
-        case "cancel":
-          await discord.cancel();
-          break;
-        case "signout":
-          discord.signOut();
-          break;
-        default:
-          // window, captcha_input, captcha_cancel: there's no Discord page any more
-          return err(404, "no such call");
-      }
-    } catch (x) {
-      return err(409, x instanceof Error ? x.message : String(x));
-    }
-    return ok(await discordInfo());
+  const discordCall = async (_action: string, _b: Record<string, unknown>): Promise<Reply> => {
+    return err(409, discord.OFF);
   };
 
   /** WhatsApp's link on this PC as the phone shows it: the desktop card's line, and and a running link's QR drawn as rows. */

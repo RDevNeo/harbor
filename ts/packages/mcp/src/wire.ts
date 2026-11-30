@@ -5,8 +5,8 @@ import * as whatsapp from "./whatsapp.ts";
 
 integrate({
   profileEmail: (token) => gmail.profileEmail(token),
-  // Discord is Persons' connection (discord.ts `provide`): turns get the tools while it exists, signed in or not.
-  discord: { signedIn: () => discord.signedIn(), available: () => discord.available(), accountName: () => discord.accountName(), signOut: () => discord.signOut(), login: (signal, update) => discord.login(signal, update) },
+  // Discord's tools are off (discord.ts): turns still get its server, which says so, in place of any other Discord one
+  discord: { signedIn: () => false, available: () => true, accountName: () => undefined, signOut: () => {}, login: () => Promise.reject(new Error(discord.OFF)) },
   whatsapp: {
     signedIn: () => whatsapp.signedIn(),
     accountName: () => whatsapp.accountName(),
