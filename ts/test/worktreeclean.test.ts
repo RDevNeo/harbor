@@ -225,7 +225,7 @@ test("the_phone_settings_screen_says_the_same_and_its_checklist_sets_the_toggles
   expect(h.store.get("voice_cleanup")).not.toBe("1");
   h.store.set("wt_clean_remote", "0");
   // A phone without the dictionary screen gets no Voice section; an unknown act is an error.
-  expect(((await json("POST", "/v1/ui/settings", { prims: prims.slice(0, 7) }))[1].sections as { id: string }[]).map((s) => s.id)).toEqual(["projects", "worktrees"]);
+  expect(((await json("POST", "/v1/ui/settings", { prims: prims.slice(0, 7) }))[1].sections as { id: string }[]).map((s) => s.id)).toEqual(["projects", "worktrees", "connections"]);
   expect((await json("POST", "/v1/ui/settings/do", { prims, act: "nope" }))[0]).toBe(400);
 });
 
