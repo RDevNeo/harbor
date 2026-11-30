@@ -58,9 +58,9 @@ fi
 [ "$verb" = create ] || fail check "create NAME or remove NAME."
 
 # --- nothing is made before every check passed ---
-if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then fail check "The label $label is in use."; fi
+if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then fail taken "The label $label is in use."; fi
 for f in "$plist" "$data" "$conf" "$logs"; do
-  if [ -e "$f" ]; then fail check "$(basename "$f") is there already."; fi
+  if [ -e "$f" ]; then fail taken "$(basename "$f") is there already."; fi
 done
 [ -f "$repo/scripts/start.ts" ] || fail check "Discord Host isn't in ~/work/discord-host."
 bunbin="$(command -v bun || true)"

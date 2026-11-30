@@ -33,7 +33,7 @@ export interface ConnectionsPersons {
   addState(id: string): AddState;
   cancelAdd(id: string): Promise<void>;
   /** A new Discord Host instance on the MacBook (the setup script): its account, nobody signed in yet. */
-  addDiscord(name: string): Promise<string>;
+  addDiscord(name?: string): Promise<string>;
   discordSignIn(account: string): Promise<DiscordSignIn>;
   discordShow(account: string): Promise<void>;
   discordHide(account: string): Promise<void>;
@@ -228,7 +228,7 @@ export class Connections {
   }
 
   /** A new Discord of yours: a new Discord Host instance on the MacBook, then its sign-in. */
-  async addDiscord(name: string): Promise<string> {
+  async addDiscord(name?: string): Promise<string> {
     const p = this.d.persons();
     if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
     const account = await p.addDiscord(name);

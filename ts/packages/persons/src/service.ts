@@ -1072,18 +1072,36 @@ export class PersonsService {
    * name, folders, port and free memory, and undoes itself on any failure), listed in discord-hosts.json as pending and
    * in the registry as your account with nobody pinned yet. Its sign-in comes next (discordSignIn).
    */
-  async addDiscord(name: string): Promise<string> {
-    if (!INSTANCE_NAME.test(name)) throw new Error("A name of 2 to 20 lowercase letters and digits");
+  async addDiscord(given?: string): Promise<string> {
+    if (given !== undefined && !INSTANCE_NAME.test(given)) throw new Error("A name of 2 to 20 lowercase letters and digits");
     if (this.registryBroken) throw new Error("Hub's connections can't be read, so nothing was changed");
     const f = readHosts(this.connDir);
     if (!f) throw new Error("Discord Host isn't set up in Hub here (discord-hosts.json)");
-    const clash = hostClash(f, { made: name });
-    if (clash) throw new Error(clash);
+    if (given !== undefined) {
+      const clash = hostClash(f, { made: given });
+      if (clash) throw new Error(clash);
+    }
     if (this.addingDiscord) throw new Error("A new Discord is being made already");
     this.addingDiscord = true;
     try {
-      this.log("discord: making a new instance", name);
-      const r = await this.setup("create", name, f.machine);
+      // no name given: the next free "discord2", "discord3"… (free in the file and among Hub's Discord accounts here; one
+      // the MacBook has a label or folder of already is skipped by the script's answer, a few times at most)
+      const labels = new Set(this.registry.accounts("discord").map((a) => (a.label ?? "").toLowerCase()));
+      const free = (n: string): boolean => !hostClash(f, { made: n }) && !labels.has(n);
+      let n = 2;
+      const nextName = (): string => {
+        while (n < 1000 && !free(`discord${n}`)) n++;
+        return `discord${n++}`;
+      };
+      let name = given ?? nextName();
+      let r: SetupResult;
+      for (let tries = 0; ; tries++) {
+        this.log("discord: making a new instance", name);
+        r = await this.setup("create", name, f.machine);
+        if (r.ok || given !== undefined || r.step !== "taken" || tries >= 4) break;
+        this.log("discord: name taken on the MacBook, trying the next", name);
+        name = nextName();
+      }
       if (!r.ok) throw new Error(r.error);
       if (!("port" in r)) throw new Error("The MacBook didn't say where it is");
       try {

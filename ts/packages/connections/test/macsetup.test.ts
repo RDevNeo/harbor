@@ -76,13 +76,13 @@ test("a name, label or folder in use is refused, with nothing made", async () =>
   await run(m, "create", "ana");
   const before = m.tree();
   // the same one again: its label is loaded and its folders are there
-  expect(await run(m, "create", "ana")).toMatchObject({ ok: false, step: "check", error: "The label ink.fagner.discord-host-ana is in use." });
+  expect(await run(m, "create", "ana")).toMatchObject({ ok: false, step: "taken", error: "The label ink.fagner.discord-host-ana is in use." });
   expect(m.tree()).toEqual(before);
   // a folder alone left by someone
   const n = mac();
   await Bun.write(join(n.home, "Library/Logs/Discord Host Bia/x"), "");
   const was = n.tree();
-  expect(await run(n, "create", "bia")).toMatchObject({ ok: false, step: "check" });
+  expect(await run(n, "create", "bia")).toMatchObject({ ok: false, step: "taken" });
   expect(n.tree()).toEqual(was);
   // names that aren't one
   expect(() => setupRemote("create", "Ana")).toThrow();

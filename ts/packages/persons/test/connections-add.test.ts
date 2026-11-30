@@ -92,6 +92,8 @@ interface Rig {
   cat: FakeHost;
   setups: string[];
   setupResult: SetupResult | null;
+  /** Names the made-up MacBook has a label or folder of already (the script answers "taken"). */
+  takenOnMac: string[];
   of(id: string): FakeConn[];
 }
 
@@ -120,7 +122,7 @@ async function rig(): Promise<Rig> {
   );
   const at = new Date().toISOString();
   writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, people: [], stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }], readSince: at, updatedAt: at }));
-  const r = { conns, ana, bob, cat, setups: [] as string[], setupResult: null } as unknown as Rig;
+  const r = { conns, ana, bob, cat, setups: [] as string[], setupResult: null, takenOnMac: [] as string[] } as unknown as Rig;
   const fake = (ctx: ConnContext): Connection => new FakeConn(ctx).conn();
   const s = new PersonsService({
     dir,
@@ -129,6 +131,7 @@ async function rig(): Promise<Rig> {
     discord: (registry) => new DiscordHosts({ dir: conns, registry, installDir: "", channel: { commands: () => [["env", `HOME=${home}`, `TMPDIR=${tmp}`, "sh", "-c", relayCommand()]], backoffMs: 50, maxBackoffMs: 100 } }),
     discordSetup: async (verb, name, machine) => {
       r.setups.push(`${verb} ${name} on ${machine}`);
+      if (verb === "create" && r.takenOnMac.includes(name)) return { ok: false, step: "taken", error: `Discord Host ${name} is there already.` };
       return r.setupResult ?? (verb === "create" ? { ok: true, label: `ink.fagner.discord-host-${name}`, port: cat.port, tokenFile: `.config/discord-host-${name}/token` } : { ok: true, removed: `ink.fagner.discord-host-${name}` });
     },
   });
@@ -256,6 +259,28 @@ test("Add Discord: the setup script, a pending entry (0600), its code cropped, a
   // the other instances were asked their status at most
   for (const h of [r.ana, r.bob]) expect(h.routes.filter((x) => x !== "GET /status")).toEqual([]);
   expect(r.cat.calls.map((c) => c.name)).toEqual(["discord_screenshot"]);
+});
+
+test("Add Discord with no name: the next free discord2, discord3…; one the MacBook has already is skipped, a few times at most", async () => {
+  const r = await rig();
+  r.takenOnMac = ["discord2"];
+  const account = await r.s.addDiscord();
+  expect(r.setups).toEqual(["create discord2 on Test-Mac", "create discord3 on Test-Mac"]);
+  expect(readHosts(r.conns)!.pending).toEqual([{ port: r.cat.port, tokenFile: ".config/discord-host-discord3/token", made: "discord3", owner: { who: "me" } }]);
+  expect(r.s.registry.account(account)).toMatchObject({ kind: "discord", label: "Discord3", identity: null });
+  // the next one skips discord3 (in the file) without asking; every name taken on the MacBook: given up after 5
+  r.setups.length = 0;
+  r.takenOnMac = ["discord2", "discord4", "discord5", "discord6", "discord7", "discord8"];
+  await expect(r.s.addDiscord()).rejects.toThrow("there already");
+  expect(r.setups).toEqual(["create discord2 on Test-Mac", "create discord4 on Test-Mac", "create discord5 on Test-Mac", "create discord6 on Test-Mac", "create discord7 on Test-Mac"]);
+  expect(readHosts(r.conns)!.pending).toHaveLength(1);
+  // a named one never retries
+  r.setups.length = 0;
+  await expect(r.s.addDiscord("discord2")).rejects.toThrow("there already");
+  expect(r.setups).toEqual(["create discord2 on Test-Mac"]);
+  // the unsigned one is taken off the MacBook as before
+  await r.s.removeNewDiscord(account);
+  expect(r.setups.at(-1)).toBe("remove discord3 on Test-Mac");
 });
 
 test("Add Discord signed in to an account Hub has already: refused, nothing pinned; Remove it takes it off the MacBook and Hub", async () => {

@@ -89,7 +89,9 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
 
 - **A new instance** (Settings › Connections › Discord › Add, `persons` `addDiscord`): the one fixed script in
   `src/macsetup.ts`, over the same SSH as the relay (`/bin/bash -s -- create <name>`, the script on stdin; the name is 2
-  to 20 lowercase letters and digits, checked here and there). It follows the instances already there: launchd label
+  to 20 lowercase letters and digits, checked here and there; Add gives none, and Hub takes the next free `discord2`,
+  `discord3`… not in the file or among its Discord accounts, trying the next, 5 at most, when the script answers `taken`:
+  a label or folder already on the Mac). It follows the instances already there: launchd label
   `ink.fagner.discord-host-<name>`, data "Discord Host <Name>", token folder `~/.config/discord-host-<name>` (700, the
   token 600, made by Discord Host itself), its own log folder, `DISCORD_HOST_QUIET=1`, and the first free port from 8800
   (one no agent file names and nothing listens on). It refuses a label, folder or port in use and the names of the

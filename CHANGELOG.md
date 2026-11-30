@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Settings › Connections › Discord › Add goes straight to the code to scan.** No name to type: Add starts making the
+  Discord Host instance on the MacBook at once, named by itself (the next free "discord2", "discord3"…: free in Hub's
+  list and its accounts, and the next one is tried when the MacBook has that label or folder already). The panel says
+  "Setting up a Discord on the MacBook…" with a one-line memory note (about 0.7 GB; made only with 1.5 GB free), then
+  shows the cropped code, renewed every 30 s, with the captcha's button and "Remove it from the MacBook" as before. The
+  phone has no Add, so nothing changes there.
 - **Settings › Connections on the PC is one simple card per login.** By kind (Discord, Gmail, WhatsApp, Instagram): the
   brand's logo, the login (the Discord username, the address, the number), why it isn't ready only when it isn't, with
   what to do (Discord: Sign in, your own account, as a picture to scan; Gmail and WhatsApp: Reconnect; Instagram: Paste
@@ -30,7 +36,7 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Gmail opens Google's page in the browser, WhatsApp shows its code to scan (Linked devices), Instagram takes the pasted
   session: Persons' own sign-ins, with no section yet (each section's own menu adds it there; the AI may use it at once).
   A WhatsApp number or Instagram account Hub has already is said and not added again (WhatsApp's new link is undone).
-  Discord asks for a name (lowercase letters and digits) and makes a new Discord Host instance on the MacBook with one
+  Discord makes a new Discord Host instance (named by itself, see Changed) on the MacBook with one
   fixed, tested script over SSH, like the ones there (its own launchd agent, folders, token folder 700, log folder, a free
   port, quiet), saying it uses about 0.7 GB and needs 1.5 GB free: it refuses anything in use, never touches the other
   instances, and undoes itself if any step fails. Then its sign-in follows; the account signed in is pinned from Discord

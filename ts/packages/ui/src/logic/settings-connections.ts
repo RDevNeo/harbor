@@ -2,7 +2,7 @@
 // the provider says it, why not and what to do only when it isn't ready, and Remove. The same login signed in to twice
 // is one card, and Remove takes off every one of them. Each kind's heading has Add: Gmail (Google's page in the
 // browser), WhatsApp (its code to scan), Instagram (the session pasted) and Discord (a new Discord Host on the MacBook,
-// then its sign-in). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
+// named by itself "discord2", "discord3"…, then its sign-in straight away). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
 // Collector), not here; Hub's AI may use them all.
 //
 // Discord's sign-in shows the code alone, big (the hub crops Discord's page to it), renewed every 30 s while that
@@ -70,8 +70,8 @@ export interface ConnectionsHost {
   addState(id: string): AddState;
   /** Given up before it was done: taken off again. */
   cancelAdd(id: string): Promise<void>;
-  /** A new Discord Host instance on the MacBook named so: its account, to sign in to next. */
-  addDiscord(name: string): Promise<string>;
+  /** A new Discord Host instance on the MacBook named so (none: the next free "discord2", "discord3"…): its account, to sign in to next. */
+  addDiscord(name?: string): Promise<string>;
   discordSignIn(account: string): Promise<SignInState>;
   /** That account's own Discord window on the MacBook, shown (a captcha) or hidden. */
   discordShow(account: string): Promise<void>;
@@ -100,13 +100,13 @@ export const PICTURE_EVERY_MS = 30_000;
 /** And for this long at most. */
 export const SIGN_IN_MS = 10 * 60_000;
 
-export const DISCORD_MEMORY = "It runs as its own Discord Host on the MacBook and uses about 0.7 GB of its memory: it's made only when the MacBook has 1.5 GB free.";
+export const DISCORD_MEMORY = "It uses about 0.7 GB of the MacBook's memory, so it's made only when 1.5 GB is free.";
 const PASTE_HOW = "In a browser signed in to that Instagram: DevTools (F12) › Application › Cookies › instagram.com; copy sessionid and ds_user_id. It stays on this PC.";
 
 export interface State {
   removing: { key: string; expect: string; text: string } | null;
   pasting: string | null;
-  /** Add under way: Discord's name form and its making, Gmail's or WhatsApp's sign-in, Instagram's paste. */
+  /** Add under way: Discord's making, Gmail's or WhatsApp's sign-in, Instagram's paste. */
   adding: { kind: Kind; step: "form" | "working" | "wait"; id: string; state: AddState | null } | null;
   /** A Discord's sign-in panel. `fresh`: the account Add just made. */
   signin: { account: string; fresh: boolean; image: BlockImage | null; shownAt: number; startedAt: number; look: SignInState | null; asked: boolean; error: string } | null;
@@ -172,13 +172,8 @@ function addBlocks(k: Kind, s: State, host: ConnectionsHost): Block[] {
   if (!a || a.kind !== k) return [];
   const cancel = btn("add-cancel", "Cancel", { variant: "ghost" });
   if (k === "discord") {
-    if (a.step === "working") return [status(badge("Working", "gray"), "Making it on the MacBook: this takes a minute or two."), gap(12)];
-    return [
-      copy(`A new Discord account of yours. ${DISCORD_MEMORY}`, 13),
-      gap(8),
-      form("add-discord", [field("name", "Its name: lowercase letters and digits, like ana")], btn("add-discord", "Make it", { variant: "primary" }), { cancel, frame: "card" }),
-      gap(12),
-    ];
+    // made straight away, named by itself; its sign-in's code follows
+    return [status(badge("Working", "gray"), "Setting up a Discord on the MacBook…"), copy(DISCORD_MEMORY, 12, { before: 4 }), gap(12)];
   }
   if (k === "instagram")
     return [copy(PASTE_HOW, 12), gap(8), form("add-instagram", [field("cookie", "sessionid=…; ds_user_id=…", { mono: true, password: true, min: 10 })], btn("add-instagram", a.step === "working" ? "Connecting…" : "Connect", { variant: "primary", enabled: a.step !== "working" }), { cancel, frame: "card" }), gap(12)];
@@ -427,7 +422,20 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
         if (s.adding) closeAdd();
         s.pasting = null;
         s.removing = null;
-        if (kind === "discord" || kind === "instagram") s.adding = { kind, step: "form", id: "", state: null };
+        if (kind === "instagram") s.adding = { kind, step: "form", id: "", state: null };
+        else if (kind === "discord") {
+          // no name to give: the hub takes the next free one, and its sign-in follows
+          const a: NonNullable<State["adding"]> = { kind, step: "working", id: "", state: null };
+          s.adding = a;
+          void host.addDiscord().then((account) => {
+            if (s.adding === a) s.adding = null;
+            openSignIn(account, true);
+            host.changed();
+          }, (e: unknown) => {
+            if (s.adding === a) s.adding = null;
+            failed(e);
+          });
+        }
         else if (kind === "gmail" || kind === "whatsapp") {
           const a: NonNullable<State["adding"]> = { kind, step: "wait", id: "", state: null };
           s.adding = a;
@@ -447,25 +455,6 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
     toggled: () => {},
     edited: () => {},
     submitted(key, values) {
-      if (key === "add-discord") {
-        const name = (values[0] ?? "").trim();
-        if (!/^[a-z0-9]{2,20}$/.test(name)) return "2 to 20 lowercase letters and digits, like ana";
-        const a = s.adding;
-        if (!a || a.kind !== "discord") return "";
-        a.step = "working";
-        s.error = "";
-        s.said = "";
-        void host.addDiscord(name).then((account) => {
-          if (s.adding === a) s.adding = null;
-          openSignIn(account, true);
-          host.changed();
-        }, (e: unknown) => {
-          if (s.adding === a) a.step = "form";
-          failed(e);
-        });
-        host.changed();
-        return "";
-      }
       if (key === "add-instagram") {
         const cookie = (values[0] ?? "").trim();
         if (!cookie) return "Paste sessionid=…; ds_user_id=…";

@@ -14,6 +14,8 @@ function fake(v: CenterView | null) {
   let tab: { blocks(): unknown } | null = null;
   /** Whether the page is on screen: `changed` draws it again only then. */
   const screen = { on: true };
+  /** addDiscord fails as a MacBook short of memory does. */
+  const ctl = { failAdd: false };
   const host: ConnectionsHost = {
     view: () => v,
     refresh: () => log.push("refresh"),
@@ -38,8 +40,8 @@ function fake(v: CenterView | null) {
     addState: (id) => (log.push(`state ${id}`), { ...added }),
     cancelAdd: async (id) => void log.push(`cancel ${id}`),
     addDiscord: async (name) => {
-      log.push(`add discord ${name}`);
-      if (name === "full") throw new Error("The MacBook has 1.2 GB free; a new Discord needs 1.5 GB (it uses about 0.7 GB).");
+      log.push(`add discord ${name ?? "(auto)"}`);
+      if (ctl.failAdd) throw new Error("The MacBook has 1.2 GB free; a new Discord needs 1.5 GB (it uses about 0.7 GB).");
       return "acc_new";
     },
     discordSignIn: async (account) => (log.push(`look ${account}`), { ...look }),
@@ -52,7 +54,7 @@ function fake(v: CenterView | null) {
       if (screen.on) tab?.blocks();
     },
   };
-  return { host, log, look, added, screen, bind: (t: { blocks(): unknown }) => (tab = t) };
+  return Object.assign(ctl, { host, log, look, added, screen, bind: (t: { blocks(): unknown }) => (tab = t) });
 }
 
 /** A clock moved by hand: its interval runs when `run` is called. */
@@ -301,25 +303,32 @@ test("Add Instagram: the paste form, then who it is", async () => {
   expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("ig.made.up is in Hub now");
 });
 
-test("Add Discord: a name, the memory it needs said; made, its sign-in follows; one Hub has already is refused, with Remove it", async () => {
+test("Add Discord: no name asked, made straight away (the memory it needs said), its code follows; a failure said; one Hub has already is refused, with Remove it", async () => {
   const f = fake(VIEW());
   const k = clock();
   const tab = connectionsTab(f.host, k.opts);
   f.bind(tab);
+  f.failAdd = true;
   tab.pressed("add:discord");
   const b = tab.blocks();
-  expect(b.find((x) => x.kind === "copy" && x.text.includes("0.7 GB"))?.text).toContain("1.5 GB free");
-  expect(tab.submitted("add-discord", ["Ana"])).toContain("lowercase");
-  expect(tab.submitted("add-discord", ["full"])).toBe("");
+  expect(b.some((x) => x.kind === "form")).toBe(false);
+  expect(b.find((x) => x.kind === "status")?.text).toBe("Setting up a Discord on the MacBook…");
+  expect(b.find((x) => x.kind === "copy" && x.text.includes("0.7 GB"))?.text).toContain("1.5 GB is free");
+  expect(f.log).toContain("add discord (auto)");
   await tick();
   expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("1.2 GB free");
-  expect(tab.submitted("add-discord", ["cat"])).toBe("");
+  f.failAdd = false;
+  tab.pressed("add:discord");
   await tick();
   await tick();
-  expect(f.log).toContain("add discord cat");
+  expect(f.log.filter((x) => x === "add discord (auto)")).toHaveLength(2);
   expect(f.log).toContain("look acc_new");
-  f.look.refused = "@ana is in Hub already, so this new Discord isn't added. Sign it out in its window on the MacBook, or remove it.";
+  // its code, big, with Remove it from the MacBook while nobody signed in
   f.look.removable = true;
+  await k.pass(TICK_MS);
+  await tick();
+  expect(tab.blocks().some((x) => x.kind === "picture")).toBe(true);
+  f.look.refused = "@ana is in Hub already, so this new Discord isn't added. Sign it out in its window on the MacBook, or remove it.";
   await k.pass(TICK_MS);
   const now = tab.blocks();
   expect(now.find((x) => x.kind === "status")?.text).toContain("is in Hub already");
