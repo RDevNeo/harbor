@@ -1371,6 +1371,29 @@ project is gone.
   `200 {ok, text, pin}`, `text` the line it toasts; `409 {error}` when it can't. Its chats and
   their agents stay on that account.
 
+### Connections: `GET /v1/connections`, `POST /v1/connections/{id}/…`
+
+Hub's accounts (Discord, Gmail, WhatsApp, Instagram) and where each is used. Only this PC and its owner's own phones
+connected to it call these; anyone else, and any call another PC forwards, gets `403`. Nothing here signs in or out, and
+no chat gets an account's tools from them.
+
+- `GET /v1/connections` → `{rev, kinds: [{kind, title, accounts: [account]}], removed: [account], ai: {on: false, why}}`.
+  An account is `{id, kind, name, label, identity, username, owner, mine, ready, status, where, uses: [{place, name,
+  group, default}], can: [{place, name, group, why}], removed}`. `place` is `{type, id}`: `persons` (a section), `store`,
+  `collector`, `project` (this PC's project id) or `coach`. `can` lists the places it isn't used in yet, `why` saying why
+  it can't be (a store chooses among the Stores section's accounts, Collector among the sections').
+- `POST {id}/rename {label}` (empty: what the provider calls it). `POST {id}/uses {uses: {"<type>:<id>": bool}}` →
+  `{ok, refused: ["<place>: why"]}`: each place added or taken off, the others left. `POST {id}/default {place:
+  "<type>:<id>"}`.
+- `GET {id}/removal` → `{account, uses, expect, text}`: every use and what stays. `POST {id}/remove {expect}` takes it off
+  Hub's list only with that `expect`: if its uses changed, `409 {error, plan}` with the new one, to confirm again.
+  `POST {id}/restore` puts it back, used nowhere.
+
+The phone gets the same as a section of `POST /v1/ui/settings` (owner's phones only): one row per account (a `multi`
+for Use in…, act `conn_uses:<id>`), one to remove it (`do` `conn_remove:<id>` with `value` the `expect` and the text as
+its confirmation), a `pick` for a place's default where it uses two or more of a kind (`conn_default:<type>:<id>`, value
+the account id), and AI access Off. Renaming isn't there: the app has no text field for a screen yet.
+
 ### Merged worktrees settings (0.154): `GET`/`PUT /v1/worktrees/settings`
 
 `{delete_merged, delete_branch, delete_remote}` (booleans; defaults true, true, false), the

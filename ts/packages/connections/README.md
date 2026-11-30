@@ -54,6 +54,21 @@ own accounts of a kind win over the Stores section's.
 - `addUse` needs `runtime` when the account has more than one sign-in. `instead` swaps one account for another in that
   place, along with its default.
 
+## Settings › Connections (`src/center.ts`, the hub's `connections.ts`)
+
+The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL.md "Connections"), in one place:
+
+- **What a place may use** (`whyNot`): a store chooses among the Stores section's accounts and Collector among any
+  section's, because both send through Persons, which runs only the sections' connections. So a choice there never
+  starts or stops a sign-in. Taking an account off the Stores section, or off its last section, is refused while a store
+  or Collector still uses it (`useRemovalBlocker`): no use is taken off as a side effect.
+- **Removing** (`removalPlan`, `Center.remove`): every use and what stays (`KEEPS`) is said, with a sum of them; only
+  that same sum removes it, so a list that changed is shown again. It's `removeAccount`: nothing is signed out.
+- **Projects and the Coach** are places like the others, and nothing reads them for a chat. `AI_OFF` is what every
+  screen says about AI access until it's enforced.
+- Persons' composer keeps to a store's own accounts (`model/accounts.ts` `storeChats`), and Collector to its own
+  (`persons-bridge.ts` `collectorAllows`), each refusing any other.
+
 ## Discord (`src/host.ts`, `channel.ts`, `relay.ts`)
 
 Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login and never calls Discord's API or gateway.

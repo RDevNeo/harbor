@@ -5,6 +5,24 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 
 ## [Unreleased]
 
+### Added
+- **Settings › Connections (PC and phone).** Every account Hub has, by kind: who it is, whose (yours or Fagner's), how
+  it is, where it's signed in, and where it's used. Use in… picks the places for each: Persons' sections and stores,
+  Collector, projects and the Coach. Taking it off one place changes nothing else. Remove takes it off Hub's list after
+  showing every place and what stays: Discord Host stays signed in, nothing is signed out of Google or revoked, and a
+  WhatsApp stays a linked device. If where it's used changed meanwhile, you're asked again. Rename is Hub's own name for
+  it (on the PC; the phone app can't type in that screen yet). Where a place uses two accounts of a kind, you pick its
+  default. To add a Gmail, WhatsApp or Instagram, use the + menu of the Persons section that will use it; a Discord is
+  set up on the MacBook. Settings › Integrations' Discord card opens this page. The phone's section is drawn by the PC:
+  nothing to update there.
+- **A store and Collector use the accounts chosen for them.** A store chooses among the Stores section's accounts, and
+  its people are written to only on those, its default first. Collector sends only on its accounts, opens on its default
+  (if that one is signed out, it says why instead of using another), and names the account it sends from on every
+  kind. So does the Persons composer.
+- **AI access shows Off everywhere, with why.** Choosing an account for a place, a project or the Coach included, gives
+  no chat its tools: that waits until chats can be kept apart from the rest of the PC. The agents' Gmail and WhatsApp
+  in Settings › Integrations keep the access they have.
+
 ### Changed
 - **Discord runs on the MacBook, and a section uses an account that's already signed in (PC and phone).** Every personal
   Discord account goes through Discord Host there, as in Headquarters. The direct connection, its QR sign-in and the import
