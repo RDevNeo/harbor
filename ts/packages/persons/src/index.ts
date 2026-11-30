@@ -12,6 +12,7 @@ export { createSocials, formatAge, formatCount, type Socials, type SocialResult 
 export { createSpokpay } from "./spokpay.ts";
 export { SiteRequests } from "./siterequests.ts";
 export { PersonStores } from "./storecards.ts";
+export { siteWeb } from "./storesiteweb.ts";
 export { SiteRequestBoard } from "./srboard.ts";
 export { AgentDiscord, type AgentDiscordInfo } from "./agent/index.ts";
 export { AudioService, audioKey, waveBars, type AudioMeta, type PlayState } from "./audio.ts";

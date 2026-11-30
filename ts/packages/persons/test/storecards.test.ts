@@ -149,6 +149,63 @@ describe("PersonStores", () => {
     expect(new PersonStores(fake().sp, dir).now(q, data)).toEqual(cards);
   });
 
+  describe("a site whose domain isn't its store's name (sharkrobux.com → shark-store)", () => {
+    const SHARK = '<html><head><title>Shark Store — Robux e gamepasses de Roblox no PIX</title><meta property="og:site_name" content="Shark Store"/><meta property="og:image" content="https://sharkrobux.com/brand/share-image.jpg"/><link rel="icon" href="/icon.png?icon.0od.png" sizes="256x256" type="image/png"/><link rel="icon" href="/favicon.ico"/></head><body>…</body></html>';
+    const shark: SpStore = { name: "Shark Store", slug: "shark-store", ownerEmail: "", iconUrl: "https://x/shark.png", frozenAt: null };
+    const twin: SpStore = { name: "Shark Store", slug: "shark-store-2", ownerEmail: "", iconUrl: null, frozenAt: null };
+    function web(o: { page?: () => Promise<{ html: string; url: string } | null>; homes?: Record<string, string> } = {}) {
+      const asked: string[] = [];
+      return {
+        asked,
+        web: {
+          page: async (url: string) => (asked.push(`page ${url}`), o.page ? o.page() : { html: SHARK, url }),
+          home: async (slug: string) => (asked.push(`home ${slug}`), (o.homes ?? { "shark-store": "sharkrobux.com", "shark-store-2": "other.com" })[slug] ?? null),
+        },
+      };
+    }
+    const q = person({ spokpayStores: ["https://sharkrobux.com/"] });
+
+    it("reads the page's name, searches it, and takes the store whose spokpay.com address leads to the site; kept", async () => {
+      const f = fake({ stores: (n) => (n === "Shark Store" ? [twin, shark] : []) });
+      const w = web();
+      const s = new PersonStores(f.sp, dir, { web: w.web });
+      expect(s.now(q, data)[0]).toMatchObject({ slug: "", name: "sharkrobux.com" });
+      const cards = await s.read(q, data);
+      expect(cards).toEqual([{ kind: "spokpay", slug: "shark-store", name: "Shark Store", url: "https://sharkrobux.com/", sub: "sharkrobux.com", state: "", iconUrl: "https://x/shark.png" }]);
+      expect(w.asked).toEqual(["page https://sharkrobux.com/", "home shark-store-2", "home shark-store"]);
+      await s.read(q, data);
+      expect(w.asked).toHaveLength(3);
+      await s.saved();
+      expect(new PersonStores(fake().sp, dir).now(q, data)).toEqual(cards);
+    });
+
+    it("a store of theirs in the CRM counts too, once its address leads to the site", async () => {
+      const f = fake({ ties: () => [tie("shark-store", "open", "Shark Store")], stores: (n) => (n === "shark-store" ? [shark] : []) });
+      const w = web({ page: async () => null });
+      expect(await new PersonStores(f.sp, dir, { web: w.web }).read(q, data)).toMatchObject([{ slug: "shark-store", name: "Shark Store", iconUrl: "https://x/shark.png" }]);
+    });
+
+    it("no store leads there: the page's own name and icon; never a store by name alone", async () => {
+      const f = fake({ stores: (n) => (n === "Shark Store" ? [shark] : []) });
+      const w = web({ homes: {} });
+      const s = new PersonStores(f.sp, dir, { web: w.web });
+      expect(await s.read(q, data)).toMatchObject([{ slug: "", name: "Shark Store", url: "https://sharkrobux.com/", iconUrl: "https://sharkrobux.com/icon.png?icon.0od.png" }]);
+      await s.saved();
+      expect(new PersonStores(fake().sp, dir).now(q, data)[0]).toMatchObject({ name: "Shark Store", iconUrl: "https://sharkrobux.com/icon.png?icon.0od.png" });
+    });
+
+    it("the site unreachable: nothing kept, asked again next time; no web: by name only", async () => {
+      const f = fake({ stores: () => [] });
+      const w = web({ page: async () => Promise.reject(new Error("offline")) });
+      const s = new PersonStores(f.sp, dir, { web: w.web });
+      expect(await s.read(q, data)).toMatchObject([{ slug: "", name: "sharkrobux.com", iconUrl: null }]);
+      await s.read(q, data);
+      expect(w.asked.filter((a) => a.startsWith("page"))).toHaveLength(2);
+      const g = fake({ stores: (n) => (n === "Shark Store" ? [shark] : []) });
+      expect(await new PersonStores(g.sp, mkdtempSync(join(tmpdir(), "storecards-"))).read(q, data)).toMatchObject([{ slug: "", name: "sharkrobux.com" }]);
+    });
+  });
+
   it("only the very same slug counts in a search", async () => {
     const f = fake({ stores: () => [{ name: "Other", slug: "a-2", ownerEmail: "", iconUrl: "https://x/i.png", frozenAt: 1 }] });
     expect(await new PersonStores(f.sp, dir).read(p, data)).toMatchObject([{ slug: "a", name: "a", state: "", iconUrl: null }]);
@@ -218,5 +275,19 @@ describe("Edit person's store fields", () => {
     expect(splitBlox([x])).toEqual({ stores: [], blox: x });
     const old: { kind?: string; slug: string } = { slug: "old" };
     expect(splitBlox([old])).toEqual({ stores: [old], blox: null });
+  });
+});
+
+describe("storesite", () => {
+  it("a page's name and icon", async () => {
+    const { sitePage, titleName, locationHost } = await import("../src/storesite.ts");
+    expect(sitePage('<title>Bibi Shop | Robux e gamepasses no PIX</title><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="icon" href="/icon.png" sizes="64x64">', "https://lojadabibi.com/")).toEqual({ name: "Bibi Shop", iconUrl: "https://lojadabibi.com/apple-icon.png" });
+    expect(sitePage('<meta property="og:title" content="Clara &amp; Bou"><meta property="og:image" content="/brand/share.png">', "https://claraboustore.com/x")).toEqual({ name: "Clara & Bou", iconUrl: "https://claraboustore.com/brand/share.png" });
+    expect(sitePage('<link rel="icon" href="http://x.com/i.png" sizes="512x512"><meta property="og:site_name" content="X">', "https://x.com/")).toEqual({ name: "X", iconUrl: null });
+    expect(sitePage("<p>no head</p>", "https://x.com/")).toBe(null);
+    expect(titleName("Shark Store — Robux")).toBe("Shark Store");
+    expect(titleName("Loja-Top")).toBe("Loja-Top");
+    expect(locationHost("https://www.sharkrobux.com/?utm_source=spokpay", "https://www.spokpay.com/shark-store")).toBe("sharkrobux.com");
+    expect(locationHost(null, "https://www.spokpay.com/a")).toBe(null);
   });
 });
