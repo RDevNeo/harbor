@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Notifications of people's messages (Persons) go only to this PC's owner's phones.** The rule is the same as for
+  the Persons tab: phones signed in to this PC's account or paired with it. Other phones keep the notifications of
+  chats. Nothing to update on the phone.
 - **Pairing a phone is started, listed and undone only on this PC.** That's in its window or with `hub pair`. Hub now
   goes by where a request really came from, for pairing and for Persons, Routine and Collector. Phones use a pairing
   code as before, and those already paired stay paired.

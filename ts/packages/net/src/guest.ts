@@ -89,4 +89,9 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
   return o.me !== "" && t.account === o.me;
 }
 
+/** A note about a person's messages (their text, or that they were read): only this PC's owner's phones get it. */
+export function personal(n: { kind?: unknown; key?: unknown }): boolean {
+  return n.kind === "person" || (typeof n.key === "string" && (n.key.startsWith("person:") || n.key.startsWith("seen:person:")));
+}
+
 const ownerOf = (owner: string, me: string): string => (owner === "" ? `${me}'s owner` : owner);

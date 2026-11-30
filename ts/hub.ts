@@ -1515,6 +1515,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     notifier.post("pc", `providers:${hub.mesh.me.id}`, text, "", "", false);
     providerPopup(text);
   });
+  /** This PC's owner's calls: the tabs' routes, and their phones' notifications of people's messages. */
+  const ownersOwn = (call: Pick<Call, "token" | "local" | "from">): boolean => ownersCall(call, { tokens: hub.tokens, me: account.account()?.id ?? "", paired: (fp) => pairing.byKey(fp) !== null });
   const route = async (call: Call): Promise<Reply> => {
     const updated = await updateRoute(o.updater ?? null, call, store);
     if (updated !== null) return updated;
@@ -1548,8 +1550,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes. They are this PC's owner's alone (guest.ts):
     // a new tab's routes are too, with nothing for it to do.
     if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
-      const mine = ownersCall(call, { tokens: hub.tokens, me: account.account()?.id ?? "", paired: (fp) => pairing.byKey(fp) !== null });
-      if (!mine) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
+      if (!ownersOwn(call)) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
     }
     for (const t of TAB_ENGINES) {
       const r = await t.route(call);
@@ -1597,6 +1598,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     id: () => id,
     uploadsDir,
     route,
+    owners: ownersOwn,
     account: hubPhoneAuth(pairing.auth(), STANDALONE ? null : account.phoneAuth()),
     pair: (code, fp, name) => {
       const r = pairing.pair(code, fp, name);
