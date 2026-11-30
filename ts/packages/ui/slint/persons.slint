@@ -4237,57 +4237,6 @@ component Panel inherits PanelSurface {
                         }
                     }
                 }
-                // People linked into this one (Link with…): one chat over all their channels; Unlink splits one back out
-                if PersonsBus.p-linked.length > 0: PanelSection {
-                    title: "LINKED (" + PersonsBus.p-linked.length + ")";
-                    action: "Link…";
-                    action-icon: Icons.link;
-                    act => {
-                        PersonsBus.menu-pick("panel:link");
-                    }
-                    for l in PersonsBus.p-linked: HorizontalLayout {
-                        spacing: 8px;
-                        height: 36px;
-                        VerticalLayout {
-                            alignment: center;
-                            Avatar {
-                                size: 22px;
-                                initials: l.initials;
-                                color: l.color;
-                                photo: l.avatar;
-                                has-photo: l.has-avatar;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            Text {
-                                text: l.name;
-                                font-size: Ds.t-sm;
-                                color: Theme.fg;
-                                overflow: elide;
-                            }
-                            if l.sub != "": Text {
-                                text: l.sub;
-                                font-size: Ds.t-xs;
-                                color: Theme.gray-800;
-                                overflow: elide;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Btn {
-                                text: "Unlink";
-                                size: BtnSize.xs;
-                                variant: Variant.ghost-muted;
-                                tip: "Split " + l.name + " back out as their own person";
-                                clicked => {
-                                    PersonsBus.unlink(l.id);
-                                }
-                            }
-                        }
-                    }
-                }
                 // Their SpokPay stores: a click anywhere on a card opens the store's site
                 if PersonsBus.p-stores.length > 0: PanelSection {
                     title: PersonsBus.p-stores-total > 1 ? "STORES (" + PersonsBus.p-stores-total + ")" : "STORES";
@@ -4310,16 +4259,6 @@ component Panel inherits PanelSurface {
                             clicked => {
                                 PersonsBus.all-stores();
                             }
-                        }
-                    }
-                }
-                PanelSection {
-                    title: "NOTES";
-                    TextBox {
-                        hint: "Notes about them…";
-                        text <=> PersonsBus.p-notes;
-                        left(t) => {
-                            PersonsBus.save-notes(t);
                         }
                     }
                 }
@@ -4426,6 +4365,67 @@ component Panel inherits PanelSurface {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                // People linked into this one (Link with…): one chat over all their channels; Unlink splits one back out
+                if PersonsBus.p-linked.length > 0: PanelSection {
+                    title: "LINKED (" + PersonsBus.p-linked.length + ")";
+                    action: "Link…";
+                    action-icon: Icons.link;
+                    act => {
+                        PersonsBus.menu-pick("panel:link");
+                    }
+                    for l in PersonsBus.p-linked: HorizontalLayout {
+                        spacing: 8px;
+                        height: 36px;
+                        VerticalLayout {
+                            alignment: center;
+                            Avatar {
+                                size: 22px;
+                                initials: l.initials;
+                                color: l.color;
+                                photo: l.avatar;
+                                has-photo: l.has-avatar;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: l.name;
+                                font-size: Ds.t-sm;
+                                color: Theme.fg;
+                                overflow: elide;
+                            }
+                            if l.sub != "": Text {
+                                text: l.sub;
+                                font-size: Ds.t-xs;
+                                color: Theme.gray-800;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Btn {
+                                text: "Unlink";
+                                size: BtnSize.xs;
+                                variant: Variant.ghost-muted;
+                                tip: "Split " + l.name + " back out as their own person";
+                                clicked => {
+                                    PersonsBus.unlink(l.id);
+                                }
+                            }
+                        }
+                    }
+                }
+                PanelSection {
+                    title: "NOTES";
+                    TextBox {
+                        hint: "Notes about them…";
+                        text <=> PersonsBus.p-notes;
+                        left(t) => {
+                            PersonsBus.save-notes(t);
                         }
                     }
                 }
