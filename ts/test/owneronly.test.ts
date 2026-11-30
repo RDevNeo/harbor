@@ -269,10 +269,10 @@ test("Hub's accounts and where they're used are read and changed by this PC and 
   // the phone's Settings: the section only for the owner's phones, its taps refused to anyone else
   const sections = async (call: Caller): Promise<string[]> => ((await call("POST", "v1/ui/settings", {})).body as { sections: { id: string }[] }).sections.map((x) => x.id);
   for (const [who, call] of OTHERS.filter(([w]) => w !== "forwarded")) {
-    expect([who, (await sections(call)).includes("connections")]).toEqual([who, false]);
-    expect([who, (await call("POST", "v1/ui/settings/do", { act: "conn_uses:acc_x", values: {} })).status]).toEqual([who, 403]);
+    expect([who, (await sections(call)).some((id) => id.startsWith("connections"))]).toEqual([who, false]);
+    for (const act of ["conn_remove:gmail:x@example.com", "conn_add:whatsapp", "conn_add_cancel", "conn_reconnect:x"]) expect([who, act, (await call("POST", "v1/ui/settings/do", { act, value: "" })).status]).toEqual([who, act, 403]);
   }
-  for (const [who, call] of OWNERS.filter(([w]) => w !== "window")) expect([who, (await sections(call)).includes("connections")]).toEqual([who, true]);
+  for (const [who, call] of OWNERS.filter(([w]) => w !== "window")) expect([who, (await sections(call)).includes("connections_discord")]).toEqual([who, true]);
   for (const [who, call] of OWNERS) {
     const r = await call("GET", "v1/connections");
     expect([who, r.status]).toEqual([who, 200]);

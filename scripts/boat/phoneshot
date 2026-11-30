@@ -23,6 +23,8 @@ Screens and steps run in the order given; each --screen opens a screen and shoot
   --tap X,Y        a tap, in the PNG's pixels (1080x2400)
   --tap-text TEXT  a tap on the middle of the first view on screen whose text matches TEXT
                    (a Python regex, from the text's start: --tap-text Going, --tap-text '[0-9]+:')
+  --find TEXT      scrolls down in short steps (at most 12) until a view whose text matches TEXT is
+                   on screen; fails when it never is (a long page whose flings land in different places)
                    (uiautomator's dump; fails when there is none)
   --press X,Y      a long press there (a message's sheet, a text box's Paste)
   --swipe X1,Y1,X2,Y2
@@ -103,6 +105,7 @@ while [ $# -gt 0 ]; do
     --alarms) steps+=("alarms:now") ;;
     --cold) steps+=("cold:now") ;;
     --tap-text) [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; steps+=("taptext:$2"); shift ;;
+    --find) [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; steps+=("find:$2"); shift ;;
     --tap|--press|--swipe|--text|--key|--broadcast|--wait|--shot|--gfx|--record) [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; steps+=("${1#--}:$2"); shift ;;
     --dark) dark=1 ;;
     --leads) leads=$2; shift ;;

@@ -3,15 +3,22 @@
 // `/v1/connections` are this; the rules are @harbor/connections' center.ts. Only this PC's owner calls it (guest.ts
 // `ownersOnly`). Nothing here signs out; a card's action (Discord's sign-in picture, Connect again, Instagram's session)
 // goes to Persons, which runs the sign-ins. Hub's AI may use every account: nothing here turns that on or off.
-import { type Account, type CardAction, cardOf, cardRemoval, Center, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
+import { type Account, type CardAction, cardOf, cardRemoval, Center, type CenterCard, type CenterFacts, type CenterPlace, type CenterView, ConnectionError, isMine, KIND_TITLE, type Kind, type Place, placeOfId, type Registry, removalPlan } from "./packages/connections/src/index.ts";
 import { type Call, err, GLYPHS, type Json, ok, type Reply } from "./packages/net/src/index.ts";
-import { row, type Row, type Section } from "./packages/ui/src/logic/phoneui.ts";
+import { type Button, row, type Row, type Section, type Tap } from "./packages/ui/src/logic/phoneui.ts";
+import { qrRows } from "./packages/ui/src/qr.ts";
 import type { AddState, DiscordSignIn } from "./packages/persons/src/service.ts";
 
 const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
 /** What a chat could use one day (Instagram has no tools). */
 const CHATS: readonly Kind[] = ["discord", "gmail", "whatsapp"];
 const ID = /^[\w-]{1,60}$/;
+/** The phone asks for its screen again this often while a WhatsApp links; one it stopped asking for this long is given up. */
+const PHONE_POLL_MS = 3000;
+const PHONE_LEFT_MS = 30_000;
+const PASTE_HOW = "In a browser signed in to that Instagram: DevTools (F12) › Application › Cookies › instagram.com; copy sessionid and ds_user_id. It stays on the PC.";
+const DISCORD_SCAN = "Then scan it with Discord on this phone (You › Scan QR code): a phone can't scan its own screen.";
+const WA_SCAN = "Scan it with WhatsApp on the phone that has this number: Settings › Linked devices › Link a device. If that WhatsApp is on this phone, add it from your PC instead (Settings › Connections › WhatsApp › Add): a phone can't scan its own screen.";
 
 /** Persons' side, as connections.ts needs it (PersonsService). */
 export interface ConnectionsPersons {
@@ -71,6 +78,8 @@ export class Connections {
   private listeners = new Set<() => void>();
   private asking: Promise<void> | null = null;
   private asked = 0;
+  /** A WhatsApp being linked from the phone's Add (its code shows there). */
+  private phoneAdding: { kind: "whatsapp"; id: string; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   constructor(private readonly d: ConnectionsDeps) {}
 
@@ -306,91 +315,157 @@ export class Connections {
   }
 
   /**
-   * The phone's Connections (`/v1/ui/settings`, phoneui.ts): each account with how it is and where it's used, its
-   * Use in… as a checklist, Remove with every use said and checked again, the defaults where a place has more than
-   * one. Renaming needs a text field the phone can't draw yet: the PC does it.
+   * The phone's Connections (`/v1/ui/settings`, phoneui.ts), the PC's page as far as a phone can: a card per kind (its
+   * head with Add), a row per login (the brand's logo, the login as the provider says it, why not and what to do only
+   * when it isn't ready, Remove with the PC's one question, checked again here). What needs the PC says so: Discord's
+   * code (it's scanned with Discord on this phone) and Gmail's sign-in (Google's page in the PC's browser). WhatsApp's
+   * code shows here, for another phone to scan; the screen asks again every few seconds while it's linking.
    */
-  phoneSection(): Section | null {
+  async phoneScreen(): Promise<{ sections: Section[]; poll?: number; say?: string } | null> {
     const v = this.view();
     if (!v) return null;
-    const rows: Row[] = [];
-    const places = this.places();
-    for (const k of v.kinds)
-      for (const a of k.accounts) {
-        const used = a.uses.length ? a.uses.map((u) => (u.default ? `${u.name} (default)` : u.name)).join(", ") : "not used anywhere";
-        const items = [...a.uses.map((u) => ({ key: `${u.place.type}:${u.place.id}`, label: `${u.group === "Persons" ? "" : `${u.group} · `}${u.name}`, on: true })), ...a.can.filter((c) => c.why === null).map((c) => ({ key: `${c.place.type}:${c.place.id}`, label: `${c.group === "Persons" ? "" : `${c.group} · `}${c.name}`, on: false }))];
-        rows.push(
-          row({
-            id: `conn:${a.id}`,
-            glyph: GLYPHS.LINK,
-            title: `${k.title} · ${a.name}`,
-            sub: `${a.ready ? "Ready" : a.status} · ${a.owner} · ${a.where}\nUsed in: ${used}`,
-            lines: 3,
-            tone: a.ready ? "" : "amber",
-            chevron: true,
-            tap: { kind: "multi", act: `conn_uses:${a.id}`, title: `Use ${a.name} in…`, items },
-          }),
-        );
-        let plan: ReturnType<typeof removalPlan> | null = null;
-        try {
-          plan = this.removal(a.id);
-        } catch {
-          plan = null;
-        }
-        if (plan)
-          rows.push(
-            row({
-              id: `conn_remove:${a.id}`,
-              glyph: GLYPHS.TRASH,
-              title: `Remove ${a.name} from Hub…`,
-              sub: "Off Hub's list: nothing is signed out",
-              tone: "red",
-              tap: { kind: "do", act: `conn_remove:${a.id}`, value: plan.expect, confirm: { title: `Remove ${a.name}?`, text: plan.text, ok: "Remove from Hub" } },
-            }),
-          );
+    void this.refresh();
+    let say: string | undefined;
+    let poll: number | undefined;
+    const adding: Row[] = [];
+    const a = this.phoneAdding;
+    if (a) {
+      const st = this.addState(a.id);
+      if (st.status === "connected") {
+        this.phoneAddDone();
+        say = `${st.login || "It"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+      } else if (st.status === "refused" || st.status === "gone") {
+        this.phoneAddDone();
+        say = st.error || "It was given up.";
+      } else {
+        this.phoneAddLooked();
+        poll = PHONE_POLL_MS;
+        const cancel: Button = { label: "Cancel", tone: "", at: "end", tap: { kind: "do", act: "conn_add_cancel" } };
+        const code = st.qr ? await qrRows(st.qr).catch(() => undefined) : undefined;
+        const later = row({ id: "conn_adding", glyph: GLYPHS.LINK, title: "Linking a WhatsApp", sub: "This app is too old to show its code: update it in Settings › App, or add it from your PC. Tap to stop.", lines: 3, tap: { kind: "do", act: "conn_add_cancel" } });
+        if (code)
+          adding.push(row({ id: "conn_adding", kind: "qr", title: "", qr: code, sub: WA_SCAN, lines: 6, buttons: [{ ...cancel, at: "below" }], alt: later }));
+        else adding.push(row({ id: "conn_adding", kind: "login", brand: "whatsapp", title: "Linking a WhatsApp…", sub: st.error || "Getting a code…", lines: 3, tone: st.error ? "amber" : "muted", buttons: [cancel], alt: later }));
       }
-    // A default where a place uses more than one account of a kind.
-    for (const p of places)
-      for (const k of v.kinds) {
-        const here = k.accounts.filter((a) => a.uses.some((u) => u.place.type === p.place.type && u.place.id === p.place.id));
-        if (here.length < 2) continue;
-        const def = here.find((a) => a.uses.some((u) => u.place.type === p.place.type && u.place.id === p.place.id && u.default));
-        rows.push(
-          row({
-            id: `conn_default:${p.place.type}:${p.place.id}:${k.kind}`,
-            glyph: GLYPHS.CHECK,
-            title: `${p.name}: ${k.title} account`,
-            sub: def ? `${def.name} unless you pick another` : "None: you're asked each time",
-            chevron: true,
-            tap: { kind: "pick", act: `conn_default:${p.place.type}:${p.place.id}`, title: `${p.name}'s ${k.title} account`, note: "The one used when you don't pick. Chats already on another account stay on it.", options: here.map((a) => ({ id: a.id, label: a.name, sub: a.ready ? "Ready" : a.status })), selected: def?.id ?? "" },
-          }),
-        );
-      }
-    if (!rows.length) rows.push(row({ id: "conn_none", glyph: GLYPHS.LINK, title: "No accounts yet", sub: "Add one in a Persons section's + menu", lines: 2 }));
-    rows.push(row({ id: "conn_add", glyph: GLYPHS.PLUS, title: "Adding an account", sub: "Gmail, WhatsApp or Instagram: Add in the + menu of the Persons section that will use it. Discord: ask the lead, it's set up on the MacBook.", lines: 4 }));
-    return { id: "connections", title: "Connections", rows };
+    }
+    const sections: Section[] = v.kinds.map((k, i) => {
+      const rows: Row[] = [row({ id: `conn_head:${k.kind}`, kind: "head", title: k.title, buttons: [{ label: "Add", tone: "", at: "end", tap: this.phoneAddTap(k.kind as Kind) }], alt: row({ id: `conn_head:${k.kind}`, title: k.title, tone: "muted" }) })];
+      if (k.kind === a?.kind) rows.push(...adding);
+      // (the one being linked is the row above, not a login yet)
+      const linking = this.phoneAdding ? this.d.persons()?.registry.accountOf(this.phoneAdding.id)?.id : undefined;
+      for (const c of k.cards) if (!linking || !c.ids.includes(linking)) rows.push(this.phoneLogin(c));
+      return { id: `connections_${k.kind}`, title: i === 0 ? "Connections" : "", rows };
+    });
+    return { sections, ...(poll === undefined ? {} : { poll }), ...(say === undefined ? {} : { say }) };
   }
 
-  /** A tap of the phone's Connections: what to say, or null for an act that isn't one of them. */
-  async phoneDo(act: string, b: { value?: unknown; values?: unknown }): Promise<string | null> {
-    const [verb = "", id = "", ...rest] = act.split(":");
+  /** A login's row: its status and its one action only when it isn't ready, and Remove. */
+  private phoneLogin(c: CenterCard): Row {
+    let removal: { expect: string; detail: string } | null = null;
     try {
-      if (verb === "conn_uses") {
-        const v = b.values;
-        if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
-        const wanted = Object.fromEntries(Object.entries(v).filter(([k, on]) => typeof on === "boolean" && placeOfId(k) !== null)) as Record<string, boolean>;
-        const refused = await this.setUses(id, wanted);
-        return refused.length ? refused.join(" · ") : "Saved.";
+      removal = this.cardRemovalPhone(c.key);
+    } catch {
+      removal = null;
+    }
+    const remove: Tap | null = removal ? { kind: "do", act: `conn_remove:${c.key}`, value: removal.expect, confirm: { title: `Remove ${c.login}?`, text: removal.detail, ok: "Remove" } } : null;
+    const act = c.ready ? null : this.phoneAction(c);
+    const buttons: Button[] = [...(act ? [{ ...act, tone: "" as const, at: "below" as const }] : []), ...(remove ? [{ label: "Remove", tone: "red" as const, at: "end" as const, tap: remove }] : [])];
+    return row({
+      id: `conn:${c.key}`,
+      kind: "login",
+      brand: c.kind,
+      title: c.login,
+      sub: c.ready ? "" : c.status,
+      lines: 3,
+      tone: c.ready ? "" : "amber",
+      buttons,
+      // (an older phone: the login and its status; a tap is Remove)
+      alt: row({ id: `conn:${c.key}`, glyph: GLYPHS.LINK, title: c.login, sub: c.ready ? KIND_TITLE[c.kind] : `${KIND_TITLE[c.kind]} · ${c.status}`, lines: 2, tone: c.ready ? "" : "amber", tap: remove }),
+    });
+  }
+
+  private cardRemovalPhone(key: string): { expect: string; detail: string } {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const { expect, detail } = cardRemoval(p.registry, key, this.facts());
+    return { expect, detail };
+  }
+
+  /** A card's one action on the phone (the PC's `action`), or where to do it when the phone can't. */
+  private phoneAction(c: CenterCard): { label: string; tap: Tap } | null {
+    if (c.action === "reconnect") return { label: "Reconnect", tap: { kind: "do", act: `conn_reconnect:${c.key}` } };
+    if (c.action === "session") return { label: "Paste session…", tap: { kind: "form", act: `conn_session:${c.key}`, title: "Instagram session", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true } };
+    if (c.action === "signin") return { label: "Sign in", tap: { kind: "info", title: "Sign in from your PC", text: `On your PC, Settings › Connections shows this Discord's code to scan. ${DISCORD_SCAN}` } };
+    return null;
+  }
+
+  private phoneAddTap(kind: Kind): Tap {
+    if (kind === "whatsapp") return { kind: "do", act: "conn_add:whatsapp" };
+    if (kind === "instagram") return { kind: "form", act: "conn_add:instagram", title: "Add Instagram", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true };
+    if (kind === "gmail") return { kind: "info", title: "Add Gmail from your PC", text: "Google's sign-in for Hub opens in your PC's browser: Settings › Connections › Gmail › Add, on the PC." };
+    return { kind: "info", title: "Add Discord from your PC", text: `On your PC: Settings › Connections › Discord › Add. Hub makes a new Discord on the MacBook and shows its code there. ${DISCORD_SCAN}` };
+  }
+
+  /** The phone's add has been looked at: given up when no phone looks for a while (it left the screen). */
+  private phoneAddLooked(): void {
+    const a = this.phoneAdding;
+    if (!a) return;
+    if (a.timer) clearTimeout(a.timer);
+    a.timer = setTimeout(() => {
+      if (this.phoneAdding === a) void this.phoneAddCancel();
+    }, PHONE_LEFT_MS);
+    (a.timer as { unref?: () => void }).unref?.();
+  }
+
+  private phoneAddDone(): void {
+    const t = this.phoneAdding?.timer;
+    if (t) clearTimeout(t);
+    this.phoneAdding = null;
+  }
+
+  private async phoneAddCancel(): Promise<void> {
+    const a = this.phoneAdding;
+    if (!a) return;
+    this.phoneAddDone();
+    await this.cancelAdd(a.id).catch(() => {});
+  }
+
+  /** A tap of the phone's Connections: what to say ("" nothing), or null for an act that isn't one of them. The same
+   *  checks as the PC's page: Remove only with the sum the phone was shown. */
+  async phoneDo(act: string, b: { value?: unknown; values?: unknown }): Promise<string | null> {
+    const i = act.indexOf(":");
+    const verb = i < 0 ? act : act.slice(0, i);
+    const key = i < 0 ? "" : act.slice(i + 1);
+    const text = typeof b.value === "string" ? b.value.trim() : "";
+    try {
+      if (verb === "conn_remove" && key) {
+        const r = await this.removeCard(key, text);
+        return r.ok ? r.said : "It changed since it was shown: confirm again.";
       }
-      if (verb === "conn_remove") {
-        const r = await this.remove(id, typeof b.value === "string" ? b.value : "");
-        return r.ok ? "Off Hub's list. Nothing was signed out." : "Where it's used changed since it was shown: look again, then confirm.";
+      if (verb === "conn_reconnect" && key) {
+        this.reconnect(key);
+        return "Connecting again…";
       }
-      if (verb === "conn_default") {
-        const place = placeOfId([id, ...rest].join(":"));
-        if (!place || typeof b.value !== "string") return null;
-        await this.setDefault(b.value, place);
-        return "Default changed. Chats already on another account stay on it.";
+      if (verb === "conn_session" && key) {
+        if (!text) return "Paste sessionid=…; ds_user_id=…";
+        await this.session(key, text);
+        return "Instagram connected.";
+      }
+      if (verb === "conn_add" && key === "whatsapp") {
+        await this.phoneAddCancel();
+        const id = await this.add("whatsapp");
+        this.phoneAdding = { kind: "whatsapp", id, timer: null };
+        this.phoneAddLooked();
+        return "";
+      }
+      if (verb === "conn_add" && key === "instagram") {
+        if (!text) return "Paste sessionid=…; ds_user_id=…";
+        const login = await this.addInstagram(text);
+        return `${login || "Instagram"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+      }
+      if (verb === "conn_add_cancel") {
+        await this.phoneAddCancel();
+        return "";
       }
     } catch (e) {
       return e instanceof Error ? e.message : String(e);

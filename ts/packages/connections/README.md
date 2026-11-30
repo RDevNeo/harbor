@@ -69,6 +69,10 @@ The rules for the PC's page, the phone's section and `/v1/connections` (PROTOCOL
   it, why not and its `action` only when not ready. A card's Remove (`cardRemoval`, `Center.removeCard`) asks one
   question saying what happens, signs out its sign-ins on this PC (never Discord's), then removes every account of it;
   the same `expect` sum is checked again.
+- **The phone's section** (`phoneScreen`, `phoneDo`) is the same cards: a head per kind with Add, a row per login with
+  its status and one action only when not ready, and Remove with the card's one question (`cardRemoval` `detail` under
+  "Remove <login>?") and the same `expect` sum, checked again. What a phone can't do says where: Discord's Add and Sign in
+  and Gmail's Add are done on the PC. WhatsApp's Add shows its code on the phone (another phone scans it).
 - **Projects and the Coach** are places like the others, and nothing reads them for a chat.
 - Persons' composer keeps to a store's own accounts (`model/accounts.ts` `storeChats`), and Collector to its own
   (`persons-bridge.ts` `collectorAllows`), each refusing any other.

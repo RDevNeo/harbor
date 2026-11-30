@@ -207,7 +207,7 @@ export function removalPlan(reg: Registry, id: string, f: CenterFacts): { accoun
 const sumOf = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 
 /** A card's Remove: one question, and a sum of the accounts it stands for and their uses, which the server checks again. */
-export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card: CenterCard; expect: string; text: string; signOut: string[] } {
+export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card: CenterCard; expect: string; text: string; detail: string; signOut: string[] } {
   const card = cardOf(reg, key, f);
   const expect = sumOf(card.ids.map((id) => removalPlan(reg, id, f).expect));
   // the sign-ins on this PC that Remove signs out (never Discord's: those are Discord Host's, on the MacBook)
@@ -219,7 +219,9 @@ export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card:
     instagram: "Hub forgets its Instagram session.",
     discord: mine ? "Hub stops using it. Discord Host on the MacBook stays signed in: it has no sign-out Hub can use." : "Hub stops using it. It stays signed in on the MacBook.",
   };
-  return { card, expect, signOut, text: `Remove ${card.login}? ${what[card.kind]} Its chats stay in Hub.` };
+  // (the phone's dialog has the question as its title and the rest under it: the same words)
+  const detail = `${what[card.kind]} Its chats stay in Hub.`;
+  return { card, expect, signOut, detail, text: `Remove ${card.login}? ${detail}` };
 }
 
 /** What removing an account keeps: said every time. */

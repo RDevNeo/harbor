@@ -738,9 +738,11 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
         if (r === null) return err(400, "Unknown setting: update Hub on this PC");
         if (r !== "") say = r;
       }
-      const conn = own ? (h.connections?.phoneSection() ?? null) : null;
+      // (Connections: the owner's phones only, as its acts above)
+      const conn = own ? ((await h.connections?.phoneScreen()) ?? null) : null;
       const base = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
-      const screen = fit(conn ? { ...base, sections: [...base.sections, conn] } : base, known(b.prims));
+      const screen = fit(conn ? { ...base, sections: [...base.sections, ...conn.sections], ...(conn.poll ? { poll: conn.poll } : {}) } : base, known(b.prims));
+      say ??= conn?.say;
       return ok(plain(say === undefined ? screen : { ...screen, say }));
     }
     // Keys asked for by agents (secrettools.ts): the cards of a chat (?chat=ID or gid) or of every chat here, and their answers.

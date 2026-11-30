@@ -264,6 +264,19 @@ open() {
   ad am start "${a[@]}" >/dev/null || { echo "could not open $what"; return 1; }
 }
 
+# xy: the middle of the first view on screen whose text matches $1 (a Python regex from its start), "" for none.
+onscreen() {
+  rm -f "$logs/tap.xml"; ad rm -f /sdcard/ui.xml
+  for _ in 1 2 3; do d=$(ad uiautomator dump /sdcard/ui.xml 2>&1 | tr -d '\r'); "$adb" pull /sdcard/ui.xml "$logs/tap.xml" >/dev/null 2>&1 && break; sleep 1; done
+  [ -f "$logs/tap.xml" ] || echo "uiautomator dump failed: $d"
+  xy=$(python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+for e in ET.parse(sys.argv[1]).iter("node"):
+    if re.match(sys.argv[2], e.get("text", "")):
+        a = list(map(int, re.findall(r"\d+", e.get("bounds"))))
+        print("%d,%d" % ((a[0] + a[2]) // 2, (a[1] + a[3]) // 2)); break' "$logs/tap.xml" "$1" 2>/dev/null || true)
+}
+
 s=$SECONDS
 echo "==> shots"
 [ $# -gt 0 ] || set -- screen:chats
@@ -272,17 +285,13 @@ for st in "$@"; do
   case "$st" in
     screen:*) open "${st#screen:}" && shot "${st#screen:}" || { fail=1; break; } ;;
     tap:*) xy=${st#tap:}; ad input tap "${xy%,*}" "${xy#*,}" ;;
-    taptext:*) rm -f "$logs/tap.xml"; ad rm -f /sdcard/ui.xml
-      for _ in 1 2 3; do d=$(ad uiautomator dump /sdcard/ui.xml 2>&1 | tr -d '\r'); "$adb" pull /sdcard/ui.xml "$logs/tap.xml" >/dev/null 2>&1 && break; sleep 1; done
-      [ -f "$logs/tap.xml" ] || echo "uiautomator dump failed: $d"
-      xy=$(python3 -c '
-import re, sys, xml.etree.ElementTree as ET
-for e in ET.parse(sys.argv[1]).iter("node"):
-    if re.match(sys.argv[2], e.get("text", "")):
-        a = list(map(int, re.findall(r"\d+", e.get("bounds"))))
-        print("%d,%d" % ((a[0] + a[2]) // 2, (a[1] + a[3]) // 2)); break' "$logs/tap.xml" "${st#taptext:}" 2>/dev/null || true)
+    taptext:*) onscreen "${st#taptext:}"
       [ -n "$xy" ] || { echo "no view with text \"${st#taptext:}\" on screen; its texts:"; grep -oE '(text|content-desc)="[^"]+"' "$logs/tap.xml" | head -40 | sed 's/^/  /'; fail=1; break; }
       echo "tap \"${st#taptext:}\" at $xy"; ad input tap "${xy%,*}" "${xy#*,}" ;;
+    # scrolled down in short steps until it's on screen
+    find:*) for _ in $(seq 12); do onscreen "${st#find:}"; [ -z "$xy" ] || break; ad input swipe 540 1500 540 1000 600; sleep 1; done
+      [ -n "$xy" ] || { echo "no view with text \"${st#find:}\" after scrolling; the texts last on screen:"; grep -oE '(text|content-desc)="[^"]+"' "$logs/tap.xml" | head -40 | sed 's/^/  /'; fail=1; break; }
+      echo "found \"${st#find:}\" at $xy" ;;
     press:*) xy=${st#press:}; ad input swipe "${xy%,*}" "${xy#*,}" "${xy%,*}" "${xy#*,}" 900 ;;
     swipe:*) IFS=, read -r x1 y1 x2 y2 <<< "${st#swipe:}"; ad input swipe "$x1" "$y1" "$x2" "$y2" 300 ;;
     text:*) t=${st#text:}; ad input text "$(printf %q "${t// /%s}")" ;;

@@ -104,38 +104,101 @@ test("a project that's removed takes its uses along; another one with its row id
   expect(changes.length).toBe(n);
 });
 
-test("the phone's Connections: each account's checklist, Remove with every use said, a default where there are two", async () => {
-  const { reg, ana, c } = rig();
-  const mail = reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" }).id;
+test("the phone's Connections: the PC's cards by kind, an action only when not ready, Remove checked again", async () => {
+  const { reg, ana, c, asked } = rig();
+  registerHosts(reg, { machine: "Mac", hosts: [host(9001, "100000000000000001", "ana"), { ...host(9002, "200000000000000002", "fagner"), owner: { who: "person" as const, name: "Fagner" } }, { ...host(9003, "300000000000000003", "bia"), owner: { who: "me" as const } }] });
+  reg.addRuntime({ id: "creators-gmail-aa", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/x" });
+  reg.sawIdentity("creators-gmail-aa", { value: "made.up@example.com" });
+  reg.addRuntime({ id: "personal-instagram-cc", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/z" });
   await c.setUses(ana, { "persons:stores": true });
   await c.refresh(true);
-  const s = c.phoneSection()!;
-  expect(s.rows.map((r) => r.id)).toEqual([`conn:${ana}`, `conn_remove:${ana}`, `conn:${mail}`, `conn_remove:${mail}`, "conn_add"]);
-  const a = s.rows[0]!;
-  expect(a.sub).toBe("Ready · Yours · Discord Host on Mac\nUsed in: Stores (default)");
-  expect(a.tap).toMatchObject({ kind: "multi", act: `conn_uses:${ana}` });
-  // only the places it can be used in: Collector waits for a section's use, and a store for the Stores section's
-  const items = (a.tap as { items: { key: string; on: boolean }[] }).items;
-  expect(items.map((i) => `${i.key}=${i.on}`)).toEqual(["persons:stores=true", "persons:creators=false", "store:s_1=false", "collector:main=false", "project:3=false", "coach:main=false"]);
-  const rm = s.rows[1]!.tap as { value: string; confirm: { text: string } };
-  expect(rm.confirm.text).toContain("It's used in Stores (its default)");
-  // a second Gmail in Creators: its default can be picked there
-  await c.setUses(mail, { "persons:creators": true });
-  const two = reg.addRuntime({ id: "creators-gmail-bb", kind: "gmail", type: "local", host: "", instance: null, secret: "persons/y" }).id;
-  await c.setUses(two, { "persons:creators": true });
-  const pick = c.phoneSection()!.rows.find((r) => r.id === "conn_default:persons:creators:gmail")!;
-  expect(pick.tap).toMatchObject({ kind: "pick", act: "conn_default:persons:creators", selected: mail });
-  expect(await c.phoneDo("conn_default:persons:creators", { value: two })).toContain("Default changed");
-  expect(reg.resolve({ type: "persons", id: "creators" }, "gmail").account.id).toBe(two);
-  // Use in… and Remove from the phone, the list checked again
-  expect(await c.phoneDo(`conn_uses:${ana}`, { values: { "persons:stores": true, "store:s_1": true } })).toBe("Saved.");
-  expect(await c.phoneDo(`conn_remove:${ana}`, { value: rm.value })).toContain("changed since it was shown");
-  expect(reg.account(ana)?.removed).toBeUndefined();
-  const again = (c.phoneSection()!.rows.find((r) => r.id === `conn_remove:${ana}`)!.tap as { value: string }).value;
-  expect(await c.phoneDo(`conn_remove:${ana}`, { value: again })).toBe("Off Hub's list. Nothing was signed out.");
-  expect(reg.account(ana)?.removed).toBe(true);
+  const s = (await c.phoneScreen())!;
+  expect(s.poll).toBeUndefined();
+  expect(s.sections.map((x) => `${x.id}/${x.title}`)).toEqual(["connections_discord/Connections", "connections_gmail/", "connections_whatsapp/", "connections_instagram/"]);
+  const rows = s.sections.flatMap((x) => x.rows);
+  expect(rows.map((r) => `${r.kind}:${r.title}:${r.sub}`)).toEqual([
+    "head:Discord:",
+    "login:@ana:",
+    "login:@fagner:Sign in on the MacBook",
+    "login:@bia:Sign in on the MacBook",
+    "head:Gmail:",
+    "login:made.up@example.com:Signed out",
+    "head:WhatsApp:",
+    "head:Instagram:",
+    "login:Instagram account:Signed out",
+  ]);
+  // nothing of the old screen: owners, ids, where it's used, defaults
+  const shown = (t: unknown): string[] => (t && typeof t === "object" ? Object.entries(t).flatMap(([k, v]) => (["title", "sub", "text", "label"].includes(k) && typeof v === "string" ? [v] : shown(v))) : []);
+  const words = shown(s).join("\n");
+  for (const gone of ["Yours", "Used in", "default", "acc_", "This PC", "Use "]) expect(words).not.toContain(gone);
+  expect(JSON.stringify(s)).not.toContain("conn_uses");
+  const by = (t: string) => rows.find((r) => r.title === t)!;
+  expect(by("@ana")).toMatchObject({ brand: "discord", tone: "", buttons: [{ label: "Remove", tone: "red", at: "end" }] });
+  // someone else's Discord at its sign-in page: no action; your own: where to sign in (the PC shows the code)
+  expect(by("@fagner").buttons!.map((b) => b.label)).toEqual(["Remove"]);
+  expect(by("@bia")).toMatchObject({ tone: "amber", buttons: [{ label: "Sign in", at: "below", tap: { kind: "info", title: "Sign in from your PC" } }, { label: "Remove" }] });
+  expect(by("made.up@example.com").buttons![0]).toMatchObject({ label: "Reconnect", tap: { kind: "do", act: "conn_reconnect:gmail:made.up@example.com" } });
+  expect(by("Instagram account").buttons![0]).toMatchObject({ label: "Paste session…", tap: { kind: "form", secret: true } });
+  // Add per kind: Discord and Gmail say where (the PC), WhatsApp links here, Instagram takes the session
+  expect(rows.filter((r) => r.kind === "head").map((r) => r.buttons![0]!.tap.kind)).toEqual(["info", "info", "do", "form"]);
+  expect(JSON.stringify(rows[0]!.buttons)).toContain("Add Discord from your PC");
+  // Remove: the PC's question (its title, the rest under it), checked again; Fagner's Discord only leaves Hub
+  const rm = by("@fagner").buttons![0]!.tap as { act: string; value: string; confirm: { title: string; text: string; ok: string } };
+  expect(rm.confirm).toEqual({ title: "Remove @fagner?", text: c.cardRemoval("discord:200000000000000002").text.replace("Remove @fagner? ", ""), ok: "Remove" });
+  expect(rm.confirm.text).toContain("It stays signed in on the MacBook");
+  const mail = by("made.up@example.com").buttons!.at(-1)!.tap as { act: string; value: string; confirm: { text: string } };
+  expect(mail.confirm.text).toBe("This signs made.up@example.com out of Hub, for you and the AI. Its chats stay in Hub.");
+  expect(await c.phoneDo(rm.act, { value: "not it" })).toBe("It changed since it was shown: confirm again.");
+  expect(reg.byIdentity("discord", "200000000000000002")).toBeDefined();
+  expect(await c.phoneDo(rm.act, { value: rm.value })).toBe("@fagner is off Hub. It stays signed in on the MacBook.");
+  expect(asked).toEqual([]);
+  expect(await c.phoneDo(mail.act, { value: mail.value })).toBe("made.up@example.com is signed out and off Hub. Its chats stay.");
+  expect(asked).toEqual(["sign out creators-gmail-aa", "ai gmail out made.up@example.com"]);
+  // Instagram's session, pasted; an act that isn't one is refused
+  asked.length = 0;
+  expect(await c.phoneDo("conn_session:id:" + reg.accountOf("personal-instagram-cc")!.id, { value: "  " })).toBe("Paste sessionid=…; ds_user_id=…");
+  expect(await c.phoneDo("conn_session:id:" + reg.accountOf("personal-instagram-cc")!.id, { value: "sessionid=x" })).toBe("Instagram connected.");
+  expect(asked).toEqual(["session personal-instagram-cc sessionid=x"]);
   expect(await c.phoneDo("conn_nope:x", {})).toBeNull();
-  expect(await c.phoneDo(`conn_uses:${ana}`, { values: [] })).toBeNull();
+  expect(await c.phoneDo("conn_add:discord", {})).toBeNull();
+  expect(await c.phoneDo("conn_uses:" + ana, { values: { "persons:creators": true } })).toBeNull();
+});
+
+test("the phone's WhatsApp Add: its code to scan, asked again while it links, said once it's in; given up when the phone left", async () => {
+  const { reg, c, asked, added } = rig();
+  Object.assign(added, { status: "signing-in", qr: "2@made-up-code", login: "" });
+  expect(await c.phoneDo("conn_add:whatsapp", {})).toBe("");
+  expect(asked).toEqual(["add whatsapp"]);
+  let s = (await c.phoneScreen())!;
+  expect(s.poll).toBe(3000);
+  const wa = s.sections.find((x) => x.id === "connections_whatsapp")!.rows;
+  expect(wa.map((r) => r.kind)).toEqual(["head", "qr"]);
+  expect(wa[1]!.qr!.rows.length).toBe(wa[1]!.qr!.size);
+  expect(wa[1]!.sub).toContain("If that WhatsApp is on this phone, add it from your PC instead");
+  expect(wa[1]!.buttons![0]).toMatchObject({ label: "Cancel", tap: { kind: "do", act: "conn_add_cancel" } });
+  // an older phone: a row saying it can't show the code, its tap stops it
+  expect(wa[1]!.alt).toMatchObject({ kind: "row", title: "Linking a WhatsApp", tap: { act: "conn_add_cancel" } });
+  // in: said once, nothing asked again
+  Object.assign(added, { status: "connected", qr: null, login: "+5521900000000" });
+  s = (await c.phoneScreen())!;
+  expect(s.say).toBe("+5521900000000 is in Hub now. Add it to a Persons section from that section's + menu.");
+  expect(s.poll).toBeUndefined();
+  expect((await c.phoneScreen())!.say).toBeUndefined();
+  // a second one, cancelled
+  Object.assign(added, { status: "signing-in", qr: null });
+  asked.length = 0;
+  await c.phoneDo("conn_add:whatsapp", {});
+  expect((await c.phoneScreen())!.sections.find((x) => x.id === "connections_whatsapp")!.rows[1]).toMatchObject({ kind: "login", title: "Linking a WhatsApp…", sub: "Getting a code…" });
+  expect(await c.phoneDo("conn_add_cancel", {})).toBe("");
+  expect(asked.filter((x) => !x.startsWith("state"))).toEqual(["add whatsapp", "cancel added-whatsapp-1"]);
+  expect((await c.phoneScreen())!.poll).toBeUndefined();
+  void reg;
+});
+
+test("the phone's Instagram Add: the pasted session, who it is said", async () => {
+  const { c } = rig();
+  expect(await c.phoneDo("conn_add:instagram", { value: "" })).toBe("Paste sessionid=…; ds_user_id=…");
+  expect(await c.phoneDo("conn_add:instagram", { value: "sessionid=x; ds_user_id=1" })).toBe("ig.made.up is in Hub now. Add it to a Persons section from that section's + menu.");
 });
 
 test("the PC's cards: the action each one offers, done through Persons, and Remove by card checked again", async () => {

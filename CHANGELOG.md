@@ -6,6 +6,18 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Settings › Connections on the phone looks like the PC's.** Under "Connections" a card per kind (Discord, Gmail,
+  WhatsApp, Instagram), its head with Add, then one row per login: the brand's logo, the whole login (it wraps, never
+  cut), why it isn't ready and its one action only when it isn't, and Remove, which asks the PC's one question (what
+  happens: Gmail signed out, WhatsApp unlinked, Instagram's session forgotten, Discord only leaves Hub) and is checked
+  again on the PC. The old Use in… checklists, defaults, owner lines and "Adding an account" note are gone. What the
+  phone does itself: Reconnect (Gmail, WhatsApp), Instagram's session pasted (Paste session…, and Add), WhatsApp's Add
+  with its code shown on the phone, renewed while it links (for WhatsApp on another phone; one on this phone is added
+  from the PC). What says "from your PC": Discord's Add and Sign in (its code is scanned with Discord on this phone, which
+  can't scan its own screen) and Gmail's Add (Google's sign-in opens in the PC's browser). Only the owner's phones see or
+  change it, as before. App code only: the PC's screens gained a login row, a group head, a code to scan, a note and a
+  text field (`Prims`), so no new APK; an older app code draws plain rows (a tap is Remove). Linux, macOS and Windows
+  serve it alike.
 - **Settings › Connections › Discord › Add goes straight to the code to scan.** No name to type: Add starts making the
   Discord Host instance on the MacBook at once, named by itself (the next free "discord2", "discord3"…: free in Hub's
   list and its accounts, and the next one is tried when the MacBook has that label or folder already). The panel says

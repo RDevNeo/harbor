@@ -1983,10 +1983,24 @@ Answer (and the answer to `/do`):
   (`screen`: one of the app's own; it asks for the screen again after a change).
 - `/do` takes `{prims, act, values | value}` and answers the screen again; an act the PC doesn't
   have is 400.
+- Since Connections came as cards (app code, no new APK), `prims` may also have `login` (a login's row:
+  `brand` logo, `title` the whole login, `sub` its status in `tone`, `buttons`), `head` (a group's caps head
+  inside its card and its `buttons`), `qr` (a code to scan: `qr: {size, rows}` as `/v1/apps/whatsapp`'s,
+  `sub` its caption, `buttons`), `info` (a tap that shows `{title, text}` with OK) and `form` (one text
+  field: `{act, title, text, hint, ok, secret}`; OK posts `{act, value: text}`). A row's `buttons` are
+  `{label, tone: "" | "red", at: "end" | "below", tap}`; those whose tap the app doesn't know are left
+  out. Any row may have `brand` (drawn instead of `glyph` by apps that know `login`). A section whose
+  `title` is "" is another card under the one before. The screen's `poll` (ms): the app asks for it again
+  that often while it's in front (something under way, a code to scan).
 
 Screens: `settings` (from 0.172): Voice (Dictionary, `native:dictionary`) and Worktrees (Delete
 merged worktrees, the desktop's General › Worktrees toggles as a checklist), where the app's own
-sections were.
+sections were. For the owner's phones also Connections (ts/connections.ts `phoneScreen`): a card per
+kind (`head` with Add), a `login` per login; acts `conn_remove:<card>` (`value`: the sum shown; a
+changed list answers "It changed since it was shown: confirm again." and the screen again),
+`conn_reconnect:<card>`, `conn_session:<card>` (`value`: the session), `conn_add:whatsapp` (its `qr`
+row follows, with `poll`; given up 30 s after the app stops asking), `conn_add:instagram` (`value`:
+the session) and `conn_add_cancel`. Anyone else's call gets no Connections and 403 for these acts.
 
 ### `GET /v1/inbox`, `GET /v1/inbox/{id}`, `POST /v1/inbox/{id}/done`
 

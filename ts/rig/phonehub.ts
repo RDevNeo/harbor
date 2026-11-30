@@ -41,6 +41,8 @@ Object.assign(process.env, {
   // Persons (`--screen persons`): made-up stores and people below, no connections, nothing read from the network.
   HUB_PERSONS_DIR: join(dir, "persons"),
   HUB_PERSONS_OFFLINE: "1",
+  // Settings › Connections' made-up registry (below), read only
+  HUB_CONNECTIONS_DIR: join(dir, "persons", "connections"),
 });
 for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
 {
@@ -67,6 +69,27 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
   // Ana's Discord chat (from the Stores connection's cache, offline): replies to a message further up (a tap on the
   // quote scrolls there and flashes it) and to one that isn't in the chat ("Original message not available").
   writeFileSync(join(dir, "persons", "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "stores", kind: "discord", section: "stores" }] }));
+  // Settings › Connections (`--screen settings`, scrolled down): made-up logins of every kind, the Stores one being the
+  // one above; how each is comes from RIG_STATUS below (nothing signs in).
+  const acc = (id: string, kind: string, value: string, username: string | undefined, owner: Record<string, string> = { who: "me" }) => ({ id, rev: 1, kind, label: null, identity: { value, ...(username ? { username } : {}) }, owner });
+  const rt = (id: string, account: string, kind: string) => ({ id, rev: 1, account, kind, type: kind === "discord" ? "none" : "local", host: "", instance: null, secret: kind === "discord" ? null : `persons/rig/${id}`, aliases: [] });
+  mkdirSync(join(dir, "persons", "connections"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "persons", "connections", "registry.json"), JSON.stringify({
+    version: 1,
+    rev: 1,
+    accounts: [
+      acc("acc_rig_d1", "discord", "900000000000000009", "mara_lind"),
+      acc("acc_rig_d2", "discord", "900000000000000010", "rui.partner", { who: "person", name: "Rui" }),
+      acc("acc_rig_d3", "discord", "900000000000000011", "mara_shop"),
+      acc("acc_rig_g1", "gmail", "mara.lind@example.com", undefined),
+      acc("acc_rig_g2", "gmail", "studio.partnerships.team@example.com", undefined),
+      acc("acc_rig_w1", "whatsapp", "5521987654321", "+5521987654321"),
+      acc("acc_rig_i1", "instagram", "5550001", "mara.studio"),
+    ],
+    runtimes: [rt("stores", "acc_rig_d1", "discord"), rt("rig-discord-rui", "acc_rig_d2", "discord"), rt("rig-discord-shop", "acc_rig_d3", "discord"), rt("rig-gmail-1", "acc_rig_g1", "gmail"), rt("rig-gmail-2", "acc_rig_g2", "gmail"), rt("rig-whatsapp-1", "acc_rig_w1", "whatsapp"), rt("rig-instagram-1", "acc_rig_i1", "instagram")],
+    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }],
+    ai: [],
+  }));
   const ana = "100000000000000001";
   const lines: [boolean, string][] = [
     [true, "Ana, boa tarde. Referente às entregas desta semana: consegue confirmar o novo prazo da transportadora até sexta?"],
@@ -445,6 +468,33 @@ seed.close();
 // This tree's version: the app compares it with its own.
 const version = (JSON.parse(await Bun.file(join(import.meta.dirname, "../package.json")).text()) as { version: string }).version;
 const h = await startHub({ version, hookPort: false });
+// Settings › Connections' made-up statuses and sign-ins (the registry above): a Discord of yours at its sign-in page, a
+// Gmail Google signed out, an Instagram whose session ended, the rest ready; WhatsApp's Add shows a made-up code.
+{
+  const RIG_STATUS: Record<string, { ready: boolean; note: string; host?: string; live: boolean }> = {
+    acc_rig_d3: { ready: false, note: "Not signed in yet: Sign in", host: "login", live: true },
+    acc_rig_g2: { ready: false, note: "Google signed this session out: connect Gmail again", live: true },
+    acc_rig_i1: { ready: false, note: "Instagram ended this session: paste a new one", live: true },
+  };
+  const svc = (await import("../tabs/persons/engine.ts")).personsService() as unknown as Record<string, unknown> | null;
+  if (svc) {
+    const adds = new Map<string, number>();
+    Object.assign(svc, {
+      statusOf: async (a: { id: string }) => RIG_STATUS[a.id] ?? { ready: true, note: "", live: true },
+      signOutKeepChats: async () => {},
+      connect: () => {},
+      setSession: async () => {},
+      addAccount: async (kind: string) => {
+        const id = `added-${kind}-rig${adds.size + 1}`;
+        adds.set(id, Date.now());
+        return id;
+      },
+      addState: (id: string) => (adds.has(id) ? { status: "signing-in", qr: "2@rig-made-up-whatsapp-link-code,not-a-real-one,0123456789abcdef", error: "", login: "" } : { status: "gone", qr: null, error: "", login: "" }),
+      cancelAdd: async (id: string) => void adds.delete(id),
+    });
+    await h.connections.refresh(true);
+  }
+}
 // The drawer's statuses: an unread chat (blue) and one paused at its account's usage limit (Limited).
 h.engine.unread.add(lazy.id);
 h.engine.limits.paused.set(notesChat.id, { account: "claude", resume: false, at: null, timer: null });

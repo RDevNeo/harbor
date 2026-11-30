@@ -12,8 +12,12 @@
  * keep their own screens and the routes those call.
  */
 
-/** What the first phones that draw screens know (Prims.java KNOWN: a test keeps them equal). */
+/** What the first phones that draw screens know. */
 export const PRIMS_V1 = ["section", "row", "multi", "pick", "do", "url", "native"] as const;
+/** What phones know since Settings › Connections came as cards (Prims.java KNOWN: a test keeps them equal): `login` (a
+ *  login's row: its brand's logo, the login wrapped, its status, its buttons), `head` (a group's caps head and its
+ *  button), `qr` (a code to scan, from `{size, rows}`), `info` (a note to read) and `form` (one text field). */
+export const PRIMS = [...PRIMS_V1, "login", "head", "qr", "info", "form"] as const;
 
 /** The title's colour: "" the normal one, or the desktop's tones. */
 export type Tone = "" | "muted" | "red" | "amber" | "blue";
@@ -42,7 +46,20 @@ export type Tap =
   /** Opens an address. */
   | { kind: "url"; url: string }
   /** One of the app's own screens (`native:<screen>` in `prims`): the dictionary, the update… */
-  | { kind: "native"; screen: string };
+  | { kind: "native"; screen: string }
+  /** A note to read, with OK: what can't be done from the phone, and where. */
+  | { kind: "info"; title: string; text: string }
+  /** One text field (`secret`: hidden as typed): OK posts `{act, value: text}`. */
+  | { kind: "form"; act: string; title: string; text: string; hint: string; ok: string; secret?: boolean };
+
+/** A button of a `login`, `head` or `qr` row: `at` "end" on the right, "below" under its text. */
+export interface Button {
+  label: string;
+  /** "" plain, "red" destructive. */
+  tone: "" | "red";
+  at: "end" | "below";
+  tap: Tap;
+}
 
 export interface Row {
   id: string;
@@ -60,6 +77,12 @@ export interface Row {
   /** A small tag on the right ("Owner"). */
   tag?: string;
   tap: Tap | null;
+  /** The brand's logo in the glyph's place ("discord", "gmail", "whatsapp", "instagram"…; phones that know `login`). */
+  brand?: string;
+  /** A `login`, `head` or `qr` row's buttons (those whose tap the phone doesn't know are left out). */
+  buttons?: Button[];
+  /** A `qr` row's code: its modules, one string of "1"/"0" a row (qr.ts `qrRows`). */
+  qr?: { size: number; rows: string[] };
   /** What to draw instead for a phone that doesn't know this row's kind or tap. */
   alt?: Row;
 }
@@ -76,6 +99,8 @@ export interface Screen {
   sections: Section[];
   /** A line the phone shows as a toast (after an act). */
   say?: string;
+  /** Ask for the screen again after this many ms while it's on screen (something under way: a code to scan). */
+  poll?: number;
 }
 
 export const row = (r: Partial<Row> & Pick<Row, "id" | "title">): Row => ({ kind: "row", glyph: "", sub: "", lines: 1, tone: "", chevron: false, tap: null, ...r });
@@ -93,7 +118,7 @@ function tapKnown(t: Tap | null, k: ReadonlySet<string>): boolean {
 }
 
 function fitRow(r: Row, k: ReadonlySet<string>): Row | null {
-  if (k.has(r.kind) && tapKnown(r.tap, k)) return r;
+  if (k.has(r.kind) && tapKnown(r.tap, k)) return r.buttons === undefined ? r : { ...r, buttons: r.buttons.filter((b) => tapKnown(b.tap, k)) };
   return r.alt === undefined ? null : fitRow(r.alt, k);
 }
 
