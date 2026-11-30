@@ -9,6 +9,9 @@ import { RunOn } from "./runon.ts";
 import { Failover } from "./failover.ts";
 import { type ProjectPlace, ProjectClones } from "./projectclones.ts";
 import { ProjectsApi } from "./projectsapi.ts";
+import { Connections } from "./connections.ts";
+import { personsService } from "./tabs/persons/engine.ts";
+import { SECTIONS, SECTION_LABEL } from "./packages/persons/src/model/accounts.ts";
 import { ProjectIcons } from "./projecticons.ts";
 import { placeOlderStarts, STARTS_PLACED, WorkspaceMoves } from "./workspacemoves.ts";
 import { resolveUpload } from "./packages/net/src/hub.ts";
@@ -243,6 +246,8 @@ const DRAFTS_SAVE_MS = 300;
 const asJson = (v: unknown): Json => JSON.parse(JSON.stringify(v)) as Json;
 
 export interface RunningHub {
+  /** Settings › Connections (connections.ts). */
+  connections: Connections;
   store: Store;
   hub: Hub;
   api: Api;
@@ -607,6 +612,25 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     const a = accounts.find((x) => x.id === id);
     return a ? providers.short(a) : undefined;
   };
+  // Settings › Connections: the accounts and where they're used, over Persons' registry (connections.ts).
+  const connections = new Connections({
+    persons: () => {
+      const s = personsService();
+      if (!s?.data) return null;
+      const data = s.data;
+      return {
+        registry: s.registry,
+        sections: () => SECTIONS.map((id) => ({ id, name: SECTION_LABEL[id] })),
+        stores: () => data.stores.map((x) => ({ id: x.id, name: x.name || "A store" })),
+        status: (a) => s.statusOf(a),
+        change: (fn) => s.changeRegistry(fn),
+      };
+    },
+    projects: () => store.repos().map((r) => ({ id: r.id, name: r.name })),
+    collector: TAB_ENGINES.some((t) => t.id === "collector"),
+    coach: TAB_ENGINES.some((t) => t.id === "routine"),
+    pcName: (id) => (id === "" ? "this PC" : hub.mesh.peer(id)?.name || id),
+  });
   const projects = new ProjectsApi({
     moves,
     store,
@@ -644,6 +668,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       return null;
     },
     remove: (repo) => {
+      void connections.projectGone(repo).catch((e: unknown) => console.error(`hub: a removed project's accounts: ${e instanceof Error ? e.message : String(e)}`));
       store.removeRepo(repo);
       engine?.reload();
       windowProjects?.removed(repo);
@@ -1593,6 +1618,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     }
     // Hub's tabs (Persons, Routine…): `v1/<tab>/…`, before the phone routes. They are this PC's owner's alone (guest.ts):
     // a new tab's routes are too, with nothing for it to do.
+    const conn = await connections.route(call);
+    if (conn !== null) return conn;
     if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
       if (!ownersOwn(call)) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
     }
@@ -1772,6 +1799,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     mesh,
     phone,
     engine: live,
+    connections,
     move: mover,
     projectMove: pm,
     runOn,

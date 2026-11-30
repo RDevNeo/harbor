@@ -117,6 +117,7 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
  *   them (workspace settings passed between PCs are only those of settingsync.ts's class "workspace").
  * - `v1/apps`: the apps' accounts, read (their names are private) or changed. Google's sign-in from a phone checks its
  *   own one-time state besides; nothing here has to be open to anyone else.
+ * - `v1/connections`: Hub's accounts and where they're used (connections.ts), read or changed.
  * - `v1/secrets`: agents' requests for keys, read or answered. Saying no to one goes through another PC too, as
  *   `dismiss_ask` of its chat (phoneroutes.ts), which takes nothing else and shows nothing (`hideAsks`).
  * - A chat's account or PC, changed by `pin`, `use_other`, `continue_on` and `run_on`, a project's account and, from the
@@ -128,7 +129,7 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
 export function ownersOnly(call: { method: string; path: readonly string[]; body?: unknown }): boolean {
   const said = (k: string): unknown => (typeof call.body === "object" && call.body !== null ? (call.body as Record<string, unknown>)[k] : undefined);
   const at = (p: string): boolean => new RegExp(`^${p}(/|$)`).test(call.path.join("/"));
-  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET") || at("v1/chats/[^/]+/(pin|use_other|continue_on|run_on|patches/[^/]+/trust)") ||
+  return at("v1/apps") || at("v1/secrets") || at("v1/connections") || (at("v1/people") && call.method !== "GET") || at("v1/chats/[^/]+/(pin|use_other|continue_on|run_on|patches/[^/]+/trust)") ||
     (at("v1/projects/do") && said("act") === "pin_account") || (at("v1/palette/run") && String(said("id")).startsWith("act:fast:"));
 }
 

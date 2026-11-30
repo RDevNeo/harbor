@@ -262,6 +262,17 @@ test("chats and projects move, or are handed on, only for the owner and their ow
   }
 });
 
+test("Hub's accounts and where they're used are read and changed by this PC and the owner's phones alone", async () => {
+  await refused("connections", "GET", "v1/connections");
+  for (const what of ["rename", "uses", "default", "remove", "restore"]) await refused(what, "POST", `v1/connections/acc_x/${what}`, { label: "x", uses: {}, place: "persons:stores", expect: "" });
+  await refused("removal", "GET", "v1/connections/acc_x/removal");
+  for (const [who, call] of OWNERS) {
+    const r = await call("GET", "v1/connections");
+    expect([who, r.status]).toEqual([who, 200]);
+    expect((r.body as { ai: { on: boolean } }).ai.on).toBe(false);
+  }
+});
+
 test("nothing a PC shares with the others changes them", () => {
   expect(settingsync.KEYS.filter(([, c]) => c === "workspace").map(([k]) => k)).toEqual(["voice_cleanup"]);
   const before = h.store.get("owner_github");

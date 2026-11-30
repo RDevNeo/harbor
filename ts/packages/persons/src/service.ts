@@ -307,7 +307,8 @@ export class PersonsService {
     if (this.stopped) return;
     for (const m of added) {
       this.slices.set(m.id, emptySlice());
-      this.open(m);
+      // (offline: nothing is started, as at start)
+      if (!this.o.offline) this.open(m);
     }
     this.trackedKey = "";
     this.retrack();
@@ -830,6 +831,17 @@ export class PersonsService {
   /** The section's account of that kind when none is named. */
   async setDefault(section: SectionId, account: string): Promise<void> {
     await this.changeConnections((r) => r.setDefault(placeOf(section), account));
+  }
+
+  /** How an account is now, wherever it's used (Settings › Connections). */
+  async statusOf(a: Account): Promise<{ ready: boolean; note: string }> {
+    const s = await this.accountStatus(a, this.views().find((x) => x.account === a.id));
+    return { ready: s.ready, note: s.note };
+  }
+
+  /** A change of the registry from Settings › Connections: checked there, then made as the sections' own are. */
+  changeRegistry(fn: (r: Registry) => void): Promise<void> {
+    return this.changeConnections(fn);
   }
 
   /** The sign-in page's picture (the user's own Discord account, at its sign-in page): given to whoever asked, kept nowhere. */
