@@ -24,6 +24,14 @@
         "@harbor/store": "workspace:*",
       },
     },
+    "packages/connections": {
+      "name": "@harbor/connections",
+      "version": "0.0.0",
+      "dependencies": {
+        "@harbor/os": "workspace:*",
+        "@harbor/store": "workspace:*",
+      },
+    },
     "packages/mcp": {
       "name": "@harbor/mcp",
       "version": "0.0.0",
@@ -70,6 +78,7 @@
       "name": "@harbor/persons",
       "version": "0.0.0",
       "dependencies": {
+        "@harbor/connections": "workspace:*",
         "@harbor/mcp": "workspace:*",
         "@harbor/net": "workspace:*",
         "@harbor/os": "workspace:*",
@@ -111,6 +120,8 @@
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
     "@harbor/agents": ["@harbor/agents@workspace:packages/agents"],
+
+    "@harbor/connections": ["@harbor/connections@workspace:packages/connections"],
 
     "@harbor/mcp": ["@harbor/mcp@workspace:packages/mcp"],
 

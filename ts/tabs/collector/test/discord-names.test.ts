@@ -113,7 +113,7 @@ describe("Discord usernames: kept beside the ID", () => {
     expect(usernameOf({ username: "x", discriminator: "0000" }).name).toBe("x");
     expect(usernameOf({ username: "deleted_user_1a2b" })).toEqual({ name: "", why: "the account was deleted" });
     expect(usernameOf({ username: A }).name).toBe("");
-    expect([knownUsername("spectrier_"), knownUsername("Ana B"), knownUsername("deleted_user_1"), knownUsername("")]).toEqual(["spectrier_", "", "", ""]);
+    expect([knownUsername("fake.user3"), knownUsername("Ana B"), knownUsername("deleted_user_1"), knownUsername("")]).toEqual(["fake.user3", "", "", ""]);
   });
 });
 
@@ -201,7 +201,7 @@ describe("Discord usernames: import", () => {
   const file = (t: ReturnType<typeof make>) => JSON.parse(readFileSync(join(t.dir, "state.json"), "utf8")) as { creators: CreatorRecord[] };
 
   it("saves at once for every lead with the ID, asks nobody, changes nothing else; again: no change", async () => {
-    const t = make([lead(1), lead(2, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: A, source: "SpokPay CRM" }] }), lead(3, { discord_names: { [id(3)]: "spectrier_" } }), lead(4), lead(5)], undefined, {
+    const t = make([lead(1), lead(2, { reach: { kind: "email", value: "a@b.co" }, contacts: [{ kind: "discord", value: A, source: "SpokPay CRM" }] }), lead(3, { discord_names: { [id(3)]: "fake.user3" } }), lead(4), lead(5)], undefined, {
       discordLookup: () => { throw new Error("asked"); },
       discordKnown: () => { throw new Error("asked"); },
     });
@@ -216,9 +216,9 @@ describe("Discord usernames: import", () => {
       saved: [{ id: A, username: "ana.b", who: "@lead1, @lead2" }, { id: id(4), username: "Ana B#0420", who: "@lead4" }],
       unchanged: [],
       skipped: expect.arrayContaining([{ id: id(5), why: "the account was deleted" }, { id: id(9), why: "no lead has this ID" }, { id: "12", why: "not a Discord user ID (17-20 digits)" }]),
-      conflicts: [{ id: id(3), username: "someone", saved: "spectrier_", who: "@lead3" }],
+      conflicts: [{ id: id(3), username: "someone", saved: "fake.user3", who: "@lead3" }],
     });
-    expect(file(t).creators.map((c) => c.discord_names)).toEqual([{ [A]: "ana.b" }, { [A]: "ana.b" }, { [id(3)]: "spectrier_" }, { [id(4)]: "Ana B#0420" }, undefined] as never);
+    expect(file(t).creators.map((c) => c.discord_names)).toEqual([{ [A]: "ana.b" }, { [A]: "ana.b" }, { [id(3)]: "fake.user3" }, { [id(4)]: "Ana B#0420" }, undefined] as never);
     // what the card, the filter box and Reach read; the window takes it on the new rev
     expect(t.c.rev).toBeGreaterThan(rev);
     expect(t.row(1).contacts.map((x) => [x.text, x.value, x.href])).toEqual([["ana.b", "ana.b", ""]]);
