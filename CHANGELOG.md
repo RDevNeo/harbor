@@ -6,6 +6,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Computer use is never for a guest's chat, and another PC is known by its key.** While someone else's PC or phone
+  writes in a chat, it and its sub-agents can't see or use a screen, on this PC or another, checked on each use.
+  Another PC's chats use this screen only if the account service lists that PC's key as your account's, and only
+  yours. If one of your PCs is refused, sign in to Hub on it with this PC's account. This PC's own chats are unchanged.
 - **Patches are trusted, and their command buttons run, only by this PC's owner.** That's on this PC or the owner's own
   phones connected to it, not through another PC. Other people still see a chat's patches and can use the buttons that
   open a page or send a message. Nothing to update on the phone.

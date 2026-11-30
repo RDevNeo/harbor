@@ -365,8 +365,9 @@ export async function act(a: Action, opts: { after?: boolean; backend?: screen.B
 // --- The gate, the indicator, and other PCs ---
 
 export interface Gate {
-  /** Whether the PC with mesh id `peer` is signed in to the same account as this one (the user's own PC). */
-  sameAccount(peer: string): boolean;
+  /** Whether the PC whose connection has TLS key `fp` is signed in to the same account as this one (the user's own
+   *  PC), as the account service lists it: never by the id it gives itself. */
+  sameAccount(fp: string): boolean;
 }
 
 export interface Host extends Gate {
@@ -450,10 +451,11 @@ export async function call(args: unknown, ctx: CallContext): Promise<Result> {
   }
 }
 
-/** The `computer` tool for a chat of another PC (`peer`: its mesh id and name), through `/mesh/v1/tool`: only when that
+/** The `computer` tool for a chat of another PC (`peer`: its mesh id and name, and its connection's
+ *  key), through `/mesh/v1/tool`: only when that
  *  PC is signed in to the same account as this one. Another person's PC never gets this screen, whatever is shared. */
-export async function served(peer: { id: string; name: string }, args: unknown): Promise<Result> {
-  if (host === null || !host.sameAccount(peer.id)) return textOf(false, `${hostname()}'s screen is only for chats of PCs signed in to the same account as it, and ${peer.name} isn't one.`);
+export async function served(peer: { id: string; name: string; fp: string }, args: unknown): Promise<Result> {
+  if (host === null || peer.fp === "" || !host.sameAccount(peer.fp)) return textOf(false, `${hostname()}'s screen is only for chats of PCs signed in to the same account as it, and ${peer.name} isn't one.`);
   const why = unavailable();
   if (why !== null) return textOf(false, why);
   try {

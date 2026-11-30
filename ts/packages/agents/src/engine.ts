@@ -2092,6 +2092,7 @@ export class Engine {
     if (!me) throw new Error("unknown agent");
     if (me.retired) throw new Error("this agent was retired");
     if (!this.host.computer) throw new Error("computer use isn't part of this Hub");
+    if (this.limitOf(me) !== null) throw new Error("This PC's screen, and its other PCs', are its owner's, so they're off in this chat while someone else's PC or phone writes here");
     return this.host.computer(me, args);
   }
 

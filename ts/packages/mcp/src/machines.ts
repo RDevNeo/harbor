@@ -140,8 +140,8 @@ export function serveShare(peer: string): Reply {
   return ok({ level, github: SHARE.github, projects, home: level === "full" ? home() : null });
 }
 
-/** `POST /mesh/v1/tool` `{tool, args, project, chat, memory_id}` from `peer`: one tool call, if this PC's owner lets that PC's chats do it there. Answers `{ok, content}`. */
-export async function serveTool(peer: string, body: unknown): Promise<Reply> {
+/** `POST /mesh/v1/tool` `{tool, args, project, chat, memory_id}` from `peer` (`fp`: its connection's key): one tool call, if this PC's owner lets that PC's chats do it there. Answers `{ok, content}`. */
+export async function serveTool(peer: string, body: unknown, fp = ""): Promise<Reply> {
   const tool = argStr(body, "tool") ?? "";
   const args = isObject(body) ? (body.args ?? null) : null;
   const level = SHARE.levels.get(peer) ?? DEFAULT;
@@ -157,7 +157,7 @@ export async function serveTool(peer: string, body: unknown): Promise<Reply> {
   }
   if (tool === "computer") {
     const name = hub?.peers().find((p) => p.id === peer)?.name ?? peer;
-    const r = await computer.served({ id: peer, name }, args);
+    const r = await computer.served({ id: peer, name, fp }, args);
     return ok({ ok: r.ok, content: r.content });
   }
   if (!TOOLS.includes(tool)) return err(400, "no such tool");

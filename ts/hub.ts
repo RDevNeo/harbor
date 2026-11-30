@@ -768,6 +768,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       elsewhere: hub.elsewhere,
     });
   };
+  /** The account of the PC with this TLS key, as the account service lists it: a key it lists for two is nobody's. */
+  const accountOfKey = (fp: string): string => {
+    const d = account.directory();
+    const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
+    return fp !== "" && of.size === 1 ? ([...of][0] ?? "") : "";
+  };
   const meshTurns = new MeshTurns({
     store,
     env: { dataDir: dataDir(env) },
@@ -782,11 +788,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     notice: (id, text) => engine?.notice(id, "users", text, GUEST_NOTICE),
     // As the account service lists the PC with this key: a key it lists for two accounts is nobody's.
-    accountOf: (fp) => {
-      const d = account.directory();
-      const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
-      return of.size === 1 ? ([...of][0] ?? "") : "";
-    },
+    accountOf: (fp) => accountOfKey(fp),
     levelOf: (by) => {
       const d = account.directory();
       return senderLevel(by, { me: account.account()?.id ?? "", pcs: [...d.workspaces.flatMap((w) => w.pcs), ...d.peers], levelOf: (pc) => machines.levelFor(store, pc), set: [...machines.levels(store).values()] });
@@ -1214,13 +1216,13 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     if (!engine) throw new Error("the engine isn't started");
     return engine;
   };
-  // Computer use: always on here; another PC's chats only from PCs signed in to this PC's account (the directory's
-  // owner of that mesh id). A notification when an agent starts using the screen, and calls for another PC's screen
+  // Computer use: always on here, but in a guest's chat; another PC's chats only from PCs signed in to this PC's account
+  // (the directory's owner of their connection's key). A notification when an agent starts using the screen, and calls for another PC's screen
   // through the mesh.
   computer.setHost({
-    sameAccount: (peer) => {
+    sameAccount: (fp) => {
       const me = account.account()?.id ?? "";
-      return me !== "" && directoryPcOwner(account.directory(), peer) === me;
+      return me !== "" && accountOfKey(fp) === me;
     },
     started: (who, here) =>
       eng().host.notify?.(

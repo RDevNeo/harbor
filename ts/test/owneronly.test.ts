@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { patches } from "../packages/agents/src/index.ts";
 import { apps, machines } from "../packages/mcp/src/index.ts";
-import { type Call, newPeer, type Reply } from "../packages/net/src/index.ts";
+import { type Call, emptyDirectory, newPeer, type Reply } from "../packages/net/src/index.ts";
 import { blankChat, dataDir, secrets, settingsync, Store, wssettings } from "../packages/store/src/index.ts";
 import { type RunningHub, startHub } from "../hub.ts";
 
@@ -47,6 +47,8 @@ beforeAll(async () => {
     HUB_PERSONS_TOKENS: "file",
     HARBOR_FAKE_WHATSAPP: "linked",
   });
+  // No desktop: nothing here may reach a real screen.
+  for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"]) delete process.env[k];
   for (const d of ["home", "run", "state"]) mkdirSync(join(root, d), { recursive: true });
   // Its own port, never a running Hub's.
   const seed = Store.open(dataDir());
@@ -194,6 +196,27 @@ test("a patch is trusted, and its commands run, by this PC and the owner's phone
   for (const [who, call] of OWNERS) {
     expect([who, (await call("POST", `${at}/buttons/${b.command}`, {})).status]).toEqual([who, 200]);
     expect(readFileSync(ran, "utf8")).toBe("x\n".repeat(++n));
+  }
+});
+
+test("another PC gets this screen only when its connection's key is the owner's account's, whatever id it has", async () => {
+  const pc = (id: string, fp: string, owner: string) => ({ id, fp, owner, name: id, owner_name: "", addrs: [], seen: 0, version: "" });
+  const was = h.account.directory;
+  h.account.directory = () => ({ ...emptyDirectory(), peers: [pc("pc:own", "f-own", "u_owner"), pc("pc:mate", "f-mate", "u_mate"), pc("pc:own", "f-copy", "u_mate"), pc("pc:two", "f-two", "u_owner"), pc("pc:two", "f-two", "u_mate")] }) as never;
+  const ask = async (device: string, fp: string | undefined): Promise<string> => {
+    // (with the screen allowed, it's answered that there's none; the action isn't one either)
+    const r = await h.mesh.d.app.route({ method: "POST", path: ["mesh", "v1", "tool"], query: [], body: { tool: "computer", args: { action: "made up" }, fp: "f-own", account: "u_owner" }, token: "", device, global: false, ...(fp === undefined ? {} : { fp }) });
+    return JSON.stringify(r.body);
+  };
+  try {
+    for (const [id, fp] of [["pc:own", "f-mate"], ["pc:own", "f-copy"], ["pc:own", ""], ["pc:own", undefined], ["pc:own", "unlisted"], ["pc:mate", "f-mate"], ["pc:two", "f-two"]] as const) expect([id, fp, (await ask(id, fp)).includes("same account")]).toEqual([id, fp, true]);
+    expect(await ask("pc:own", "f-own")).not.toContain("same account");
+    const me = h.account.account;
+    h.account.account = () => null as never;
+    expect(await ask("pc:own", "f-own")).toContain("same account");
+    h.account.account = me;
+  } finally {
+    h.account.directory = was;
   }
 });
 

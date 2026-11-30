@@ -439,6 +439,34 @@ describe("what a guest's turn may do at most", () => {
   });
 });
 
+test("a limited chat and its team never get a screen, on any PC, whatever was running or allowed; the owner's do", async () => {
+  const asked: number[] = [];
+  e.host.computer = async (c) => (asked.push(c.id), { ok: true, content: [] });
+  const c = lead("owner's");
+  await tool(c, "spawn_agent", { name: "bob", task: "work" });
+  const bob = newest();
+  await e.idle();
+  const all = async (): Promise<boolean[]> => {
+    const out: boolean[] = [];
+    for (const x of [c, bob]) for (const args of [{ action: "screenshot" }, { action: "left_click", coordinate: [1, 1], machine: "other" }]) out.push(await e.computer(x.id, args).then((r) => r.ok, () => false));
+    return out;
+  };
+  expect(await all()).toEqual([true, true, true, true]);
+  // The owner's turn runs on while a guest writes.
+  const t = running(c);
+  e.send(c.id, "from the guest", { from: SAM });
+  expect(await all()).toEqual([false, false, false, false]);
+  t.end();
+  e.queueDrain();
+  await e.idle();
+  restart();
+  e.host.computer = async (x) => (asked.push(x.id), { ok: true, content: [] });
+  expect(await all()).toEqual([false, false, false, false]);
+  expect(asked).toEqual([c.id, c.id, bob.id, bob.id]);
+  await say(c, null);
+  expect((await all()).slice(0, 2)).toEqual([true, true]);
+});
+
 describe("who sees whom", () => {
   const names = ["owner's", "sam's", "sam's too", "kim's", "unknown's", "unknown's too"];
   const people = [null, SAM, SAM2, KIM, UNKNOWN, UNKNOWN];

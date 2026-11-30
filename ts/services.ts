@@ -154,7 +154,7 @@ export async function startServices(o: ServicesOptions): Promise<Services> {
       const [m, v, a] = call.path;
       if (m !== "mesh" || v !== "v1") return null;
       if (a === "share" && call.method === "GET") return Promise.resolve({ status: 200, body: machines.serveShare(call.device).body as Json });
-      if (a === "tool" && call.method === "POST") return machines.serveTool(call.device, call.body).then((r) => ({ status: r.status, body: r.body as Json }));
+      if (a === "tool" && call.method === "POST") return machines.serveTool(call.device, call.body, call.fp ?? "").then((r) => ({ status: r.status, body: r.body as Json }));
       if (a === "issues") return asReply(gh.handle(call));
       return null;
     },
