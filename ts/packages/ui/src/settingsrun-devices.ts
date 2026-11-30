@@ -1,4 +1,5 @@
 import { loadRemote, loadTokens, scopeHasDevice, usablePcs, newTailnet, readMe, remoteDevices, renamePc, saveRemote, setHelloName, type AccountService, type Hub, type Mesh } from "@harbor/net";
+import type { ConnectionsHost } from "./logic/settings-connections.ts";
 import { harborVersion } from "@harbor/mcp";
 import { type Store } from "@harbor/store";
 import { homedir } from "node:os";
@@ -11,6 +12,8 @@ export interface SettingsRuntime {
   mesh: Mesh;
   /** This Harbor's own version (the mesh advertises an older one to old peers). */
   version: string;
+  /** Settings › Connections (the hub's connections.ts); absent: the page says Persons isn't there. */
+  connections?: Omit<ConnectionsHost, "agents" | "open" | "changed"> & { onChange(f: () => void): () => void };
 }
 
 export function devicesHost(store: Store, refresh: () => void, myFp: () => string, copy: (text: string) => void, runtime?: SettingsRuntime): DevicesHost {

@@ -10,12 +10,12 @@ export interface IntAccount {
 }
 
 /** The card's one button; "" for none. */
-export type IntegrationAction = "" | "signin" | "google" | "signout" | "cancel" | "cancel-form" | "add";
+export type IntegrationAction = "" | "signin" | "google" | "signout" | "cancel" | "cancel-form" | "add" | "connections";
 
 /** What opens under the card's head. */
 export type IntegrationForm = "" | "pending" | "whatsapp-qr" | "google" | "key" | "accounts";
 
-const ACTS = ["signin", "google", "signout", "cancel", "cancel-form", "add", "own-client", "save-key", "save-google", "get-key", "google-help", "harbors", "copy", "open-page", "make-default", "signout-account", "dismiss", "chip"] as const;
+const ACTS = ["connections", "signin", "google", "signout", "cancel", "cancel-form", "add", "own-client", "save-key", "save-google", "get-key", "google-help", "harbors", "copy", "open-page", "make-default", "signout-account", "dismiss", "chip"] as const;
 
 /** One app's card, as slint/settings-integrations.slint draws it (`IntApp`). */
 export interface IntApp {
@@ -116,8 +116,8 @@ function card(a: mcp.App, i: IntInput): IntApp {
   let actionText = "Sign in";
   let primary = true;
   let gear = false;
-  // Discord's tools are off for AI: nothing to sign in to or out of here
-  if (discord) [action, actionText, primary] = ["", "", false];
+  // Discord's tools are off for AI: its accounts are in Settings › Connections
+  if (discord) [action, actionText, primary] = ["connections", "Connections…", false];
   else if (pending) [action, actionText, primary] = ["cancel", "Cancel", false];
   else if (form) [action, actionText, primary] = ["cancel-form", "Cancel", false];
   else if (signed && google) [action, actionText, primary] = ["add", "Add account", false];
@@ -217,6 +217,8 @@ export interface IntHost {
   changed(): void;
   openUrl(url: string): void;
   copy(text: string): void;
+  /** Opens Settings › Connections. */
+  open?(tab: "connections"): void;
 }
 
 /** The sign-in side of `mcp`, as a card's buttons use it. */
@@ -246,6 +248,9 @@ export function integrationsAct(api: AppsApi, forms: Map<string, Form>, host: In
   const changed = () => host.changed();
   const ownClient = () => forms.set(id, { kind: "google", clientId: "", secret: "" });
   switch (pick(what, ACTS)) {
+    case "connections":
+      host.open?.("connections");
+      return;
     case "signin":
       if (app?.auth.kind === "key") forms.set(id, { kind: "key" });
       else if (app?.auth.kind === "google") {

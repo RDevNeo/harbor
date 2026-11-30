@@ -310,7 +310,7 @@ export async function runApp(o: RunOptions): Promise<number> {
       run.engine.storeChanged(null);
     });
     const hub = {
-      settings: { account: run.account, hub: run.hub, mesh: run.mesh, version: o.version },
+      settings: { account: run.account, hub: run.hub, mesh: run.mesh, version: o.version, connections: run.connections },
       call: (method: string, path: string, query?: Record<string, string>, body?: unknown) => run.call(method, path, query, body),
       newWorktree: run.newWorktree,
       account: {

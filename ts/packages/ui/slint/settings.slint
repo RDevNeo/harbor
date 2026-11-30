@@ -383,7 +383,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     if root.tab == "voice": VoiceTab { view: root.voice; toggled(k, v) => { root.toggled(k, v); } chose(k, n) => { root.chose(k, n); } pressed(k) => { root.pressed(k); } edited(k, t) => { root.voice-edited(k, t); } }
                     if root.tab == "keybindings": KeybindingsTab { view: root.keybindings; act(w, a) => { root.keys-act(w, a); } key(k, c, s, a) => { root.keys-key(k, c, s, a); } }
-                    if root.tab == "account" || root.tab == "secrets" || root.tab == "devices": BlocksTab { blocks: root.blocks; pressed(k) => { root.blocks-pressed(k); } toggled(k, v) => { root.blocks-toggled(k, v); } edited(k, t) => { root.blocks-edited(k, t); } submitted(k, a, b, c) => { return root.blocks-submitted(k, a, b, c); } }
+                    if root.tab == "account" || root.tab == "secrets" || root.tab == "devices" || root.tab == "connections": BlocksTab { blocks: root.blocks; pressed(k) => { root.blocks-pressed(k); } toggled(k, v) => { root.blocks-toggled(k, v); } edited(k, t) => { root.blocks-edited(k, t); } submitted(k, a, b, c) => { return root.blocks-submitted(k, a, b, c); } }
                     if root.tab == "notifications": NotificationsTab { sections: root.notifications; toggled(k, v) => { root.toggled(k, v); } edited(k, t) => { root.notify-edited(k, t); } pressed(k) => { root.pressed(k); } }
                     if root.tab == "providers": ProvidersTab { data: root.providers; act(i, w) => { root.providers-act(i, w); } }
                     if root.tab == "integrations": IntegrationsTab { data: root.integrations; act(w, i, a, b) => { root.integrations-act(w, i, a, b); } valid(c, k) => { return root.integrations-valid(c, k); } }

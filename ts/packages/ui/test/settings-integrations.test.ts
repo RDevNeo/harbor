@@ -94,7 +94,7 @@ test("integrations opens the form each kind of sign-in needs", () => {
 });
 
 test("Discord's card says its AI tools are off, with nothing to sign in to or out of", () => {
-  for (const signed of [false, true]) expect(find(data(view({ signedIn: () => signed })), "discord")).toMatchObject({ sub: "Off", action: "", action_text: "", form: "" });
+  for (const signed of [false, true]) expect(find(data(view({ signedIn: () => signed })), "discord")).toMatchObject({ sub: "Off", action: "connections", action_text: "Connections…", form: "" });
   expect(discord.card().text).toContain("Off for AI");
 });
 

@@ -36,6 +36,7 @@ export class Connections {
   private statuses = new Map<string, { ready: boolean; note: string }>();
   private listeners = new Set<() => void>();
   private asking: Promise<void> | null = null;
+  private asked = 0;
 
   constructor(private readonly d: ConnectionsDeps) {}
 
@@ -73,10 +74,13 @@ export class Connections {
     });
   }
 
-  /** Asks how each account is now, in the background; the page redraws once the answers changed something. */
-  refresh(): Promise<void> {
+  /** Asks how each account is now, in the background (at most every 10 s unless `now`); the page redraws once the
+   *  answers changed something. */
+  refresh(now = false): Promise<void> {
     const p = this.d.persons();
     if (!p) return Promise.resolve();
+    if (!now && !this.asking && Date.now() - this.asked < 10_000) return Promise.resolve();
+    this.asked = Date.now();
     this.asking ??= (async () => {
       let changed = false;
       for (const a of p.registry.accounts()) {
@@ -151,7 +155,7 @@ export class Connections {
     const json = (v: unknown): Json => JSON.parse(JSON.stringify(v)) as Json;
     try {
       if (p.length === 2 && call.method === "GET") {
-        await Promise.race([this.refresh(), new Promise((r) => setTimeout(r, 2000))]);
+        await Promise.race([this.refresh(true), new Promise((r) => setTimeout(r, 2000))]);
         const v = this.view();
         return v ? ok(json(v)) : err(503, "Persons hasn't started yet: try again in a moment");
       }
