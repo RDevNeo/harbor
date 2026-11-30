@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **The apps' accounts and agents' key requests are the owner's alone.** Gmail, Discord and WhatsApp accounts are seen
+  and changed, and key requests seen and answered, only on this PC or the owner's own phones connected to it. Other
+  PCs see that a chat asks for a key, not which one or why, and can only say no. While someone else's PC or phone
+  writes in a chat, its agent has no keys, not even one allowed there before. Signing in to Google from your phone
+  works as before. (The entry below says keys are allowed only on the PC. That's the phone app's cards, which only
+  have Deny; the phone API can also allow them, only for the owner's own phones.)
 - **Who this PC's owner is and what each PC may do here are changed only on this PC or the owner's own phones.**
   That's their name and GitHub login, what's shared with each PC, and whether instructions go along. Other people's
   phones are told only the owner can. Through another PC it's refused, and the message says to do it on this one.

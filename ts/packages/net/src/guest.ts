@@ -10,6 +10,7 @@
  * PC starts on this PC's accounts does (meshaccounts.ts `sharedAccess`).
  */
 import { sharedWith } from "./meshaccounts.ts";
+import type { Json } from "./wire.ts";
 
 const RANK: Record<string, number> = { off: 0, read: 1, edit: 2, full: 3 };
 /** What a chat may do for each level ("off": nothing). */
@@ -93,12 +94,25 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
  * Whether only this PC's owner may make a call (`ownersCall`), whatever the PC's levels let someone else's chats do:
  * - `v1/people`, but to read it: who this PC's owner is and what each PC may do here. It is the only route that changes
  *   them (workspace settings passed between PCs are only those of settingsync.ts's class "workspace").
+ * - `v1/apps`: the apps' accounts, read (their names are private) or changed. Google's sign-in from a phone checks its
+ *   own one-time state besides; nothing here has to be open to anyone else.
+ * - `v1/secrets`: agents' requests for keys, read or answered. Saying no to one goes through another PC too, as
+ *   `dismiss_ask` of its chat (phoneroutes.ts), which takes nothing else and shows nothing (`hideAsks`).
  *
  * By the whole path, as routes match it, so one in other pieces is the same.
  */
 export function ownersOnly(call: { method: string; path: readonly string[] }): boolean {
   const at = (p: string): boolean => new RegExp(`^${p}(/|$)`).test(call.path.join("/"));
-  return at("v1/people") && call.method !== "GET";
+  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET");
+}
+
+/** A chat's status for someone who isn't this PC's owner: that a key is asked for, not which or why. */
+export function hideAsks(status: Json): Json {
+  const rec = (v: unknown): Record<string, Json> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, Json>) : {});
+  const s = rec(status);
+  if (!Array.isArray(s.asks)) return status;
+  const asks = s.asks.map(rec).map((o): Json => ({ id: o.id ?? "", kind: "use", text: "A key is asked for", reason: "", at_ms: o.at_ms ?? 0, passed: o.passed === true }));
+  return { ...s, asks };
 }
 
 /** A note about a person's messages (their text, or that they were read): only this PC's owner's phones get it. */

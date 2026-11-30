@@ -132,3 +132,94 @@ test("nothing a PC shares with the others changes them", () => {
   wssettings.adopt(h.store, { owner_github: { v: "mate", at: Date.now() * 2 }, settings: { owner_github: ["mate", Date.now() * 2] } });
   expect(h.store.get("owner_github")).toBe(before);
 });
+
+test("the apps' accounts are read and changed by this PC and the owner's phones alone", async () => {
+  for (const app of ["gmail", "discord", "whatsapp", "anything-new"]) await refused(`read ${app}`, "GET", `v1/apps/${app}`);
+  for (const [path, body] of [
+    ["gmail/start", { redirect_uri: "http://127.0.0.1:9/" }], ["gmail/finish", { state: "x", code: "y" }], ["gmail/code", { code: "y" }], ["gmail/default", { email: MAIL }], ["gmail/signout", { email: MAIL }],
+    ["discord/signin", { accept: true }], ["discord/cancel", {}], ["discord/signout", {}], ["whatsapp/link", { accept: true }], ["whatsapp/cancel", {}], ["whatsapp/signout", {}], ["anything/new", {}],
+  ] as const) await refused(path, "POST", `v1/apps/${path}`, body);
+  await refused("all", "GET", "v1/apps");
+  expect(apps.googleAccounts("gmail")).toEqual([MAIL]);
+  for (const [who, call] of OWNERS) {
+    const r = await call("GET", "v1/apps/gmail");
+    expect([who, r.status, JSON.stringify(r.body).includes(MAIL)]).toEqual([who, 200, true]);
+    for (const app of ["discord", "whatsapp"]) expect([who, app, (await call("GET", `v1/apps/${app}`)).status]).toEqual([who, app, 200]);
+  }
+});
+
+test("the owner's phone signs in to Google with its one-time state; a made-up or used one is refused", async () => {
+  const call = phone("paired");
+  const r = await call("POST", "v1/apps/gmail/start", { redirect_uri: "http://127.0.0.1:9/" });
+  const { url, state } = r.body as { url: string; state: string };
+  expect([r.status, new URL(url).searchParams.get("state") === state]).toEqual([200, true]);
+  for (let i = 0; i < 2; i++) expect((await call("POST", "v1/apps/gmail/finish", { state: "made-up", code: "x" })).body).toEqual({ error: "That sign-in expired: start again." });
+  await refused("someone else's finish of it", "POST", "v1/apps/gmail/finish", { state, code: "x" });
+});
+
+test("requests for keys are seen and answered by this PC and the owner's phones alone", async () => {
+  await refused("list", "GET", "v1/secrets/asks");
+  await refused("anything under it", "GET", "v1/secrets");
+  for (const body of [{ value: "made-up-value" }, { span: { kind: "minutes", minutes: 5 } }, { deny: true }, { dismiss: true }, {}]) await refused(JSON.stringify(body), "POST", "v1/secrets/asks/ask1", body);
+  expect([secrets.loadAsks(h.store).length, secrets.load().length, secrets.loadGrants(h.store).length]).toEqual([1, 0, 0]);
+  for (const [who, call] of OWNERS) {
+    secrets.saveAsks(h.store, [ask("ask1")]);
+    expect([who, JSON.stringify((await call("GET", "v1/secrets/asks")).body).includes(KEY_NAME)]).toEqual([who, true]);
+    expect([who, (await call("POST", "v1/secrets/asks/ask1", { value: "made-up-value", span: { kind: "minutes", minutes: 5 } })).status]).toEqual([who, 200]);
+    expect([who, secrets.load().map((s) => s.name), secrets.loadGrants(h.store).map((g) => g.name)]).toEqual([who, [KEY_NAME], [KEY_NAME]]);
+    secrets.put(KEY_NAME, null);
+    secrets.saveGrants(h.store, []);
+    secrets.saveAsks(h.store, [ask("ask2", "use")]);
+    expect([who, (await call("POST", "v1/secrets/asks/ask2", { deny: true })).status, secrets.loadAsks(h.store)]).toEqual([who, 200, []]);
+  }
+});
+
+test("a chat's status names the key only to them; another PC sees that one waits, and may only say no", async () => {
+  type Status = { status: { asks: { id: string; text: string; reason: string }[] } };
+  for (const [who, call] of OWNERS) {
+    const s = (await call("GET", `v1/chats/${chat.id}/items`)).body as Status;
+    expect([who, s.status.asks[0]?.text.includes(KEY_NAME), s.status.asks[0]?.reason]).toEqual([who, true, REASON]);
+  }
+  for (const [who, call] of OTHERS) {
+    const s = ((await call("GET", `v1/chats/${chat.id}/items`)).body as Status).status;
+    expect([who, s.asks.map((a) => [a.id, a.text, a.reason])]).toEqual([who, [["ask1", "A key is asked for", ""]]]);
+    // Nothing else in it says more (what's said in the chat itself is the chat's, as always).
+    expect([who, JSON.stringify(s).includes(KEY_NAME), JSON.stringify(s).includes(REASON)]).toEqual([who, false, false]);
+  }
+  // What other PCs copy: a card with nothing of the request in it.
+  const { chats } = await h.mesh.d.app.chats(0, true);
+  const copied = JSON.stringify([(h.mesh.d.app.items(chat.id, 0) as { status?: unknown } | null)?.status ?? null, chats]);
+  expect([copied.includes("ask1"), copied.includes(KEY_NAME), copied.includes(REASON)]).toEqual([true, false, false]);
+  // Its Deny, the one thing that goes through another PC: no key, no use, and nothing said but that it's done.
+  for (const body of [{ ask: "nope" }, { ask: "nope", value: "made-up-value", span: { kind: "minutes", minutes: 5 } }]) expect((await forwarded("POST", `v1/chats/${chat.id}/dismiss_ask`, body)).status).toBe(404);
+  for (const who of ["mate", "unpaired", "nobody"]) expect((await phone(who)("POST", `v1/chats/${chat.id}/dismiss_ask`, { ask: "ask1" })).status).toBe(403);
+  expect(secrets.loadAsks(h.store).length).toBe(1);
+  expect(await forwarded("POST", `v1/chats/${chat.id}/dismiss_ask`, { ask: "ask1", value: "made-up-value", span: { kind: "minutes", minutes: 5 } })).toEqual({ status: 200, body: { ok: true } });
+  expect([secrets.loadAsks(h.store), secrets.load(), secrets.loadGrants(h.store)]).toEqual([[], [], []]);
+  for (const who of ["owner", "paired"]) {
+    secrets.saveAsks(h.store, [ask("ask3")]);
+    expect((await phone(who)("POST", `v1/chats/${chat.id}/dismiss_ask`, { ask: "ask3" })).status).toBe(200);
+  }
+});
+
+test("while a chat is limited, its agent has no keys, not even one allowed before; once it's the owner's again, it does", async () => {
+  secrets.put(KEY_NAME, { name: KEY_NAME, value: "made-up-value", description: "", updated: 1 });
+  secrets.saveGrants(h.store, [{ chat: chat.id, name: KEY_NAME, until: Math.floor(Date.now() / 1000) + 600 }]);
+  const tool = (name: string, args: object): Promise<string> => h.engine.tool(chat.id, name, args);
+  expect(await tool("list_secrets", {})).toContain(KEY_NAME);
+  h.engine.host.adopt?.(chat.id, { peer: "pc:mate", name: "mate", ctx: null, fp: "f-mate" });
+  try {
+    for (const [name, args] of [
+      ["list_secrets", {}], ["request_secret", { name: KEY_NAME, reason: "r" }], ["request_secret_access", { names: [KEY_NAME], reason: "r", minutes: 5 }],
+      ["run_with_secrets", { command: `printenv ${KEY_NAME}`, secrets: [KEY_NAME] }], ["write_secret_to_env", { name: KEY_NAME, file: ".env", reason: "r" }],
+    ] as const) {
+      const said = await tool(name, args).catch((e: Error) => `refused: ${e.message}`);
+      expect([name, said.startsWith("refused:"), said.includes(KEY_NAME)]).toEqual([name, true, false]);
+    }
+    expect(secrets.loadAsks(h.store).map((a) => a.id)).toEqual(["ask1"]);
+  } finally {
+    h.engine.host.limitSettled?.(chat.id);
+    h.engine.host.adopt?.(chat.id, null);
+  }
+  expect(await tool("list_secrets", {})).toContain(KEY_NAME);
+});

@@ -50,6 +50,7 @@ import {
   directoryPcOwner,
   directoryPcWorkspaces,
   guestLevel,
+  hideAsks,
   localCall,
   ownersCall,
   ownersOnly,
@@ -823,7 +824,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     forks: (chat) => engine?.forksOf(chat) ?? [],
     queued: (chat) => engine?.queuedCount(chat) ?? 0,
     pr: prOf,
-    status: (chat) => phone.status(chat),
+    // (other PCs' copies, and whoever looks at them there, aren't told which keys are asked for)
+    status: (chat) => hideAsks(phone.status(chat)),
     worktree: (c) => {
       const w = engine?.worktreeOf(c) ?? null;
       return w === null ? null : basename(w);
@@ -833,7 +835,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     live: (chat) => {
       if (!engine) return null;
       const since = engine.runningSince(chat);
-      return since === null ? null : { running: true, sinceMs: since, queued: engine.queued(chat).length, status: phone.status(chat) };
+      return since === null ? null : { running: true, sinceMs: since, queued: engine.queued(chat).length, status: hideAsks(phone.status(chat)) };
     },
     store,
     hub,

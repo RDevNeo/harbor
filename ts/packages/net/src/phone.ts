@@ -24,7 +24,7 @@ import { actions, cardMedia, groups, project, type Media, type Shown } from "./v
 import { captchaRoles } from "./captchanote.ts";
 import { cardLook } from "./look.ts";
 import { pcOwner, phoneDev, type Viewer } from "./senders.ts";
-import { guestAccess, guestJson } from "./guest.ts";
+import { guestAccess, guestJson, hideAsks } from "./guest.ts";
 import { RESUME_TEXT, resumeNow } from "./resume.ts";
 
 const CLIP = 16 << 10;
@@ -968,7 +968,8 @@ export class PhoneRoutes {
     return { title: t.title, chat, missing: t.missing };
   }
 
-  items(c: Chat, since: number, viewer: Viewer | null = null, global = false): Json {
+  /** `owners`: the caller is this PC's owner (else the status names no key asked for, `hideAsks`). */
+  items(c: Chat, since: number, viewer: Viewer | null = null, global = false, owners = true): Json {
     const hub = this.d.hub;
     const items: Item[] = this.d.engine && c.home === "" ? this.d.engine.transcript(c.id).items : this.d.store.items(c.id);
     if (this.d.engine?.opened(c.id)) hub.bump();
@@ -1020,7 +1021,7 @@ export class PhoneRoutes {
         if (v.kind === "forked_from" && global && typeof v.chat === "number") v.chat = this.d.store.chat(v.chat)?.gid ?? v.chat;
         return v;
       });
-    return { rev: hub.rev(), count: items.length, running: this.running(c), queued: this.queuedCount(c), typing: this.typing(c.id), draft: this.draft(c.id), status: this.status(c.id), items: out };
+    return { rev: hub.rev(), count: items.length, running: this.running(c), queued: this.queuedCount(c), typing: this.typing(c.id), draft: this.draft(c.id), status: owners ? this.status(c.id) : hideAsks(this.status(c.id)), items: out };
   }
 
   /** api.rs `api_route` for the calls this build answers. */
@@ -1091,7 +1092,7 @@ export class PhoneRoutes {
     }
     if (m === "GET" && p.length === 4 && p[3] === "items") {
       const since = Number(call.query.find(([k]) => k === "since")?.[1] ?? "0");
-      return ok(this.items(c, Number.isFinite(since) ? since : 0, call.from ? null : this.viewer(c, call.token, call.device), call.global));
+      return ok(this.items(c, Number.isFinite(since) ? since : 0, call.from ? null : this.viewer(c, call.token, call.device), call.global, this.isOwners(call)));
     }
     if (m === "POST" && p.length === 4 && p[3] === "send") return this.send(c, body, sender, device, by, who);
     if (m === "GET" && p.length === 4 && p[3] === "move_targets") return this.d.move ? ok(await this.d.move.targetsJson(c.id)) : err(404, "no such call");
@@ -1360,6 +1361,11 @@ export class PhoneRoutes {
     const name = this.d.hub.callerWho(call.token);
     const own = this.d.owners?.(call) ?? !this.othersPhone({ who: name, via: "phone", dev: "", account, pc: "" });
     return own ? null : { peer: `phone:${account}`, name: name === "" ? "someone else's phone" : `${name}'s phone`, ctx: null, phone: true, acct: account };
+  }
+
+  /** A call of this PC's owner's, made here: never one another PC forwards. */
+  private isOwners(call: Call): boolean {
+    return call.from === undefined && this.sentBy(call) === null;
   }
 
   /** `sentBy`, when what it writes is limited here: what it starts here is a guest's. */

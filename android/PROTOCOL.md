@@ -747,7 +747,8 @@ the desktop shows nothing:
   the chat, a lead's sub-agents' too. `passed`: its chat moved on (above), so `wait.keys` leaves it
   out. Draw each as a card with **Deny** (**Dismiss** when `passed`) →
   `POST /v1/chats/{id}/dismiss_ask {"ask": id}` → `{"ok": true}` (`404` when it's gone): the agent is
-  told no, or nothing when `passed`. Keys are entered and allowed on the PC, never on the phone: say
+  told no, or nothing when `passed`. The app doesn't offer entering or allowing keys (the API does, for
+  the owner's phone: `/v1/secrets/asks`): say
   so on the card (`kind` `value`: a key to enter). `at_ms` of a
   request from before Hub kept its time is when Hub first saw it.
 - `limit: {text, can_cancel}`: the usage-limit line (clock icon, `text`), with **Continue now**
@@ -2780,6 +2781,12 @@ source keep it in `~/.local/share/harbor/` (Settings › Phones › Download).
 
 Calls only the Harbor inside Person Hub answers (other Harbors say 404, which hides what uses them).
 
+- `/v1/secrets/…` and `/v1/apps/…` answer only the PC itself and its owner's phones, connected to it (signed in
+  to its account, or paired with it): Hub answers anyone else, and any call another PC forwards, `403 {error}`.
+  The owner's phone may answer a request here in every way below (the app doesn't offer it: its cards have
+  Deny alone). A chat's `status.asks` says only that a key is asked for (`text` "A key is asked for", no
+  `reason`) to anyone else and to other PCs, whose card's Deny is `dismiss_ask` (the one answer another PC
+  forwards). While a chat is limited (someone else's PC or phone writes there) its agent has none of these tools.
 - `GET /v1/secrets/asks[?chat=ID|gid]` → `{"asks": [{"id", "chat", "kind": "value"|"use"|"env",
   "names": [..], "reason", "agent", "minutes", "how_to_get", "env_file", "env_var", "passed",
   "spans": [{"kind": "minutes", "minutes", "label"} | {"kind": "not", "label"}]}]}`: the cards of

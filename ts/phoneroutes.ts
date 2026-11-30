@@ -161,6 +161,8 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
         return ok({ ok: true });
       // The card of a key request goes (secrettools.ts `answer`): only of a card this chat shows. Granting isn't here.
       case "dismiss_ask": {
+        // Through another PC for its copy's card (a no, which grants and shows nothing); not someone else's phone here.
+        if (call.from === undefined && h.phone().guestOf(call) !== null) return err(403, "Only this PC's owner's phones can answer a key request");
         const ask = typeof b.ask === "string" ? b.ask : "";
         if (h.secrets === undefined || !secrets.teamAsks(h.secrets.asks(null), e.chats, c.id).some((a) => a.id === ask)) return err(404, "This request was answered already or is gone.");
         h.secrets.answer(ask, { dismiss: true });
