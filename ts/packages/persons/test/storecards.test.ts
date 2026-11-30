@@ -137,3 +137,34 @@ describe("PersonStores", () => {
     expect(await new PersonStores(f.sp, dir).read(p, data)).toMatchObject([{ slug: "a", name: "a", state: "", iconUrl: null }]);
   });
 });
+
+describe("Edit person's store fields", () => {
+  it("reads a SpokPay store typed any way", async () => {
+    const { storeField, storeSlugOf, storeFieldText } = await import("../src/storefields.ts");
+    for (const t of ["blxstore", "spokpay.com/blxstore", "https://www.spokpay.com/blxstore/", "BLXSTORE.spokpay.com", "spokpay.com/blxstore?x=1"]) expect(storeSlugOf(t)).toBe("blxstore");
+    for (const t of ["", "spokpay.com/", "a b", "https://x.com/a/b", "../x"]) expect(storeSlugOf(t)).toBe(null);
+    expect(storeField("spokpay.com/a, b a")).toEqual({ slugs: ["a", "b"], error: null });
+    expect(storeField("  ")).toEqual({ slugs: [], error: null });
+    expect(storeField("a, x.com/b").error).toContain("x.com/b");
+    expect(storeFieldText(["a", "b"])).toBe("spokpay.com/a, spokpay.com/b");
+  });
+  it("keeps a Blox Survivors link as https, shown without it", async () => {
+    const { bloxUrl, bloxSub } = await import("../src/storefields.ts");
+    expect(bloxUrl("bloxsurvivors.com/p/ana")).toBe("https://bloxsurvivors.com/p/ana");
+    expect(bloxUrl("http://bloxsurvivors.com")).toBe("https://bloxsurvivors.com/");
+    for (const t of ["", "not a link", "javascript:alert(1)", "localhost"]) expect(bloxUrl(t)).toBe("");
+    expect(bloxSub("https://bloxsurvivors.com/")).toBe("bloxsurvivors.com");
+    expect(bloxSub("https://bloxsurvivors.com/p/ana")).toBe("bloxsurvivors.com/p/ana");
+  });
+  it("the stores set replace the found ones ([] = none), also outside SpokPay", () => {
+    const links = { people: { p1: "a" }, stores: {} };
+    expect(storeSlugs(person({ spokpayStores: ["x"] }), data, links, [tie("d")])).toEqual(["x"]);
+    expect(storeSlugs(person({ spokpayStores: [] }), data, links, [tie("d")])).toEqual([]);
+    expect(storeSlugs(person({ listIds: ["creators"], spokpayStores: ["x"] }), data, none, [])).toEqual(["x"]);
+  });
+  it("a Blox Survivors card after the SpokPay ones; none without a link", async () => {
+    const { bloxCard } = await import("../src/storecards.ts");
+    expect(bloxCard(person())).toEqual([]);
+    expect(bloxCard(person({ bloxSurvivors: "https://bloxsurvivors.com/p/ana" }))).toEqual([{ kind: "blox", slug: "", name: "Blox Survivors", url: "https://bloxsurvivors.com/p/ana", sub: "bloxsurvivors.com/p/ana", state: "", iconUrl: null }]);
+  });
+});

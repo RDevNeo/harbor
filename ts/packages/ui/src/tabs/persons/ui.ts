@@ -20,6 +20,7 @@ import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, ty
 import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
+import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
@@ -51,7 +52,7 @@ interface Bus extends Record<string, unknown> {
 }
 
 interface PanelJson {
-  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
+  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; spokpayStores?: string[]; bloxSurvivors?: string; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
   name: string;
   initials: string;
   color: string;
@@ -68,6 +69,8 @@ interface PanelJson {
 
 /** A SpokPay store of the open person (engine: persons/src/storecards.ts). */
 interface StoreCardJson {
+  /** "blox": their Blox Survivors partnership. */
+  kind?: "spokpay" | "blox";
   slug: string;
   name: string;
   url: string;
@@ -1672,7 +1675,7 @@ class PersonsTab {
 
   /** The store cards as SpokPay has them now; a late answer, or one for someone no longer open, is dropped. */
   private async loadStores(id: string): Promise<void> {
-    if (!this.panelData?.spokpayGroup) return;
+    if (!this.panelData?.spokpayGroup && !this.panelData?.person.spokpayStores?.length) return;
     const ask = ++this.storesAsk;
     const r = await this.api("GET", `person/${encodeURIComponent(id)}/stores`).catch(() => null);
     const cards = (r?.body as { storeCards?: StoreCardJson[] } | undefined)?.storeCards;
@@ -3440,16 +3443,23 @@ class PersonsTab {
     this.chipState.clear();
     void (async () => {
       let p: PanelJson["person"] | null = null;
+      let found: string[] = [];
       if (id) {
         const r = await this.api("GET", `person/${encodeURIComponent(id)}`);
         if (r.status !== 200) return;
-        p = (r.body as unknown as PanelJson).person;
+        const panel = r.body as unknown as PanelJson;
+        p = panel.person;
+        found = (panel.storeCards ?? []).filter((c) => c.kind !== "blox" && c.slug).map((c) => c.slug);
       }
+      // the SpokPay store field: the stores set here, else the ones the panel finds on its own (left as is, they stay found)
+      const storesShown = storeFieldText(p?.spokpayStores ?? found);
       b.f_name = p?.name ?? "";
       b.f_discord = p ? p.discordId || (p.discordUsername ? `@${p.discordUsername}` : "") : "";
       b.f_email = p?.email ?? "";
       b.f_whatsapp = p?.whatsapp ? `+${p.whatsapp}` : "";
       b.f_socials = (p?.socials ?? []).join(" ");
+      b.f_spstore = storesShown;
+      b.f_blox = p?.bloxSurvivors ?? "";
       for (const sid of p?.storeIds ?? (store ? [store] : [])) this.chipState.set(`s:${sid}`, true);
       for (const lid of p?.listIds ?? (section && section !== "stores" ? [section] : [])) this.chipState.set(`l:${lid}`, true);
       this.renderChips();
@@ -3457,6 +3467,12 @@ class PersonsTab {
         const discord = String(b.f_discord ?? "").trim().replace(/^@/, "");
         const socials = socialsField(String(b.f_socials ?? ""), p?.socials ?? []);
         if (socials.error) throw new Error(socials.error);
+        const storeText = String(b.f_spstore ?? "").trim();
+        const stores = storeField(storeText);
+        if (stores.error) throw new Error(stores.error);
+        const bloxText = String(b.f_blox ?? "").trim();
+        const blox = bloxUrl(bloxText);
+        if (bloxText && !blox) throw new Error(`Not a web address: ${bloxText}`);
         const fields: Record<string, unknown> = {
           name: String(b.f_name ?? "").trim(),
           email: String(b.f_email ?? "").trim(),
@@ -3464,7 +3480,9 @@ class PersonsTab {
           storeIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("s:")).map(([k]) => k.slice(2)),
           listIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("l:")).map(([k]) => k.slice(2)),
           socials: socials.urls,
+          bloxSurvivors: blox,
         };
+        if (p?.spokpayStores || storeText !== storesShown.trim()) fields.spokpayStores = stores.slugs;
         if (/^\d{15,21}$/.test(discord)) fields.discordId = discord;
         else if (discord) fields.discordUsername = discord;
         else if (p) Object.assign(fields, { discordId: "", discordUsername: "" });

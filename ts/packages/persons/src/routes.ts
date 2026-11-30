@@ -26,7 +26,8 @@ import type { ConnView, PersonsService, RowInfo } from "./service.ts";
 import { forwardableFiles, forwardedNote, projectChatTitle, projectNote, splitForwarded } from "./forward.ts";
 import { defaultProject, projectChoices } from "./projects.ts";
 import type { SiteRequests } from "./siterequests.ts";
-import type { PersonStores, StoreCard } from "./storecards.ts";
+import { bloxCard, type PersonStores, type StoreCard } from "./storecards.ts";
+import { bloxUrl, storeList } from "./storefields.ts";
 import type { SiteRequestBoard } from "./srboard.ts";
 import { initialsOf, siteRequestPageUrl } from "./srlist.ts";
 import { normalizeRef } from "./spokpay-core.ts";
@@ -1314,7 +1315,7 @@ export class PersonsRoutes {
       stores: d.stores.filter((s) => p.storeIds.includes(s.id) || s.ownerId === p.id).map((s) => ({ id: s.id, name: s.name, owner: s.ownerId === p.id, color: s.color ?? "#64748b" })),
       lists: d.lists.filter((l) => p.listIds.includes(l.id)).map((l) => ({ id: l.id, name: l.name })),
       spokpayGroup: groupOf(p),
-      storeCards: json(this.extra.storeCards?.now(this.s.person(p.id) ?? p, d).map(storeCardJson) ?? []),
+      storeCards: json((this.extra.storeCards?.now(this.s.person(p.id) ?? p, d) ?? bloxCard(p)).map(storeCardJson)),
       identities: json(identities),
       linked: json((p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person), at: l.at, ids: [l.person.discordUsername ? `@${l.person.discordUsername}` : l.person.discordId, l.person.email ? l.person.email : "", l.person.whatsapp ? `+${l.person.whatsapp}` : "", l.person.instagramUsername ? `@${l.person.instagramUsername}` : "", ...(l.person.identities ?? []).map((i) => (i.kind === "whatsapp" ? `+${i.value}` : i.value))].filter(Boolean), aiChats: this.extra.ai?.chatsOf?.(l.person) ?? [] }))),
       socials: socials ?? (p.socials ?? []).map((url) => ({ url, platform: null, handle: null, uploads: [] })),
@@ -1326,7 +1327,7 @@ export class PersonsRoutes {
     const d = this.s.data;
     const p = this.s.person(decodeURIComponent(personId));
     if (!d || !p) return err(404, "no such person");
-    return ok({ storeCards: json((await this.extra.storeCards?.read(p, d))?.map(storeCardJson) ?? []) });
+    return ok({ storeCards: json(((await this.extra.storeCards?.read(p, d)) ?? bloxCard(p)).map(storeCardJson)) });
   }
 
   private async patchPerson(personId: string, b: Record<string, unknown>): Promise<Reply> {
@@ -1375,6 +1376,19 @@ export class PersonsRoutes {
       }
       if (Array.isArray(b.listIds)) {
         n.listIds = b.listIds.filter((x): x is string => typeof x === "string" && !!this.s.data?.lists.some((l) => l.id === x));
+        changed = true;
+      }
+      // Edit person's SpokPay store field: these stores only ([] = none); null = found on their own again
+      if (Array.isArray(b.spokpayStores) || b.spokpayStores === null) {
+        const slugs = Array.isArray(b.spokpayStores) ? storeList(b.spokpayStores) : null;
+        if (slugs) n.spokpayStores = slugs;
+        else delete n.spokpayStores;
+        changed = true;
+      }
+      if (typeof b.bloxSurvivors === "string") {
+        const url = bloxUrl(b.bloxSurvivors);
+        if (url) n.bloxSurvivors = url;
+        else delete n.bloxSurvivors;
         changed = true;
       }
       if (Array.isArray(b.socials)) {
@@ -1441,6 +1455,9 @@ export class PersonsRoutes {
     if (str(b.displayName)) p.displayName = str(b.displayName)!;
     const socials = normalizeSocials(b.socials);
     if (socials.length) p.socials = socials;
+    if (Array.isArray(b.spokpayStores)) p.spokpayStores = storeList(b.spokpayStores);
+    const blox = typeof b.bloxSurvivors === "string" ? bloxUrl(b.bloxSurvivors) : "";
+    if (blox) p.bloxSurvivors = blox;
     for (const sid of Array.isArray(b.storeIds) ? b.storeIds : []) if (typeof sid === "string" && d.stores.some((s) => s.id === sid)) p = joinScope(p, { kind: "store", id: sid }, at);
     for (const lid of Array.isArray(b.listIds) ? b.listIds : []) if (typeof lid === "string" && d.lists.some((l) => l.id === lid)) p = joinScope(p, { kind: "list", id: lid }, at);
     if (!p.name && !p.discordId && !p.discordUsername && !p.email && !p.whatsapp) return err(400, NOBODY);

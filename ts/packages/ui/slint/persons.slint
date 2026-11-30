@@ -344,6 +344,8 @@ export global PersonsBus {
     in-out property <string> f-email;
     in-out property <string> f-whatsapp;
     in-out property <string> f-socials;
+    in-out property <string> f-spstore; // Edit person: their SpokPay store(s)
+    in-out property <string> f-blox; // Edit person: their Blox Survivors partnership link
     in-out property <string> f-store;
     in-out property <string> f-subject;
     in-out property <string> f-details;
@@ -4908,6 +4910,16 @@ component Dialog inherits DialogFrame {
             label: "Socials";
             hint: "TikTok, Instagram, YouTube links (space separated)";
             text <=> PersonsBus.f-socials;
+        }
+        Field {
+            label: "SpokPay store";
+            hint: "spokpay.com/slug (empty: no store card)";
+            text <=> PersonsBus.f-spstore;
+        }
+        Field {
+            label: "Blox Survivors";
+            hint: "Partnership link (empty: no card)";
+            text <=> PersonsBus.f-blox;
         }
     }
     if PersonsBus.dialog == "proposal": VerticalLayout {

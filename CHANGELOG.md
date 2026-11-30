@@ -51,6 +51,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   account tools. The AI-access settings and grants are gone. WhatsApp: the AI's own WhatsApp stays as it is.
 
 ### Added
+- **Persons: Edit person has SpokPay store and Blox Survivors.** Between Socials and Stores and lists. SpokPay store
+  starts with the stores the panel finds on its own; changed, the panel shows those stores only (also outside SpokPay),
+  emptied, no SpokPay card. Blox Survivors takes their partnership link: a card in Stores (name, link without https://,
+  opens it); empty, no card. Phone too, over the air.
 - **Settings › Connections: Add, for each kind.** Discord, Gmail, WhatsApp and Instagram each have Add in their heading.
   Gmail opens Google's page in the browser, WhatsApp shows its code to scan (Linked devices), Instagram takes the pasted
   session: Persons' own sign-ins, with no section yet (each section's own menu adds it there; the AI may use it at once).

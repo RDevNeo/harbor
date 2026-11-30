@@ -47,6 +47,11 @@ export interface Person {
   socials?: string[];
   /** Kept from version 1 (no longer shown). */
   tags?: string[];
+  /** Their SpokPay store slugs as set in Edit person: the panel's SpokPay cards are these only ([] = none).
+   *  Absent: found on their own (storecards.ts: remembered links, imported note, CRM). */
+  spokpayStores?: string[];
+  /** Their Blox Survivors partnership link (https): a card in the panel's STORES. */
+  bloxSurvivors?: string;
   /** In SpokPay: Clients or Leads (none = Leads: whoever joins SpokPay starts there). Only while in SpokPay. */
   spokpayGroup?: SpokpayGroup;
   /** Sections they were moved out of (Move to…): those sections' chats with them still show, and can be sent on. */
