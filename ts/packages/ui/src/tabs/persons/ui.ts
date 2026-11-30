@@ -3,7 +3,7 @@
 import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { clipboard, images, picker } from "@harbor/media";
+import { clipboard, images, picker, sharpLib } from "@harbor/media";
 import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
 import { GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
@@ -20,6 +20,7 @@ import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, ty
 import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
+import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, composerHint, CONTACT_FIELD, failedMenu, groupMove, messageMenu, moveEntries, noChannelNote, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
@@ -29,6 +30,8 @@ interface Pixels {
   height: number;
   data: Uint8ClampedArray;
 }
+/** The sign-in page's picture is taken off the screen after this long. */
+const SIGN_IN_PICTURE_MS = 2 * 60_000;
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 /** A video tile asks for its poster by itself up to this size (the engine downloads the video for it); a larger one once opened. */
 const POSTER_AUTO = 48 << 20;
@@ -232,8 +235,6 @@ class PersonsTab {
   private panelOpen = true;
   /** The composer writes to the person's AI (Person Hub's "To: AI | Name" switch), remembered per chat. */
   private aiMode = false;
-  /** Add friend clicked: the request is on its way (the person's id). */
-  private friending: string | null = null;
   private toAi = new Map<string, boolean>();
   private replyTo: { id: string; name: string; text: string } | null = null;
   /** A message forwarded to the AI (Forward to AI): quoted in the AI composer, for the chat it came from. */
@@ -342,7 +343,7 @@ class PersonsTab {
     // SpokPay's Clients / Leads fold as stores do, but start open (kept in `closed`)
     on("toggle_store", ((id: string) => this.toggle(id.startsWith("spokpay:") ? this.ui.closed : this.ui.stores, id)) as Cb);
     on("toggle_section", ((sec: string) => (sec.startsWith("settled:") ? this.toggle(this.ui.settledOpen, sec.slice(8)) : this.toggle(this.ui.closed, sec))) as Cb);
-    on("section_menu", ((sec: string, x: number, y: number) => this.sectionMenu(sec, x, y)) as Cb);
+    on("section_menu", ((sec: string, x: number, y: number) => void this.sectionMenu(sec, x, y)) as Cb);
     // a section's head dragged onto another's: it takes that one's place (kept in folds.json)
     on("section_drop", ((from: string, to: string) => {
       b.drag_sec = "";
@@ -355,7 +356,7 @@ class PersonsTab {
       this.query = q;
       this.render();
     }) as Cb);
-    on("add_friend", () => void this.addFriend());
+    on("add_friend", () => this.addFriend());
     on("close_chat", () => {
       this.keepPlace();
       this.stopAudio();
@@ -658,9 +659,9 @@ class PersonsTab {
       this.ui.open = null;
       this.chat = null;
     }
-    // a sign-in by QR code (WhatsApp's linked device, Discord's "Scan QR code"): its code in a dialog
-    const linking = s.connections.find((c) => (c.kind === "whatsapp" || c.kind === "discord") && c.status === "signing-in");
-    if (linking && (this.bus.dialog === "" || this.bus.dialog === "qr")) void this.showQr(linking.kind, linking.qr, linking.error, linking.id);
+    // a WhatsApp link by QR code: its code in a dialog
+    const linking = s.connections.find((c) => c.kind === "whatsapp" && c.status === "signing-in");
+    if (linking && (this.bus.dialog === "" || this.bus.dialog === "qr")) void this.showQr(linking.qr, linking.id);
     else if (!linking && this.bus.dialog === "qr") {
       this.dialogCancel = null; // signed in (or gave up): nothing to cancel
       this.closeDialog();
@@ -791,9 +792,9 @@ class PersonsTab {
     b.c_tone = c.typing ? "green" : pp.status?.tone ?? "";
     b.c_channel = c.account?.kind ?? "";
     // the chat the composer sends on; with two of a kind (a linked person's other number) it says which
-    b.c_account = c.account ? (c.account.to && c.account.to.includes(" · ") ? `${c.account.label} → ${c.account.to.split(" · ").slice(1).join(" · ")}` : c.account.label) : "No channel";
+    b.c_account = c.account ? (c.account.to && c.account.to.includes(" · ") && c.account.to !== c.account.label ? `${c.account.label} → ${c.account.to.split(" · ").slice(1).join(" · ")}` : c.account.label) : "No channel";
     b.c_accounts = c.accounts.length > 1;
-    b.c_friend = friendButton(c.relation ?? null, this.friending === pp.id);
+    b.c_friend = friendButton(c.relation ?? null);
     b.c_gmail = c.account?.kind === "gmail";
     b.c_connected = !!c.account?.connected;
     const all = this.allRows(c);
@@ -807,12 +808,12 @@ class PersonsTab {
     const aiOn = c.aiOn !== false;
     if (!aiOn) this.aiMode = false;
     const kind = c.account?.kind ?? "";
-    const blocked = blockedNote({ noDiscord: c.noDiscord, hasAccount: !!c.account, hasPeer: !!c.peer, connected: !!c.account?.connected, kind });
+    const blocked = blockedNote({ noDiscord: c.noDiscord, hasAccount: !!c.account, hasPeer: !!c.peer, connected: !!c.account?.connected, kind, error: c.account?.error });
     b.c_ai_on = aiOn;
     b.c_can_send = !blocked;
     b.c_blocked = blocked ?? "";
     b.c_need_subject = kind === "gmail" && c.messages.length === 0 && c.outgoing.length === 0 && !blocked;
-    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : "" });
+    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : "" });
     b.has_ai_chat = !!c.aiChat;
     b.reply_name = this.aiMode ? "" : this.replyTo?.name ?? "";
     b.reply_text = this.aiMode ? "" : this.replyTo?.text ?? "";
@@ -1126,7 +1127,6 @@ class PersonsTab {
       has_files: files.length > 0,
       first: r.first,
       failed: r.failed,
-      in_discord: r.inDiscord,
       sending: r.sending,
       streaming: r.streaming,
       to_ai: r.toAi,
@@ -1884,32 +1884,17 @@ class PersonsTab {
     void this.loadChat(false);
   }
 
-  /**
-   * The header's Add friend (Discord): a friend request to the person; the click is the user's go-ahead. When Discord
-   * wants a captcha, Hub shows none and doesn't retry: their profile opens in Discord's app, where the person adds them.
-   */
-  private async addFriend(): Promise<void> {
-    const open = this.ui.open;
+  /** The header's Add friend (Discord): their profile in Discord's app or website, where the user adds them. */
+  private addFriend(): void {
     const c = this.chat;
-    if (!open || !c || this.friending || !["add", "accept"].includes(friendButton(c.relation ?? null, false))) return;
-    this.friending = open.id;
-    this.render();
-    const r = await this.api("POST", `chat/${encodeURIComponent(open.id)}/friend`, { section: open.section, account: c.account?.id });
-    this.friending = null;
-    const where = typeof r.body.open === "string" && r.body.open.startsWith("/") ? r.body.open : "";
-    if (where) {
-      this.setToast(String(r.body.error ?? "Discord wants a captcha: finish adding them in the Discord app."));
-      this.openInDiscord(where, false);
-    } else if (r.status !== 200 || r.body.ok === false) this.setToast(String(r.body.error ?? "The friend request didn't go"));
-    else this.setToast(r.body.relation === "friend" ? "You're friends on Discord now" : "Friend request sent");
-    void this.loadChat(false);
+    if (c?.peer && /^\d+$/.test(c.peer) && friendButton(c.relation ?? null)) this.openInDiscord(`/users/${c.peer}`);
   }
 
-  /** Opens a Discord path in Discord's app (the browser's discord.com without it); `say`: a toast tells which. */
-  private openInDiscord(path: string, say = true): void {
+  /** Opens a Discord path in Discord's app (the browser's discord.com without it); a toast tells which. */
+  private openInDiscord(path: string): void {
     const l = discordLinks(path);
     void osDesktop.openApp(l.app, l.web).then((how) => {
-      if (say) this.setToast(how === "app" ? "Opened in Discord" : "Opened discord.com in the browser");
+      this.setToast(how === "app" ? "Opened in Discord" : "Opened discord.com in the browser");
     });
   }
 
@@ -2293,20 +2278,30 @@ class PersonsTab {
     this.menuActions.get(id)?.();
   }
 
-  private sectionMenu(sec: string, x: number, y: number): void {
+  /** A section's + menu: add someone, the accounts it uses, and the ones it can use (accounts.ts has the rules). */
+  private async sectionMenu(sec: string, x: number, y: number): Promise<void> {
+    const kinds = sec === "personal" ? ["discord", "whatsapp", "instagram"] : ["discord", "gmail", "whatsapp"];
+    const place = SECTION_LABEL[sec] ?? sec;
+    const lists = new Map<string, AccountJson[]>();
+    await Promise.all([...new Set([...kinds, ...(this.state?.connections ?? []).filter((c) => servesSection(c, sec)).map((c) => c.kind)])].map(async (k) => {
+      const r = await this.api("GET", "accounts", undefined, { section: sec, kind: k });
+      lists.set(k, (r.body.accounts as AccountJson[] | undefined) ?? []);
+    }));
     const s = this.state;
     if (!s) return;
     const mine = s.connections.filter((c) => servesSection(c, sec));
-    const status = (c: (typeof mine)[number]): string => (c.status === "connected" ? (c.gateway === "up" || c.kind !== "discord" ? "Connected" : "Reconnecting…") : c.status === "connecting" || c.status === "starting" ? "Connecting…" : c.status === "signing-in" ? "Signing in…" : "Signed out");
-    // Personal: the Stores Discord and WhatsApp (shared: managed in Stores) and its own Instagram (a pasted session)
-    const personal = sec === "personal";
-    const connKinds = personal ? ["discord", "whatsapp", "instagram"].filter((k) => !mine.some((c) => c.kind === k)) : ["discord", "gmail", "whatsapp"];
-    const run = (c: (typeof mine)[number]): void => {
-      // Neobux writes through Creators' logins until it has its own: connecting one here takes that kind over
-      if (c.section !== sec) return this.setToast(sec === "neobux" ? `${SECTION_LABEL[c.section] ?? c.section}'s ${KIND_LABEL[c.kind] ?? c.kind}: connect Neobux's own below to use it instead` : `Shared with ${SECTION_LABEL[c.section] ?? c.section}: connect or disconnect it there`);
-      if (c.status === "connected") return this.confirm(`Disconnect ${KIND_LABEL[c.kind]}${c.who ? ` (${c.who})` : ""}?`, "It leaves this section and signs out. Connect it again to use it.", "Disconnect", async () => void (await this.api(c.kind === "instagram" ? "POST" : "DELETE", c.kind === "instagram" ? `connections/${encodeURIComponent(c.id)}/disconnect` : `connections/${encodeURIComponent(c.id)}`)));
-      if (c.kind === "instagram") return this.sessionDialog(c.id);
-      void this.api("POST", `connections/${encodeURIComponent(c.id)}/connect`);
+    const entries = (list: ReturnType<typeof accountsToAdd>): MenuIn[] => list.map((e) => ({ label: e.label, sub: e.sub, run: () => void this.accountAct(sec, e.do) }));
+    const own = (c: (typeof mine)[number], a: AccountJson | undefined): MenuIn[] => {
+      const id = encodeURIComponent(c.id);
+      const up = c.status === "connected";
+      return [
+        ...(up || (c.kind === "discord" && a?.canSignIn) ? [] : [c.kind === "instagram" ? { label: "Paste the session…", run: () => this.sessionDialog(c.id) } : { label: c.kind === "discord" ? "Check again" : "Connect", run: () => void this.api("POST", `connections/${id}/connect`) }]),
+        ...entries(accountActions(lists.get(c.kind) ?? [], a?.id ?? "", place)),
+        // the provider's own sign-out, apart from the section: Discord's is done in Discord
+        ...(c.kind !== "discord" && up
+          ? [{ sep: true, label: "" }, { label: "Sign out…", danger: true, run: () => this.confirm(`Sign out of ${KIND_LABEL[c.kind]}${c.who ? ` (${c.who})` : ""}?`, `Everywhere Hub uses it, not only in ${place}: its session and its messages kept here go.${c.kind === "gmail" ? " Google takes back Hub's access, which can also end the AI's Gmail." : ""}`, "Sign out", async () => void (await this.api(c.kind === "instagram" ? "POST" : "DELETE", c.kind === "instagram" ? `connections/${id}/disconnect` : `connections/${id}`))) }]
+          : []),
+      ];
     };
     const order = this.sections();
     const at = order.indexOf(sec);
@@ -2314,30 +2309,99 @@ class PersonsTab {
       ...(at > 0 ? [{ label: "Move up", run: () => this.moveSectionTo(sec, order[at - 1]!) }] : []),
       ...(at >= 0 && at < order.length - 1 ? [{ label: "Move down", run: () => this.moveSectionTo(sec, order[at + 1]!) }] : []),
     ];
+    const signIn = (k: string): void => void (async () => {
+      const r = await this.api("POST", "connections", { section: sec, kind: k });
+      if (r.status !== 200) return this.setToast(String(r.body.error ?? "It couldn't be added"));
+      if (k === "instagram" && r.body.id) this.sessionDialog(String(r.body.id));
+    })();
     this.showMenu(x, y, [
-      sec === "stores" ? { label: "New store", icon: "", run: () => this.storeDialog(null) } : personal ? { label: "Add contact", run: () => this.contactDialog() } : { label: `Add to ${SECTION_LABEL[sec]}`, run: () => this.personDialog(null, sec) },
+      sec === "stores" ? { label: "New store", icon: "", run: () => this.storeDialog(null) } : sec === "personal" ? { label: "Add contact", run: () => this.contactDialog() } : { label: `Add to ${place}`, run: () => this.personDialog(null, sec) },
       ...(sec === "stores" ? [{ label: "Add person", run: () => this.personDialog(null, sec) }] : []),
       { sep: true, label: "" },
-      { header: true, label: "CONNECTIONS" },
+      { header: true, label: "ACCOUNTS" },
       ...(mine.length ? [] : [{ label: "None yet.", disabled: true }]),
-      ...mine.map((c) => ({
-        label: c.who || KIND_LABEL[c.kind] || c.kind,
-        icon: c.kind,
-        sub: `${KIND_LABEL[c.kind]} · ${status(c)}${c.section !== sec ? ` · from ${SECTION_LABEL[c.section] ?? c.section}` : ""}${c.error ? ` · ${c.error}` : ""}`,
-        run: () => run(c),
-      })),
-      ...(connKinds.length ? [{ sep: true, label: "" }] : []),
-      ...connKinds.map((k) => ({
-        label: `Connect ${KIND_LABEL[k]}`,
-        icon: k,
-        run: () => void (async () => {
-          const r = await this.api("POST", "connections", { section: sec, kind: k });
-          const id = String(r.body.id ?? "");
-          if (k === "instagram" && id) this.sessionDialog(id);
-        })(),
-      })),
+      ...mine.map((c): MenuIn => {
+        const a = lists.get(c.kind)?.find((l) => l.id === c.account);
+        const same = mine.filter((m) => m.kind === c.kind).length > 1;
+        return { label: a?.label || c.who || KIND_LABEL[c.kind] || c.kind, icon: c.kind, sub: `${KIND_LABEL[c.kind]} · ${a ? accountState(a) : (c.error ?? "")}${same && a?.default ? " · default" : ""}`, children: own(c, a) };
+      }),
+      { sep: true, label: "" },
+      ...kinds.map((k): MenuIn => {
+        const add = entries(accountsToAdd(lists.get(k) ?? []));
+        if (k === "discord") return { label: "Discord", icon: k, children: add.length ? add : [{ label: lists.get(k)?.length ? "Every account is used here" : "No Discord account is set up", disabled: true }] };
+        // (Discord's accounts are the MacBook's; the others can also be signed in to here)
+        return add.length ? { label: KIND_LABEL[k]!, icon: k, children: [...add, { sep: true, label: "" }, { label: `Add another ${KIND_LABEL[k]}…`, run: () => signIn(k) }] } : { label: `Connect ${KIND_LABEL[k]}`, icon: k, run: () => signIn(k) };
+      }),
       ...(moves.length ? [{ sep: true, label: "" }, ...moves] : []),
     ]);
+  }
+
+  private async accountAct(section: string, a: AccountAct): Promise<void> {
+    if (a.act === "sign-in") return this.signInDialog(a.account);
+    const { act, ...body } = a;
+    const r = await this.api("POST", `accounts/${act}`, { section, ...body });
+    if (r.status !== 200 || r.body.ok === false) this.setToast(String(r.body.error ?? "Nothing was changed"));
+  }
+
+  /**
+   * Discord's sign-in page on the MacBook, as a picture to scan with the phone: one picture when the user asks, held by
+   * this dialog alone and gone with it, after a while, when the tab is left, and once that Discord isn't at its sign-in
+   * page any more. Only its status is asked meanwhile.
+   */
+  private signInDialog(account: string): void {
+    const b = this.bus;
+    let shownAt = 0;
+    let refreshed = false;
+    const clear = (): void => {
+      b.has_qr = false;
+      b.qr = NO_PX;
+    };
+    const load = async (): Promise<void> => {
+      clear();
+      b.d_wait = "Getting the picture…";
+      const r = await this.api("POST", `accounts/${encodeURIComponent(account)}/picture`);
+      if (b.dialog !== "signin" || this.dialogOk !== again) return;
+      if (r.body.ok !== true || typeof r.body.data !== "string") {
+        b.d_wait = "";
+        throw new Error(String(r.body.error ?? "There's no picture"));
+      }
+      const sharp = await sharpLib();
+      const { data, info } = await sharp(Buffer.from(r.body.data, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      if (b.dialog !== "signin" || this.dialogOk !== again) return;
+      b.qr = { width: info.width, height: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
+      b.has_qr = true;
+      b.d_error = refreshed ? "Still expired? Hub can't reload Discord's page: sign in from Discord's window on the MacBook." : "";
+      shownAt = Date.now();
+    };
+    const again = async (): Promise<void> => {
+      refreshed = true;
+      await load();
+    };
+    this.openDialog("signin", "Sign in to Discord", "In Discord on your phone: You › Scan QR code, scan the code in this picture, then confirm there. If Discord asks for anything else, do it in its window on the MacBook.", "Refresh picture", again);
+    let busy = false;
+    const timer = setInterval(() => void (async () => {
+      if (!this.ctx.shown()) return this.closeDialog();
+      if (shownAt && Date.now() - shownAt > SIGN_IN_PICTURE_MS) {
+        shownAt = 0;
+        clear();
+        b.d_wait = "Refresh picture to see it again";
+      }
+      if (busy) return;
+      busy = true;
+      const r = await this.api("GET", `accounts/${encodeURIComponent(account)}/status`).finally(() => (busy = false));
+      const state = String(r.body.state ?? "");
+      if (!state || state === "login" || b.dialog !== "signin" || this.dialogOk !== again) return;
+      this.closeDialog();
+      this.setToast(state === "ready" ? "Signed in" : String(r.body.note || "Discord isn't at its sign-in page"));
+    })(), 3000);
+    this.dialogCancel = () => {
+      clearInterval(timer);
+      clear();
+      b.d_wait = "";
+    };
+    void load().catch((e: unknown) => {
+      if (this.dialogOk === again) b.d_error = e instanceof Error ? e.message : String(e);
+    });
   }
 
   // ---------- Personal ----------
@@ -2875,11 +2939,11 @@ class PersonsTab {
     if (id.startsWith("oo")) {
       const key = id.slice(1);
       const [retry, dismiss] = failedMenu();
-      // Discord asked for a captcha: Hub never shows it; the DM opens in Discord's app, where the person sends it
-      const where = c.outgoing.find((o) => o.key === key)?.open;
+      const again = (): void => void this.api("POST", `chat/${encodeURIComponent(open.id)}/retry`, { section: open.section, account: c.account?.id, key });
+      // nobody knows whether it went: sending it again is the user's call, asked first
+      const unsure = !!c.outgoing.find((o) => o.key === key)?.unsure;
       this.showEntries(x, y, [
-        ...(where ? [{ label: "Open in Discord", icon: "EXTERNAL" as const, run: () => this.openInDiscord(where) }] : []),
-        { ...retry!, run: () => void this.api("POST", `chat/${encodeURIComponent(open.id)}/retry`, { section: open.section, account: c.account?.id, key }) },
+        { ...retry!, run: () => (unsure ? this.confirm("Send it again?", "It may have been sent already. Check the chat in Discord first.", "Send again", async () => again()) : again()) },
         { ...dismiss!, run: () => void this.api("POST", `chat/${encodeURIComponent(open.id)}/retry`, { section: open.section, account: c.account?.id, key, dismiss: true }) },
       ]);
       return;
@@ -3208,7 +3272,7 @@ class PersonsTab {
     // (closed meanwhile, maybe with another dialog open: that one isn't ours to touch)
     try {
       await f();
-      if (this.dialogOk === f) this.closeDialog();
+      if (this.dialogOk === f && this.bus.dialog !== "signin") this.closeDialog();
     } catch (e) {
       if (this.dialogOk === f) this.bus.d_error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -3328,16 +3392,13 @@ class PersonsTab {
 
   private qrConn = "";
 
-  private async showQr(kind: string, text: string | null, note: string | null, connId: string): Promise<void> {
-    const how = kind === "discord"
-      ? `In the Discord app on your phone: You › Scan QR code, scan this code, then confirm.${note ? `\n${note}` : ""}`
-      : "On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.";
+  private async showQr(text: string | null, connId: string): Promise<void> {
     if (this.bus.dialog !== "qr" || this.qrConn !== connId) {
       this.qrConn = connId;
-      // closing the dialog cancels the sign-in (the connection goes back to signed out)
-      this.openDialog("qr", kind === "discord" ? "Sign in to Discord" : "Link WhatsApp", how, "", () => {});
+      // closing the dialog cancels the link (the connection goes back to signed out)
+      this.openDialog("qr", "Link WhatsApp", "On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.", "", () => {});
       this.dialogCancel = () => void this.api("POST", `connections/${encodeURIComponent(connId)}/cancel`);
-    } else this.bus.d_text = how;
+    }
     if (!text) {
       this.bus.has_qr = false;
       return;

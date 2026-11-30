@@ -91,6 +91,7 @@ export const CONTACT_FIELD: Record<string, { label: string; hint: string }> = {
 export function composerHint(o: { toAi: boolean; forwarded: boolean; name: string; kind: string; me: string }): string {
   if (o.toAi) return o.forwarded ? "Ask about this message (empty: “What should I reply to this?”)" : `Tell the AI what to do about ${o.name}`;
   if (o.kind === "gmail") return `Email ${o.name}${o.me ? ` as ${o.me}` : ""}…`;
+  if (o.kind === "discord" && o.me) return `Message ${o.name} on Discord as ${o.me}`;
   return `Message ${o.name}${o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : ""}`;
 }
 
@@ -102,17 +103,18 @@ export interface NoDiscord {
 
 /** Why there's no chat with them here: the empty chat's text and the composer's (the phone's PersonsChat.noChannel says the same). */
 export function noChannelNote(d: NoDiscord | null | undefined): string {
-  if (!d) return "No channel to talk to them here: connect Discord, Gmail or WhatsApp in the section’s +, and give them that identifier (Edit).";
+  if (!d) return "No channel to talk to them here: choose a Discord, Gmail or WhatsApp account in the section’s +, and give them that identifier (Edit).";
   if (d.owner) return `@${d.username} is already ${d.owner} in Persons. Link them, or change the Discord username in Edit.`;
   return `Discord hasn’t found @${d.username} yet. Send them a friend request in Discord or share a server, or put their Discord ID in Edit.`;
 }
 
 /** Why the composer can't write to the person (null: it can), Person Hub's notes. */
-export function blockedNote(o: { noDiscord?: NoDiscord | null | undefined; hasAccount: boolean; hasPeer: boolean; connected: boolean; kind: string }): string | null {
+export function blockedNote(o: { noDiscord?: NoDiscord | null | undefined; hasAccount: boolean; hasPeer: boolean; connected: boolean; kind: string; error?: string | null | undefined }): string | null {
   const what = o.kind === "gmail" ? "email address" : o.kind === "whatsapp" ? "WhatsApp number" : o.kind === "instagram" ? "Instagram account" : "Discord account";
   const app = o.kind === "gmail" ? "Gmail" : o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : "Discord";
   if (!o.hasAccount) return noChannelNote(o.noDiscord);
   if (!o.hasPeer) return `Add their ${what} (Edit) to message them here.`;
+  if (!o.connected && o.kind === "discord") return `${o.error || "Discord isn’t connected"}. You can still read this chat.`;
   if (!o.connected) return `Sign in to ${app} (the section’s + menu › Connections) to message.`;
   return null;
 }

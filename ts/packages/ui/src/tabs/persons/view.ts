@@ -36,7 +36,7 @@ export interface PersonJson {
 }
 export interface StoreJson { id: string; name: string; color: string; image: string | null; imagePath: string | null; ownerId: string | null; count: number }
 export interface ListJson { id: string; name: string; accountId: string }
-export interface ConnJson { id: string; kind: string; section: string; also?: string[]; status: string; gateway: string; label: string; who: string; error: string | null; qr: string | null; contacts: boolean | null }
+export interface ConnJson { id: string; account?: string; kind: string; section: string; also?: string[]; status: string; gateway: string; label: string; who: string; error: string | null; host?: string | null; qr: string | null; contacts: boolean | null }
 /** The PC's audio player (the engine plays voice messages): `pos` at `at` (ms), moving `speed` s/s while playing. */
 export interface AudioStateJson { key: string | null; playing: boolean; pos: number; speed: number; duration: number | null; at: number; error: string | null }
 /** A SpokPay site request in the SpokPay section's list (the engine's routes.ts siteRequestsJson). */
@@ -380,7 +380,7 @@ export interface CardJson { url: string | null; site: string; author: string; au
 /** The chat a message is in (a person's page shows every chat of theirs in one timeline). */
 export interface ChannelJson { key: string; kind: string; label: string }
 export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; channel?: ChannelJson; marks?: MarkJson[]; cards?: CardJson[]; hideText?: boolean; preview?: boolean }
-export interface OutJson { key: string; text: string; status: string; error: string | null; open?: string | null; at: string; subject: string | null; files: { name: string; type: string; size: number }[]; channel?: ChannelJson }
+export interface OutJson { key: string; text: string; status: string; error: string | null; unsure?: boolean; at: string; subject: string | null; files: { name: string; type: string; size: number }[]; channel?: ChannelJson }
 /** An answer's pieces (the engine's persons aiparts.ts): markdown, and the messages it drafted for the person (```reply). */
 export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string };
 export interface AiJson { id: string; role: "user" | "assistant"; text: string; at: string; streaming?: boolean; queued?: boolean; parts?: AiPartJson[]; forwarded?: { from: string; text: string } }
@@ -388,16 +388,8 @@ export type ProposalStateJson = { kind: "waiting" } | { kind: "opening"; started
 /** A SpokPay site request proposed from a message (the engine's routes.ts proposalJson). */
 export interface ProposalJson { id: string; at: string; messageId: string | null; store: { slug: string; name: string } | null; category: string; subject: string; details: string; brief: Record<string, string>; why: string; from: string; chat: string | null; images: number; state: ProposalStateJson }
 export interface ProposingJson { personId: string; messageId: string; at: string; chat: string | null; error: string | null }
-/**
- * The chat header's friend button from the Discord relationship: "add" (Add friend), "accept" (they asked), "sent"
- * (disabled Request sent), "sending" (the click is on its way), "" hidden (friends, blocked, not Discord).
- */
-export function friendButton(relation: string | null, sending: boolean): string {
-  if (relation === null || relation === "friend" || relation === "blocked") return "";
-  if (relation === "sent") return "sent";
-  if (sending) return "sending";
-  return relation === "incoming" ? "accept" : "add";
-}
+/** The chat header's Add friend (Discord, while they haven't written here): it opens their profile in Discord. */
+export const friendButton = (relation: string | null): string => (relation === "none" ? "add" : "");
 
 /** A path in Discord ("/users/<id>", "/channels/@me/<id>") as the app's link and the web's, for `desktop.openApp`. */
 export function discordLinks(path: string): { app: string; web: string } {
@@ -407,12 +399,14 @@ export function discordLinks(path: string): { app: string; web: string } {
 export interface ChatJson {
   person: { id: string; name: string; initials: string; color: string; avatar: string | null; avatarPath: string | null; presence: string | null; status: { text: string; tone: string } | null };
   /** The chat the composer sends on: `id` is its key ("<connection>:<who>", what `account` takes back). */
-  account: { id: string; conn?: string; kind: string; section: string; label: string; to?: string; connected: boolean } | null;
+  account: { id: string; conn?: string; kind: string; section: string; label: string; to?: string; connected: boolean; error?: string | null } | null;
+  /** Discord: whose account a message goes from ("Discord · Ana · @ana"). */
+  from?: string | null;
   accounts: { id: string; conn?: string; kind: string; label: string; to?: string; connected?: boolean }[];
   /** No chat because their Discord username's id isn't known (menus.ts noChannelNote). */
   noDiscord?: { username: string; owner: string | null } | null;
   peer: string | null;
-  /** Discord: friend | sent | incoming | blocked | none; null on the other channels (or signed out). */
+  /** Discord: "none" while they haven't written here (Add friend shows); else null. */
   relation?: string | null;
   /** Discord: who the composer's @ offers. */
   mentionables?: MentionableJson[];
@@ -542,8 +536,8 @@ export interface MsgRow {
   needPreview: boolean;
   first: boolean;
   failed: boolean;
-  /** Failed on Discord's captcha: the click's menu opens it in Discord's app. */
-  inDiscord: boolean;
+  /** It may have gone: sending it again is asked first. */
+  unsure: boolean;
   sending: boolean;
   streaming: boolean;
   /** The user's question to the Person AI (kind "out"). */
@@ -622,7 +616,7 @@ export function imageTiles(imgs: readonly { url: string; name?: string; type?: s
 }
 
 /** An empty chat row of a kind (the fields every PMsg carries). */
-export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], marks: [], cards: [], needPreview: false, first: true, failed: false, inDiscord: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
+export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], marks: [], cards: [], needPreview: false, first: true, failed: false, unsure: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
 
 /** A turn with the Person AI as its bubble: the user's note ("out", to the AI) or the AI's answer in parts. */
 export function aiRow(a: AiJson): MsgRow {
@@ -734,7 +728,7 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
     // being sent: pictures and the rest alike as file cards (no route yet)
     r.files = o.files.map((f) => ({ url: "", name: f.name, type: f.type || null, size: f.size }));
     if (o.error) r.meta = o.error;
-    r.inDiscord = r.failed && !!o.open;
+    r.unsure = r.failed && !!o.unsure;
     if (marks && o.channel) {
       r.chan = o.channel.kind;
       r.chanLabel = o.channel.label;

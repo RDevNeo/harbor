@@ -789,7 +789,8 @@ export class PersonsService {
       const host = v?.state.host;
       if (v && host) return { ready: host === "ready", note: v.state.error ?? "", host };
       const c = this.discord?.client(a.id);
-      const s = c ? await c.status() : { state: "setup" as const, note: noteOf("setup") };
+      // (a list doesn't wait for a MacBook that's away)
+      const s = c ? await Promise.race([c.status(), sleep(1500).then(() => c.last ?? { state: "loading" as const, note: "Checking…" })]) : { state: "setup" as const, note: noteOf("setup") };
       return { ready: s.state === "ready", note: s.note, host: s.state };
     }
     if (!v) return { ready: false, note: "Not used anywhere" };

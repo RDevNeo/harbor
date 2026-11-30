@@ -53,7 +53,7 @@ export function relayCommand(): string {
 
 /** The ssh command for one of its addresses: this PC's own key, a computer already known by its host key, no forwards. */
 export function sshCommand(m: Machine, address: string): string[] {
-  const o = ["BatchMode=yes", "ConnectTimeout=6", "StrictHostKeyChecking=yes", "ServerAliveInterval=15", "ServerAliveCountMax=2", "ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes", "LogLevel=ERROR"];
+  const o = ["BatchMode=yes", "ConnectTimeout=4", "StrictHostKeyChecking=yes", "ServerAliveInterval=15", "ServerAliveCountMax=2", "ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes", "LogLevel=ERROR"];
   const key = m.identityFile ? ["-o", "IdentitiesOnly=yes", "-i", m.identityFile.replace(/^~(?=\/)/, homedir())] : [];
   return ["ssh", "-T", ...o.flatMap((x) => ["-o", x]), ...key, ...(m.port ? ["-p", String(m.port)] : []), `${m.user}@${address}`, relayCommand()];
 }

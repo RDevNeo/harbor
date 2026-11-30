@@ -70,6 +70,8 @@ export class HostClient {
   private readAt = 0;
   private pictureAt = 0;
   private readonly seen = new Set<(s: HostStatus) => void>();
+  /** As it was last. */
+  last: HostStatus | null = null;
 
   constructor(
     readonly me: HostMe,
@@ -89,6 +91,7 @@ export class HostClient {
 
   private tell(state: HostState): HostStatus {
     const s = { state, note: NOTES[state] };
+    this.last = s;
     for (const f of [...this.seen]) f(s);
     return s;
   }
