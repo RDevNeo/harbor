@@ -220,6 +220,48 @@ test("another PC gets this screen only when its connection's key is the owner's 
   }
 });
 
+test("chats and projects move, or are handed on, only for the owner and their own PCs; projects come only from those", async () => {
+  const me = h.store.get("owner_github");
+  h.store.set("owner_github", "ana");
+  const peers = h.hub.mesh.peers;
+  peers.set("pc:own", newPeer({ id: "pc:own", name: "own", online: true, fp: "f-own", github: "Ana" }));
+  peers.set("pc:other", newPeer({ id: "pc:other", name: "other", online: true, fp: "f-other", github: "sam" }));
+  const c = h.store.createChat({ ...blankChat(), role: "lead", name: "lead", title: "Moves" });
+  h.engine.reload();
+  const at = `v1/chats/${c.id}`;
+  const via = (device: string, fp: string | undefined) => (path: string, body: unknown): Promise<Reply> =>
+    h.mesh.d.app.route({
+      method: "POST", path: ["mesh", "v1", "call"], query: [], token: "", device, global: false, ...(fp === undefined ? {} : { fp }),
+      body: { method: "POST", path: path.split("/"), body, via: "phone", acct: "u_owner", sender: "x", device: "x", who: "Owner", ctx: { v: 1, owner: "Ana", github: "ana" } },
+    });
+  const moves: [string, unknown][] = [[`${at}/move_pc`, { pc: "pc:other" }], ["v1/projects/move", { project: 1, pc: "pc:other" }], [`${at}/handoff`, { to: "pc:own" }]];
+  const bad = [["pc:other", "f-other"], ["pc:own", "f-other"], ["pc:own", ""], ["pc:own", undefined], ["pc:none", "f-none"]] as const;
+  try {
+    for (const [path, body] of moves) {
+      await refused(path, "POST", path, body);
+      for (const [device, fp] of bad) expect([path, device, fp, (await via(device, fp)(path, body)).status]).toEqual([path, device, fp, 403]);
+    }
+    const project = h.mesh.d.project as unknown as { route(p: string, s: string, b: unknown, fp: string): Promise<Reply>; piece(p: string, m: string, st: number, sq: number, d: Buffer, fp: string): Promise<Reply> };
+    for (const [device, fp] of bad) {
+      for (const s of ["check", "begin", "status", "apply", "finish", "settle"]) expect([s, device, fp, (await project.route(device, s, {}, fp as string)).status]).toEqual([s, device, fp, 403]);
+      expect((await project.piece(device, "m", 0, 0, Buffer.from(""), fp as string)).status).toBe(403);
+    }
+    // The owner's other PC, as Hub tells it today, still may, but only takes a chat for itself.
+    expect((await project.route("pc:own", "status", { move: "made-up" }, "f-own")).status).toBe(404);
+    for (const [path, body] of moves.slice(0, 2)) {
+      expect([path, (await via("pc:own", "f-own")(path, body)).status === 403]).toEqual([path, false]);
+      for (const [who, call] of OWNERS) expect([who, path, (await call("POST", path, body)).status === 403]).toEqual([who, path, false]);
+    }
+    expect((await via("pc:own", "f-own")(`${at}/handoff`, { to: "pc:other" })).body).toEqual({ error: "a PC takes a chat over only for itself" });
+    expect(JSON.stringify((await via("pc:own", "f-own")(`${at}/handoff`, { to: "pc:own" })).body)).not.toContain("only for itself");
+  } finally {
+    peers.delete("pc:own");
+    peers.delete("pc:other");
+    if (me === null) h.store.del("owner_github");
+    else h.store.set("owner_github", me);
+  }
+});
+
 test("nothing a PC shares with the others changes them", () => {
   expect(settingsync.KEYS.filter(([, c]) => c === "workspace").map(([k]) => k)).toEqual(["voice_cleanup"]);
   const before = h.store.get("owner_github");

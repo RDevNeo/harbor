@@ -275,6 +275,7 @@ describe("movepc beyond the Rust tests", () => {
         uploadsDir: uploads,
         worktree: { root: join(root, "wt"), newId: () => "000000" },
         removeWorktree: async () => undefined,
+        ownPc: () => true,
         take: (_peer, chats) => {
           taken.push("g1");
           return new Map([["g1", chats.length + 8]]);
@@ -368,8 +369,8 @@ describe("movepc beyond the Rust tests", () => {
     );
     expect(receivedChat({ gid: "g", items: [1] })).toMatchObject({ gid: "g", role: "chat", parent: null, started: false, items: [1] });
     const items: Json = [{ a: 1 }];
-    expect(movePayload([{ gid: "g", title: "", session_id: "", started: false, model: "", effort: "", access: "", settled: false, retired: false, role: "chat", parent: null, name: "", items }]).toString()).toBe(
-      wire({ chats: [{ access: "", effort: "", gid: "g", items, model: "", name: "", parent: null, retired: false, role: "chat", session_id: "", settled: false, started: false, title: "" }] }),
+    expect(movePayload([{ gid: "g", title: "", session_id: "", started: false, model: "", effort: "", access: "", settled: false, retired: false, role: "chat", parent: null, name: "", limited: false, items }]).toString()).toBe(
+      wire({ chats: [{ access: "", effort: "", gid: "g", items, limited: false, model: "", name: "", parent: null, retired: false, role: "chat", session_id: "", settled: false, started: false, title: "" }] }),
     );
     const http = async (_d: Dest, _m: string, path: string, body: { data: string | Uint8Array } | null): Promise<[number, unknown]> => {
       expect(path).toBe("/mesh/v1/call");

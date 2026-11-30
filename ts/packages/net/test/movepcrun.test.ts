@@ -127,11 +127,13 @@ interface Pc {
   forwarded: Forwarded[];
   toasts: string[];
   removed: string[];
+  /** Each chat that arrived limited: its id, gid and key it came with, and its home when that was saved. */
+  arrived: [string, string, string][];
   /** What the next forwarded call answers. */
   fwd: { reply: Reply };
 }
 
-function pc(name: string, over: { project?: boolean; claude?: boolean; accounts?: MovePcAccount[]; level?: () => string } = {}): Pc {
+function pc(name: string, over: { project?: boolean; claude?: boolean; accounts?: MovePcAccount[]; level?: () => string; own?: (peer: string, fp: string) => boolean; limited?: (c: Chat) => boolean } = {}): Pc {
   const root = tmp(name);
   const [app, cfg, home, uploads] = ["app", "cfg", "home", "uploads"].map((d) => join(root, d)) as [string, string, string, string];
   for (const d of [home, cfg, uploads]) mkdirSync(d, { recursive: true });
@@ -146,6 +148,7 @@ function pc(name: string, over: { project?: boolean; claude?: boolean; accounts?
   const forwarded: Forwarded[] = [];
   const toasts: string[] = [];
   const removed: string[] = [];
+  const arrived: [string, string, string][] = [];
   const fwd: { reply: Reply } = { reply: { status: 200, body: { ok: true } } };
   const move = new MovePc({
     store,
@@ -164,10 +167,13 @@ function pc(name: string, over: { project?: boolean; claude?: boolean; accounts?
       removed.push(d);
     },
     reindex: () => undefined,
+    ownPc: over.own ?? (() => true),
+    limited: over.limited ?? (() => false),
+    arrived: (c: Chat, from: { peer: string; fp: string }) => void arrived.push([c.gid, from.fp, store.chat(c.id)?.home ?? "none"]),
     ...(over.level ? { shareLevel: over.level, accessOf: (k: string) => (k === "opencode" ? ["full"] : ["full", "edits", "plan"]) } : {}),
   });
   move.onToast = (t) => toasts.push(t);
-  return { root, app, cfg, home, uploads, store, engine, mesh, move, forwarded, toasts, removed, fwd };
+  return { root, app, cfg, home, uploads, store, engine, mesh, move, forwarded, toasts, removed, arrived, fwd };
 }
 
 function meet(a: Pc, b: Pc): void {
@@ -198,7 +204,7 @@ function wire(a: Pc, b: Pc, gate?: { path: string; open: Promise<void> }): Link 
         writeFileSync(join(b.uploads, "up", file), data);
         return [201, { id: `up/${file}` }];
       }
-      const call: Call = { method, path: (p ?? "").split("/").filter((s) => s !== ""), query: [], body: JSON.parse(String(data)) as unknown, token: "", device: a.mesh.me.id, global: false };
+      const call: Call = { method, path: (p ?? "").split("/").filter((s) => s !== ""), query: [], body: JSON.parse(String(data)) as unknown, token: "", device: a.mesh.me.id, global: false, fp: `fp-${a.mesh.me.name}` };
       const r = b.move.route(call);
       if (r === null) return [404, null];
       const reply = await r;
@@ -636,6 +642,111 @@ describe("movepcrun: the target", () => {
     } finally {
       clean(a, b);
     }
+  });
+});
+
+describe("movepcrun: a guest's limits", () => {
+  /** `a`'s chat moved to `b`, `edit` changing what's sent; `b`'s chat of it. */
+  async function move(b: Pc, edit: (chats: Record<string, unknown>[]) => void = () => {}): Promise<{ a: Pc; got: (gid: string) => Chat | undefined; said: () => string[] }> {
+    const a = pc("a");
+    meet(a, b);
+    const { lead } = seed(a);
+    const link = wire(a, b);
+    useSend(a, {
+      ...link,
+      http: async (d, m, path, body, ...rest) => {
+        if (path.startsWith("/mesh/v1/upload") && path.includes("move") && body !== null) {
+          const v = JSON.parse(Buffer.from(body.data as Uint8Array).toString()) as { chats: Record<string, unknown>[] };
+          edit(v.chats);
+          return link.http(d, m, path, { ...body, data: JSON.stringify(v) } as never, ...rest);
+        }
+        return link.http(d, m, path, body, ...rest);
+      },
+    });
+    await a.move.movePc(lead.id, b.mesh.me.id);
+    await until("the move to settle", () => a.move.local.sending.size === 0);
+    return { a, got: (gid) => b.store.chats().find((c) => c.gid === gid), said: () => a.engine.notices(lead.id) };
+  }
+
+  for (const who of ["lead", "sub"] as const)
+    test(`a chat whose ${who} is limited doesn't move, alone or with its project, and nothing is sent`, async () => {
+      const a = pc("a", { limited: (c) => c.role === who });
+      const b = pc("b");
+      try {
+        meet(a, b);
+        const { lead } = seed(a);
+        useSend(a, { askEveryMs: 0, http: async () => Promise.reject(new Error("nothing may be sent")) });
+        expect(a.move.movePc(lead.id, b.mesh.me.id)).rejects.toThrow("someone else's PC or phone");
+        const r = await a.move.handoffForProject(lead.id, b.mesh.me.id, b.app, {});
+        expect(r).toMatchObject({ kind: "refused", why: expect.stringContaining("someone else's PC or phone") });
+        expect(a.move.local.moving.size).toBe(0);
+      } finally {
+        clean(a, b);
+      }
+    });
+
+  test("from a PC that isn't the owner's: limited before it's this PC's, whatever it says, and no session, worktree or lead of its choosing", async () => {
+    for (const copy of [false, true]) {
+      const asked: string[][] = [];
+      const b = pc("b", { own: (peer, fp) => (asked.push([peer, fp]), false) });
+      if (copy) b.store.createChat(blankChat({ title: "old", gid: "g-lead", home: "pc:a", homeId: 1, role: "lead", name: "lead" }));
+      const owners = b.store.createChat(blankChat({ title: "owner's", gid: "g-owners", role: "lead", name: "lead", sessionId: "0b7c1a7e-2222-4222-8333-944455556666" }));
+      const { a, got } = await move(b, (chats) => {
+        for (const c of chats) Object.assign(c, { limited: false, guest: null, session_id: owners.sessionId });
+        Object.assign(chats[0] ?? {}, { parent: "g-owners" });
+      });
+      try {
+        expect(asked).toContainEqual(["pc:a", "fp-a"]);
+        expect(b.arrived).toEqual([["g-lead", "fp-a", "pc:a"], ["g-sub", "fp-a", "pc:a"]]);
+        for (const g of ["g-lead", "g-sub"]) {
+          expect(got(g)).toMatchObject({ home: "", homeId: 0 });
+          expect(["", SID, SUB_SID, owners.sessionId].indexOf(got(g)?.sessionId ?? "none")).toBeLessThanOrEqual(0);
+          expect(b.engine.handovers.some(([id]) => id === got(g)?.id)).toBe(true);
+        }
+        expect([got("g-lead")?.parent, got("g-sub")?.parent]).toEqual([null, got("g-lead")?.id ?? 0]);
+        expect(existsSync(join(sessionDir(b.home, b.cfg, b.app), `${SID}.jsonl`))).toBe(false);
+        expect(b.engine.log.filter((l) => /^(turn|send)/.test(l))).toEqual([]);
+        for (const extra of [{ worktree: { branch: "x", remote: "" } }, { project: { name: "app", folder: "app", remote: "", at: b.app } }]) {
+          const r = await b.move.route({ method: "POST", path: ["mesh", "v1", "adopt", "check"], query: [], body: { gid: "g-new", kind: "claude", project: { name: "app", folder: "app", remote: "" }, ...extra }, token: "", device: "pc:a", global: false, fp: "fp-a" });
+          expect(r?.body).toMatchObject({ ok: false, why: expect.stringContaining("owner's own PCs") });
+        }
+      } finally {
+        clean(a, b);
+      }
+    }
+  });
+
+  test("from the owner's PC: as before when it says the chat isn't limited; limited when it doesn't, or not as it should", async () => {
+    for (const [limited, want] of [[false, []], [true, ["g-lead", "g-sub"]], [undefined, ["g-lead", "g-sub"]], ["false", ["g-lead", "g-sub"]], [0, ["g-lead", "g-sub"]], [null, ["g-lead", "g-sub"]]] as const) {
+      const b = pc("b");
+      const { a, got } = await move(b, (chats) => chats.forEach((c) => (limited === false ? expect(c.limited).toBe(false) : Object.assign(c, { limited }))));
+      try {
+        expect<unknown>([limited, b.arrived.map(([g]) => g)]).toEqual([limited, want]);
+        // Its session came along, as before.
+        expect(got("g-lead")?.sessionId).toBe(SID);
+        expect(existsSync(join(sessionDir(b.home, b.cfg, b.app), `${SID}.jsonl`))).toBe(true);
+      } finally {
+        clean(a, b);
+      }
+    }
+  });
+
+  test("a chat that comes along can't be one of this PC's own or another PC's", async () => {
+    for (const own of [true, false])
+      for (const home of ["", "pc:c"]) {
+        const b = pc("b", { own: () => own });
+        const mine = b.store.createChat(blankChat({ title: "kept", gid: "g-kept", home, homeId: home === "" ? 0 : 4, role: "lead", name: "lead" }));
+        b.store.saveItems(mine.id, [user("kept")]);
+        const { a, got, said } = await move(b, (chats) => Object.assign(chats[1] ?? {}, { gid: "g-kept" }));
+        try {
+          expect(said().at(-1)).toContain("belongs to");
+          expect(got("g-lead")).toBeUndefined();
+          expect(got("g-kept")).toMatchObject({ title: "kept", home, parent: null });
+          expect(b.store.items(mine.id)).toEqual([user("kept")]);
+        } finally {
+          clean(a, b);
+        }
+      }
   });
 });
 

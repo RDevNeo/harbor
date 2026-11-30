@@ -1,5 +1,6 @@
 import type { Account, agent, Engine } from "./packages/agents/src/index.ts";
 import {
+  limitedStays,
   AUTO_DEVICE,
   type AutoCandidate,
   autoKey,
@@ -96,6 +97,8 @@ export class RunOn {
   blocker(chatId: number): string | null {
     const c = this.d.engine.chat(chatId);
     if (!c) return "no such chat";
+    const limited = c.home === "" ? [c, ...this.subsOf(chatId)].find((x) => this.d.engine.limitOf(x) !== null) : undefined;
+    if (limited !== undefined) return limitedStays(limited === c ? "" : limited.name);
     const lead = c.device === "" ? null : this.devices().find(([h]) => h.id === c.device);
     return relocateBlocker({
       foreignHome: c.home !== "" ? (this.d.hosts().find((p) => p.id === c.home)?.name ?? c.home) : null,

@@ -1224,6 +1224,9 @@ aren't sent.
 home PC is older, the hub answers `409` with that reason itself). A finished chat (and
 its sub-agents) moves to another PC of the mesh and goes on there: its home changes, its `gid`
 stays. Both calls about a copy are forwarded to its home PC, which decides.
+`move_pc` and `POST /v1/projects/move` are for the PC's owner (there, or on their phone connected to it) and the
+owner's own PCs; anyone else gets `403`. A chat a guest's limits apply to, or with a sub-agent they apply to, doesn't
+move: `why` says so.
 
 `GET …/move_targets` → `{"why": "…"|null, "targets": [{"id", "name", "why": "…"|null}]}`: the
 other PCs of the mesh, each with why the chat can't go there now (`null`: it can). The top `why`

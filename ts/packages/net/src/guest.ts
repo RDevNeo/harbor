@@ -132,6 +132,11 @@ export function ownersOnly(call: { method: string; path: readonly string[]; body
     (at("v1/projects/do") && said("act") === "pin_account") || (at("v1/palette/run") && String(said("id")).startsWith("act:fast:"));
 }
 
+/** Whether a call has a chat or project go from this PC to another: the owner's (`ownersCall`), or one of their own PCs'. */
+export function movesOut(call: { method: string; path: readonly string[] }): boolean {
+  return call.method === "POST" && /^v1\/(chats\/[^/]+\/(move_pc|handoff)|projects\/move)$/.test(call.path.join("/"));
+}
+
 /** A chat's status for someone who isn't this PC's owner: that a key is asked for, not which or why. */
 export function hideAsks(status: Json): Json {
   const rec = (v: unknown): Record<string, Json> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, Json>) : {});

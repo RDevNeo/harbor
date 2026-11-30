@@ -10,6 +10,7 @@ import {
   heldKey,
   heldNotice,
   type Hub,
+  limitedStays,
   type Mesh,
   ok,
   parseHeld,
@@ -35,6 +36,11 @@ export interface FailoverHost {
   mesh: () => Mesh | null;
   accounts: () => readonly Account[];
   ram: () => number | null;
+  /** Copy `c` of PC `from`'s chat becomes this PC's. Whether it's limited there isn't known, so it's limited here until
+   *  this PC's person writes in it: saved before it's this PC's. */
+  arrived: (c: Chat, from: string) => void;
+  /** Gives chat `c` another permanent id; its limit goes along. */
+  regid: (c: Chat, gid: string) => void;
   /** A copy's turn state (StoreReplica.remote): forgotten when the chat becomes this PC's. */
   forgetCopy: (id: number) => void;
   /** Where a project's folder is when it isn't here (projectclones.ts `place`). */
@@ -278,6 +284,12 @@ export class Failover {
     if (this.h.mine?.(to) !== true) return err(403, "only a PC of this account's workspaces takes its chats");
     // A key request the chat moved on from no longer counts as waiting, but is answered on this PC, where the key goes.
     const asked = () => secrets.teamAsks(secrets.loadAsks(this.h.store), e.chats, c.id).length > 0;
+    const limited = () => {
+      const x = [c, ...e.allSubsOf(c.id)].find((k) => e.limitOf(k) !== null);
+      return x === undefined ? null : limitedStays(x.id === c.id ? "" : x.name);
+    };
+    const stays = limited();
+    if (stays !== null) return err(409, stays);
     const busy = () => e.running(c.id) || e.queuedCount(c.id) > 0 || e.waiting(c.id) !== null || asked() || e.chats.some((k) => k.parent === c.id && k.home === "" && e.running(k.id));
     if (busy()) return { status: 409, body: { error: "it runs here now", running: true } };
     // Syncing already (another PC is taking it, its own newest version isn't here): that one goes first.
@@ -290,6 +302,8 @@ export class Failover {
     try {
       const carried = (await this.h.carryNow?.(c.id, HANDOFF_MS).catch(() => false)) ?? false;
       if (busy()) return { status: 409, body: { error: "it started here meanwhile", running: true } };
+      const now = limited();
+      if (now !== null) return err(409, now);
       // Its agent session couldn't go up (no workspace cloud here, its room is full): it goes on here, where it is.
       if (!carried && c.started && c.sessionId !== "") return { status: 409, body: { error: "its session couldn't be sent up", running: false } };
       handed = true;
@@ -333,6 +347,7 @@ export class Failover {
     // A change that runs nothing (settle, rename…) takes it without an agent here: it keeps its account.
     if (!account && agent) return "this PC has no Claude or Codex account";
     const count = this.h.store.items(c.id).length;
+    this.h.arrived(c, from);
     // Newer than its old PC's listing of it: the workspace cloud's other readers take this PC's.
     this.h.store.saveChat({ ...c, account: account?.id ?? c.account, device: "", updated: Math.max(c.updated, Math.floor(Date.now() / 1000)) });
     this.h.store.setHome(c.id, "", 0);
@@ -385,7 +400,7 @@ export class Failover {
     if (e?.running(own.id)) return false;
     if (this.h.store.items(own.id).slice(count).some((i) => i.kind === "user")) {
       this.h.store.set(takenKey(own.gid), "");
-      this.h.store.setGid(own.id, newUuid());
+      this.h.regid(own, newUuid());
       e?.reload();
       this.h.touch(own.id);
       return false;
@@ -462,7 +477,7 @@ export class Failover {
     if (items.slice(count).some((i) => i.kind === "user")) {
       const gid = newUuid();
       this.h.store.set(takenKey(own.gid), "");
-      this.h.store.setGid(own.id, gid);
+      this.h.regid(own, gid);
       own.gid = gid;
       const name = this.mesh.nameOf(peer);
       const n = splitNotice(this.here(), name);

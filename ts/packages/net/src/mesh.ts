@@ -69,8 +69,8 @@ export interface MeshDeps {
   notes?: { last(): number; ownSince(since: number): [Json[], number] };
   /** `/mesh/v1/project/*`: a whole project moving here (projectmove.ts); `piece` reads its own body. */
   project?: {
-    route(peer: string, sub: string, body: unknown): Promise<Reply>;
-    piece(peer: string, move: string, stream: number, seq: number, data: Buffer): Promise<Reply>;
+    route(peer: string, sub: string, body: unknown, fp: string): Promise<Reply>;
+    piece(peer: string, move: string, stream: number, seq: number, data: Buffer, fp: string): Promise<Reply>;
   };
   env?: Record<string, string | undefined>;
   wake?: () => void;
@@ -380,6 +380,7 @@ export class Mesh {
     }
     if (req.method === "POST" && segs.length === 4 && segs[0] === "mesh" && segs[1] === "v1" && segs[2] === "project" && this.d.project) {
       const sub = segs[3] ?? "";
+      const fp = from.via.kind === "tls" ? (from.via.fp ?? "") : "";
       if (sub === "piece") {
         const num = (k: string) => {
           const v = query(req, k) ?? "";
@@ -391,9 +392,9 @@ export class Mesh {
         } catch {
           return err(413, "a piece too large");
         }
-        return this.d.project.piece(peer, query(req, "move") ?? "", num("stream"), num("seq"), data);
+        return this.d.project.piece(peer, query(req, "move") ?? "", num("stream"), num("seq"), data, fp);
       }
-      return this.d.project.route(peer, sub, await this.json(r, req));
+      return this.d.project.route(peer, sub, await this.json(r, req), fp);
     }
     if (is("POST", "mesh", "v1", "upload")) {
       return this.d.upload(r, { ...req, query: [["name", query(req, "name") ?? "file"]] });

@@ -51,7 +51,9 @@ import {
   directoryPcWorkspaces,
   guestLevel,
   hideAsks,
+  guestSignedIn,
   localCall,
+  movesOut,
   ownersCall,
   ownersOnly,
   personWorkspace,
@@ -774,6 +776,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
     return fp !== "" && of.size === 1 ? ([...of][0] ?? "") : "";
   };
+  /** Whether PC `peer`, whose connection has key `fp`, is the owner's own, where no message says: by the GitHub name it
+   *  gave this PC when asked at that key (the same rule as a message's, `guestSignedIn`). */
+  const ownPc = (peer: string, fp: string): boolean => {
+    const p = hub.mesh.peer(peer);
+    return p !== null && fp !== "" && p.fp === fp && guestSignedIn(p, githubOf(store, owners));
+  };
   const meshTurns = new MeshTurns({
     store,
     env: { dataDir: dataDir(env) },
@@ -956,6 +964,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     refresh: () => cloud.refresh(),
     carryNow: (hid, limitMs) => cloud.carryNow(hid, limitMs),
     syncing,
+    arrived: (c, from) => meshTurns.arrived(c, { peer: from, fp: hub.mesh.peer(from)?.fp ?? "", name: hub.mesh.nameOf(from) }),
+    regid: (c, gid) => meshTurns.regid(c, () => store.setGid(c.id, gid)),
   });
   ramMeter.start();
   const mesh = new Mesh({
@@ -1350,6 +1360,9 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     reindex: () => replica.reload(),
     adoptOff: (c) => (hub.mesh.on && hub.mesh.peer(c.home)?.online === true ? null : failover.adopt(c)),
     forget: (chat) => live.host.forgetWorkspace?.(chat),
+    ownPc,
+    limited: (c) => live.limitOf(c) !== null,
+    arrived: (c, from) => meshTurns.arrived(c, { ...from, name: hub.mesh.nameOf(from.peer) }),
     shareLevel: (peer) => machines.levelFor(store, peer),
     accessOf: (kind) => {
       const k = providers.kindOf(kindLabel(kind));
@@ -1437,7 +1450,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
   });
   receiver.load();
-  mesh.d.project = { route: (peer, sub, body) => receiver.route(peer, sub, body), piece: (peer, m, st, seq, data) => receiver.piece(peer, m, st, seq, data) };
+  // A project can't be limited as a chat can (its own chats here use its files and settings): only from the owner's own PCs.
+  const notOwn = err(403, "This PC takes projects only from its owner's own PCs. A chat can still be moved here: it runs with a guest's limits");
+  mesh.d.project = {
+    route: async (peer, sub, body, fp) => (ownPc(peer, fp) ? receiver.route(peer, sub, body) : notOwn),
+    piece: async (peer, m, st, seq, data, fp) => (ownPc(peer, fp) ? receiver.piece(peer, m, st, seq, data) : notOwn),
+  };
   const runOn = new RunOn({
     store,
     engine: live,
@@ -1544,6 +1562,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     if (updated !== null) return updated;
     if (ownersOnly(call) && !ownersOwn(call))
       return err(403, call.from !== undefined ? `Not through another PC: only ${hub.mesh.me.name || hostname()} itself and its owner's own phones can do this` : `Only ${hub.mesh.me.name || hostname()} and its owner's own phones can do this`);
+    if (movesOut(call) && !ownersOwn(call) && !(call.from !== undefined && ownPc(call.from.peer, call.from.fp ?? "")))
+      return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can move its chats and projects to another PC, on it, their own phones or their own PCs`);
     const at = `${call.method} ${call.path.join("/")}`;
     if (at === "GET v1/voice") return ok(JSON.parse(JSON.stringify(dictate.status(hub.mesh.me.name))));
     if (at === "PUT v1/voice/settings") {

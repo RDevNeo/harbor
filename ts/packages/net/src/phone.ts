@@ -1080,7 +1080,8 @@ export class PhoneRoutes {
       if (!call.from) return err(403, "only another PC takes a chat over");
       if (c.home !== "") return err(409, "this chat runs on another PC now");
       if (!this.d.handoff) return err(404, "no such call");
-      return this.d.handoff(c, typeof body.to === "string" ? body.to : call.from.peer);
+      if (typeof body.to === "string" && body.to !== call.from.peer) return err(403, "a PC takes a chat over only for itself");
+      return this.d.handoff(c, call.from.peer);
     }
     if (c.home !== "" && forHome(m, p)) {
       // Its PC is off: a message goes on through failover (in `forward`); any other change makes the chat this PC's

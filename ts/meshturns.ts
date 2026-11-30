@@ -29,6 +29,9 @@ export const GUEST_NOTICE =
 const STILL = "Work from someone else's PC or phone is still going here, so this runs with their limits too. Once it ends, write again to take the chat back.";
 const SEVERAL = "Several people's PCs or phones write here at once: it runs without anyone's instructions, memory or other chats until that ends";
 
+/** The `peer` of a chat that came here (`arrived`) and nobody wrote in since. */
+const MOVED = "moved";
+
 const same = (a: Guest, who: string, peer: string): boolean => (who !== "" ? a.who === who : (a.who ?? "") === "" && a.peer === peer);
 
 /** Whose work is in two that come together; not known in one of them: not known. */
@@ -197,6 +200,23 @@ export class MeshTurns {
     return c;
   }
 
+  /** Chat `c` of PC `from` is about to become this PC's: limited until this PC's person writes there. What it says of
+   *  itself doesn't change that, nor a limit it has here. */
+  arrived(c: Chat, from: { peer: string; fp: string; name?: string }): void {
+    const old = this.own(c);
+    const by: LimitedBy[] = from.fp === "" ? [] : [{ fp: from.fp }];
+    if (old !== null && this.limited(old)) return this.set(c.id, { ...old, gid: c.gid, by: all(old, { by }) });
+    this.set(c.id, { ...this.nobody(c, by), peer: MOVED, name: from.name ?? "another PC", open: false });
+  }
+
+  /** `set` gives chat `c` another permanent id: its limit goes along. Any id fits until the next change of it, so it
+   *  holds whichever the store has should Hub stop now. */
+  regid(c: Pick<Chat, "id" | "gid">, set: () => void): void {
+    const g = this.own(c);
+    if (g !== null) this.set(c.id, { ...g, gid: "" });
+    set();
+  }
+
   adopt(chatId: number, from: SentBy | null): void {
     const chat = this.h.chat(chatId);
     if (!chat) return;
@@ -226,6 +246,8 @@ export class MeshTurns {
   }
 
   private take(chat: Chat, from: SentBy | null): void {
+    // It only came here: nobody else's instructions or memory to come back from.
+    if (from === null && this.own(chat)?.peer === MOVED) return this.set(chat.id, null);
     const said = adoptCtx({ kv: this.h.store, env: this.h.env, guests: this.guests, chatId: chat.id, cwd: this.h.cwd(chat), call: from, me: this.h.pcs()[0]?.name ?? "" });
     if (said !== null) this.h.notice(chat.id, said);
   }

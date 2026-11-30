@@ -9,6 +9,7 @@ import { answerTool, deliverHook } from "../packages/mcp/src/connect.ts";
 import { type Call, Hub, newPeer, PhoneRoutes, type Reply, StoreReplica } from "../packages/net/src/index.ts";
 import { Work } from "../packages/agents/src/index.ts";
 import { type Chat, Store } from "../packages/store/src/index.ts";
+import { Failover } from "../failover.ts";
 import { MeshTurns } from "../meshturns.ts";
 
 let root: string;
@@ -465,6 +466,98 @@ test("a limited chat and its team never get a screen, on any PC, whatever was ru
   expect(asked).toEqual([c.id, c.id, bob.id, bob.id]);
   await say(c, null);
   expect((await all()).slice(0, 2)).toEqual([true, true]);
+});
+
+describe("a chat that comes from another PC", () => {
+  type Arrive = { arrived?: (c: Chat, from: { peer: string; fp: string }) => void; regid?: (c: Chat, set: () => void) => void };
+  const arrive = (c: Chat, fp = "f-sam"): void => (turns as Arrive).arrived?.(c, { peer: "pc:x", fp });
+  const failover = (over: object = {}) => {
+    const hub = new Hub([], 0);
+    hub.mesh.on = true;
+    hub.mesh.me = { id: "pc:me", name: "me" };
+    hub.mesh.peers.set("pc:x", newPeer({ id: "pc:x", name: "x", online: false, fp: "f-sam" }));
+    return new Failover({
+      store, engine: () => e, hub, mesh: () => null, accounts: () => [{ id: "codex", kind: "Codex", loggedIn: true }] as never, ram: () => null,
+      forgetCopy: () => {}, place: () => null, touch: () => {}, mine: () => true, carryNow: async () => true,
+      arrived: (c: Chat, peer: string) => {
+        expect(store.chat(c.id)?.home).toBe(peer);
+        arrive(c);
+      },
+      regid: (c: Chat, gid: string) => ((turns as Arrive).regid ? (turns as Arrive).regid?.(c, () => store.setGid(c.id, gid)) : store.setGid(c.id, gid)),
+      ...over,
+    } as never);
+  };
+
+  test("runs limited from the start, also after a restart, until the owner writes there", async () => {
+    levels = { "f-sam": "edit" };
+    const c = lead("from there");
+    arrive(c);
+    expect(limited(c)).toBe(true);
+    restart();
+    e.trigger(c.id, "wake up", true, null);
+    await e.idle();
+    expect<unknown>([last(c), lastAs(c)]).toEqual([true, "edits"]);
+    await say(c, null);
+    expect<unknown>([last(c), lastAs(c)]).toEqual([false, "full"]);
+    const other = lead("no key");
+    levels = { "": "read" };
+    arrive(other, "");
+    e.trigger(other.id, "wake up", true, null);
+    await e.idle();
+    expect<unknown>([last(other), lastAs(other)]).toEqual([true, "plan"]);
+    // One limited here already stays so, and nobody's when they differ.
+    const was = lead("was here");
+    await say(was, KIM);
+    arrive(was);
+    expect(limited(was)).toBe(true);
+  });
+
+  test("one this PC takes over from a PC that's off is limited before it's this PC's; the owner's message there has it back, quietly", async () => {
+    const c = store.createChat({ ...lead("x"), id: 0, gid: "g-off", home: "pc:x", homeId: 3 });
+    e.reload();
+    const f = failover();
+    expect(f.adopt(store.chat(c.id) as Chat)).toMatchObject({ home: "" });
+    expect(limited(c)).toBe(true);
+    const n = e.transcript(c.id).items.length;
+    await say(c, null);
+    expect(last(c)).toBe(false);
+    expect(JSON.stringify(e.transcript(c.id).items.slice(n))).not.toContain("own instructions and memory again");
+  });
+
+  test("a limited chat isn't handed to another PC, nor one with a limited sub-agent, also when it becomes limited meanwhile", async () => {
+    const own = lead("owner's");
+    expect((await failover().handoff(own, "pc:x")).status).toBe(200);
+    const c = lead("limited");
+    await say(c, SAM);
+    const team = lead("team");
+    await tool(team, "spawn_agent", { name: "bob", task: "work" });
+    const bob = newest();
+    await e.idle();
+    await say(bob, SAM);
+    for (const x of [c, team]) expect<unknown>([x.title, (await failover().handoff(x, "pc:x")).status]).toEqual([x.title, 409]);
+    const late = lead("late");
+    expect((await failover({ carryNow: async () => (await say(late, SAM), true) }).handoff(late, "pc:x")).status).toBe(409);
+  });
+
+  test("a new permanent id, which another PC can bring about, keeps the limit; nobody else's chat gets it", async () => {
+    for (const how of ["release", "dropOwn"] as const) {
+      const c = lead(how);
+      await say(c, SAM);
+      const was = c.gid;
+      const own = store.chat(c.id) as Chat;
+      if (how === "release") expect(failover().release(own, "pc:x", 9, 0)).toBe("split");
+      else expect(failover().dropOwn(own, "pc:x", 0)).toBe(false);
+      expect(store.chat(c.id)?.gid).not.toBe(was);
+      expect(limited(c)).toBe(true);
+      restart();
+      expect(limited(c)).toBe(true);
+      e.trigger(c.id, "wake up", true, null);
+      await e.idle();
+      expect(last(c)).toBe(true);
+      await say(c, null);
+      expect(last(c)).toBe(false);
+    }
+  });
 });
 
 describe("who sees whom", () => {

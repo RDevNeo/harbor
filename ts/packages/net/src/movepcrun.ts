@@ -100,6 +100,12 @@ export interface MovePcDeps {
   shareLevel?(peer: string): string;
   /** A provider's access levels. */
   accessOf?(kind: string): string[];
+  /** Whether `peer`, whose connection has key `fp`, is the owner's own PC, as Hub tells it. */
+  ownPc(peer: string, fp: string): boolean;
+  /** Whether a chat has a guest's limit (its own or its lead's): it doesn't move. */
+  limited(c: Chat): boolean;
+  /** Chat `c`, still `peer`'s here, becomes this PC's, limited: saved before it does. */
+  arrived(c: Chat, from: { peer: string; fp: string }): void;
   run?: Spawner;
   send?: MoveSendDeps;
   now?: () => number;
@@ -112,6 +118,11 @@ export interface MovePcDeps {
 export interface MoveTargets {
   why: string | null;
   targets: MoveTarget[];
+}
+
+/** Why a limited chat stays (`agent`: its sub-agent that is; "" itself). */
+export function limitedStays(agent: string): string {
+  return `${agent === "" ? "it" : `its sub-agent ${agent}`} is limited, as someone else's PC or phone wrote there: write in it once their work has ended, then move it`;
 }
 
 const ASKING: MoveTargets = { why: "Asking its PC…", targets: [] };
@@ -198,6 +209,8 @@ export class MovePc {
     const c = this.chat(chatId);
     if (!c) return null;
     const team = c.role === "sub" ? [c] : [c, ...this.subs(chatId)];
+    const limited = c.home === "" ? team.find((x) => this.d.limited(x)) : undefined;
+    if (limited !== undefined) return limitedStays(limited === c ? "" : limited.name);
     return movePcBlocker({
       // A copy whose PC is off moves from here (it becomes this PC's first).
       foreignHome: c.home !== "" && !this.offCopy(c) ? this.d.mesh.nameOf(c.home) : null,
@@ -358,6 +371,7 @@ export class MovePc {
       model: x.model,
       effort: x.effort,
       access: x.access,
+      limited: false,
       settled: x.settled,
       retired: x.retired,
       role: x.role,
@@ -562,11 +576,11 @@ export class MovePc {
   route(call: Call): Promise<Reply> | null {
     const [m, v, a, c] = call.path;
     if (call.method !== "POST" || m !== "mesh" || v !== "v1" || a !== "adopt") return null;
-    if (call.path.length === 4 && c === "check") return moveCheck(this.target, call.device, call.body);
+    if (call.path.length === 4 && c === "check") return moveCheck(this.target, call.device, call.body, call.fp ?? "");
     if (call.path.length !== 3) return null;
     // The deadline is this PC's own clock at the call, whatever the caller wrote.
     const body = typeof call.body === "object" && call.body !== null && !Array.isArray(call.body) ? { ...call.body, deadline_ms: deadlineMs(this.clock()) } : call.body;
-    return moveAdopt(this.target, call.device, body);
+    return moveAdopt(this.target, call.device, body, call.fp ?? "");
   }
 
   private owned(gid: string): Map<string, number> | null {
@@ -608,7 +622,8 @@ export class MovePc {
       uploadsDir: d.uploadsDir,
       worktree: { root: d.worktreeRoot, newId: () => randomUUID().replace(/[^0-9a-f]/g, "").slice(0, 6), ...(d.run ? { run: d.run } : {}) },
       removeWorktree: d.removeWorktree,
-      take: (peer, chats, repo, account, worktree, body) => this.take(peer, chats, repo, account, worktree, body),
+      take: (peer, chats, repo, account, worktree, body, fp) => this.take(peer, chats, repo, account, worktree, body, fp),
+      ownPc: (peer, fp) => d.ownPc(peer, fp),
       ...(d.shareLevel ? { shareLevel: (peer: string) => d.shareLevel?.(peer) ?? "full" } : {}),
       ...(d.accessOf ? { accessOf: (kind: string) => d.accessOf?.(kind) ?? [] } : {}),
       ...(d.now ? { now: d.now } : {}),
@@ -616,7 +631,9 @@ export class MovePc {
   }
 
   /** Makes the received chats this PC's own (the copies of them become the chats). */
-  private take(peer: string, chats: unknown[], repo: number | null, account: string, wt: string | null, body: unknown): Map<string, number> {
+  private take(peer: string, chats: unknown[], repo: number | null, account: string, wt: string | null, body: unknown, fp: string): Map<string, number> {
+    const own = this.d.ownPc(peer, fp);
+    let leadLimited = false;
     const { store, engine } = this.d;
     const ids = new Map<string, number>();
     const all = store.chats();
@@ -641,8 +658,14 @@ export class MovePc {
         // Its session didn't come (another provider's, or one that can't go on here): a new one, with the conversation so far.
         if (kind !== "claude" || from !== "claude") redo = `${kindLabel(from)} on ${str(b.from) ?? "another PC"}`;
       }
+      if (!own) {
+        // Never a session, or a lead, of its choosing: a new session, with the conversation so far.
+        r.session_id = "";
+        if (r.started) redo ??= `${kindLabel(kind)} on ${str(b.from) ?? "another PC"}`;
+        else if (kind === "claude") r.session_id = randomUUID();
+      }
       const existing = all.find((c) => c.gid === r.gid);
-      const parent = r.parent === null ? null : (ids.get(r.parent) ?? all.find((c) => c.gid === r.parent)?.id ?? null);
+      const parent = !own ? (r.parent === null || lead ? null : (ids.get(r.parent) ?? null)) : r.parent === null ? null : (ids.get(r.parent) ?? all.find((c) => c.gid === r.parent)?.id ?? null);
       const c = blankChat({
         id: existing?.id ?? 0,
         repoId: repo,
@@ -661,12 +684,14 @@ export class MovePc {
         gid: r.gid,
         retired: r.retired,
       });
-      let id: number;
-      if (existing) {
-        store.saveChat(c);
-        store.setHome(existing.id, "", 0);
-        id = existing.id;
-      } else id = store.createChat(c).id;
+      // Still its PC's until its limit is saved: nothing of it can start before, nor should Hub stop in between.
+      const id = existing?.id ?? store.createChat({ ...c, home: peer }).id;
+      if (!own || r.limited) {
+        this.d.arrived({ ...c, id }, { peer, fp });
+        if (lead) leadLimited = true;
+      }
+      if (existing) store.saveChat(c);
+      store.setHome(id, "", 0);
       // The sender's target id becomes this PC ("") here. Clear an older marker on a copy
       // when a manual move, or an older peer without the flag, brings the chat back.
       if (r.auto_placed) store.set(autoKey(r.gid), "");
@@ -688,6 +713,7 @@ export class MovePc {
     if (lead !== undefined) {
       if (wt !== null) store.set(`worktree:${lead}`, wt);
       void this.movedNotice(lead, peer, repo, account, wt, body);
+      if (leadLimited) engine.notice(lead, "users", "Runs with a guest's limits until you write here", own ? "The PC it came from didn't say it has none (it may run an older Hub)." : "It came from a PC that isn't yours, without its agent session: the agent here gets the conversation so far.");
     }
     for (const id of ids.values()) engine.changed(id);
     engine.changed(null);

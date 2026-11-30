@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **Moving chats and projects between PCs keeps a guest's limits.** A limited chat, or one with a limited sub-agent,
+  can't move to another PC or device, or be handed on, and its project stays too. Hub says which: write in it once
+  their work has ended, then move it. Only this PC's owner and their own PCs can have its chats and projects moved. A
+  chat from a PC that isn't yours comes limited until you write in it, in a new session with the conversation so far;
+  one with its own worktree doesn't come. Projects come only from your own PCs. A chat from your own PC on an older
+  Hub, or one taken over from a PC that's off, also starts limited until you write in it. A chat that comes here can
+  never replace another, and a limit stays when Hub gives a chat a new id. Which PCs are yours is told as before. Hub
+  needs no phone update for this.
 - **Computer use is never for a guest's chat, and another PC is known by its key.** While someone else's PC or phone
   writes in a chat, it and its sub-agents can't see or use a screen, on this PC or another, checked on each use.
   Another PC's chats use this screen only if the account service lists that PC's key as your account's, and only
