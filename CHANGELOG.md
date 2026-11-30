@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **How a chat runs is its PC's owner's to change, and a guest's turn never does more than their level allows.** A
+  chat's access, account, PC and fast mode, and a project's account, change only on the chat's own PC and its owner's
+  own phones connected to it. Someone else may set only the model and effort, and only in a chat they made here.
+  Through another PC, your own too, the rest is refused: change it on the chat's own PC. What Settings › Workspace lets
+  someone do is now checked each time a turn of theirs starts, also for the processes, sub-agents and chats it starts.
+  The lowest level counts when several people write, or when Hub can't tell whose PC it is. With "Nothing", their
+  messages run no turn, and the chat says why. Your own turns keep the chat's access. Nothing to update on the phone.
 - **The apps' accounts and agents' key requests are the owner's alone.** Gmail, Discord and WhatsApp accounts are seen
   and changed, and key requests seen and answered, only on this PC or the owner's own phones connected to it. Other
   PCs see that a chat asks for a key, not which one or why, and can only say no. While someone else's PC or phone

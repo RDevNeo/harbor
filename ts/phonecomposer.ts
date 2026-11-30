@@ -260,7 +260,7 @@ export function composerRoutes(h: ComposerHost) {
           const before = r.command === "plan" ? null : (beforePlan.get(c.id) ?? null);
           if (r.command !== "plan") beforePlan.delete(c.id);
           const access = slash.accessAfter(r.command === "plan" ? "plan" : "default", { efforts: [], access: providers.access(kind).map((x) => x[0]) }, before);
-          const patched = await h.phone().route({ method: "PATCH", path: ["v1", "chats", String(c.id)], query: [], body: { access }, token: call.token, device: call.device, global: call.global });
+          const patched = await h.phone().route({ ...call, method: "PATCH", path: ["v1", "chats", String(c.id)], query: [], body: { access } });
           if (patched.status >= 300) return patched;
           if (r.command === "plan" && c.access !== "plan") beforePlan.set(c.id, c.access);
           return ok({ ok: true, chat: h.phone().chatJson(e.chat(c.id) ?? c, call.global) });

@@ -1,6 +1,7 @@
+import { hostname } from "node:os";
 import type { agent, EngineHost, Limit, SentBy } from "./packages/agents/src/index.ts";
 import { workspace } from "./packages/mcp/src/index.ts";
-import { adoptCtx, ctxAfterTurn, type CtxEnv, type Dest, type Guest, guestSignedIn, guestTurn, loadGuests, type Pc, peopleNote, saveGuests } from "./packages/net/src/index.ts";
+import { adoptCtx, ctxAfterTurn, type CtxEnv, type Dest, type Guest, guestSignedIn, guestTurn, loadGuests, type Pc, peopleNote, saveGuests, type LimitedBy, sendersAccess, senderOf } from "./packages/net/src/index.ts";
 import type { Chat, Store } from "./packages/store/src/index.ts";
 
 export interface MeshTurnsHost {
@@ -16,6 +17,10 @@ export interface MeshTurnsHost {
   notice(id: number, text: string): void;
   /** The account of the PC with this TLS key, as the account service lists it ("" not known). */
   accountOf?(fp: string): string;
+  /** The level of what this sender sends (guest.ts `senderLevel`); null: not known. */
+  levelOf(by: LimitedBy | null): string;
+  /** This PC's owner's name, for why a turn doesn't run. */
+  owner?(): string;
 }
 
 export const GUEST_NOTICE =
@@ -25,6 +30,14 @@ const STILL = "Work from someone else's PC or phone is still going here, so this
 const SEVERAL = "Several people's PCs or phones write here at once: it runs without anyone's instructions, memory or other chats until that ends";
 
 const same = (a: Guest, who: string, peer: string): boolean => (who !== "" ? a.who === who : (a.who ?? "") === "" && a.peer === peer);
+
+/** Whose work is in two that come together; not known in one of them: not known. */
+function all(a: Pick<Guest, "by">, b: Pick<Guest, "by">): LimitedBy[] {
+  if ((a.by?.length ?? 0) === 0 || (b.by?.length ?? 0) === 0) return [];
+  const out = new Map([...(a.by ?? []), ...(b.by ?? [])].map((x) => [JSON.stringify(x), x]));
+  // (more than any chat has: not known)
+  return out.size > 50 ? [] : [...out.values()];
+}
 
 /**
  * meshctx.rs on the app: whose context each turn runs with, and the `machines` grant while the mesh has other PCs.
@@ -42,8 +55,9 @@ export class MeshTurns {
   }
 
   /** The engine's questions about limits. */
-  hooks(): Pick<EngineHost, "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree"> {
+  hooks(): Pick<EngineHost, "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree" | "limitAccess"> {
     return {
+      limitAccess: (c, choices) => this.access(c, choices),
       limitOf: (c) => this.limitOf(c),
       limit: (id, by, born) => this.limit(id, by, born),
       limitFrom: (id, from) => this.limitFrom(id, from),
@@ -96,6 +110,36 @@ export class MeshTurns {
     return account !== "" ? `a:${account}` : fp !== "" ? `k:${fp}` : "";
   }
 
+  private sender(from: SentBy): LimitedBy {
+    return from.phone === true ? { phone: from.acct ?? "" } : { fp: from.fp ?? "" };
+  }
+
+  /** What chat `c`'s turn may do now at most, by the levels of all whose work is in it; null: not limited. */
+  private access(c: Chat, choices: readonly string[]): { access: string } | { why: string } | null {
+    const g = this.guest(c);
+    if (g === null || !this.limited(g)) return null;
+    const by: (LimitedBy | null)[] = g.by !== undefined && g.by.length > 0 ? g.by : [null];
+    const me = this.h.pcs()[0]?.name ?? "";
+    return sendersAccess(by.map((x) => this.h.levelOf(x)), c.access, choices, { me: me === "" ? hostname() : me, owner: this.h.owner?.() ?? "" });
+  }
+
+  /** `from` just made chat `id`: its model and effort are theirs to set while it's theirs. */
+  made(id: number, from: SentBy): void {
+    const c = this.h.chat(id);
+    if (!c) return;
+    this.adopt(id, from);
+    const g = this.own(c);
+    const who = this.who(from);
+    // (nothing of theirs runs or waits yet)
+    if (g !== null) this.set(id, { ...g, who, made: who !== "", open: false, gid: c.gid, by: [this.sender(from)] });
+  }
+
+  /** Whether `from` may set chat `c`'s model and effort: they made it, and nobody else has had it since. */
+  tunes(c: Chat, from: SentBy): boolean {
+    const g = this.guest(c);
+    return g?.made === true && (g.who ?? "") !== "" && g.who === this.who(from);
+  }
+
   /** Whether what `from` writes is limited here (its sign-ins are off). */
   limitsSender(from: SentBy): boolean {
     const github = typeof from.ctx === "object" && from.ctx !== null ? (from.ctx as { github?: unknown }).github : "";
@@ -103,8 +147,8 @@ export class MeshTurns {
   }
 
   /** Nobody's in particular: no instructions, memory, sign-ins or other chats. */
-  private nobody(c: Chat): Guest {
-    return { peer: "several", name: "several PCs", owner: "", github: "", memory_id: "", off: true, who: "", open: true, gid: c.gid };
+  private nobody(c: Chat, by: LimitedBy[] = []): Guest {
+    return { peer: "several", name: "several PCs", owner: "", github: "", memory_id: "", off: true, who: "", open: true, gid: c.gid, by };
   }
 
   limitOf(c: Chat): Limit | null {
@@ -118,15 +162,16 @@ export class MeshTurns {
     // Kept with what it came from (origins.ts); one that can't be read is nobody's.
     const v = (typeof by.guest === "object" && by.guest !== null ? by.guest : {}) as Partial<Guest>;
     const readable = typeof v.peer === "string" && typeof v.name === "string" && typeof v.github === "string";
-    const g: Guest = readable ? { ...this.nobody(c), ...v, gid: c.gid, open: true } : this.nobody(c);
+    const g: Guest = readable ? { ...this.nobody(c), ...v, gid: c.gid, open: true, by: Array.isArray(v.by) ? v.by.map(senderOf) : [] } : this.nobody(c);
     if (!this.limited(g)) return;
     const now = this.guest(c);
     if (born) {
       // Its memory is for its own project's folder: not a new chat's.
       this.set(id, c.role === "sub" ? g : { ...g, memory_id: "" });
     } else if (now !== null && this.limited(now) && (now === by.guest || same(now, g.who ?? "", g.peer))) {
-      if (this.own(c) !== now || now.open !== true) this.set(id, { ...now, gid: c.gid, open: true });
-    } else this.set(id, this.nobody(c));
+      const by = all(now, g);
+      if (this.own(c) !== now || now.open !== true || by.length !== now.by?.length) this.set(id, { ...now, gid: c.gid, open: true, by });
+    } else this.set(id, this.nobody(c, now !== null && this.limited(now) ? all(now, g) : g.by));
   }
 
   private limitFrom(id: number, from: SentBy): boolean {
@@ -161,17 +206,23 @@ export class MeshTurns {
     if (from === null || !this.limitsSender(from)) {
       // This PC's person's: theirs again, but not while a guest's work is still going.
       if (going) return this.h.notice(chatId, STILL);
-      return this.take(chat, from);
+      const mine = from !== null && this.tunes(chat, from);
+      this.take(chat, from);
+      const now = this.guests.get(chatId);
+      if (mine && now) this.set(chatId, { ...now, who: this.who(from), made: true, gid: chat.gid });
+      return;
     }
     const who = this.who(from);
+    const mine = this.tunes(chat, from);
     if (going && !same(old, who, from.peer)) {
       if (old.peer !== "several") this.h.notice(chatId, SEVERAL);
-      return this.set(chatId, this.nobody(chat));
+      return this.set(chatId, this.nobody(chat, all(old, { by: [this.sender(from)] })));
     }
     this.take(chat, from);
     const now = this.guests.get(chatId);
     // (no folder here to run in: it's limited all the same)
-    this.set(chatId, { ...(now ?? this.nobody(chat)), who, open: true, gid: chat.gid });
+    const g: Guest = { ...(now ?? this.nobody(chat)), who, open: true, gid: chat.gid, by: going ? all(old, { by: [this.sender(from)] }) : [this.sender(from)] };
+    this.set(chatId, mine ? { ...g, made: true } : g);
   }
 
   private take(chat: Chat, from: SentBy | null): void {

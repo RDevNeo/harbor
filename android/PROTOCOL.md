@@ -985,6 +985,12 @@ when the message is gone (it started or was removed):
 
 ### `PATCH /v1/chats/{id}`
 
+Only the owner of the chat's PC changes `account`, `access`, `device` and `fast`, on that PC or with their own phone
+connected to it; the same for `pin`, `use_other`, `continue_on`, `run_on` and a project's `pin_account`. Anyone else,
+and any call another PC forwards, gets 403. They may send back values that don't change, and set the `model` and
+`effort` of a chat they made there. A guest's turn runs with at most what their level allows when it starts, which can
+be less than the chat's `access`.
+
 `{"title"?: "…", "settled"?: true, "account"?, "model"?, "effort"?, "access"?, "device"?, "fast"?}`
 → `{"ok": true, "chat": {…the chat as in /v1/state…}}`.
 

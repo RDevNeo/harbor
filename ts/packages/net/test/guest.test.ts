@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { guestAccess, guestJson, guestLevel, ownersCall } from "../src/guest.ts";
+import { guestAccess, guestJson, guestLevel, senderLevel, sendersAccess, ownersCall } from "../src/guest.ts";
 
 const pcs = [
   { id: "ts:igor-win", owner: "u_igor" },
@@ -81,4 +81,19 @@ describe("whose a call is (the tabs' routes)", () => {
       expect(mine(t, { from, local: true })).toBe(false);
     }
   });
+});
+
+test("a sender's level: a PC's is its key's, never one it says; not known, the lowest set here", () => {
+  const pcs = [{ id: "pc:a", owner: "u_a", fp: "ka" }, { id: "pc:b", owner: "u_b", fp: "kb" }, { id: "pc:b2", owner: "u_b", fp: "kb2" }, { id: "pc:twice", owner: "u_b", fp: "ka" }];
+  const levels: Record<string, string> = { "pc:a": "full", "pc:b": "read", "pc:b2": "edit", "pc:twice": "edit" };
+  const at = (by: Parameters<typeof senderLevel>[0], set = Object.values(levels)) => senderLevel(by, { me: "u_me", pcs, levelOf: (pc) => levels[pc] ?? "full", set });
+  expect([at({ fp: "kb" }), at({ fp: "kb2" })]).toEqual(["read", "edit"]);
+  expect(at({ fp: "ka" })).toBe("edit");
+  // A phone's: the most any of that person's PCs gets.
+  expect([at({ phone: "u_b" }), at({ phone: "u_none" })]).toEqual(["edit", "full"]);
+  for (const by of [null, { fp: "" }, { fp: "not listed" }, { phone: "" }]) expect([at(by), at(by, []), at(by, ["full", "off"])]).toEqual(["read", "full", "off"]);
+  const choices = ["full", "edits", "plan"];
+  const access = (l: string[], asked: string, c = choices) => sendersAccess(l, asked, c, { me: "pc", owner: "Ana" });
+  expect([access(["full", "edit"], "full"), access(["full", "edit"], "plan"), access(["full"], "full")]).toEqual([{ access: "edits" }, { access: "plan" }, { access: "full" }]);
+  for (const r of [access(["full", "off"], "plan"), access([], "plan"), access(["made up"], "plan"), access(["read"], "full", ["full"])]) expect(r).toHaveProperty("why");
 });

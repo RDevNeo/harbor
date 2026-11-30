@@ -73,7 +73,8 @@ export async function teamTool(e: Engine, me: Chat, tool: string, a: unknown): P
         : `Delivered to ${target.name}; it is working on it now.`;
     }
     case "start_process": {
-      if (me.access !== "full") throw new Error(`start_process needs full access; this chat is ${accessLabel("Claude", me.access)}`);
+      const access = accessOf(e, me);
+      if (access !== "full") throw new Error(`start_process needs full access; this chat is ${accessLabel("Claude", access)}`);
       const name = [...arg(a, "name")].filter((c) => /^[\p{L}\p{N}_-]$/u.test(c)).slice(0, 32).join("");
       const cmd = arg(a, "command");
       if (name === "" || cmd === "") throw new Error("name and command are required");
@@ -296,6 +297,13 @@ export function sees(e: Engine, me: Chat, c: Chat): boolean {
   return mine.key !== "" && theirs !== null && theirs.key === mine.key;
 }
 
+/** What chat `me`'s agent may do now, and so at most what it starts. */
+function accessOf(e: Engine, me: Chat): Chat["access"] {
+  const access = e.accessNow(me);
+  if (access === null) throw new Error("this PC's owner doesn't let this chat run here");
+  return access as Chat["access"];
+}
+
 /** Whether `me`'s agent may use a webhook (its address reaches the chat it goes to): a guest's, only its own chat's. */
 function usesHook(e: Engine, me: Chat, hook: number): boolean {
   if (e.limitOf(me) === null) return true;
@@ -385,7 +393,7 @@ export async function openChat(e: Engine, me: Chat, a: unknown): Promise<string>
   const same = account === me.account;
   const model = arg(a, "model") || (same ? me.model : "");
   const effort = arg(a, "effort") || (same ? me.effort : "");
-  const fresh = e.newThread(repo, prompt, { account, model, effort, access: me.access, device: acc.kind === "Claude" ? me.device : "" });
+  const fresh = e.newThread(repo, prompt, { account, model, effort, access: accessOf(e, me), device: acc.kind === "Claude" ? me.device : "" });
   e.born(fresh, me);
   if (title !== "") fresh.title = title;
   e.notice(fresh.id, "chat", oc.openedBy(me.title), `${oc.LINK}${me.gid}`);
@@ -494,8 +502,9 @@ export async function spawnAgent(e: Engine, me: Chat, leadId: number, a: unknown
   const accountId = acc.id;
   if (acc.bin === null) throw new Error(`${acc.kind} is not installed`);
   const model = arg(a, "model") || (acc.kind === "Claude" ? me.model : "");
-  const access = team.subAccess(me.access, acc.kind);
-  if (access === null) throw new Error(`${acc.kind} has no ${accessLabel("Claude", me.access)} access; pick another account`);
+  const mine = accessOf(e, me);
+  const access = team.subAccess(mine, acc.kind);
+  if (access === null) throw new Error(`${acc.kind} has no ${accessLabel("Claude", mine)} access; pick another account`);
   const pre = acc.kind === "Claude";
   const title = [...(arg(a, "title") || (task.split("\n")[0] ?? ""))].slice(0, 80).join("");
   // Its own worktree and branch, so agents working in parallel don't collide in one folder: made before the agent, which starts in it.

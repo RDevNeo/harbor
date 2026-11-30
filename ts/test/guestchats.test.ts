@@ -20,6 +20,9 @@ let other = 0;
 /** Each turn started: its chat and whether it ran without this PC's sign-ins. */
 let ran: [number, boolean][] = [];
 let prompts: string[] = [];
+/** The access each turn started with, and the levels set here: by a PC's key or a phone's account ("" for anyone else). */
+let ranAs: [number, string][] = [];
+let levels: Record<string, string> = {};
 type PhoneDeps = ConstructorParameters<typeof PhoneRoutes>[0];
 const REMOTE: agent.RemoteSpec = { ssh: [], host: "x", name: "x", family: "posix", dir: "~", setup: [], bridge: false, commands: false, workspace: false, token: null, note: "" };
 
@@ -46,6 +49,7 @@ function open(): void {
     peer: () => null,
     notice: (id, text) => e.notice(id, "users", text),
     accountOf: (fp: string) => OWNERS[fp] ?? "",
+    levelOf: (by: { phone?: string; fp?: string } | null) => levels[by?.phone ?? by?.fp ?? ""] ?? levels[""] ?? "full",
   } as ConstructorParameters<typeof MeshTurns>[0]);
   const start = Engine.prototype.startTurn;
   e = new Engine({
@@ -57,6 +61,7 @@ function open(): void {
     turnContext: (c, remote) => {
       const ctx = turns.context(c, remote);
       ran.push([c.id, ctx.guest && !ctx.signedIn]);
+      ranAs.push([c.id, c.access]);
       return ctx;
     },
     ...((turns as { hooks?: () => object }).hooks?.() ?? {}),
@@ -80,6 +85,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "hts-guestchats-"));
   ran = [];
   prompts = [];
+  ranAs = [];
+  levels = {};
   open();
   repo = store.addRepo(join(root, "one"));
   other = store.addRepo(join(root, "two"));
@@ -109,13 +116,14 @@ const limited = (c: Chat): boolean => {
   return ctx.guest && !ctx.signedIn;
 };
 const last = (c: Chat): boolean | undefined => ran.filter(([id]) => id === c.id).at(-1)?.[1];
+const lastAs = (c: Chat): string | undefined => ranAs.filter(([id]) => id === c.id).at(-1)?.[1];
 const newest = (): Chat => [...e.chats].sort((a, b) => b.id - a.id)[0] as Chat;
 
 /** A turn of `c` going on, with what's written into its process; `end` ends it. */
 function running(c: Chat, over: object = {}) {
   const wrote: string[] = [];
   const turn = { write: (p: string) => (wrote.push(p), true), writeNow: (p: string) => (wrote.push(p), true), closeInput: () => {}, steering: () => "active", stop: () => {}, release: () => {}, stopWait: async () => {}, dir: "x" };
-  const run = { turn, at: Date.now(), querying: true, ...over } as never;
+  const run = { turn, at: Date.now(), querying: true, access: "full", ...over } as never;
   e.turns.set(c.id, run);
   return {
     wrote,
@@ -345,6 +353,92 @@ describe("a turn never runs a guest's message as the owner's", () => {
   });
 });
 
+describe("what a guest's turn may do at most", () => {
+  test("their level now, checked at each turn's start, whatever the chat's own access is; the owner's turns have the chat's", async () => {
+    const c = lead("owner's");
+    await say(c, SAM);
+    expect(lastAs(c)).toBe("full");
+    levels = { "f-sam": "edit" };
+    await say(c, SAM);
+    expect(lastAs(c)).toBe("edits");
+    levels = { "f-sam": "read" };
+    restart();
+    await say(c, SAM);
+    expect(lastAs(c)).toBe("plan");
+    // Not even the owner's change of the chat's access lifts it.
+    Object.assign(e.chat(c.id) as Chat, { access: "full" });
+    e.trigger(c.id, "wake up", true, null);
+    await e.idle();
+    expect(lastAs(c)).toBe("plan");
+    expect(e.chat(c.id)?.access).toBe("full");
+    await say(c, null);
+    expect<unknown>([last(c), lastAs(c)]).toEqual([false, "full"]);
+  });
+
+  test("its tools too: no processes, and what it starts has no more", async () => {
+    levels = { "f-sam": "edit" };
+    const c = lead("owner's");
+    await say(c, SAM);
+    expect(tool(c, "start_process", { name: "x", command: "true" })).rejects.toThrow("needs full access");
+    await tool(c, "open_chat", { prompt: "go on" });
+    const opened = newest();
+    await tool(c, "spawn_agent", { name: "helper", task: "look" });
+    const sub = newest();
+    await e.idle();
+    for (const x of [opened, sub]) expect<unknown>([x.title, x.access, lastAs(x)]).toEqual([x.title, "edits", "edits"]);
+    await say(opened, SAM);
+    levels = { "f-sam": "read" };
+    await say(opened, SAM);
+    expect(lastAs(opened)).toBe("plan");
+  });
+
+  test("with nothing allowed, no turn runs; the chat says so, and the owner has it back", async () => {
+    levels = { "f-sam": "off" };
+    const c = lead("owner's");
+    await say(c, SAM);
+    expect(last(c)).toBeUndefined();
+    expect(JSON.stringify(e.transcript(c.id).items)).toContain("doesn't let");
+    expect(e.turns.has(c.id)).toBe(false);
+    await say(c, null);
+    expect<unknown>([last(c), lastAs(c)]).toEqual([false, "full"]);
+  });
+
+  test("several PCs, also one person's: the lowest of theirs, and never into a process with more", async () => {
+    levels = { "f-sam": "full", "f-sam2": "edit", "f-kim": "read" };
+    const c = lead("owner's");
+    await say(c, SAM);
+    const t = running(c, { limit: "a:u_sam", access: "full" });
+    e.send(c.id, "from the other", { from: SAM2, mode: "steer" });
+    t.result();
+    expect(t.wrote).toEqual([]);
+    t.end();
+    e.queueDrain();
+    await e.idle();
+    expect(lastAs(c)).toBe("edits");
+    const t2 = running(c, { limit: "a:u_sam", access: "edits" });
+    e.send(c.id, "mine", { from: KIM });
+    t2.end();
+    e.queueDrain();
+    await e.idle();
+    expect(lastAs(c)).toBe("plan");
+  });
+
+  test("someone else's phone: that person's; one whose sender isn't known: the lowest here", async () => {
+    levels = { u_kim: "edit", "": "read" };
+    const c = lead("owner's");
+    await say(c, { peer: "phone:u_kim", name: "Kim's phone", ctx: null, phone: true, acct: "u_kim" });
+    expect(lastAs(c)).toBe("edits");
+    const old = lead("kept by an earlier Hub");
+    e.close();
+    store.set("ctx_guests", JSON.stringify({ [old.id]: { peer: "pc:sam", name: "sam", owner: "sam", github: "sam", memory_id: "", off: false } }));
+    store.close();
+    open();
+    e.trigger(old.id, "wake up", true, null);
+    await e.idle();
+    expect(lastAs(old)).toBe("plan");
+  });
+});
+
 describe("who sees whom", () => {
   const names = ["owner's", "sam's", "sam's too", "kim's", "unknown's", "unknown's too"];
   const people = [null, SAM, SAM2, KIM, UNKNOWN, UNKNOWN];
@@ -461,7 +555,9 @@ describe("through Hub's routes", () => {
   let replica: StoreReplica;
   let passed: string[] = [];
   let taken: Chat | null = null;
+  let fast = false;
   beforeEach(() => {
+    fast = false;
     hub = new Hub([], 0);
     hub.mesh.on = true;
     hub.mesh.me = { id: "pc:me", name: "me" };
@@ -480,6 +576,11 @@ describe("through Hub's routes", () => {
       store, hub, replica, mesh: mesh as never, version: "t", myFp: () => "", engine: e as never, selfAccount: () => "u_owner",
       owners: (c) => c.local === true || (c.from === undefined && c.token === "owner"),
       limits: (from) => turns.limitsSender(from),
+      ...({ made: (id: number, from: SentBy) => (turns as any).made?.(id, from), tunes: (c: Chat, from: SentBy) => (turns as any).tunes?.(c, from) ?? false } as object),
+      runSettings: {
+        accounts: () => [{ id: "codex", kind: "Codex", bin: "/x" }, { id: "codex2", kind: "Codex", bin: "/x" }] as never,
+        modelsFor: () => [], devices: () => [], setFast: (on: boolean) => (fast = on),
+      } as never,
       failover: { line: () => null, send: (c, _m, _to, here) => run(c, here), claim: (c, _m, here) => run(c, here), draft: () => null, startedNotice: () => {}, adopt: (c) => (taken = c) },
     };
     routes = new PhoneRoutes(deps as PhoneDeps);
@@ -558,6 +659,51 @@ describe("through Hub's routes", () => {
     expect((await direct("kim", "POST", `v1/chats/${d.id}/context`, { text: "kim's context" })).status).toBe(200);
     await say(d, null);
     expect(last(d)).toBe(true);
+  });
+
+  test("how a chat runs is the owner's to change; a guest changes only the model and effort of a chat they made", async () => {
+    const made = async (r: Promise<Reply>): Promise<string> => `v1/chats/${((await r).body as { id: number }).id}`;
+    const at = (path: string): Chat => e.chat(Number(path.split("/")[2])) as Chat;
+    const run = (c: Chat): unknown => [c.account, c.model, c.effort, c.access, c.device];
+    const start = { account: "codex", access: "edits", text: "go", fast: true };
+    const sam = (method: string, path: string, body: unknown) => forwarded("pc:sam", "f-sam", "sam", method, path, body);
+    const kim = (method: string, path: string, body: unknown) => direct("kim", method, path, body);
+    const owners = `v1/chats/${lead("owner's").id}`;
+    Object.assign(at(owners), { access: "plan" });
+    e.persist(at(owners).id);
+    routes.chatJson = () => ({});
+    const [sams, kims] = [await made(sam("POST", "v1/chats", start)), await made(kim("POST", "v1/chats", start))];
+    await e.idle();
+    // Fast mode is every chat's.
+    expect(fast).toBe(false);
+    // (writing in the owner's chat doesn't make it theirs)
+    await sam("POST", `${owners}/send`, { text: "hi" });
+    await e.idle();
+    for (const [who, own, others] of [[sam, sams, [kims, owners]], [kim, kims, [sams, owners]]] as const) {
+      const was = [own, ...others].map((p) => run(at(p)));
+      for (const p of [own, ...others])
+        for (const b of [{ access: "full" }, { account: "codex2" }, { device: "pc:third" }, { device: "auto" }, { account: "pc:third/codex" }, { fast: true }, { model: "m", access: "full" }, { effort: "low", account: "codex2" }])
+          expect<unknown>([p, b, (await who("PATCH", p, b)).status]).toEqual([p, b, 403]);
+      for (const p of others) for (const b of [{ model: "other" }, { effort: "high" }]) expect((await who("PATCH", p, b)).status).toBe(403);
+      expect([own, ...others].map((p) => run(at(p)))).toEqual(was);
+      // What it says again without changing it is fine, and so is its title.
+      expect((await who("PATCH", own, { access: "edits", account: "codex", device: "", model: "mine", effort: "low", title: "T" })).status).toBe(200);
+      expect<unknown>(run(at(own))).toEqual(["codex", "mine", "low", "edits", ""]);
+    }
+    expect(fast).toBe(false);
+    // The owner's phone and this PC change it all; taken back, it's no guest's. Not a forwarded call that says it's theirs.
+    expect((await forwarded("pc:sam", "f-sam", "ana", "PATCH", owners, { access: "full" }, { via: "phone", acct: "u_owner" })).status).toBe(403);
+    for (const [token, local] of [["owner", false], ["", true]] as const) {
+      expect((await direct(token, "PATCH", kims, { access: local ? "full" : "plan", account: "codex2", model: "o", effort: "", fast: local }, local)).status).toBe(200);
+      expect<unknown>([run(at(kims)), fast]).toEqual([["codex2", "o", "", local ? "full" : "plan", ""], local]);
+    }
+    await direct("owner", "POST", `${kims}/send`, { text: "mine" });
+    await e.idle();
+    expect((await kim("PATCH", kims, { model: "again" })).status).toBe(403);
+    // Another PC's chat: not passed on from here, nor taken over for it.
+    const c = copy("theirs");
+    expect((await kim("PATCH", `v1/chats/${c.id}`, { access: "plan" })).status).toBe(403);
+    expect<unknown>([passed, taken]).toEqual([[], null]);
   });
 
   test("GitHub work a guest starts is theirs", async () => {

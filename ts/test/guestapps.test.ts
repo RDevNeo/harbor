@@ -212,6 +212,7 @@ test("a guest's sub-agents, and theirs alone, are guests too", () => {
     cwd: () => root,
     peer: () => null,
     notice: () => {},
+    levelOf: () => "full",
   });
   turns.adopt(4, { peer: "pc:b", name: "laptop", ctx: { v: 1, owner: "Sam", github: "sam" } });
   for (const remote of [false, true]) expect(chats.map((c) => turns.context(c, remote)).map((c) => [c.guest, c.signedIn])).toEqual([[true, false], [true, false], [false, false], [false, false]]);

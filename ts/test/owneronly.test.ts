@@ -126,6 +126,36 @@ test("who the owner is and what each PC may do here: changed by this PC and the 
   }
 });
 
+test("what a chat runs with (its access, account, PC, and fast mode) is changed by this PC and the owner's phones alone", async () => {
+  const at = `v1/chats/${chat.id}`;
+  const repo = h.store.addRepo(join(root, "proj"));
+  h.engine.reload();
+  const now = (): string => JSON.stringify([((c) => [c?.access, c?.account, c?.model, c?.device])(h.engine.chat(chat.id)), h.engine.fast, h.store.get("fast_mode")]);
+  const before = now();
+  for (const body of [{ access: "plan" }, { account: "other" }, { device: "auto" }, { fast: true }, { model: "other" }, { effort: "low" }]) await refused(JSON.stringify(body), "PATCH", at, body);
+  for (const command of ["plan", "default"]) await refused(`/${command}`, "POST", `${at}/slash`, { command }).catch((x) => {
+    // (it has this access already: nothing to change)
+    if (command !== "default") throw x;
+  });
+  await refused("pin", "POST", `${at}/pin`, { account: null });
+  await refused("use another", "POST", `${at}/use_other`, {});
+  await refused("continue on", "POST", `${at}/continue_on`, { account: "claude" });
+  await refused("run on", "POST", `${at}/run_on`, {});
+  await refused("project's pin", "POST", "v1/projects/do", { project: repo, act: "pin_account", account: null });
+  await refused("fast, by the palette", "POST", "v1/palette/run", { id: "act:fast:on" });
+  expect(now()).toBe(before);
+  for (const [who, call] of OWNERS) {
+    for (const access of ["plan", "full"]) {
+      expect([who, (await call("PATCH", at, { access })).status]).toEqual([who, 200]);
+      expect<unknown>(h.engine.chat(chat.id)?.access).toBe(access);
+    }
+    expect([who, (await call("POST", `${at}/slash`, { command: "plan" })).status]).toEqual([who, 200]);
+    expect<unknown>(h.engine.chat(chat.id)?.access).toBe("plan");
+    expect((await call("POST", `${at}/slash`, { command: "default" })).status).toBe(200);
+    for (const what of ["pin", "use_other", "continue_on", "run_on"]) expect([who, what, (await call("POST", `${at}/${what}`, {})).status === 403]).toEqual([who, what, false]);
+  }
+});
+
 test("nothing a PC shares with the others changes them", () => {
   expect(settingsync.KEYS.filter(([, c]) => c === "workspace").map(([k]) => k)).toEqual(["voice_cleanup"]);
   const before = h.store.get("owner_github");

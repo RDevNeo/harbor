@@ -1,3 +1,4 @@
+import type { LimitedBy } from "./guest.ts";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -243,6 +244,11 @@ export interface Guest {
   open?: boolean;
   /** The chat's permanent id: its row id may be another chat's later. */
   gid?: string;
+  /** Whose work is in it since its person last had it: their levels bound its turns (guest.ts `senderLevel`). Not there
+   *  or empty (kept by an earlier Hub): not known. */
+  by?: LimitedBy[];
+  /** `who` made the chat: theirs to set its model and effort. */
+  made?: boolean;
 }
 
 function sameGuest(a: Guest, b: Guest): boolean {
@@ -388,10 +394,18 @@ function guestJson(g: Guest): Ordered {
     ...(g.who === undefined ? [] : [["who", g.who] as [string, Json]]),
     ...(g.open === undefined ? [] : [["open", g.open] as [string, Json]]),
     ...(g.gid === undefined ? [] : [["gid", g.gid] as [string, Json]]),
+    ...(g.by === undefined ? [] : [["by", g.by.map((x): Json => ({ ...x }))] as [string, Json]]),
+    ...(g.made === true ? [["made", true] as [string, Json]] : []),
   ]);
 }
 
 /** The chats commanded from other PCs, as saved. */
+/** One of a guest's `by` as kept; unreadable: a PC not known. */
+export function senderOf(v: unknown): LimitedBy {
+  if (isObject(v) && typeof v.phone === "string") return { phone: v.phone };
+  return { fp: isObject(v) && typeof v.fp === "string" ? v.fp : "" };
+}
+
 export function loadGuests(kv: Kv): Map<number, Guest> {
   const out = new Map<number, Guest>();
   const t = kv.get(GUESTS_KEY);
@@ -409,6 +423,8 @@ export function loadGuests(kv: Kv): Map<number, Guest> {
       if (typeof g.who === "string") guest.who = g.who;
       if (typeof g.open === "boolean") guest.open = g.open;
       if (typeof g.gid === "string") guest.gid = g.gid;
+      if (g.made === true) guest.made = true;
+      if (Array.isArray(g.by)) guest.by = g.by.map(senderOf);
       out.set(Number(id), guest);
     }
   } catch {

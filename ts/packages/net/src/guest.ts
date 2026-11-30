@@ -58,6 +58,27 @@ export function guestAccess(level: string, asked: string, choices: readonly stri
   return { why: `${ownerOf(who.owner, who.me)} lets your chats only ${level === "read" ? "read" : "edit files"} on ${who.me}, and this account runs with full access only` };
 }
 
+/** Who wrote something limited here, as this PC could check it: a phone by its account ("" not known), a PC by its
+ *  connection's key ("" none), never by the id it gives itself. */
+export type LimitedBy = { phone: string } | { fp: string };
+
+/**
+ * The level of what `by` sends. A PC's is that of the PC the account service lists with its key (for several, the lowest).
+ * One it doesn't list, or a sender not known (null), can't be told from any PC with a level here: the lowest set (`set`).
+ */
+export function senderLevel(by: LimitedBy | null, o: { me: string; pcs: readonly (GuestPc & { fp: string })[]; levelOf: (pc: string) => string; set: readonly string[] }): string {
+  const lowest = (l: readonly string[]): string => [...l].sort((a, b) => (RANK[a] ?? 0) - (RANK[b] ?? 0))[0] ?? "full";
+  if (by !== null && "phone" in by && by.phone !== "") return guestLevel(by.phone, o.me, o.pcs, o.levelOf) ?? lowest(o.set);
+  const ids = by !== null && "fp" in by && by.fp !== "" ? o.pcs.filter((p) => p.fp === by.fp && p.id !== "").map((p) => p.id) : [];
+  return lowest(ids.length > 0 ? ids.map(o.levelOf) : o.set);
+}
+
+/** The access a turn of several senders' runs with: the chat's, at most what the lowest of their levels allows; or why not. */
+export function sendersAccess(levels: readonly string[], asked: string, choices: readonly string[], who: { me: string; owner: string }): { access: string } | { why: string } {
+  const level = [...levels].sort((a, b) => (RANK[a] ?? 0) - (RANK[b] ?? 0))[0] ?? "off";
+  return guestAccess(level, asked, choices, who);
+}
+
 /** What says whose a call is. */
 export interface CallOwner {
   /** The phones this PC knows, by the handle a checked sign-in or pairing gave them (hub.ts `tokens`). */
@@ -98,12 +119,16 @@ export function ownersCall(call: { token: string; local?: true; from?: unknown }
  *   own one-time state besides; nothing here has to be open to anyone else.
  * - `v1/secrets`: agents' requests for keys, read or answered. Saying no to one goes through another PC too, as
  *   `dismiss_ask` of its chat (phoneroutes.ts), which takes nothing else and shows nothing (`hideAsks`).
+ * - A chat's account or PC, changed by `pin`, `use_other`, `continue_on` and `run_on`, a project's account and, from the
+ *   palette, fast mode (a chat's other settings: phone.ts `settingsDenied`).
  *
  * By the whole path, as routes match it, so one in other pieces is the same.
  */
-export function ownersOnly(call: { method: string; path: readonly string[] }): boolean {
+export function ownersOnly(call: { method: string; path: readonly string[]; body?: unknown }): boolean {
+  const said = (k: string): unknown => (typeof call.body === "object" && call.body !== null ? (call.body as Record<string, unknown>)[k] : undefined);
   const at = (p: string): boolean => new RegExp(`^${p}(/|$)`).test(call.path.join("/"));
-  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET");
+  return at("v1/apps") || at("v1/secrets") || (at("v1/people") && call.method !== "GET") || at("v1/chats/[^/]+/(pin|use_other|continue_on|run_on)") ||
+    (at("v1/projects/do") && said("act") === "pin_account") || (at("v1/palette/run") && String(said("id")).startsWith("act:fast:"));
 }
 
 /** A chat's status for someone who isn't this PC's owner: that a key is asked for, not which or why. */

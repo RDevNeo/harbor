@@ -239,6 +239,9 @@ export interface PhoneDeps {
   /** Someone else's phone here (guest.ts): the level that applies to a phone signed in as `account` (null: this PC's
    *  owner's, or one from before accounts: no limit), and the owner's name; absent: no limit. */
   guest?: { level(account: string): string | null; owner(): string };
+  /** `from` just made a chat here; whether they may set a chat's model and effort (meshturns.ts). */
+  made?(id: number, from: SentBy): void;
+  tunes?(c: Chat, from: SentBy): boolean;
   /** The account this PC is signed in to ("" none): a phone signed in to another one is someone else's (`othersPhone`). */
   selfAccount?: () => string;
   /** Whether a call made here is this PC's owner's (guest.ts `ownersCall`); absent: by `selfAccount` alone. */
@@ -1044,13 +1047,21 @@ export class PhoneRoutes {
       return ok({ rev: this.d.hub.rev(), unread: e ? sidebartree.needsYou(this.chats(), (id) => e.unread(id)) : 0 });
     }
     if (p[0] !== "v1" || p[1] !== "chats") return (await this.d.more?.(call, null)) ?? err(404, "no such call");
-    if (m === "POST" && p.length === 2) return this.create(body, sender, call.global, by, who);
+    if (m === "POST" && p.length === 2) {
+      // Fast mode is every chat's here: only the owner's to change.
+      if (!this.isOwners(call)) delete body.fast;
+      return this.create(body, sender, call.global, by, who);
+    }
     const found = this.chatOf(p[2] ?? "");
     if (!found) return err(404, "no such chat");
     let c: Chat = found;
     // A chat syncing (its newest version on its way, handed on or taken over): no change races the sync.
     const syncing = changesSync(m, p) ? (this.d.syncing?.(found.id) ?? null) : null;
     if (syncing !== null) return syncingReply(syncing);
+    if (m === "PATCH" && p.length === 3 && !this.isOwners(call)) {
+      const denied = this.settingsDenied(c, body, by);
+      if (denied !== null) return denied;
+    }
     // Context another app handed the phone with this chat's link: kept on the chat's own PC, for its next message.
     if (m === "POST" && p.length === 4 && p[3] === "context") {
       if (found.home === "") return this.linkContext(found, body, by);
@@ -1150,6 +1161,8 @@ export class PhoneRoutes {
         try {
           const r = checkRun(c, body, accounts, allowedAccounts(c, accounts), (k) => rs.modelsFor(k), rs.devices());
           if (r) [n, fast] = [r.chat, r.fast];
+          // (a setting that only followed another)
+          if (!this.isOwners(call) && (n.account !== c.account || n.access !== c.access || n.device !== c.device)) return this.ownersSettings();
         } catch (e) {
           if (isRunError(e)) return err(e.status, e.error);
           throw e;
@@ -1205,6 +1218,20 @@ export class PhoneRoutes {
       return ok({ ok: true });
     }
     return (await this.d.more?.(call, c)) ?? err(404, "no such call");
+  }
+
+  /** How a chat runs (its account, access, PC and fast mode, model and effort) is its PC's owner's to change, on that PC
+   *  or their phone connected to it: whoever else asks (a call another PC forwards is never theirs) may only set the
+   *  model and effort of a chat they made here. Null: nothing it may not. */
+  private settingsDenied(c: Chat, body: Record<string, unknown>, by: SentBy | null): Reply | null {
+    const asks = (k: string, now: unknown): boolean => body[k] !== undefined && body[k] !== null && body[k] !== now;
+    if (asks("account", c.account) || asks("access", c.access) || asks("device", c.device) || asks("fast", this.d.catalog?.fast())) return this.ownersSettings();
+    if (!asks("model", c.model) && !asks("effort", c.effort)) return null;
+    return c.home === "" && by !== null && this.d.tunes?.(c, by) === true ? null : this.ownersSettings();
+  }
+
+  private ownersSettings(): Reply {
+    return err(403, "How a chat runs (its account, access, PC, model and fast mode) is changed only on its own PC and its owner's phones connected to it");
   }
 
   /** api.rs `api_route`'s queue ops (queue.rs). */
@@ -1557,6 +1584,7 @@ export class PhoneRoutes {
     const title = typeof body.title === "string" ? [...body.title.trim()].slice(0, 80).join("") : "";
     if (title !== "") c = { ...c, title };
     this.d.store.saveChat(c);
+    if (from !== null) this.d.made?.(c.id, from);
     // Someone else's chat with no project goes in their workspace, not this PC's (the sidebar's workspace filter).
     const ws = repo === null ? (this.d.placeNew?.({ account: who.account, pc: who.pc }) ?? "") : "";
     if (ws !== "") this.d.store.setChatWorkspace(c.id, ws);

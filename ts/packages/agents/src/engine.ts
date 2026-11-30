@@ -118,6 +118,9 @@ export interface EngineHost {
   limitFrom?(id: number, from: SentBy): boolean;
   /** Nothing that came into the chat waits or runs any more. */
   limitSettled?(id: number): void;
+  /** What a limited chat's turn may do now at most (`choices`: its provider's access levels): the access it runs with,
+   *  or why it can't run. Null: the chat's own. */
+  limitAccess?(chat: Chat, choices: readonly string[]): { access: string } | { why: string } | null;
   /** This PC's own lead goes on with its sub-agent: it's unlimited again, once settled. */
   limitFree?(id: number): void;
   homeName?(chat: Chat): string;
@@ -192,6 +195,8 @@ interface Running {
   /** The guest's limit it runs with (its key). Not there: this PC's own, or not known (picked up after a restart), so
    *  nothing of a guest's goes into it. */
   limit?: string;
+  /** The access it runs with, as limited then. */
+  access?: string;
 }
 
 /** What became of another agent's message (`Engine.deliver`). "later": a usage limit or a move to another PC; `restart`: Codex
@@ -720,18 +725,35 @@ export class Engine {
     if (by !== null) this.host.limit?.(made.id, by, true);
   }
 
+  /** The access a turn of `c` would run with now, as limited; null when none may. */
+  accessNow(c: Chat): string | null {
+    const may = this.mayAccess(c);
+    return may === null ? c.access : "access" in may ? may.access : null;
+  }
+
+  private mayAccess(c: Chat): { access: string } | { why: string } | null {
+    return this.host.limitAccess?.(c, accessLevels(this.account(c.account)?.kind ?? "Claude").map((a) => a[0])) ?? null;
+  }
+
+  /** Whether the running turn's access is still what one of the chat's would start with. */
+  private sameAccess(id: number): boolean {
+    const c = this.chat(id);
+    return c !== undefined && (this.mayAccess(c) === null || this.turns.get(id)?.access === this.accessNow(c));
+  }
+
   /** Whether a guest's message (its limit's key; undefined: this PC's own) may go into the chat's running turn: a
-   *  process keeps the sign-ins it started with, so only into one that runs as that same guest. */
+   *  process keeps the sign-ins and access it started with, so only into one that runs as that same guest, with no
+   *  more than they may now. */
   private joins(id: number, key: string | undefined): boolean {
     if (key === undefined) return true;
     const at = this.turns.get(id)?.limit;
-    return at !== undefined && at !== "" && at === key;
+    return at !== undefined && at !== "" && at === key && this.sameAccess(id);
   }
 
   /** Whether the running turn may read what waits for the chat, which may be a guest's. */
   mayRead(id: number): boolean {
     const by = this.limitOf(this.chat(id));
-    return by === null || this.turns.get(id)?.limit === by.key;
+    return by === null || (this.turns.get(id)?.limit === by.key && this.sameAccess(id));
   }
 
   /** The chat's turn ended: whether nothing waits that came in with it (so its person may take it back by writing). */
@@ -781,6 +803,17 @@ export class Engine {
     prompt = this.takeNote(id, prompt) + prompt;
     const chat = this.chat(id);
     if (!chat) return;
+    const may = this.mayAccess(chat);
+    if (may !== null && "why" in may) {
+      this.transcript(id).items.push({ kind: "error", text: may.why });
+      this.persist(id);
+      this.afterTurn(id, false);
+      this.settle(id);
+      return;
+    }
+    const access = (may?.access ?? chat.access) as Chat["access"];
+    /** The chat as this turn may run it. */
+    const as: Chat = access === chat.access ? chat : { ...chat, access };
     const account = this.account(chat.account);
     if (!account) {
       if (knownAccount(chat.account)) return;
@@ -796,7 +829,7 @@ export class Engine {
     const tr = this.transcript(id);
     let remote: RemoteSpec | null = null;
     try {
-      remote = this.host.remoteSpec?.(chat, account) ?? null;
+      remote = this.host.remoteSpec?.(as, account) ?? null;
     } catch (e) {
       tr.items.push({ kind: "error", text: e instanceof Error ? e.message : String(e) });
       this.persist(id);
@@ -821,7 +854,7 @@ export class Engine {
     const by = this.limitOf(chat);
     if (by !== null) this.host.limit?.(id, by, false);
     const key = this.limitOf(chat)?.key;
-    const context = this.host.turnContext?.(chat, remote !== null) ?? agent.ownContext();
+    const context = this.host.turnContext?.(as, remote !== null) ?? agent.ownContext();
     // Claude resumes sessions of its folder only: a moved chat's is brought over. Every Claude profile of this PC is
     // looked in too: a switch whose copy didn't happen (the profile was missing or renamed then) would otherwise fail
     // every turn with "No conversation found".
@@ -844,7 +877,7 @@ export class Engine {
       account,
       model: chat.model,
       effort: chat.effort,
-      access: chat.access,
+      access,
       team: this.teamFor(chat),
       fast: this.fast,
       base: tr.items.length,
@@ -858,7 +891,7 @@ export class Engine {
     tr.pendingThinking = null;
     chat.updated = now();
     // Held from now, so a second prompt meanwhile waits for this turn.
-    const run: Running = { turn: null, at: Date.now() };
+    const run: Running = { turn: null, at: Date.now(), access };
     if (key !== undefined) run.limit = key;
     this.turns.set(id, run);
     this.persist(id);

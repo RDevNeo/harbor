@@ -55,6 +55,7 @@ import {
   ownersCall,
   ownersOnly,
   personWorkspace,
+  senderLevel,
   scopeHas,
   scopeHasDevice,
   isFound,
@@ -165,7 +166,7 @@ import { chatCloud, cloudLog } from "./cloudsync.ts";
 import { carrySource, ContinueHere } from "./continuehere.ts";
 import { desktop } from "./packages/os/src/index.ts";
 
-export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
+export type HubHost = Pick<EngineHost, "changed" | "isForeign" | "copyTurn" | "hostname" | "chatLink" | "offline" | "turnEnded" | "quietUnread" | "moving" | "hold" | "prepare" | "hookBase" | "missingFolder" | "holdForClone" | "remoteSpec" | "turnContext" | "adopt" | "limitOf" | "limit" | "limitFrom" | "limitSettled" | "limitFree" | "limitAccess" | "accounts" | "rediscover" | "computer" | "syncing" | "afterSync" | "tool" | "makeWorktree">;
 
 export interface HubOptions {
   /** What peers and phones compare (advertised: older ones read only the first three numbers). */
@@ -786,6 +787,11 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       const of = new Set([...d.workspaces.flatMap((w) => w.pcs), ...d.peers].filter((p) => p.fp === fp).map((p) => p.owner));
       return of.size === 1 ? ([...of][0] ?? "") : "";
     },
+    levelOf: (by) => {
+      const d = account.directory();
+      return senderLevel(by, { me: account.account()?.id ?? "", pcs: [...d.workspaces.flatMap((w) => w.pcs), ...d.peers], levelOf: (pc) => machines.levelFor(store, pc), set: [...machines.levels(store).values()] });
+    },
+    owner: () => account.account()?.name ?? "",
   });
   const detectNow = (): void => {
     if (!engine || profile.running || !(profileFull || profile.want)) return;
@@ -1124,6 +1130,8 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     selfAccount: () => account.account()?.id ?? "",
     owners: (call) => ownersOwn(call),
     limits: (from) => meshTurns.limitsSender(from),
+    made: (id, from) => meshTurns.made(id, from),
+    tunes: (c, from) => meshTurns.tunes(c, from),
     projectPlace: (repo) => projectClones.place(repo),
     projectIcon: (repo) => projectIcons.hash(repo),
     store,
