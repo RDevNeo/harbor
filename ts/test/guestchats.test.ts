@@ -560,6 +560,79 @@ describe("a chat that comes from another PC", () => {
   });
 });
 
+describe("saved limits", () => {
+  const saved = (v: string | null): void => {
+    e.close();
+    if (v === null) store.del("ctx_guests");
+    else store.set("ctx_guests", v);
+    store.close();
+    open();
+  };
+  const good = { peer: "pc:sam", name: "sam", owner: "sam", github: "sam", memory_id: "m", off: false };
+
+  for (const [what, v] of Object.entries({ "cut off": '{"1":{"peer":"pc:s', empty: "", null: "null", "a list": "[]", text: '"x"', "a chat it doesn't name": JSON.stringify({ x: good }) }))
+    test(`that can't be read (${what}): every chat there is is limited, until the owner's turn there ended; new ones aren't`, async () => {
+      levels = { "": "read" };
+      const [c, d] = [lead("one"), lead("two")];
+      saved(v);
+      expect([limited(c), limited(d)]).toEqual([true, true]);
+      restart();
+      expect([limited(c), limited(d)]).toEqual([true, true]);
+      const fresh = lead("new");
+      await say(fresh, null);
+      expect<unknown>([last(fresh), lastAs(fresh)]).toEqual([false, "full"]);
+      await say(c, null);
+      expect<unknown>([last(c), lastAs(c)]).toEqual([true, "plan"]);
+      await say(c, null);
+      expect<unknown>([last(c), lastAs(c)]).toEqual([false, "full"]);
+      restart();
+      expect([limited(c), limited(d)]).toEqual([false, true]);
+    });
+
+  test("one of them that can't be read: its chat is limited, as nobody's; the others are as saved", async () => {
+    for (const bad of [null, 1, "x", [], {}, { ...good, peer: 1 }, { ...good, name: null }, { ...good, github: ["ana"] }, { ...good, github: "ana", owner: 1 }, { ...good, github: "ana", memory_id: {} }, { ...good, github: "ana", off: "no" }]) {
+      const [c, d, own, mine] = [lead("bad"), lead("good"), lead("owner's other PC's"), lead("owner's")];
+      saved(JSON.stringify({ [c.id]: bad, [d.id]: good, [own.id]: { ...good, peer: "pc:own", github: "ana" } }));
+      expect<unknown>([bad, limited(c), limited(d), limited(own), limited(mine)]).toEqual([bad, true, true, false, false]);
+      expect<unknown>(e.limitOf(e.chat(c.id))?.key).toBe("");
+      expect(turns.guests.get(d.id)?.memory_id).toBe("m");
+    }
+  });
+
+  test("details that can't be read never mean less of a limit", async () => {
+    levels = { "": "read", "f-sam": "full" };
+    const c = lead("one");
+    saved(JSON.stringify({ [c.id]: { ...good, who: 1, open: "false", gid: 2, made: "true", by: "f-sam" } }));
+    expect<unknown>([limited(c), e.limitOf(e.chat(c.id))?.key, turns.tunes(e.chat(c.id) as Chat, SAM)]).toEqual([true, "", false]);
+    await say(c, null);
+    expect<unknown>([last(c), lastAs(c)]).toEqual([true, "plan"]);
+    const d = lead("two");
+    saved(JSON.stringify({ [d.id]: { ...good, by: [{ fp: "f-sam" }, 1] } }));
+    e.trigger(d.id, "wake up", true, null);
+    await e.idle();
+    expect(lastAs(d)).toBe("plan");
+  });
+
+  test("a fresh install, and a normal upgrade, limit none of the owner's chats", async () => {
+    levels = { "": "off" };
+    for (const v of [null, "{}"]) {
+      const c = lead("owner's");
+      saved(v);
+      await say(c, null);
+      expect<unknown>([v, last(c), lastAs(c)]).toEqual([v, false, "full"]);
+    }
+    // As the installed Hub saves them: without who it was as checked, whether work goes on, or the chat's permanent id.
+    const [theirs, mine] = [lead("guest's"), lead("owner's")];
+    saved(JSON.stringify({ [theirs.id]: good }));
+    await say(mine, null);
+    expect<unknown>([last(mine), lastAs(mine)]).toEqual([false, "full"]);
+    // Even with nothing allowed to a sender not known: the owner's first message ends it, the next runs as theirs.
+    await say(theirs, null);
+    await say(theirs, null);
+    expect<unknown>([last(theirs), lastAs(theirs)]).toEqual([false, "full"]);
+  });
+});
+
 describe("who sees whom", () => {
   const names = ["owner's", "sam's", "sam's too", "kim's", "unknown's", "unknown's too"];
   const people = [null, SAM, SAM2, KIM, UNKNOWN, UNKNOWN];

@@ -6,6 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **If Hub can't read a chat's saved limits, the chat is limited.** One that can't be read limits only its chat; if
+  Hub can't tell which chats they're for, every chat on this PC is limited. To take a chat back, write in it, then
+  write again once that ends. New chats, a first install and a normal update aren't affected.
 - **Moving chats and projects between PCs keeps a guest's limits.** A limited chat, or one with a limited sub-agent,
   can't move to another PC or device, or be handed on, and its project stays too. Hub says which: write in it once
   their work has ended, then move it. Only this PC's owner and their own PCs can have its chats and projects moved. A

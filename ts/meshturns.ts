@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import type { agent, EngineHost, Limit, SentBy } from "./packages/agents/src/index.ts";
 import { workspace } from "./packages/mcp/src/index.ts";
-import { adoptCtx, ctxAfterTurn, type CtxEnv, type Dest, type Guest, guestSignedIn, guestTurn, loadGuests, type Pc, peopleNote, saveGuests, type LimitedBy, sendersAccess, senderOf } from "./packages/net/src/index.ts";
+import { adoptCtx, ctxAfterTurn, type CtxEnv, type Dest, type Guest, guestSignedIn, guestTurn, loadGuests, type Pc, peopleNote, saveGuests, type LimitedBy, sendersAccess, senderOf, unreadGuest } from "./packages/net/src/index.ts";
 import type { Chat, Store } from "./packages/store/src/index.ts";
 
 export interface MeshTurnsHost {
@@ -27,6 +27,7 @@ export const GUEST_NOTICE =
   "A chat driven from another PC uses that PC's person's CLAUDE.md, memory and language here; memory it saves goes back there. A message written on this PC or its phones makes it this PC's again.";
 
 const STILL = "Work from someone else's PC or phone is still going here, so this runs with their limits too. Once it ends, write again to take the chat back.";
+const UNREAD = "Hub couldn't read whose chat this is, so this runs with a guest's limits. Once it ends, write again to take the chat back.";
 const SEVERAL = "Several people's PCs or phones write here at once: it runs without anyone's instructions, memory or other chats until that ends";
 
 /** The `peer` of a chat that came here (`arrived`) and nobody wrote in since. */
@@ -54,7 +55,14 @@ export class MeshTurns {
   readonly guests: Map<number, Guest>;
 
   constructor(private readonly h: MeshTurnsHost) {
-    this.guests = loadGuests(h.store);
+    const { guests, lost } = loadGuests(h.store);
+    this.guests = guests;
+    // Some can't be read: any of this PC's chats may have been a guest's.
+    if (lost) {
+      console.error("hub: the saved guests' limits can't be read: every chat is limited until this PC's person has it back");
+      for (const c of h.store.chats()) if (c.home === "" && !guests.has(c.id)) guests.set(c.id, { ...unreadGuest(), gid: c.gid });
+      saveGuests(h.store, guests);
+    }
   }
 
   /** The engine's questions about limits. */
@@ -225,7 +233,7 @@ export class MeshTurns {
     const going = old !== null && old.open !== false;
     if (from === null || !this.limitsSender(from)) {
       // This PC's person's: theirs again, but not while a guest's work is still going.
-      if (going) return this.h.notice(chatId, STILL);
+      if (going) return this.h.notice(chatId, old.peer === unreadGuest().peer ? UNREAD : STILL);
       const mine = from !== null && this.tunes(chat, from);
       this.take(chat, from);
       const now = this.guests.get(chatId);

@@ -406,31 +406,43 @@ export function senderOf(v: unknown): LimitedBy {
   return { fp: isObject(v) && typeof v.fp === "string" ? v.fp : "" };
 }
 
-export function loadGuests(kv: Kv): Map<number, Guest> {
-  const out = new Map<number, Guest>();
+/** A guest whose record can't be read: nobody's, so limited. */
+export const unreadGuest = (): Guest => ({ peer: "unknown", name: "another PC", owner: "", github: "", memory_id: "", off: true, who: "", by: [] });
+
+/** The chats' guests as saved. One that can't be read is nobody's (`unreadGuest`). `lost`: there were some that can't be
+ *  told apart, so any chat there is may be a guest's. Nothing saved: none. */
+export function loadGuests(kv: Kv): { guests: Map<number, Guest>; lost: boolean } {
+  const guests = new Map<number, Guest>();
   const t = kv.get(GUESTS_KEY);
-  if (t === null) return out;
+  if (t === null) return { guests, lost: false };
+  let v: unknown;
   try {
-    const v: unknown = JSON.parse(t);
-    if (!isObject(v)) return out;
-    for (const [id, g] of Object.entries(v)) {
-      if (!isObject(g) || typeof g.peer !== "string" || typeof g.name !== "string" || !/^-?\d+$/.test(id)) return new Map();
-      // serde: a field that is there must have its type.
-      const s = (k: string): string | null => (g[k] === undefined ? "" : typeof g[k] === "string" ? (g[k] as string) : null);
-      const [owner, github, memoryId] = [s("owner"), s("github"), s("memory_id")];
-      if (owner === null || github === null || memoryId === null || (g.off !== undefined && typeof g.off !== "boolean")) return new Map();
-      const guest: Guest = { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true };
-      if (typeof g.who === "string") guest.who = g.who;
-      if (typeof g.open === "boolean") guest.open = g.open;
-      if (typeof g.gid === "string") guest.gid = g.gid;
-      if (g.made === true) guest.made = true;
-      if (Array.isArray(g.by)) guest.by = g.by.map(senderOf);
-      out.set(Number(id), guest);
-    }
+    v = JSON.parse(t);
   } catch {
-    return new Map();
+    return { guests, lost: true };
   }
-  return out;
+  if (!isObject(v)) return { guests, lost: true };
+  let lost = false;
+  for (const [id, g] of Object.entries(v)) {
+    if (/^-?\d+$/.test(id)) guests.set(Number(id), savedGuest(g) ?? unreadGuest());
+    else lost = true;
+  }
+  return { guests, lost };
+}
+
+function savedGuest(g: unknown): Guest | null {
+  if (!isObject(g) || typeof g.peer !== "string" || typeof g.name !== "string") return null;
+  // serde: a field that is there must have its type.
+  const s = (k: string): string | null => (g[k] === undefined ? "" : typeof g[k] === "string" ? (g[k] as string) : null);
+  const [owner, github, memoryId] = [s("owner"), s("github"), s("memory_id")];
+  if (owner === null || github === null || memoryId === null || (g.off !== undefined && typeof g.off !== "boolean")) return null;
+  const guest: Guest = { peer: g.peer, name: g.name, owner, github, memory_id: memoryId, off: g.off === true };
+  if (typeof g.who === "string") guest.who = g.who;
+  if (typeof g.open === "boolean") guest.open = g.open;
+  if (typeof g.gid === "string") guest.gid = g.gid;
+  if (g.made === true) guest.made = true;
+  if (Array.isArray(g.by)) guest.by = g.by.map(senderOf);
+  return guest;
 }
 
 export function saveGuests(kv: Kv, guests: ReadonlyMap<number, Guest>): void {

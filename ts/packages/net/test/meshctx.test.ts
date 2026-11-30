@@ -179,7 +179,7 @@ describe("meshctx beyond the Rust tests", () => {
       const call = { peer: "pc:a", name: "laptop", ctx: { v: 1, instructions: "x", memory_id: "m1", owner: "Sam" } };
       expect(adoptCtx({ kv, env, guests, chatId: 7, cwd, call, me: "desk" })).toBe("Runs with the instructions and memory of Sam (laptop)");
       expect(adoptCtx({ kv, env, guests, chatId: 7, cwd, call, me: "desk" })).toBeNull();
-      expect(loadGuests(kv).get(7)?.memory_id).toBe("m1");
+      expect(loadGuests(kv).guests.get(7)?.memory_id).toBe("m1");
       const g = guests.get(7) as Guest;
       const mem = memoryDir(overlay(env, "pc:a"), cwd);
       writeFileSync(join(mem, "n.md"), "N");
@@ -203,7 +203,7 @@ describe("meshctx beyond the Rust tests", () => {
       expect(sent.length).toBe(2);
       expect(memoryChanges(env, g, cwd).size).toBe(0);
       expect(adoptCtx({ kv, env, guests, chatId: 7, cwd, call: null, me: "desk" })).toBe("Runs with desk's own instructions and memory again");
-      expect(loadGuests(kv).size).toBe(0);
+      expect(loadGuests(kv)).toEqual({ guests: new Map(), lost: false });
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });
