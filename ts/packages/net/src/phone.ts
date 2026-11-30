@@ -21,7 +21,7 @@ import { accountOn, chatOwner, isSharedId, kindLabel, sharedAccess, sharedTarget
 import type { MoveWant } from "./movepc.ts";
 import { F64, hashStr, type Json } from "./wire.ts";
 import { actions, cardMedia, groups, project, type Media, type Shown } from "./view.ts";
-import { captchaRoles } from "./captchanote.ts";
+import { captchaRoles, SOLVE_CAPTCHA } from "./captchanote.ts";
 import { cardLook } from "./look.ts";
 import { pcOwner, phoneDev, type Viewer } from "./senders.ts";
 import { guestAccess, guestJson } from "./guest.ts";
@@ -140,7 +140,7 @@ export interface PhoneMove {
  * Calls about a chat that don't change what syncs of it (syncing.ts): answered while it syncs. Stopping, the handoff
  * that is the sync itself, a snooze (this PC's own), a mention being picked, the draft and typing.
  */
-const SYNC_FREE = new Set(["stop", "stop_all", "handoff", "snooze", "mention", "draft", "typing", "seen", "opened", "ui", "captcha"]);
+const SYNC_FREE = new Set(["stop", "stop_all", "handoff", "snooze", "mention", "draft", "typing", "seen", "opened", "ui"]);
 
 /** Whether a call about a chat would change what syncs of it (refused while it syncs). */
 export function changesSync(method: string, p: readonly string[]): boolean {
@@ -1041,7 +1041,7 @@ export class PhoneRoutes {
     if (p[0] !== "v1" || p[1] !== "chats") return (await this.d.more?.(call, null)) ?? err(404, "no such call");
     if (m === "POST" && p.length === 2) return this.create(body, sender, call.global, by, who);
     // Hub never shows, solves or passes on a captcha: refused here, before anything goes to the chat's own PC.
-    if (p[3] === "captcha") return err(404, "Hub shows no captchas: solve it in Discord itself.");
+    if (p[3] === "captcha") return err(404, SOLVE_CAPTCHA);
     const found = this.chatOf(p[2] ?? "");
     if (!found) return err(404, "no such chat");
     let c: Chat = found;

@@ -21,7 +21,6 @@ import issuedetail from "../slint/issuedetail.slint" with { type: "file" };
 import issues from "../slint/issues.slint" with { type: "file" };
 import lightbox from "../slint/lightbox.slint" with { type: "file" };
 import asks from "../slint/asks.slint" with { type: "file" };
-import captcha from "../slint/captcha.slint" with { type: "file" };
 import video from "../slint/video.slint" with { type: "file" };
 import listdetail from "../slint/listdetail.slint" with { type: "file" };
 import patchlist from "../slint/patchlist.slint" with { type: "file" };
@@ -73,7 +72,6 @@ export const FILES: Readonly<Record<string, string>> = {
   "issues.slint": issues,
   "lightbox.slint": lightbox,
   "asks.slint": asks,
-  "captcha.slint": captcha,
   "video.slint": video,
   "listdetail.slint": listdetail,
   "patchlist.slint": patchlist,

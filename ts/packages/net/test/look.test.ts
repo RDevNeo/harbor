@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Item } from "@harbor/store";
-import { captchaRoles } from "../src/captchanote.ts";
+import { captchaRoles, withoutCaptcha } from "../src/captchanote.ts";
 import { GLYPHS } from "../src/glyphs.ts";
 import { cardLook, dividerLook, FORK_DIVIDER, noticeGlyph, noticeLook, senderLook, toolLook } from "../src/look.ts";
 import { groups, project } from "../src/view.ts";
@@ -55,7 +55,7 @@ describe("look", () => {
     expect(pending).toMatchObject({ captcha: "none" });
     expect(ended).toMatchObject({ captcha: "outcome", glyph: GLYPHS.CIRCLE_SLASH, text: "captcha timeout", expandable: false });
     // Hub shows no captcha: one still waiting is a plain line too
-    expect(alone).toMatchObject({ captcha: "outcome", text: "captcha pending", glyph: GLYPHS.USER_CHECK });
+    expect(alone).toMatchObject({ captcha: "outcome", text: "Discord wants a captcha. Solve it in Discord on the MacBook", glyph: GLYPHS.USER_CHECK });
     expect(looks([captcha("joined")])[0]).toMatchObject({ captcha: "outcome", glyph: GLYPHS.USER_CHECK });
   });
 
@@ -72,4 +72,13 @@ describe("look", () => {
     const cards = project([{ kind: "text", text: "a", at: 1 }], false, [[0, 7]]);
     expect(cardLook(cards[0] as (typeof cards)[number], null, new Map())).toEqual({ fork: FORK_DIVIDER });
   });
+});
+
+test("a captcha notice from another PC keeps no frame, tap or answer; a real one is untouched, hash and all", () => {
+  const real: Item = { kind: "notice", icon: "captcha", text: "t", detail: '{"state":"pending","captcha":"a","guild":null}' };
+  expect(withoutCaptcha(real)).toBe(real);
+  const other: Item = { kind: "notice", icon: "bot", text: "t", detail: '{"captcha":"a","data":"x"}' };
+  expect(withoutCaptcha(other)).toBe(other);
+  expect(withoutCaptcha({ ...real, detail: '{"captcha":"a","state":"pending","guild":"G","data":"FRAME","answer":"x"}' })).toEqual({ ...real, detail: '{"captcha":"a","state":"pending","guild":"G"}' });
+  expect(withoutCaptcha({ ...real, detail: "FRAME" })).toEqual({ ...real, detail: "" });
 });

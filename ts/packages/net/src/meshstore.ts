@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { blankChat, digest, DROPPED_KEY, type Dropped, githead, parseDropped, NO_PLACEMENT, type Placement, shareList, itemHash, itemJson, parseAccess, parseItem, parseRole, projectpath, repoDir, type Chat, type Item, type Repo, type Store } from "@harbor/store";
 import type { Call } from "./api.ts";
+import { withoutCaptcha } from "./captchanote.ts";
 import { err, type Reply } from "./http.ts";
 import { draftFromJson, draftJson, previewTail, type Hub, type SharedDraft } from "./hub.ts";
 import type { MeshApp } from "./mesh.ts";
@@ -688,7 +689,8 @@ export class StoreReplica implements MeshApp {
     for (const e of Array.isArray(body.items) ? body.items : []) {
       const o = obj(e);
       const seq = int(o.seq);
-      const it = parseItem(JSON.stringify(o.item ?? null));
+      const raw = parseItem(JSON.stringify(o.item ?? null));
+      const it = raw && withoutCaptcha(raw);
       if (seq === null || seq < 0 || it === null) continue;
       got.set(seq, it);
     }

@@ -18,6 +18,7 @@
 // chat only from the PC the directory lists with that fingerprint).
 //
 // An account service without `/v1/cloud` (not deployed yet) answers 404: the feature is off, and asked again hourly.
+import { withoutCaptcha } from "./captchanote.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -1420,7 +1421,7 @@ export class ChatCloud {
       if (!Array.isArray(list)) return null;
       list.forEach((j, i) => {
         const it = typeof j === "string" ? parseItem(j) : null;
-        if (it) items.set(st + i, it);
+        if (it) items.set(st + i, withoutCaptcha(it));
       });
     }
     return { items, bytes };

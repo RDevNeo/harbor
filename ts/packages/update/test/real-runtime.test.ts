@@ -56,6 +56,21 @@ test("the compiled runtime says its version and loads the real bundle built for 
   expect(await run([join(dir, "hub"), "preview", "status"])).toMatchObject({ out: "Previews are off on this PC.\nRunning the release.", code: 0 });
 });
 
+test("a build isn't taken where an older Hub would sign in to Discord directly, until that's prepared", async () => {
+  const persons = folder("persons-");
+  const smoke = () => run([join(dir, "hub"), "smoke-bundle", join(dir, "harbor-app.js")], true, { HUB_PERSONS_DIR: persons });
+  writeFileSync(join(persons, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "g", kind: "gmail", section: "stores" }, { id: "d", kind: "discord", section: "stores" }] }));
+  const r = await smoke();
+  expect([r.code === 0, r.out]).toEqual([false, ""]);
+  expect(r.err).toContain("connections-prepare.ts");
+  // the check of an install only: a version that runs already still starts
+  expect((await run([join(dir, "hub"), "--version"], true, { HUB_PERSONS_DIR: persons })).code).toBe(0);
+  for (const text of [JSON.stringify({ version: 1, connections: [{ id: "g", kind: "gmail", section: "stores" }] }), "{"]) {
+    writeFileSync(join(persons, "connections.json"), text);
+    expect(await smoke()).toMatchObject({ out: "harbor 0.2.0", code: 0 });
+  }
+}, 120_000);
+
 test("an unknown command is refused by the bundle", async () => {
   const r = await run([join(dir, "hub"), "bogus"]);
   expect(r.code).toBe(2);

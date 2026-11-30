@@ -23,6 +23,19 @@ export function captchaNote(detail: string): CaptchaNote | null {
   return { captcha: o.captcha, state: o.state as CaptchaNote["state"], guild: typeof o.guild === "string" && o.guild !== "" ? o.guild : null };
 }
 
+/** A captcha notice from another PC, with nothing but which captcha and where it stands: no frame, tap or answer is ever
+ *  kept. Any other item, and a notice with only that, is the same object (its hash is its home PC's). */
+export function withoutCaptcha(it: Item): Item {
+  if (it.kind !== "notice" || it.icon !== "captcha") return it;
+  const note = captchaNote(it.detail);
+  const keys = note ? Object.keys(JSON.parse(it.detail) as object) : [];
+  if (note && keys.every((k) => k === "captcha" || k === "state" || k === "guild")) return it;
+  return { ...it, detail: note ? JSON.stringify(note) : "" };
+}
+
+/** What there is to say about one: Hub never shows, solves or passes it on. */
+export const SOLVE_CAPTCHA = "Solve it in Discord on the MacBook";
+
 /** How a captcha notice draws: one plain line, or nothing (a pending one that has ended since). Hub never shows a
  *  captcha: a person solves it in Discord itself. */
 export type CaptchaRole = { role: "outcome" | "none"; note: CaptchaNote };

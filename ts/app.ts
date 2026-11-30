@@ -1,7 +1,9 @@
 import pkg from "./package.json";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { notPrepared } from "./packages/connections/src/prepared.ts";
 import { env as osEnv } from "./packages/os/src/index.ts";
+import { dataDir } from "./packages/store/src/paths.ts";
 import { DEV_VERSION, RUNTIME_VERSION, VERSION, VIDEO_LIB, defaultConfig, repoRef, runtimeInfo, updateCommands, versionLabel } from "./packages/update/src/index.ts";
 
 declare const HARBOR_MIN_RUNTIME: string | undefined;
@@ -9,6 +11,13 @@ declare const HARBOR_MIN_RUNTIME: string | undefined;
 const version = VERSION === DEV_VERSION ? pkg.version : VERSION;
 
 export const meta = { version, minRuntime: typeof HARBOR_MIN_RUNTIME === "string" ? HARBOR_MIN_RUNTIME : RUNTIME_VERSION };
+
+// The running Hub loads a new build once, before it installs it. This one isn't installed on a PC where an older Hub,
+// put back because this one didn't start, would sign in to Discord directly (packages/connections/src/prepared.ts).
+if (process.argv.includes("smoke-bundle")) {
+  const why = notPrepared(process.env.HUB_PERSONS_DIR || join(dataDir(), "persons"));
+  if (why !== null) throw new Error(why);
+}
 
 type Command = (args: string[]) => Promise<number> | number;
 

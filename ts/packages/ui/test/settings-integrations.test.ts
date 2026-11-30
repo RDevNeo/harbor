@@ -214,7 +214,7 @@ test("WhatsApp's card is a sign-in row: Sign in goes straight to its QR; signed 
   const ready = find(data(view({ pending: (id) => (id === "whatsapp" ? {} : undefined) })), "whatsapp");
   expect(ready).toMatchObject({ form: "", busy: true, sub: "Getting WhatsApp ready\u{2026}", action: "cancel" });
   const qr = find(data(view({ pending: (id) => (id === "whatsapp" ? { qr: "2@x", note: "Scan with WhatsApp" } : undefined) })), "whatsapp");
-  expect(qr).toMatchObject({ form: "whatsapp-qr", has_qr: true, busy: false, sub: "Scan with WhatsApp", sub_tone: 1, window_btn: false, action: "cancel", action_text: "Cancel" });
+  expect(qr).toMatchObject({ form: "whatsapp-qr", has_qr: true, busy: false, sub: "Scan with WhatsApp", sub_tone: 1, action: "cancel", action_text: "Cancel" });
   const linked = find(data(view({ signedIn: (id) => id === "whatsapp", whatsappLine: () => ({ text: "Signed in as +1 555 123 4567", tone: 0 }) })), "whatsapp");
   expect(linked).toMatchObject({ action: "signout", action_text: "Sign out", action_primary: false, sub: "Signed in as +1 555 123 4567", sub_tone: 0 });
   const offline = find(data(view({ signedIn: (id) => id === "whatsapp", whatsappLine: () => ({ text: "Offline, retrying · +1 555 123 4567", tone: 2 }) })), "whatsapp");

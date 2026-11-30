@@ -103,9 +103,8 @@ public class Chat extends Base implements Images.Gallery {
     private LinearLayout pinBox;
     /** The notice's Unpin: only for the chat's own pin (a project's is unpinned in its project sheet). */
     private TextView pinUnpin;
-    /** In front (resumed): a captcha card asks for frames only then. */
+    /** In front (resumed). */
     private boolean front;
-    /** Opened from a captcha's notification: the first load scrolls to its card. */
     /** A live restart's place (Swap): the lowest item on screen and how far its bottom was above the transcript's
      *  bottom edge (-1: none, the end as usual; older code wrote `off`, the top item's offset from the top, instead),
      *  and the composer's files and mentions still to come from the hub's copy of the draft. */
@@ -1914,14 +1913,14 @@ public class Chat extends Base implements Images.Gallery {
                 JSONObject look = it.optJSONObject("look");
                 String role = look == null ? "" : look.optString("captcha");
                 if (cap != null && !role.isEmpty()) {
-                    if (!"none".equals(role)) notice(wrap, it, seq);
+                    if (!"none".equals(role)) notice(wrap, "pending".equals(cap.optString("state")) ? captchaLine(it) : it, seq);
                     break;
                 }
                 if (cap == null) { notice(wrap, it, seq); break; }
                 String cid = cap.optString("captcha"), state = cap.optString("state");
                 if ("pending".equals(state)) {
                     if (captchaEnded(cid, seq)) break;
-                    notice(wrap, it, seq);
+                    notice(wrap, captchaLine(it), seq);
                 } else {
                     try {
                         JSONObject line = new JSONObject(it.toString());
@@ -1986,6 +1985,18 @@ public class Chat extends Base implements Images.Gallery {
             return d.optString("captcha").isEmpty() ? null : d;
         } catch (org.json.JSONException e) {
             return null;
+        }
+    }
+
+    /** What a captcha still waiting in an old chat (or an older PC's) says: Hub never shows one. */
+    private static JSONObject captchaLine(JSONObject it) {
+        try {
+            JSONObject line = new JSONObject(it.toString());
+            line.remove("detail");
+            line.remove("look");
+            return line.put("text", "Discord wants a captcha. Solve it in Discord on the MacBook");
+        } catch (org.json.JSONException e) {
+            return it;
         }
     }
 

@@ -34,7 +34,6 @@ export interface IntApp {
   has_url: boolean;
   qr: Pixels;
   has_qr: boolean;
-  window_btn: boolean;
   builtin_hint: boolean;
   builtin: boolean;
   client_id: string;
@@ -160,7 +159,6 @@ function card(a: mcp.App, i: IntInput): IntApp {
     has_url: pending?.url !== undefined,
     qr: pending?.qr !== undefined ? i.qr(pending.qr) : blank,
     has_qr: pending?.qr !== undefined,
-    window_btn: false,
     builtin_hint: pending !== undefined && !wa && builtin,
     builtin: view.googleBuiltin(),
     client_id: form?.kind === "google" ? form.clientId : "",

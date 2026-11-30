@@ -1,4 +1,4 @@
-import type { CaptchaRole } from "./captchanote.ts";
+import { type CaptchaRole, SOLVE_CAPTCHA } from "./captchanote.ts";
 import { GLYPHS, type GlyphName } from "./glyphs.ts";
 import { type Card, type Group, groupLabel, type Shown } from "./view.ts";
 import type { Json } from "./wire.ts";
@@ -63,7 +63,8 @@ export interface NoticeLook {
 export function noticeLook(c: Extract<Card, { kind: "notice" }>, role: CaptchaRole | null = null): NoticeLook {
   if (role !== null) {
     const glyph = role.role === "outcome" ? GLYPHS[["joined", "pending"].includes(role.note.state) ? "USER_CHECK" : "CIRCLE_SLASH"] : GLYPHS.USER_CHECK;
-    return { glyph, text: c.text, expandable: false, markdown: false, url: null, captcha: role.role };
+    const text = role.role === "outcome" && role.note.state === "pending" ? `Discord wants a captcha. ${SOLVE_CAPTCHA}` : c.text;
+    return { glyph, text, expandable: false, markdown: false, url: null, captcha: role.role };
   }
   const detail = c.detail !== "" && !c.detail.startsWith("http");
   // A key request or its answer: one line of history. The card over the composer is where it's answered, so its

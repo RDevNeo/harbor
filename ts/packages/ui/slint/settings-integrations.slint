@@ -32,7 +32,6 @@ export struct IntApp {
     has-url: bool,
     qr: image,
     has-qr: bool,
-    window-btn: bool,
     builtin-hint: bool,
     builtin: bool,
     client-id: string,
@@ -262,22 +261,6 @@ component AppCard {
             }
             if root.app.form == "whatsapp-qr": WhatsAppLink {
                 app: root.app;
-            }
-            if root.app.window-btn: VerticalLayout {
-                padding-top: 8px;
-                alignment: start;
-                HorizontalLayout {
-                    alignment: start;
-                    Btn {
-                        text: "Use email and password";
-                        size: sm;
-                        variant: ghost;
-                        tip: "Sign in on Discord's own page, in a window: for a password, 2FA or a captcha";
-                        clicked => {
-                            root.act("discord-window", root.app.id, "", "");
-                        }
-                    }
-                }
             }
             if root.app.form == "pending" && (root.app.code != "" || root.app.has-url): HorizontalLayout {
                 padding-top: 8px;

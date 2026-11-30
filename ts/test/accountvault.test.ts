@@ -127,6 +127,8 @@ describe("single-host integrations", () => {
     // The desk answers the laptop's tools, nobody else's, and only while it runs it.
     expect((await desk.single?.serveMesh(laptop.id.fp, { app: "fakewa", req: { op: "call", name: "send" } }))?.body).toMatchObject({ ok: true, result: { ran: "call" } });
     expect((await desk.single?.serveMesh(generateIdentity().fp, { app: "fakewa", req: { op: "call" } }))?.status).toBe(403);
+    // an older PC's Discord requests (a captcha's frames, taps, answer): no such app here
+    for (const op of ["call", "captcha", "captcha_input", "captcha_cancel"]) expect((await desk.single?.serveMesh(laptop.id.fp, { app: "discord", req: { op, data: "x" } }))?.status).toBe(404);
     expect((await desk.single?.serveMesh(laptop.id.fp, { app: "fakewa", req: { op: "stop" } }))?.status).toBe(400);
     expect((await laptop.single?.serveMesh(desk.id.fp, { app: "fakewa", req: { op: "status" } }))?.status).toBe(409);
 

@@ -24,7 +24,7 @@ export const NOTE_KINDS: readonly (readonly [string, string])[] = [
   ["ci", "CI or PR checks failed"],
   ["limit", "Usage limit hit or back"],
   ["pc", "Another PC went offline"],
-  ["discord", "Discord: a captcha, a sign-out, a repair"],
+  ["discord", "Discord needs you"],
   ["whatsapp", "WhatsApp: the link ended"],
   ["collector", "Collector: a run finished"],
 ];

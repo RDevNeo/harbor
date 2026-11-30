@@ -162,35 +162,6 @@ export interface TermScreen {
   scrolled: string;
 }
 
-export interface CaptchaData {
-  image: Pixels;
-  width: number;
-  height: number;
-  rect_x: number;
-  rect_y: number;
-  rect_w: number;
-  rect_h: number;
-  guild: string;
-}
-
-/** The newest frame of a chat's captcha card (`detail` of its card is `id`): chatcaptcha.ts fills it. */
-/** A chat's captcha card (`detail` of its card is `id`), as chatcaptcha.ts last set it: changes only when
- * its fields do. The frames themselves go to `chat_cap_frame`, so a new one swaps only the image. */
-export interface ChatCaptchaData {
-  id: string;
-  has_frame: boolean;
-  /** The first frame's size: the image's slot keeps this aspect. */
-  width: number;
-  height: number;
-  /** The captcha on the image, as fractions of its width and height: outside it is dimmed and takes no clicks. */
-  rx: number;
-  ry: number;
-  rw: number;
-  rh: number;
-  /** "Being solved on <PC>" while another device holds it, else "". */
-  solving: string;
-}
-
 export interface LightboxData {
   image: Pixels;
   width: number;
@@ -244,7 +215,7 @@ export interface MediaRow {
 }
 
 export interface CardData {
-  kind: "" | "user" | "text" | "thinking" | "tool" | "group" | "notice" | "message" | "error" | "divider" | "space" | "status" | "earlier" | "steering" | "queue-head" | "queued" | "queue-more" | "captcha";
+  kind: "" | "user" | "text" | "thinking" | "tool" | "group" | "notice" | "message" | "error" | "divider" | "space" | "status" | "earlier" | "steering" | "queue-head" | "queued" | "queue-more";
   seq: number;
   blocks: MdBlockData[];
   text: string;
@@ -788,20 +759,6 @@ export interface AppWindow extends slint.ComponentHandle {
   inv_accept: () => void;
   inv_decline: () => void;
   inv_close: () => void;
-  cap_open: boolean;
-  cap_shown: boolean;
-  cap_data: CaptchaData;
-  cap_pointer: (kind: string, x: number, y: number) => void;
-  cap_wheel: (x: number, y: number, dy: number) => void;
-  cap_show: (shown: boolean) => void;
-  cap_cancel: () => void;
-  chat_cap: ChatCaptchaData;
-  chat_cap_frame: Pixels;
-  /** A captcha card came on screen or left it (its captcha id), and its frame's width (logical px). */
-  chat_cap_seen: (id: string, on: boolean, width: number) => void;
-  /** The pointer on a card's frame: kind ("move", "down", "up"), then fractions of the image. */
-  chat_cap_pointer: (id: string, kind: string, fx: number, fy: number) => void;
-  chat_cap_cancel: (id: string) => void;
   /** Esc, ← and → for the image viewer, before any widget sees them; true = taken. */
   viewer_key: (e: KeyEvent) => boolean;
   lb_open: boolean;

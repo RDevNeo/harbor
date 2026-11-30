@@ -94,6 +94,17 @@ describe("a phone on a copy of another PC's chat", () => {
       expect([r.status, JSON.stringify(r.body).includes("AAAA")]).toEqual([404, false]);
     }
     expect(forwarded).toEqual([]);
+    expect((await pc.phone("GET", ["captcha"])).body).toEqual({ error: "Solve it in Discord on the MacBook" });
+  });
+
+  test("an older PC's captcha notices are plain words here, whatever else it puts in them", async () => {
+    const pc = copyPc("captcha-notices");
+    const notice = (id: string, state: string, more: object = {}): Item => ({ kind: "notice", icon: "captcha", text: `captcha ${state}`, detail: JSON.stringify({ captcha: id, state, guild: "G", ...more }) });
+    pc.store.saveItems(pc.copy.id, [notice("a", "pending", { data: "FRAMEBYTES", rect: { x: 1 }, answer: "x" }), notice("b", "pending"), notice("b", "joined")]);
+    const r = (await pc.phone("GET", ["items"], null, [["since", "0"]])).body as { items: { look: Record<string, unknown> }[] };
+    expect(r.items.map((i) => i.look.captcha)).toEqual(["outcome", "none", "outcome"]);
+    expect(r.items[0]!.look).toMatchObject({ text: "Discord wants a captcha. Solve it in Discord on the MacBook", expandable: false });
+    expect(JSON.stringify(r.items.map((i) => i.look))).not.toContain("FRAMEBYTES");
   });
 
   test("its attachment stays in its composer and reaches the home PC's agent", async () => {

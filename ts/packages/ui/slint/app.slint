@@ -10,7 +10,6 @@ import { ListData, ListRow } from "patchlist.slint";
 import { DeviceRow, TransferRow } from "devices.slint";
 import { FilesData, FileRow } from "files.slint";
 import { Lightbox, LightboxData } from "lightbox.slint";
-import { CaptchaView, CaptchaPill, CaptchaData, ChatCaptchaData } from "captcha.slint";
 import { VideoView, VideoData } from "video.slint";
 import { TermKey } from "terminal.slint";
 import { Spin, Ui, TextKeys, Btn, BtnSize, Variant, Glyph, TipLayer, TipArea, MenuItem, MenuLabel, MenuSeparator, PopoverFrame, Separator, HLine, VLine, Input, Badge, Meter } from "widgets.slint";
@@ -675,20 +674,6 @@ export component AppWindow inherits Window {
     callback inv-accept();
     callback inv-decline();
     callback inv-close();
-    // A Discord join waits on a captcha (`cap-open`), shown over everything (`cap-shown`) or as a pill.
-    in property <bool> cap-open;
-    in property <bool> cap-shown;
-    in property <CaptchaData> cap-data;
-    callback cap-pointer(string, float, float);
-    callback cap-wheel(float, float, float);
-    callback cap-show(bool);
-    callback cap-cancel();
-    // The open chat's captcha card: its newest frame (chatcaptcha.ts), and what the person does on it.
-    in property <ChatCaptchaData> chat-cap;
-    in property <image> chat-cap-frame;
-    callback chat-cap-seen(string, bool, float);
-    callback chat-cap-pointer(string, string, float, float);
-    callback chat-cap-cancel(string);
     in property <bool> lb-open;
     in property <LightboxData> lb-data;
     callback lb-close();
@@ -1306,17 +1291,6 @@ export component AppWindow inherits Window {
                             copy-text(t) => {
                                 root.copy-text(t);
                             }
-                            captcha: root.chat-cap;
-                            captcha-frame: root.chat-cap-frame;
-                            captcha-seen(id, on, w) => {
-                                root.chat-cap-seen(id, on, w);
-                            }
-                            captcha-pointer(id, kind, fx, fy) => {
-                                root.chat-cap-pointer(id, kind, fx, fy);
-                            }
-                            captcha-cancel(id) => {
-                                root.chat-cap-cancel(id);
-                            }
                         }
                         // The panes, each with its own transcript (the focused one's composer is the usual one, below).
                         panes := Panes {
@@ -1333,8 +1307,6 @@ export component AppWindow inherits Window {
                             // the right (over the Agents column instead while it's docked).
                             lead: root.docked ? 0px : show-side.width + 4px;
                             trail: body.team-docked ? 0px : split-tools.width;
-                            captcha: root.chat-cap;
-                            captcha-frame: root.chat-cap-frame;
                             take(i, composer, from-end, follow) => {
                                 root.split-focus(i, composer, from-end, follow);
                             }
@@ -1387,15 +1359,6 @@ export component AppWindow inherits Window {
                             }
                             queue-menu(seq, x, y) => {
                                 root.queue-menu(seq, x, y);
-                            }
-                            captcha-seen(id, on, w) => {
-                                root.chat-cap-seen(id, on, w);
-                            }
-                            captcha-pointer(id, kind, fx, fy) => {
-                                root.chat-cap-pointer(id, kind, fx, fy);
-                            }
-                            captcha-cancel(id) => {
-                                root.chat-cap-cancel(id);
                             }
                         }
                         if body.centred: Hero {
@@ -2732,7 +2695,7 @@ export component AppWindow inherits Window {
                 height: parent.body-h;
             }
         }
-        // The image / video viewer, the captcha and the toast come after the tabs: they show over Persons and
+        // The image / video viewer and the toast come after the tabs: they show over Persons and
         // Routine as over Projects (a Persons picture opens here, on top of the person's chat).
         if root.lb-open: Lightbox {
             width: root.width;
@@ -2794,32 +2757,6 @@ export component AppWindow inherits Window {
                 root.lb-go(i);
             }
         }
-        if root.cap-open && root.cap-shown: CaptchaView {
-            width: root.width;
-            height: root.height;
-            data: root.cap-data;
-            pointer(kind, x, y) => {
-                root.cap-pointer(kind, x, y);
-            }
-            wheel(x, y, dy) => {
-                root.cap-wheel(x, y, dy);
-            }
-            hide => {
-                root.cap-show(false);
-            }
-            cancel => {
-                root.cap-cancel();
-            }
-        }
-        if root.cap-open && !root.cap-shown: CaptchaPill {
-            x: root.width - self.width - 16px;
-            y: root.height - self.height - 56px;
-            guild: root.cap-data.guild;
-            show => {
-                root.cap-show(true);
-            }
-        }
-
         if root.toast != "": Toast {
             x: (root.width - self.width) / 2;
             y: root.height - 24px - self.height;

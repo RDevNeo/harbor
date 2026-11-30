@@ -338,9 +338,8 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
   /** Discord's status as the phone shows it: its tools are off for AI. Nothing signs in or out of Discord from here. */
   const discordInfo = async (): Promise<Json> => discord.phoneInfo() as Json;
 
-  const discordCall = async (_action: string, _b: Record<string, unknown>): Promise<Reply> => {
-    return err(409, discord.OFF);
-  };
+  /** (older phones' captcha and sign-in calls) */
+  const discordCall = (action: string): Reply => (action.startsWith("captcha") ? err(404, "Solve it in Discord on the MacBook") : err(409, discord.OFF));
 
   /** WhatsApp's link on this PC as the phone shows it: the desktop card's line, and and a running link's QR drawn as rows. */
   const whatsappInfo = async (): Promise<Json> => {
@@ -703,7 +702,7 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
     }
     if (p[1] === "apps" && p.length === 4 && m === "POST") {
       if (p[2] === "gmail") return gmail(p[3] ?? "", body(call));
-      if (p[2] === "discord") return discordCall(p[3] ?? "", body(call));
+      if (p[2] === "discord") return discordCall(p[3] ?? "");
       if (p[2] === "whatsapp") return whatsappCall(p[3] ?? "", body(call));
     }
     if (p[1] === "projects") return h.projects.route(call);

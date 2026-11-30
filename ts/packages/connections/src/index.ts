@@ -4,3 +4,4 @@ export { Channel, HostError, OFFLINE, readMachine, relayCommand, sshCommand, typ
 export { DiscordHosts, HostClient, hostFailure, noteOf, READ_GAP_MS, type HostFile, type HostMe, type HostState, type HostStatus } from "./host.ts";
 export { DAY, Pace, paceFile, Paced, paceWait, type PaceKind } from "./pace.ts";
 export { NEED_CHANNEL, READS, SHARED, WRITES } from "./relay.ts";
+export { notPrepared } from "./prepared.ts";

@@ -1,3 +1,4 @@
+import { withoutCaptcha } from "./captchanote.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
@@ -673,7 +674,8 @@ export class MovePc {
       else store.del(autoKey(r.gid));
       const items = arr(r.items)
         .map((x) => parseItem(JSON.stringify(x)))
-        .filter((x): x is Item => x !== null);
+        .filter((x): x is Item => x !== null)
+        .map(withoutCaptcha);
       store.saveItems(id, items);
       engine.transcript(id).items = items;
       this.d.forget?.(id);

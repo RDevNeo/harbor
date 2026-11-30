@@ -1,14 +1,18 @@
-// Persons' connections.json → Hub's connections registry (packages/connections), once. Every step can be run again, and
-// the registry is written last: until it's there, the next start does it all again from the backup.
-//   1. a backup in <connections>/before-registry/ (its manifest.json last: the sign it's whole);
-//   2. connections.json without Discord: from here on, an older Hub put back finds no Discord to sign in to by itself;
-//   3. Discord connections of one account (by the account's own id, from the messages it sent) become one: its cache,
-//      audio marks and read marks, everyone's and linked people's, under the first one's id;
-//   4. the agents' Discord pacing goes into that account's log;
-//   5. registry.json.
-// Gmail, WhatsApp and Instagram keep their ids, sessions and caches as they are: only their place in the registry is
-// written. connections.json stays as their copy for an older Hub (writeMirror).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
+// Persons' connections.json → Hub's connections registry (packages/connections). Every step can be run again, and the
+// registry is written last: until then, the next start does it all again.
+//   1. takeDiscord: a backup in <connections>/before-registry/ (its manifest.json last: the sign it's whole), and only
+//      then connections.json without Discord. An older Hub then finds no Discord to sign in to. It must be done with Hub
+//      stopped BEFORE this version is first started (scripts/connections-prepare.ts): a start of it that fails earlier
+//      than this puts the older Hub back. A build that finds it not done refuses to be installed
+//      (packages/connections/src/prepared.ts). It's done again here too, whatever was done before;
+//   2. Discord connections of one account (by the account's own id, from the messages it sent) become one: its cache,
+//      audio marks and read marks, everyone's and linked people's, under the first one's id. What's here and what's in
+//      the backup are put together, so nothing newer than the backup is lost;
+//   3. the agents' Discord pacing goes into that account's log (the first time);
+//   4. registry.json.
+// What an older Hub added after a rollback is taken in the same way. Gmail, WhatsApp and Instagram keep their ids,
+// sessions and caches as they are. connections.json stays as their copy for an older Hub (writeMirror).
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { checkRegistry, emptyRegistry, newAccountId, Pace, paceFile, readRegistry, Registry, type Account, type Identity, type Kind, type Place, type RegistryData, type Runtime, type Use } from "@harbor/connections";
@@ -44,13 +48,15 @@ export function discordOwner(conversations: Record<string, { messages: { authorI
   return ids.size === 1 && isSnowflake(id) ? id : null;
 }
 
-/** The identity a connection's provider gave it, from its own files (nothing else of them is read out). */
+/** Whose account these caches of one connection are (both must say the same). */
+const identityIn = (caches: readonly Record<string, StoredConversation>[]): Identity | null => {
+  const id = discordOwner(Object.fromEntries(caches.flatMap((c, i) => Object.entries(c).map(([peer, x]) => [`${i}:${peer}`, x]))));
+  return id ? { value: id } : null;
+};
+
+/** Who a Gmail or WhatsApp connection is, as its provider said, from its own files (nothing else is read out of them). */
 export function storedIdentity(dir: string, m: ConnMeta): Identity | null {
   try {
-    if (m.kind === "discord") {
-      const id = discordOwner((readJson(join(dir, discordCacheFile(m.id))) as { conversations: Record<string, StoredConversation> }).conversations);
-      return id ? { value: id } : null;
-    }
     if (m.kind === "gmail") {
       const a = (readJson(join(dir, gmailAccountFile(m.id))) as { account?: unknown }).account;
       return typeof a === "string" && /^[^\s@]+@[^\s@]+$/.test(a) ? { value: a.toLowerCase(), username: a.toLowerCase() } : null;
@@ -81,30 +87,29 @@ export const localRuntime = (kind: Kind, id: string): Omit<Runtime, "rev" | "acc
 
 const section = (id: SectionId): Place => ({ type: "persons", id });
 
-/** The registry for these connections. Pure. `who`: each one's verified identity. */
-export function registryFor(metas: readonly ConnMeta[], who: (m: ConnMeta) => Identity | null): RegistryData {
-  const accounts: Account[] = [];
-  const runtimes: Runtime[] = [];
-  const uses: Use[] = [];
+/** `have` with these connections too. Pure. `who`: each one's verified identity. */
+export function registryFor(metas: readonly ConnMeta[], who: (m: ConnMeta) => Identity | null, have: RegistryData = emptyRegistry()): RegistryData {
+  const d = structuredClone(have);
+  const { accounts, runtimes, uses } = d;
   for (const m of metas) {
     const identity = who(m);
     // one Discord user, or one WhatsApp number, is one account; a Gmail address alone doesn't say it is
     const same = identity && (m.kind === "discord" || m.kind === "whatsapp") ? accounts.find((a) => a.kind === m.kind && a.identity?.value === identity.value) : undefined;
-    const account = same ?? { id: newAccountId(), rev: 1, kind: m.kind, label: null, identity, owner: { who: "unknown" as const } };
+    const account: Account = same ?? { id: newAccountId(), rev: 1, kind: m.kind, label: null, identity, owner: { who: "unknown" } };
     if (!same) accounts.push(account);
+    delete account.removed;
     // Discord's old sign-ins end here: its one runtime answers for all their ids. Each WhatsApp sign-in stays its own.
     const one = same && m.kind === "discord" ? runtimes.find((r) => r.account === same.id) : undefined;
     if (one) one.aliases.push(m.id);
     else runtimes.push({ ...localRuntime(m.kind, m.id), rev: 1, account: account.id, aliases: [] });
     const runtime = one?.id ?? m.id;
     for (const s of [m.section, ...(m.also ?? [])]) {
-      const place = section(s);
-      if (uses.some((u) => u.place.id === s && u.runtime === runtime)) continue;
-      const first = !uses.some((u) => u.place.id === s && runtimes.find((r) => r.id === u.runtime)?.kind === m.kind);
-      uses.push({ rev: 1, place, account: account.id, runtime, default: first });
+      if (uses.some((u) => u.place.type === "persons" && u.place.id === s && u.runtime === runtime)) continue;
+      const first = !uses.some((u) => u.place.type === "persons" && u.place.id === s && runtimes.find((r) => r.id === u.runtime)?.kind === m.kind);
+      uses.push({ rev: 1, place: section(s), account: account.id, runtime, default: first });
     }
   }
-  return checkRegistry({ ...emptyRegistry(), rev: 1, accounts, runtimes, uses });
+  return checkRegistry({ ...d, rev: Math.max(1, d.rev) });
 }
 
 /** Two copies of a message: what either knows; read when either was. */
@@ -191,76 +196,135 @@ export function metasOf(reg: Registry): ConnMeta[] {
   return out;
 }
 
-function backUp(dir: string, to: string): void {
-  if (existsSync(join(to, "manifest.json"))) return;
+/** Tests stop it after any write: called with each one's name. */
+export type Wrote = (what: string) => void;
+
+const copyTo = (from: string, to: string): void => {
+  copyFileSync(from, `${to}.tmp`);
+  chmodSync(`${to}.tmp`, 0o600);
+  renameSync(`${to}.tmp`, to);
+};
+const manifestOf = (to: string): string => join(to, "manifest.json");
+
+/** The first backup, whole or made again; then only what it lacks of Discord connections found since. */
+function backUp(dir: string, to: string, discords: readonly ConnMeta[], wrote: Wrote): void {
   mkdirSync(to, { recursive: true, mode: 0o700 });
-  const names = readdirSync(dir).filter((n) => ["connections.json", "data.json", "audio.json", "agents.json"].includes(n) || /^discord-cache[\w-]*\.json$/.test(n));
-  const files = [...names.map((n) => [n, n]), ["discord/agent-pace.json", "agent-pace.json"]].filter(([from]) => existsSync(join(dir, from!)));
-  for (const [from, name] of files) {
-    copyFileSync(join(dir, from!), join(to, `${name}.tmp`));
-    renameSync(join(to, `${name}.tmp`), join(to, name!));
+  const whole = existsSync(manifestOf(to));
+  if (!whole) {
+    const names = readdirSync(dir).filter((n) => ["connections.json", "data.json", "audio.json", "agents.json"].includes(n) || /^discord-cache[\w-]*\.json$/.test(n));
+    const files = [...names.map((n) => [n, n]), ["discord/agent-pace.json", "agent-pace.json"]].filter(([from]) => existsSync(join(dir, from!)));
+    for (const [from, name] of files) {
+      copyTo(join(dir, from!), join(to, name!));
+      wrote(`backup ${name}`);
+    }
+    if (!files.some(([, name]) => name === "connections.json")) saveConnections(to, []);
+    writeAtomic(manifestOf(to), `${JSON.stringify({ version: 1, at: new Date().toISOString(), files: files.map(([, name]) => name) }, null, 2)}\n`);
+    wrote("backup manifest");
+    return;
   }
-  writeAtomic(join(to, "manifest.json"), `${JSON.stringify({ version: 1, at: new Date().toISOString(), files: files.map(([, name]) => name) }, null, 2)}\n`);
+  const kept = allConnections(to);
+  const more = discords.filter((m) => !kept.some((x) => x.id === m.id));
+  if (!more.length) return;
+  for (const m of more) {
+    const cache = discordCacheFile(m.id);
+    if (existsSync(join(dir, cache)) && !existsSync(join(to, cache))) copyTo(join(dir, cache), join(to, cache));
+    wrote(`backup ${cache}`);
+  }
+  saveConnections(to, [...kept, ...more]);
+  wrote("backup connections.json");
+}
+
+/**
+ * Takes the Discord connections, and nothing else, out of connections.json, once they and their chats are backed up:
+ * from then on an older Hub finds none. The migration reads them from the backup. Safe to run again; a file that can't
+ * be read stops it with nothing changed. Only with Hub stopped (or by the Hub that's starting).
+ */
+export function takeDiscord(dir: string, connections: string, wrote: Wrote = () => {}): ConnMeta[] {
+  const current = allConnections(dir);
+  const discords = current.filter((m) => m.kind === "discord");
+  backUp(dir, join(connections, BACKUP), discords, wrote);
+  if (discords.length) {
+    saveConnections(dir, current.filter((m) => m.kind !== "discord"));
+    wrote("connections.json without Discord");
+  }
+  return discords;
 }
 
 export interface MigrationReport {
-  /** Nothing to do: the registry was there. */
+  /** Nothing to do: the registry has them all. */
   already: boolean;
   /** Each connection that was: the runtime and account it is now. */
   connections: { id: string; kind: Kind; sections: SectionId[]; runtime: string; account: string; verified: boolean }[];
 }
 
-/** The registry, made from Persons' connections the first time. Throws, with what was there kept, when it can't be. */
-export function openRegistry(dir: string, connections: string): { registry: Registry; report: MigrationReport } {
+const readCache = (file: string): Record<string, StoredConversation>[] => (existsSync(file) ? [(readJson(file) as { conversations?: Record<string, StoredConversation> }).conversations ?? {}] : []);
+
+/** The registry, with every connection there is. Throws, with what was there kept, when it can't be. */
+export function openRegistry(dir: string, connections: string, wrote: Wrote = () => {}): { registry: Registry; report: MigrationReport } {
   const have = readRegistry(connections);
-  if (have) {
+  const backup = join(connections, BACKUP);
+  // (a registry without its backup: the file was moved here by hand, and there's nothing of Discord's to hand over)
+  if (!have || existsSync(manifestOf(backup)) || allConnections(dir).some((m) => m.kind === "discord")) takeDiscord(dir, connections, wrote);
+  const others = allConnections(dir);
+  const was = existsSync(manifestOf(backup)) ? allConnections(backup) : [];
+  const all = [...was.map((m) => (m.kind === "discord" ? m : others.find((x) => x.id === m.id))).filter((m): m is ConnMeta => !!m), ...others.filter((m) => !was.some((x) => x.id === m.id))];
+  const known = (id: string): boolean => !!have?.runtimes.some((r) => r.id === id || r.aliases.includes(id));
+  if (have && all.every((m) => known(m.id))) {
     const registry = new Registry(connections, have);
     writeMirror(dir, metasOf(registry));
     return { registry, report: { already: true, connections: [] } };
   }
-  const backup = join(connections, BACKUP);
-  const current = allConnections(dir);
-  backUp(dir, backup);
-  // Discord's are in the backup alone once step 2 was done
-  const was = allConnections(backup);
-  const others = current.filter((m) => m.kind !== "discord");
-  const merged = [...was.map((m) => (m.kind === "discord" ? m : others.find((x) => x.id === m.id))).filter((m): m is ConnMeta => !!m), ...others.filter((m) => !was.some((x) => x.id === m.id))];
   // Personal's and Neobux's shares, worked out here for the last time
-  const metas = neobuxShares(personalShares(merged, `personal-instagram-${randomBytes(3).toString("hex")}`));
-  writeMirror(dir, metas);
+  const metas = have ? all.filter((m) => !known(m.id)) : neobuxShares(personalShares(all, `personal-instagram-${randomBytes(3).toString("hex")}`));
+  if (!have) {
+    writeMirror(dir, metas);
+    wrote("connections.json with its shares");
+  }
 
-  const data = registryFor(metas, (m) => storedIdentity(m.kind === "discord" ? backup : dir, m));
+  const cachesOf = (id: string): Record<string, StoredConversation>[] => [backup, dir].flatMap((d) => readCache(join(d, discordCacheFile(id))));
+  const data = registryFor(metas, (m) => (m.kind === "discord" ? identityIn(cachesOf(m.id)) : storedIdentity(dir, m)), have ?? emptyRegistry());
   const draft = new Registry(null, data);
   const now = (id: string): string => draft.runtime(id)?.id ?? id;
 
-  for (const r of data.runtimes.filter((x) => x.aliases.length)) {
-    const caches = [r.id, ...r.aliases].map((id) => join(backup, discordCacheFile(id))).filter((f) => existsSync(f)).map((f) => readJson(f) as { conversations: Record<string, StoredConversation> });
-    if (caches.length) writeAtomic(join(dir, discordCacheFile(r.id)), JSON.stringify({ version: 1, conversations: mergeCaches(caches.map((c) => c.conversations)) }));
+  for (const r of data.runtimes.filter((x) => x.kind === "discord" && metas.some((m) => m.id !== x.id && x.aliases.includes(m.id)))) {
+    const caches = [r.id, ...r.aliases].flatMap(cachesOf);
+    // (the pictures' times, kept beside the chats, are only of the one here)
+    const file = join(dir, discordCacheFile(r.id));
+    const rest = existsSync(file) ? (readJson(file) as Obj) : {};
+    const text = JSON.stringify({ version: 1, ...rest, conversations: mergeCaches(caches) });
+    if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeAtomic(file, text);
+    wrote(`chats of ${r.id}`);
   }
   const audio = join(dir, "audio.json");
   if (existsSync(audio)) {
     const a = readJson(audio) as { items?: Record<string, Obj> };
     const items = renameAudio(a.items ?? {}, now);
     if (JSON.stringify(items) !== JSON.stringify(a.items)) writeAtomic(audio, JSON.stringify({ ...a, items }));
+    wrote("audio.json");
   }
   const people = join(dir, "data.json");
   if (existsSync(people)) {
     const d = readJson(people) as AppData;
     const next = Array.isArray(d.people) ? renameSeen(d, now) : d;
     if (next !== d) writeAtomic(people, `${JSON.stringify(next, null, 2)}\n`);
+    wrote("data.json");
   }
   // what the agents' tools sent counts for the account they were on: the one picked, else Stores'
   const paced = join(backup, "agent-pace.json");
-  if (existsSync(paced)) {
+  if (!have && existsSync(paced)) {
     const picked = existsSync(join(backup, "agents.json")) ? (readJson(join(backup, "agents.json")) as { discord?: unknown }).discord : null;
     const discords = was.filter((m) => m.kind === "discord");
     const on = discords.find((m) => m.id === picked) ?? discords.find((m) => m.section === "stores") ?? discords[0];
     const identity = on && draft.accountOf(on.id)?.identity?.value;
     if (identity) new Pace(paceFile(connections, "discord", identity)).merge(readJson(paced) as [string, number][]);
+    wrote("pacing");
   }
 
-  const registry = new Registry(connections, emptyRegistry());
+  const registry = new Registry(connections, have ?? emptyRegistry());
   registry.update(() => data);
+  wrote("registry.json");
+  writeMirror(dir, metasOf(registry));
+  wrote("connections.json");
   return {
     registry,
     report: {
