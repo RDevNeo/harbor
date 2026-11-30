@@ -3389,15 +3389,27 @@ component SrSpokPayAvatar inherits Rectangle {
     }
 }
 
-// Pictures in a row (BubbleGallery, simply): each at its drawn size, a click opens the lightbox.
-component SrGallery inherits HorizontalLayout {
+// A message's or the brief's pictures, never wider than `avail`: one keeps its shape (scaled down to fit); more go
+// two by two in cropped 4:3 cells (at most 180px wide each, smaller when the bubble is narrower), rows wrapping.
+// A click opens the lightbox.
+component SrGallery inherits Rectangle {
     in property <[PSrImg]> imgs;
     in property <string> owner;
-    spacing: 4px;
-    alignment: start;
+    in property <length> avail: 480px;
+    property <length> gap: 4px;
+    property <bool> one: root.imgs.length == 1;
+    property <length> one-w: root.one ? min(root.imgs[0].w, max(24px, root.avail)) : 0px;
+    property <length> one-h: root.one && root.imgs[0].w > 0px ? root.imgs[0].h * (root.one-w / root.imgs[0].w) : 0px;
+    property <length> cell-w: max(24px, min(180px, (root.avail - root.gap) / 2));
+    property <length> cell-h: root.cell-w * 0.75;
+    property <int> rows: floor((root.imgs.length + 1) / 2);
+    width: root.imgs.length == 0 ? 0px : root.one ? root.one-w : 2 * root.cell-w + root.gap;
+    height: root.imgs.length == 0 ? 0px : root.one ? root.one-h : root.rows * root.cell-h + (root.rows - 1) * root.gap;
     for p[i] in root.imgs: Rectangle {
-        width: p.w;
-        height: p.h;
+        x: root.one ? 0px : mod(i, 2) * (root.cell-w + root.gap);
+        y: root.one ? 0px : floor(i / 2) * (root.cell-h + root.gap);
+        width: root.one ? root.one-w : root.cell-w;
+        height: root.one ? root.one-h : root.cell-h;
         border-radius: 6px;
         clip: true;
         background: Theme.gray-200;
@@ -3544,6 +3556,7 @@ component SrBrief inherits Rectangle {
         if PersonsBus.sr-brief-imgs.length > 0: SrGallery {
             imgs: PersonsBus.sr-brief-imgs;
             owner: "brief";
+            avail: root.inner-w;
         }
         if PersonsBus.sr-brief-files.length > 0: SrFiles {
             names: PersonsBus.sr-brief-files;
@@ -3562,8 +3575,9 @@ component SrLine {
     property <bool> is-ai: root.it.kind == "ai";
     property <length> pad-x: 12px;
     property <length> text-w: min(root.max-w * 0.85 - 2 * pad-x, body.preferred-width);
-    property <length> img-w: root.it.images.length == 0 ? 0px : gal.preferred-width;
-    property <length> bubble-w: min(root.max-w * 0.85, max(root.it.text == "" ? 0px : text-w + 2 * pad-x, img-w + 8px));
+    // the pictures' room: the bubble's widest (85% of the column) less its 4px padding each side
+    property <length> img-w: root.it.images.length == 0 ? 0px : gal.width;
+    property <length> bubble-w: min(root.max-w * 0.85, max(root.it.text == "" ? 0px : text-w + 2 * pad-x, img-w + 2 * (root.it.text == "" ? 4px : pad-x)));
     property <length> r-in: 4px; // a joined corner (rounded-sm)
     property <length> r-out: 8px;
     height: root.it.kind == "event" ? 28px : root.is-ai ? card.preferred-height + 6px : lay.preferred-height;
@@ -3646,6 +3660,7 @@ component SrLine {
                             visible: root.it.images.length > 0;
                             imgs: root.it.images;
                             owner: root.it.id;
+                            avail: root.max-w * 0.85 - 2 * (root.it.text == "" ? 4px : root.pad-x);
                         }
                         if root.it.files.length > 0: SrFiles {
                             names: root.it.files;
