@@ -1039,6 +1039,8 @@ export class PhoneRoutes {
       ? { who: call.from.who, via: call.from.via, dev: call.from.dev, account: call.from.acct ?? "", pc: call.from.via === "pc" ? call.from.peer : "" }
       : { who: this.d.hub.callerWho(call.token), via: "phone", dev: phoneDev(this.d.hub.groupOf(call.token)), account: this.d.hub.callerAccount(call.token), pc: "" };
     const by = this.sentBy(call);
+    // A new chat can't change fast mode, which is every chat's here: only its owner does.
+    if (m === "POST" && p.length === 2 && p[1] === "chats" && !this.isOwners(call)) delete body.fast;
     if (m === "GET" && p.length === 2 && p[1] === "state") return ok(this.state(deviceId(call.token), call.global, call.from ? "" : who.account));
     if (m === "GET" && p.length === 2 && p[1] === "chat_link") return ok(this.chatLink(query(call, "url") ?? "", call.global));
     // The Projects tab's count (the phone's tab bar): chats whose turn ended unseen, not opened since (their dots).
@@ -1047,11 +1049,7 @@ export class PhoneRoutes {
       return ok({ rev: this.d.hub.rev(), unread: e ? sidebartree.needsYou(this.chats(), (id) => e.unread(id)) : 0 });
     }
     if (p[0] !== "v1" || p[1] !== "chats") return (await this.d.more?.(call, null)) ?? err(404, "no such call");
-    if (m === "POST" && p.length === 2) {
-      // Fast mode is every chat's here: only the owner's to change.
-      if (!this.isOwners(call)) delete body.fast;
-      return this.create(body, sender, call.global, by, who);
-    }
+    if (m === "POST" && p.length === 2) return this.create(body, sender, call.global, by, who);
     const found = this.chatOf(p[2] ?? "");
     if (!found) return err(404, "no such chat");
     let c: Chat = found;
