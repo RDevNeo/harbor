@@ -2,9 +2,10 @@
 // runtimes), where it's used, and what AI may do with it are four separate records. README.md has the rules. No secret
 // is ever in it, only where one is kept. The running Hub is its one writer; other processes read it (readRegistry).
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir } from "@harbor/store";
+import { durableDir, writeDurable } from "./durable.ts";
 
 export const REGISTRY_VERSION = 1;
 /** A local service Hub must never use, whatever a file says: it's another person's. */
@@ -232,11 +233,8 @@ export class Registry {
 
   private write(d: RegistryData): void {
     if (this.dir === null) return;
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const f = registryFile(this.dir);
-    const tmp = `${f}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(d, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, f);
+    durableDir(this.dir);
+    writeDurable(registryFile(this.dir), `${JSON.stringify(d, null, 2)}\n`);
   }
 
   // ---------- accounts and runtimes ----------

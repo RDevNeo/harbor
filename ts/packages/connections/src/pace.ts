@@ -3,9 +3,10 @@
 // thing is done; when the log can't be read or written, it isn't done. It keeps the load low and mistakes few; Discord
 // Host has limits of its own on top.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { lock } from "@harbor/os";
+import { durableDir, writeDurable } from "./durable.ts";
 import type { Kind } from "./registry.ts";
 
 export const DAY = 24 * 3600;
@@ -68,7 +69,7 @@ export class Pace {
   private change<T>(fn: (log: Entry[], at: number) => { log: Entry[] | null; out: T }): T {
     let held: { release(): void } | null | undefined;
     try {
-      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      durableDir(dirname(this.file));
       held = lock.hold(`${this.file}.lock`, false);
       if (held === null || held === undefined) throw new Error("busy");
       let log: Entry[] = [];
@@ -80,9 +81,7 @@ export class Pace {
       const at = this.now();
       const r = fn(log.filter(([, t]) => at - t < DAY), at);
       if (r.log) {
-        const tmp = `${this.file}.${process.pid}.tmp`;
-        writeFileSync(tmp, JSON.stringify(r.log), { mode: 0o600 });
-        renameSync(tmp, this.file);
+        writeDurable(this.file, JSON.stringify(r.log));
       }
       return r.out;
     } catch (e) {

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { paceFile, registerHosts, registryFile } from "@harbor/connections";
-import { BACKUP, discordOwner, metasOf, openRegistry, renameSeen } from "../src/connmigrate.ts";
-import { prepare } from "../src/connprepare.ts";
+import { disk, paceFile, registerHosts, registryFile } from "@harbor/connections";
+import { BACKUP, discordOwner, metasOf, openRegistry, readBackup, renameSeen } from "../src/connmigrate.ts";
+import { notReady, prepare } from "../src/connprepare.ts";
 import { loadConnections, saveConnections } from "../src/store.ts";
 import { migrateAllSeen } from "../src/model/readState.ts";
 import { neobuxShares } from "../src/model/neobux.ts";
@@ -313,6 +313,344 @@ test("stopped at any write, preparing or migrating: the older Hub never finds Di
     expect([migrating[n], notPrepared(o.dir), oldHubStarts(o.dir)]).toEqual([migrating[n], null, []]);
     expect(outcome(o)).toEqual(want);
   }
+});
+
+// ---------- a power cut ----------
+
+type Old = { dir: string; conns: string };
+interface Image extends Old {
+  /** What was kept and lost, for a failure's message. */
+  what: string;
+}
+
+/**
+ * What's on the disk for certain, as against what running programs see. A name that's new or changed stays after a power
+ * cut only once its folder is synced; until then each may be there or not, whatever order they were made in. What's in a
+ * file does once the file is synced; until then it may be whole, cut short or empty.
+ */
+class PowerCut {
+  readonly log: string[] = [];
+  private next = 0;
+  private readonly live = new Map<string, number>();
+  private readonly data = new Map<number, Buffer>();
+  private readonly safeData = new Map<number, Buffer>();
+  private names = new Map<string, number>();
+  private folders: Set<string>;
+  private pending: { folder: string; does: (names: Map<string, number>, folders: Set<string>) => void; what: string }[] = [];
+  private left = Infinity;
+  private cutAfter: ((call: string) => boolean) | null = null;
+  off = false;
+  private readonly real = { ...disk };
+  readonly root: string;
+
+  constructor(readonly o: Old) {
+    this.root = join(o.dir, "..");
+    const all = readdirSync(this.root, { recursive: true, withFileTypes: true }).map((f) => ({ path: join(f.parentPath, f.name), dir: f.isDirectory() }));
+    this.folders = new Set([this.root, ...all.filter((f) => f.dir).map((f) => f.path)]);
+    for (const { path } of all.filter((f) => !f.dir && !f.path.endsWith(".lock"))) {
+      const id = this.next++;
+      this.live.set(path, id);
+      this.names.set(path, id);
+      this.data.set(id, readFileSync(path));
+      this.safeData.set(id, readFileSync(path));
+    }
+    const mine = (path: string): boolean => path === this.root || path.startsWith(`${this.root}/`);
+    const call = (name: string, path: string, real: () => void, does: () => void): void => {
+      if (!mine(path)) return name === "sync" ? undefined : real();
+      if (this.off) throw new Error("the power is off");
+      real();
+      does();
+      const said = `${name} ${path.slice(this.root.length + 1)}`;
+      this.log.push(said);
+      if (--this.left > 0 && !this.cutAfter?.(said)) return;
+      this.off = true;
+      throw new Error("the power is off");
+    };
+    disk.write = (file, data) =>
+      call("write", file, () => this.real.write(file, data), () => {
+        let id = this.live.get(file);
+        if (id === undefined) {
+          id = this.next++;
+          this.live.set(file, id);
+          this.changes(file, `new ${file}`, (n) => n.set(file, id!));
+        }
+        this.data.set(id, Buffer.from(data));
+        this.safeData.delete(id);
+      });
+    disk.rename = (from, to) =>
+      call("rename", to, () => this.real.rename(from, to), () => {
+        const id = this.live.get(from)!;
+        this.live.delete(from);
+        this.live.set(to, id);
+        this.changes(to, `rename to ${to}`, (n) => void (n.delete(from), n.set(to, id)));
+      });
+    disk.mkdir = (dir) => {
+      const made: string[] = [];
+      for (let d = dir; mine(d) && !existsSync(d); d = join(d, "..")) made.unshift(d);
+      call("mkdir", dir, () => this.real.mkdir(dir), () => {
+        for (const d of made) this.changes(d, `folder ${d}`, (_, f) => f.add(d));
+      });
+    };
+    disk.sync = (path, dir) =>
+      call(dir ? "syncdir" : "sync", path, () => void statSync(path), () => {
+        if (!dir) return void this.safeData.set(this.live.get(path)!, this.data.get(this.live.get(path)!)!);
+        for (const p of this.pending.filter((x) => x.folder === path)) p.does(this.names, this.folders);
+        this.pending = this.pending.filter((x) => x.folder !== path);
+      });
+  }
+  private changes(path: string, what: string, does: (names: Map<string, number>, folders: Set<string>) => void): void {
+    this.pending.push({ folder: join(path, ".."), does, what: what.replace(this.root, "") });
+  }
+  /** Runs `fn` until its `calls`th call to the disk, or the one `cutAfter` says. True when it was cut there. */
+  run(fn: () => unknown, o: { calls?: number; cutAfter?: (call: string) => boolean } = {}): boolean {
+    this.left = o.calls ?? Infinity;
+    this.cutAfter = o.cutAfter ?? null;
+    this.off = false;
+    try {
+      fn();
+    } catch (e) {
+      if (!this.off) throw e;
+    }
+    return this.off;
+  }
+  /** Every disk there may be if the power goes now. */
+  images(): Image[] {
+    const out: Image[] = [];
+    expect(this.pending.length).toBeLessThan(7);
+    for (let set = 0; set < 1 << this.pending.length; set++) {
+      const names = new Map(this.names);
+      const folders = new Set(this.folders);
+      const kept = this.pending.filter((_, i) => set & (1 << i));
+      for (const p of kept) p.does(names, folders);
+      const there = (path: string): boolean => path === this.root || (folders.has(path) && there(join(path, "..")));
+      const found = [...names].filter(([path]) => there(join(path, "..")));
+      const unsure = found.some(([, id]) => !this.safeData.has(id));
+      for (const part of unsure ? [1, 0.5, 0] : [1]) {
+        const root = mkdtempSync(join(tmpdir(), "hub-powercut-"));
+        const at = (path: string): string => join(root, path.slice(this.root.length));
+        for (const f of folders) if (there(f)) mkdirSync(at(f), { recursive: true });
+        for (const [path, id] of found) {
+          const all = this.data.get(id)!;
+          writeFileSync(at(path), this.safeData.get(id) ?? all.subarray(0, Math.floor(all.length * part)));
+        }
+        out.push({ dir: at(this.o.dir), conns: at(this.o.conns), what: `after "${this.log.at(-1)}", kept [${kept.map((k) => k.what).join(", ")}] of ${this.pending.length}, unsynced ${part}` });
+      }
+    }
+    return out;
+  }
+  end(): void {
+    Object.assign(disk, this.real);
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+/** `fn` with the disk watched, then as it was. Images are looked at after, with the disk as it was. */
+function watched<T>(o: Old, fn: (p: PowerCut) => T): T {
+  const p = new PowerCut(o);
+  try {
+    return fn(p);
+  } finally {
+    p.end();
+  }
+}
+/** Nothing is lost: an older Hub started on it, then preparing (again) and migrating, end as they always do. */
+function recovers(i: Image, prepared: boolean): void {
+  const list = read(join(i.dir, "connections.json")).connections as { kind: string }[];
+  const discord = list.some((c) => c.kind === "discord");
+  // connections.json is whole, and without Discord only beside a whole backup
+  expect([i.what, discord || typeof readBackup(join(i.conns, BACKUP))]).toEqual([i.what, discord ? true : "object"]);
+  if (!discord) expect([i.what, oldHubStarts(i.dir)]).toEqual([i.what, []]);
+  if (prepared) expect([i.what, discord, notReady(i.dir, i.conns)]).toEqual([i.what, false, null]);
+  else prep(i);
+  expect([i.what, notReady(i.dir, i.conns), oldHubStarts(i.dir)]).toEqual([i.what, null, []]);
+  expect([i.what, outcome(i)]).toEqual([i.what, want]);
+  rmSync(join(i.dir, ".."), { recursive: true, force: true });
+}
+
+test("a power cut after any call to the disk, whatever of it was kept: preparing again loses nothing", () => {
+  const total = watched(oldHub(), (p) => (p.run(() => prep(p.o)), p.log.length));
+  let images = 0;
+  for (let calls = 1; calls <= total; calls++) {
+    for (const i of watched(oldHub(), (p) => (expect(p.run(() => prep(p.o), { calls })).toBe(true), p.images()))) {
+      images++;
+      recovers(i, false);
+    }
+  }
+  expect([total > 50, images > 2 * total]).toEqual([true, true]);
+}, 120_000);
+
+test("a power cut after any call to the disk while migrating: an older Hub signs in to no Discord, and nothing is lost", () => {
+  const prepared = (): Old => {
+    const o = oldHub();
+    prep(o);
+    return o;
+  };
+  const total = watched(prepared(), (p) => (p.run(() => openRegistry(p.o.dir, p.o.conns)), p.log.length));
+  for (let calls = 1; calls <= total; calls++) {
+    for (const i of watched(prepared(), (p) => (expect(p.run(() => openRegistry(p.o.dir, p.o.conns), { calls })).toBe(true), p.images()))) recovers(i, true);
+  }
+  expect(total).toBeGreaterThan(20);
+}, 120_000);
+
+test("stopped at any call, run again, then a power cut: what the first run left counts only once it's on disk", () => {
+  const total = watched(oldHub(), (p) => (p.run(() => prep(p.o)), p.log.length));
+  for (let calls = 1; calls < total; calls++) {
+    const images = watched(oldHub(), (p) => {
+      p.run(() => prep(p.o), { calls });
+      // when Discord has just been taken out, or (it was already) at the end
+      p.run(() => prep(p.o), { cutAfter: (c) => c === "rename persons/connections.json" });
+      return p.images();
+    });
+    for (const i of images) recovers(i, false);
+  }
+  const prepared = (): Old => {
+    const o = oldHub();
+    prep(o);
+    return o;
+  };
+  const steps = watched(prepared(), (p) => (p.run(() => openRegistry(p.o.dir, p.o.conns)), p.log.length));
+  for (let calls = 1; calls < steps; calls++) {
+    const images = watched(prepared(), (p) => {
+      p.run(() => openRegistry(p.o.dir, p.o.conns), { calls });
+      p.run(() => openRegistry(p.o.dir, p.o.conns));
+      return p.images();
+    });
+    for (const i of images) recovers(i, true);
+  }
+}, 120_000);
+
+test("the calls to the disk, in order: a file, its name, and all of the backup before connections.json changes", () => {
+  const { preparing, migrating } = watched(oldHub(), (p) => {
+    p.run(() => prep(p.o));
+    const n = p.log.length;
+    p.run(() => openRegistry(p.o.dir, p.o.conns));
+    return { preparing: p.log.slice(0, n), migrating: p.log.slice(n) };
+  });
+  for (const log of [preparing, migrating]) {
+    for (const [i, c] of log.entries()) {
+      if (!c.startsWith("rename ")) continue;
+      const to = c.slice("rename ".length);
+      const tmp = `${to}.${process.pid}.tmp`;
+      // written beside it and synced, renamed, and the folder synced
+      expect(log.slice(i - 2, i + 2)).toEqual([`write ${tmp}`, `sync ${tmp}`, c, `syncdir ${join(to, "..")}`]);
+    }
+  }
+  const backup = `connections/${BACKUP}`;
+  const files = ["agent-pace.json", "audio.json", "connections.json", "data.json", "discord-cache-creators-discord-1.json", "discord-cache-spokpay.json", "discord-cache-stores-discord-1.json"];
+  const renames = preparing.filter((c) => c.startsWith("rename "));
+  expect(renames.slice(0, -2).sort()).toEqual(files.map((f) => `rename ${backup}/${f}`));
+  expect(renames.slice(-2)).toEqual([`rename ${backup}/manifest.json`, "rename persons/connections.json"]);
+  const taken = preparing.indexOf("rename persons/connections.json");
+  const manifest = preparing.indexOf(`rename ${backup}/manifest.json`);
+  // the new folders' names, then every file again (one may have been there), before connections.json
+  for (const d of ["connections", ""]) expect(preparing.slice(0, manifest)).toContain(`syncdir ${d}`);
+  for (const f of [...files, "manifest.json"]) expect(preparing.slice(manifest + 1, taken)).toContain(`sync ${backup}/${f}`);
+  expect(migrating.filter((c) => c.startsWith("rename ")).slice(-1)).toEqual(["rename connections/registry.json"]);
+  // stopped just before the registry, then run again with nothing else left to write: what it left is synced first
+  const o = oldHub();
+  prep(o);
+  for (const f of ["audio.json", "data.json"]) rmSync(join(o.dir, f));
+  openRegistry(o.dir, o.conns);
+  rmSync(registryFile(o.conns));
+  const again = watched(o, (p) => (p.run(() => openRegistry(o.dir, o.conns)), p.log));
+  const chats = again.indexOf("sync persons/discord-cache-stores-discord-1.json");
+  expect([chats >= 0, again[chats + 1], chats < again.indexOf("rename connections/registry.json")]).toEqual([true, "syncdir persons", true]);
+  expect(again).not.toContain("rename persons/discord-cache-stores-discord-1.json");
+});
+
+test("a backup that isn't what was written is never used, or taken for ready; with nothing better, nothing changes", () => {
+  const harms: [string, (f: string) => void][] = [
+    ["empty", (f) => writeFileSync(f, "")],
+    ["cut short", (f) => writeFileSync(f, readFileSync(f).subarray(0, Math.floor(statSync(f).size / 2)))],
+    ["other text", (f) => writeFileSync(f, readFileSync(f, "utf8").replace(/\d(?=[^\d]*$)/, (d) => String((Number(d) + 1) % 10)))],
+    ["gone", (f) => rmSync(f)],
+  ];
+  const all = (o: Old): string => JSON.stringify([tree(o.dir), tree(o.conns)]);
+  const names = ((o) => (prep(o), readdirSync(join(o.conns, BACKUP))))(oldHub());
+  expect(names).toHaveLength(8);
+  for (const name of names) {
+    for (const [how, harm] of harms) {
+      const o = oldHub();
+      const source = readFileSync(join(o.dir, "connections.json"));
+      prep(o);
+      const f = join(o.conns, BACKUP, name);
+      const was = readFileSync(f);
+      harm(f);
+      const left = all(o);
+      const at = `${name} ${how}`;
+      expect([at, notReady(o.dir, o.conns) === null]).toEqual([at, false]);
+      expect(() => prep(o)).toThrow("Neither connections.json nor its backup");
+      expect(() => openRegistry(o.dir, o.conns)).toThrow("Neither connections.json nor its backup");
+      expect([at, all(o)]).toEqual([at, left]);
+      // connections.json whole again: a new backup is made from it
+      const again = { dir: oldHub().dir, conns: o.conns };
+      writeFileSync(join(again.dir, "connections.json"), source);
+      if (at === "connections.json other text") {
+        // (it names a Discord connection that isn't in it: which of the two is right can't be told)
+        expect(() => prep(again)).toThrow("Neither connections.json nor its backup");
+      } else {
+        prep(again);
+        expect([at, notReady(again.dir, again.conns), outcome(again)]).toEqual([at, null, want]);
+      }
+      // or the backup as it was
+      const back = { dir: o.dir, conns: oldHub().conns };
+      prep({ dir: oldHub().dir, conns: back.conns });
+      expect([at, notReady(back.dir, back.conns), outcome(back)]).toEqual([at, null, want]);
+      expect(was.length).toBeGreaterThan(0);
+    }
+  }
+}, 60_000);
+
+test("a good backup is never replaced: not by an empty, short or unreadable file, nor by one with less", () => {
+  for (const text of ["", "{", '{"version":1}', '{"version":1,"connections":[{"id":"x"}]}']) {
+    const o = oldHub();
+    prep(o);
+    const left = JSON.stringify(tree(o.conns));
+    writeFileSync(join(o.dir, "connections.json"), text);
+    expect(() => prep(o)).toThrow();
+    expect(() => openRegistry(o.dir, o.conns)).toThrow();
+    expect([text, readFileSync(join(o.dir, "connections.json"), "utf8"), JSON.stringify(tree(o.conns))]).toEqual([text, text, left]);
+  }
+  // one Discord signed in to by hand since, and the backup damaged: it isn't all there was
+  const o = oldHub();
+  prep(o);
+  saveConnections(o.dir, [...loadConnections(o.dir), { id: "new-discord-1", kind: "discord", section: "stores" }]);
+  writeFileSync(join(o.conns, BACKUP, "manifest.json"), "");
+  const left = JSON.stringify([tree(o.dir), tree(o.conns)]);
+  expect(() => prep(o)).toThrow("Neither connections.json nor its backup");
+  expect(JSON.stringify([tree(o.dir), tree(o.conns)])).toBe(left);
+  // a file that can't be read is found before anything is written
+  const bad = oldHub();
+  writeFileSync(join(bad.dir, "discord-cache-spokpay.json"), "{");
+  const before = readFileSync(join(bad.dir, "connections.json"), "utf8");
+  expect(() => prep(bad)).toThrow();
+  expect([existsSync(join(bad.conns, BACKUP)), readFileSync(join(bad.dir, "connections.json"), "utf8")]).toEqual([false, before]);
+});
+
+test("a disk that keeps something else than was written: the backup is read back, and connections.json isn't changed", () => {
+  const real = disk.write;
+  for (const name of ["connections.json", "data.json", "discord-cache-spokpay.json", "manifest.json"]) {
+    const o = oldHub();
+    const before = readFileSync(join(o.dir, "connections.json"), "utf8");
+    disk.write = (file, data) => real(file, file.includes(`${BACKUP}/${name}.`) ? Buffer.from(data).subarray(1) : data);
+    try {
+      expect(() => prep(o)).toThrow("can't be read back");
+    } finally {
+      disk.write = real;
+    }
+    expect([name, readFileSync(join(o.dir, "connections.json"), "utf8")]).toEqual([name, before]);
+    prep(o);
+    expect([name, outcome(o)]).toEqual([name, want]);
+  }
+});
+
+test("once migrated, Hub starts whatever happened to the backup since", () => {
+  const o = oldHub();
+  prep(o);
+  expect(outcome(o)).toEqual(want);
+  writeFileSync(join(o.conns, BACKUP, "manifest.json"), "");
+  expect(openRegistry(o.dir, o.conns).report.already).toBe(true);
+  rmSync(join(o.conns, BACKUP), { recursive: true });
+  expect([openRegistry(o.dir, o.conns).report.already, outcome(o).metas]).toEqual([true, want.metas]);
 });
 
 test("rolled back before, during or after the migration, by Hub itself or by hand: no Discord, and nothing lost going on again", () => {

@@ -2,6 +2,7 @@
 // migration, a hand edit) are picked up by a watcher, keeping read marks made here (mergeSeen).
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
+import { writeDurable } from "@harbor/connections";
 import { dataDir } from "@harbor/store";
 import { emptyData, normalizeData } from "./model/data.ts";
 import { mergeSeen } from "./model/readState.ts";
@@ -44,7 +45,7 @@ export function loadConnections(dir: string): ConnMeta[] {
 
 export function saveConnections(dir: string, list: ConnMeta[]): void {
   mkdirSync(dir, { recursive: true });
-  writeAtomic(join(dir, "connections.json"), `${JSON.stringify({ version: 1, connections: list }, null, 2)}\n`);
+  writeDurable(join(dir, "connections.json"), `${JSON.stringify({ version: 1, connections: list }, null, 2)}\n`);
 }
 
 export class DataFile {

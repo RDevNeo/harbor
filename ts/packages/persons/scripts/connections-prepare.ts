@@ -6,17 +6,17 @@
 // or deleted, and the chats stay. Safe to run again. Prints connection ids only.
 //   bun ts/packages/persons/scripts/connections-prepare.ts [--check]
 import { dirname } from "node:path";
-import { connectionsDir, notPrepared } from "@harbor/connections";
+import { connectionsDir } from "@harbor/connections";
 import { paths } from "@harbor/os";
 import { single } from "@harbor/store";
 import { join } from "node:path";
-import { prepare } from "../src/connprepare.ts";
+import { notReady, prepare } from "../src/connprepare.ts";
 import { personsDir } from "../src/store.ts";
 
 const dir = personsDir();
 if (process.argv.includes("--check")) {
-  const why = notPrepared(dir);
-  console.log(why ?? "Ready: connections.json lists no Discord.");
+  const why = notReady(dir, connectionsDir());
+  console.log(why ?? "Ready: connections.json lists no Discord, and all of it can be recovered.");
   process.exit(why ? 1 : 0);
 }
 try {

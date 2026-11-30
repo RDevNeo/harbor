@@ -98,12 +98,17 @@ So `connections.json` must list no Discord **before** the update.
 
 **What guarantees it**
 - `persons/scripts/connections-prepare.ts` runs once, **with Hub stopped**. It holds Hub's own lock and also checks that
-  Hub's last process is gone. It makes a whole backup first, then takes out only the Discord connections. The old Hub
-  then runs without Discord, and its chats and read marks stay. The migration gets the Discord connections from the
-  backup. Safe to run again.
+  Hub's last process is gone. It makes a whole backup first, reads it back, compares it and waits until it's on disk,
+  then takes out only the Discord connections. The old Hub then runs without Discord, and its chats and read marks
+  stay. The migration gets the Discord connections from the backup. Safe to run again, also after a power cut.
+- The backup's `manifest.json` has the connections, every file's sum and its own. One that doesn't match is never used.
+  It's made again only from a `connections.json` with every Discord connection that the chats, or what can be read of
+  that backup, show there was. Otherwise it stops, with nothing changed. A good backup's files are never replaced.
+- `connections-prepare.ts --check` says Ready only when `connections.json` lists no Discord, the backup is whole, and
+  the migration, done on a copy (deleted after), gives back all its Discord connections and messages.
 - A build can't be installed on an unprepared PC (`src/prepared.ts`). The running Hub loads each new build once before
   installing it (`smoke-bundle`), and the build refuses, so nothing is replaced. The failed build shows "the new bundle
-  doesn't run here", and it isn't tried again until the branch moves. Check with `connections-prepare.ts --check`.
+  doesn't run here", and it isn't tried again until the branch moves.
 
 **Order**
 1. Set up `discord-hosts.json` (0600). Run `connections-dry-run.ts --hosts <file>`: nothing lost, and a second run
@@ -114,8 +119,9 @@ So `connections.json` must list no Discord **before** the update.
 4. Start the old Hub as usual. Persons shows no Discord. **Don't connect Discord in it.**
 5. Merge and push. Hub updates itself and migrates when it starts.
 
-**Migration** (`persons/src/connmigrate.ts`). It can be stopped at any write and run again. It puts the backup and what's
-here now together, so nothing newer is lost, and writes `registry.json` last. `connections.json` stays as a copy for an
+**Migration** (`persons/src/connmigrate.ts`). It can be stopped at any point, also by a power cut, and run
+again: each file is on disk before its name, and both before anything that counts on them changes (`src/durable.ts`). It
+puts the backup and what's here now together, so nothing newer is lost, and writes `registry.json` last. `connections.json` stays as a copy for an
 older Hub, never with Discord. What an older Hub adds after a rollback is kept on the next start. A Discord someone
 signed in to there by hand stops signing in and keeps its chats (that PC must be prepared again before its next update).
 

@@ -1,7 +1,7 @@
 // Persons' connections.json → Hub's connections registry (packages/connections). Every step can be run again, and the
 // registry is written last: until then, the next start does it all again.
-//   1. takeDiscord: a backup in <connections>/before-registry/ (its manifest.json last: the sign it's whole), and only
-//      then connections.json without Discord. An older Hub then finds no Discord to sign in to. It must be done with Hub
+//   1. takeDiscord: a backup in <connections>/before-registry/ (its manifest.json last: the sign it's whole, with every
+//      file's sum), read back and on disk (durable.ts), and only then connections.json without Discord. An older Hub then finds no Discord to sign in to. It must be done with Hub
 //      stopped BEFORE this version is first started (scripts/connections-prepare.ts): a start of it that fails earlier
 //      than this puts the older Hub back. A build that finds it not done refuses to be installed
 //      (packages/connections/src/prepared.ts). It's done again here too, whatever was done before;
@@ -12,10 +12,10 @@
 //   4. registry.json.
 // What an older Hub added after a rollback is taken in the same way. Gmail, WhatsApp and Instagram keep their ids,
 // sessions and caches as they are. connections.json stays as their copy for an older Hub (writeMirror).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { checkRegistry, emptyRegistry, newAccountId, Pace, paceFile, readRegistry, Registry, type Account, type Identity, type Kind, type Place, type RegistryData, type Runtime, type Use } from "@harbor/connections";
+import { checkRegistry, durableDir, emptyRegistry, keepDurable, makeDurable, newAccountId, Pace, paceFile, readRegistry, Registry, type Account, type Identity, type Kind, type Place, type RegistryData, type Runtime, type Use, writeDurable } from "@harbor/connections";
 import { carryOver } from "./conn/discord-inbox.ts";
 import { fileSuffix } from "./conn/gmail-core.ts";
 import { cmpId, discordCacheFile, isSnowflake, type StoredConversation } from "./conn/discord-core.ts";
@@ -24,7 +24,7 @@ import { neobuxShares } from "./model/neobux.ts";
 import { personalShares } from "./model/personal.ts";
 import { laterMark } from "./model/readState.ts";
 import type { AppData, Message, Person, SectionId } from "./model/types.ts";
-import { loadConnections, saveConnections, writeAtomic } from "./store.ts";
+import { loadConnections, saveConnections } from "./store.ts";
 
 export const BACKUP = "before-registry";
 
@@ -199,54 +199,116 @@ export function metasOf(reg: Registry): ConnMeta[] {
 /** Tests stop it after any write: called with each one's name. */
 export type Wrote = (what: string) => void;
 
-const copyTo = (from: string, to: string): void => {
-  copyFileSync(from, `${to}.tmp`);
-  chmodSync(`${to}.tmp`, 0o600);
-  renameSync(`${to}.tmp`, to);
-};
 const manifestOf = (to: string): string => join(to, "manifest.json");
+const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
-/** The first backup, whole or made again; then only what it lacks of Discord connections found since. */
-function backUp(dir: string, to: string, discords: readonly ConnMeta[], wrote: Wrote): void {
-  mkdirSync(to, { recursive: true, mode: 0o700 });
-  const whole = existsSync(manifestOf(to));
-  if (!whole) {
-    const names = readdirSync(dir).filter((n) => ["connections.json", "data.json", "audio.json", "agents.json"].includes(n) || /^discord-cache[\w-]*\.json$/.test(n));
-    const files = [...names.map((n) => [n, n]), ["discord/agent-pace.json", "agent-pace.json"]].filter(([from]) => existsSync(join(dir, from!)));
-    for (const [from, name] of files) {
-      copyTo(join(dir, from!), join(to, name!));
-      wrote(`backup ${name}`);
+/** What the backup is: the connections there were, and each file as it was written. Its own sum is written with it. */
+interface Manifest {
+  version: 1;
+  at: string;
+  connections: ConnMeta[];
+  files: { name: string; size: number; sha256: string }[];
+}
+
+/** The backup, every file read and compared. Null: there's none; "damaged": it isn't what was written. */
+export function readBackup(to: string): Manifest | "damaged" | null {
+  if (!existsSync(manifestOf(to))) return null;
+  try {
+    const { sum, ...m } = readJson(manifestOf(to)) as Manifest & { sum: string };
+    if (m.version !== 1 || sum !== sha256(JSON.stringify(m))) return "damaged";
+    const same = m.files.every((f) => {
+      const data = readFileSync(join(to, f.name));
+      return data.byteLength === f.size && sha256(data) === f.sha256;
+    });
+    return same ? m : "damaged";
+  } catch {
+    return "damaged";
+  }
+}
+
+/** What's backed up, as it's called in Persons' folder and in the backup. */
+function backedUp(dir: string): [string, string][] {
+  const names = (existsSync(dir) ? readdirSync(dir) : []).filter((n) => ["connections.json", "data.json", "audio.json", "agents.json"].includes(n) || isCache(n));
+  return [...names.map((n): [string, string] => [n, n]), ["discord/agent-pace.json", "agent-pace.json"] as [string, string]].filter(([from]) => existsSync(join(dir, from)));
+}
+const isCache = (name: string): boolean => /^discord-cache[\w-]*\.json$/.test(name);
+
+/**
+ * Throws unless connections.json still has every Discord connection there was, so that a first backup, or one in place of
+ * a damaged one, can be made from it. Others there were show in the chats here, and in what can be read of that backup.
+ */
+function checkSource(dir: string, to: string, current: readonly ConnMeta[], known: (id: string) => boolean, damaged: boolean): void {
+  const lost = new Error("Neither connections.json nor its backup has every Discord connection there was: nothing was changed");
+  const has = (id: string): boolean => known(id) || current.some((m) => m.id === id);
+  const discords = current.filter((m) => m.kind === "discord");
+  if (damaged && !discords.length) throw lost;
+  const caches = new Set(discords.map((m) => discordCacheFile(m.id)));
+  if (existsSync(dir) && readdirSync(dir).some((n) => isCache(n) && !caches.has(n) && !known(n === "discord-cache.json" ? "stores" : n.slice("discord-cache-".length, -".json".length)))) throw lost;
+  for (const name of ["manifest.json", "connections.json"]) {
+    let list: unknown;
+    try {
+      list = (readJson(join(to, name)) as { connections?: unknown }).connections;
+    } catch {
+      continue;
     }
-    if (!files.some(([, name]) => name === "connections.json")) saveConnections(to, []);
-    writeAtomic(manifestOf(to), `${JSON.stringify({ version: 1, at: new Date().toISOString(), files: files.map(([, name]) => name) }, null, 2)}\n`);
-    wrote("backup manifest");
-    return;
+    if (Array.isArray(list) && list.some((m: Partial<ConnMeta> | null) => m?.kind === "discord" && !has(String(m.id)))) throw lost;
   }
-  const kept = allConnections(to);
-  const more = discords.filter((m) => !kept.some((x) => x.id === m.id));
-  if (!more.length) return;
-  for (const m of more) {
-    const cache = discordCacheFile(m.id);
-    if (existsSync(join(dir, cache)) && !existsSync(join(to, cache))) copyTo(join(dir, cache), join(to, cache));
-    wrote(`backup ${cache}`);
-  }
-  saveConnections(to, [...kept, ...more]);
-  wrote("backup connections.json");
 }
 
 /**
- * Takes the Discord connections, and nothing else, out of connections.json, once they and their chats are backed up:
- * from then on an older Hub finds none. The migration reads them from the backup. Safe to run again; a file that can't
- * be read stops it with nothing changed. Only with Hub stopped (or by the Hub that's starting).
+ * A backup with every Discord connection there is, read back, compared and on disk. The first one, or one in place of a
+ * damaged one, is all of it, from a whole connections.json; a good one only gets what it lacks, and its files stay.
+ */
+function backUp(dir: string, to: string, current: readonly ConnMeta[], known: (id: string) => boolean, wrote: Wrote): void {
+  const had = readBackup(to);
+  const good = had === "damaged" ? null : had;
+  if (!good) checkSource(dir, to, current, known, had === "damaged");
+  const more = current.filter((m) => m.kind === "discord" && !good?.connections.some((x) => x.id === m.id));
+  // all of it read, and readable, before anything is written
+  const copies = !good || more.length
+    ? backedUp(dir)
+        .filter(([, name]) => !good || (more.some((m) => discordCacheFile(m.id) === name) && !good.files.some((f) => f.name === name)))
+        .map(([from, name]) => {
+          const data = readFileSync(join(dir, from));
+          JSON.parse(data.toString("utf8"));
+          return { name, data };
+        })
+    : [];
+  durableDir(to);
+  for (const { name, data } of copies) {
+    writeDurable(join(to, name), data);
+    wrote(`backup ${name}`);
+  }
+  if (!good || more.length) {
+    const m: Manifest = {
+      version: 1,
+      at: good?.at ?? new Date().toISOString(),
+      connections: good ? [...good.connections, ...more] : [...current],
+      files: [...(good?.files ?? []), ...copies.map(({ name, data }) => ({ name, size: data.byteLength, sha256: sha256(data) }))],
+    };
+    writeDurable(manifestOf(to), `${JSON.stringify({ ...m, sum: sha256(JSON.stringify(m)) }, null, 2)}\n`);
+    wrote("backup manifest");
+  }
+  // (one that was there may not be on disk yet)
+  const now = readBackup(to);
+  if (now === null || now === "damaged" || current.some((m) => m.kind === "discord" && !now.connections.some((x) => x.id === m.id))) throw new Error("The backup can't be read back as it was written: connections.json wasn't changed");
+  for (const name of [...now.files.map((f) => f.name), "manifest.json"]) makeDurable(join(to, name));
+}
+
+/**
+ * Takes the Discord connections, and nothing else, out of connections.json, once they and their chats are backed up, on
+ * disk: from then on an older Hub finds none. The migration reads them from the backup. Safe to run again, also after a
+ * power cut; what can't be read stops it with nothing changed. Only with Hub stopped (or by the Hub that's starting).
  */
 export function takeDiscord(dir: string, connections: string, wrote: Wrote = () => {}): ConnMeta[] {
+  const reg = readRegistry(connections);
   const current = allConnections(dir);
   const discords = current.filter((m) => m.kind === "discord");
-  backUp(dir, join(connections, BACKUP), discords, wrote);
+  backUp(dir, join(connections, BACKUP), current, (id) => !!reg?.runtimes.some((r) => r.id === id || r.aliases.includes(id)), wrote);
   if (discords.length) {
     saveConnections(dir, current.filter((m) => m.kind !== "discord"));
     wrote("connections.json without Discord");
-  }
+  } else if (existsSync(join(dir, "connections.json"))) makeDurable(join(dir, "connections.json"));
   return discords;
 }
 
@@ -263,10 +325,12 @@ const readCache = (file: string): Record<string, StoredConversation>[] => (exist
 export function openRegistry(dir: string, connections: string, wrote: Wrote = () => {}): { registry: Registry; report: MigrationReport } {
   const have = readRegistry(connections);
   const backup = join(connections, BACKUP);
-  // (a registry without its backup: the file was moved here by hand, and there's nothing of Discord's to hand over)
-  if (!have || existsSync(manifestOf(backup)) || allConnections(dir).some((m) => m.kind === "discord")) takeDiscord(dir, connections, wrote);
+  if (!have || allConnections(dir).some((m) => m.kind === "discord")) takeDiscord(dir, connections, wrote);
   const others = allConnections(dir);
-  const was = existsSync(manifestOf(backup)) ? allConnections(backup) : [];
+  // (a registry that has them all needs no backup: one that's gone or damaged since doesn't matter)
+  const got = readBackup(backup);
+  const kept = got === "damaged" ? null : got;
+  const was = kept?.connections ?? [];
   const all = [...was.map((m) => (m.kind === "discord" ? m : others.find((x) => x.id === m.id))).filter((m): m is ConnMeta => !!m), ...others.filter((m) => !was.some((x) => x.id === m.id))];
   const known = (id: string): boolean => !!have?.runtimes.some((r) => r.id === id || r.aliases.includes(id));
   if (have && all.every((m) => known(m.id))) {
@@ -281,7 +345,7 @@ export function openRegistry(dir: string, connections: string, wrote: Wrote = ()
     wrote("connections.json with its shares");
   }
 
-  const cachesOf = (id: string): Record<string, StoredConversation>[] => [backup, dir].flatMap((d) => readCache(join(d, discordCacheFile(id))));
+  const cachesOf = (id: string): Record<string, StoredConversation>[] => (kept ? [backup, dir] : [dir]).flatMap((d) => readCache(join(d, discordCacheFile(id))));
   const data = registryFor(metas, (m) => (m.kind === "discord" ? identityIn(cachesOf(m.id)) : storedIdentity(dir, m)), have ?? emptyRegistry());
   const draft = new Registry(null, data);
   const now = (id: string): string => draft.runtime(id)?.id ?? id;
@@ -292,26 +356,28 @@ export function openRegistry(dir: string, connections: string, wrote: Wrote = ()
     const file = join(dir, discordCacheFile(r.id));
     const rest = existsSync(file) ? (readJson(file) as Obj) : {};
     const text = JSON.stringify({ version: 1, ...rest, conversations: mergeCaches(caches) });
-    if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeAtomic(file, text);
+    keepDurable(file, text);
     wrote(`chats of ${r.id}`);
   }
   const audio = join(dir, "audio.json");
   if (existsSync(audio)) {
     const a = readJson(audio) as { items?: Record<string, Obj> };
     const items = renameAudio(a.items ?? {}, now);
-    if (JSON.stringify(items) !== JSON.stringify(a.items)) writeAtomic(audio, JSON.stringify({ ...a, items }));
+    if (JSON.stringify(items) !== JSON.stringify(a.items)) writeDurable(audio, JSON.stringify({ ...a, items }));
+    else makeDurable(audio);
     wrote("audio.json");
   }
   const people = join(dir, "data.json");
   if (existsSync(people)) {
     const d = readJson(people) as AppData;
     const next = Array.isArray(d.people) ? renameSeen(d, now) : d;
-    if (next !== d) writeAtomic(people, `${JSON.stringify(next, null, 2)}\n`);
+    if (next !== d) writeDurable(people, `${JSON.stringify(next, null, 2)}\n`);
+    else makeDurable(people);
     wrote("data.json");
   }
   // what the agents' tools sent counts for the account they were on: the one picked, else Stores'
   const paced = join(backup, "agent-pace.json");
-  if (!have && existsSync(paced)) {
+  if (!have && kept && existsSync(paced)) {
     const picked = existsSync(join(backup, "agents.json")) ? (readJson(join(backup, "agents.json")) as { discord?: unknown }).discord : null;
     const discords = was.filter((m) => m.kind === "discord");
     const on = discords.find((m) => m.id === picked) ?? discords.find((m) => m.section === "stores") ?? discords[0];
