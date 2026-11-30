@@ -51,7 +51,12 @@ export interface Grant {
   workspace: string[];
   /** The `machines` server (every PC's files), while the mesh has other PCs. Local turns get a grant just for it. */
   machines: MachinesGrant | null;
+  /** false: a guest's turn. The servers and commands run for it get none of this PC's sign-ins. Not there: they do. */
+  signed_in?: boolean;
 }
+
+/** Whether what runs for this grant gets this PC's sign-ins. */
+const signedInFor = (g: Grant): boolean => g.signed_in ?? true;
 
 function parseGrant(v: unknown): Grant | null {
   if (!isObject(v) || typeof v.token !== "string" || typeof v.chat_id !== "number" || typeof v.cwd !== "string" || !isObject(v.servers) || typeof v.commands !== "boolean") return null;
@@ -63,6 +68,8 @@ function parseGrant(v: unknown): Grant | null {
     commands: v.commands,
     workspace: Array.isArray(v.workspace) ? v.workspace.filter((t): t is string => typeof t === "string") : [],
     machines: grantFrom(v.machines),
+    // Anything but true there is a limit.
+    ...("signed_in" in v && v.signed_in !== true ? { signed_in: false } : {}),
   };
 }
 
@@ -236,6 +243,8 @@ class Slot {
     readonly idle: number,
     /** Its key in no folder (lazy.ts `anyFolder`): dead there, it's taken for dead here until it answers here. */
     readonly dkey: string = "",
+    /** Started with this PC's sign-ins. */
+    readonly signedIn: boolean = true,
   ) {}
 
   /** Held only to start the server and send to it. */
@@ -299,12 +308,14 @@ export function sharedKey(def: Obj): string | null {
 function slotFor(live: Live, name: string, def: Obj): Slot {
   const had = live.slots.get(name);
   if (had && !had.closed) return had;
-  const shared = sharedKey(def);
+  // A guest's server is its turn's own: a shared one runs with this PC's sign-ins.
+  const signedIn = signedInFor(live.grant);
+  const shared = signedIn ? sharedKey(def) : null;
   const key = shared ?? `${live.grant.token}\0${name}`;
   let s = SLOTS.get(key);
   if (!s || s.closed) {
     const cwd = shared !== null ? home() : live.grant.cwd;
-    s = new Slot(key, def, cwd, serverKey(def, cwd), idleFor(name, def), anyFolder(def, cwd));
+    s = new Slot(key, def, cwd, serverKey(def, cwd), idleFor(name, def), anyFolder(def, cwd), signedIn);
     SLOTS.set(key, s);
   }
   s.users.add(live.grant.token);
@@ -349,14 +360,14 @@ function isProgram(p: string): boolean {
   }
 }
 
-async function spawnServer(cwd: string, def: Obj): Promise<Proc | null> {
+async function spawnServer({ cwd, def, signedIn }: Slot): Promise<Proc | null> {
   const command = def.command;
   if (typeof command !== "string") return null;
   const args = Array.isArray(def.args) ? def.args.filter((a): a is string => typeof a === "string") : [];
   // node, npm or npx (the built-in Playwright): the Node Harbor installs when the PC has none may still be on its
   // way. Waited for up to `waits.wait`; not there by then, the start fails and the bridge tries again later.
   if (NODE_CMDS.has(command.toLowerCase())) await within(providers.ensureNode(), waits.wait);
-  const env = await agentProcessEnv();
+  const env = await agentProcessEnv(signedIn);
   if (isObject(def.env)) for (const [k, v] of Object.entries(def.env)) if (typeof v === "string") env[k] = v;
   // A bare name is looked up on the server's own PATH, Windows' suffixes too (npx is npx.cmd there, which node's
   // spawn without a shell doesn't find); an npm shim then runs as node and its script (argvOf), as turns do.
@@ -437,7 +448,7 @@ async function restart(s: Slot, reinit: boolean): Promise<Obj | null> {
   return starts.run(async () => {
     if (s.closed) return null;
     makeRoom(s);
-    const p = await spawnServer(s.cwd, s.def);
+    const p = await spawnServer(s);
     if (p && s.closed) {
       p.kill();
       return null;
@@ -536,7 +547,7 @@ async function probe(slot: Slot, init: Obj): Promise<void> {
   probing.add(slot.ckey);
   let p: Proc | null = null;
   try {
-    p = await spawnServer(slot.cwd, slot.def);
+    p = await spawnServer(slot);
     const sent = p ? send(p, { ...init, id: 1 }, 1) : null;
     // Still silent after `deadAfter`: the next try is set, as for a turn's start; an answer later still counts.
     let first = sent?.inbox ? await within(sent.inbox.next(), limits.deadAfter) : null;
@@ -892,7 +903,7 @@ async function runCommand(g: Grant, a: unknown): Promise<{ ok: boolean; text: st
   if (command === undefined || command.trim() === "") return { ok: false, text: "command is required" };
   const cwd = resolve(g.cwd, argStr(a, "cwd") ?? "");
   const secs = Math.min(600, Math.max(1, argUint(a, "timeout") ?? 120));
-  const r = await shell(`exec 2>&1\n${command}`, cwd, secs * 1000);
+  const r = await shell(`exec 2>&1\n${command}`, cwd, secs * 1000, signedInFor(g));
   switch (r.kind) {
     case "exit":
       return { ok: r.code === 0, text: `${r.text}\n[exit ${r.code}]` };
@@ -932,7 +943,7 @@ async function origin(g: Grant, msg: Obj): Promise<Json | null> {
         const r = await runCommand(g, args);
         result = { content: [{ type: "text", text: r.text }], isError: !r.ok };
       } else if (g.workspace.includes(name)) {
-        const r = await workspaceCall(g.cwd, g.chat_id, name, args);
+        const r = await workspaceCall(g.cwd, g.chat_id, name, args, signedInFor(g));
         result = { content: r.content, isError: !r.ok };
       } else {
         result = { content: [{ type: "text", text: "No such tool here (this device isn't allowed it on the Hub PC)." }], isError: true };
@@ -1042,7 +1053,7 @@ async function handle(s: Socket): Promise<void> {
   }
   const one = async (m: unknown): Promise<Json | null> => {
     if (!isObject(m)) return null;
-    if (!defObj) return server === MACHINES && grant.machines ? machinesMcp(grant.machines, grant.cwd, grant.chat_id, m) : origin(grant, m);
+    if (!defObj) return server === MACHINES && grant.machines ? machinesMcp(grant.machines, grant.cwd, grant.chat_id, m, signedInFor(grant)) : origin(grant, m);
     if (kind === "stdio") {
       const t = teamOf(defObj);
       return t ? team(t, m) : stdio(slotFor(live, server, defObj), m, agent);
@@ -1220,7 +1231,7 @@ export function revoke(tokenToEnd: string): void {
   // Nothing waits on a request still pending (it hears that its server is gone). A shared server other turns still use stays; one nobody uses stops once idle.
   for (const slot of live.slots.values()) {
     slot.users.delete(tokenToEnd);
-    if (slot.users.size > 0 || sharedKey(slot.def) !== null) continue;
+    if (slot.users.size > 0 || (slot.signedIn && sharedKey(slot.def) !== null)) continue;
     slot.close();
     if (SLOTS.get(slot.key) === slot) SLOTS.delete(slot.key);
   }

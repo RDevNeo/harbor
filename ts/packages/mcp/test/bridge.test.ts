@@ -11,6 +11,7 @@ import { type Grant, PORT, SUBSCRIPTION, close, enc, end, forwardedPort, grant, 
 resumeWait.window = 0;
 portWait.ms = 0;
 import type { Json } from "../src/json.ts";
+import { ghDir, writePrivate } from "../src/apps.ts";
 import { forAccess } from "../src/workspace.ts";
 
 waits.wait = 2000;
@@ -172,6 +173,67 @@ test("a saved grant reads back as written, and a Rust-shaped file with defaults 
   writeFileSync(join(work, "bridge.json"), "not json");
   await resume(work);
   end(work);
+});
+
+test("a guest's grant stays one after a restart: anything but true means no sign-ins", async () => {
+  const ask = async (dir: string, tok: string): Promise<string> => {
+    await resume(dir);
+    const [, body] = await call((await port()) as number, `/${tok}/origin`, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"printenv GH_CONFIG_DIR"}}}');
+    end(dir);
+    return (parse(body).result as { content: { text: string }[] }).content[0]?.text ?? "";
+  };
+  // A made-up GitHub sign-in of Hub's, in this test's data folder.
+  const hosts = join(ghDir(), "hosts.yml");
+  writePrivate(hosts, "github.com:\n    oauth_token: made-up\n    user: ana\n");
+  const saved = { chat_id: 2, cwd: tmpdir(), servers: {}, commands: true, machines: null };
+  try {
+    for (const [i, v] of [false, null, "yes"].entries()) {
+      const tok = `guest-saved-${i}`;
+      writeFileSync(join(work, "bridge.json"), JSON.stringify({ ...saved, token: tok, signed_in: v }));
+      expect(await ask(work, tok)).toContain("github-signed-out");
+    }
+    // A turn's from before this limit, or the owner's: as it was.
+    writeFileSync(join(work, "bridge.json"), JSON.stringify({ ...saved, token: "own-saved" }));
+    expect(await ask(work, "own-saved")).not.toContain("github-signed-out");
+    // What Hub saves for a guest reads back as a guest's.
+    const g = base({ commands: true, signed_in: false });
+    save(work, g);
+    expect(await ask(work, g.token)).toContain("github-signed-out");
+  } finally {
+    rmSync(hosts, { force: true });
+  }
+});
+
+test("what runs for a guest's grant gets none of this PC's sign-ins, and shares no server with the owner's", async () => {
+  // A made-up GitHub sign-in of Hub's, in this test's data folder.
+  const hosts = join(ghDir(), "hosts.yml");
+  writePrivate(hosts, "github.com:\n    oauth_token: made-up\n    user: ana\n");
+  // Says which GitHub folder it was started with. Its name makes it one the bridge shares between turns.
+  const tell = `while read -r l; do id=$(printf '%s' "$l" | sed -n 's/.*"id":\\([0-9]*\\).*/\\1/p'); [ -n "$id" ] && printf '{"jsonrpc":"2.0","id":%s,"result":{"pid":%s,"gh":"%s"}}\\n' "$id" "$$" "$GH_CONFIG_DIR"; done # robloxstudio-mcp`;
+  const servers = { tell: { type: "stdio", command: "sh", args: ["-c", tell] } };
+  const own = base({ commands: true, workspace: [], servers });
+  const guest = base({ commands: true, workspace: [], servers, signed_in: false });
+  const files = base({ workspace: ["bash"], signed_in: false });
+  const p = (await grant(own)) as number;
+  await grant(guest);
+  await grant(files);
+  const gh = async (g: Grant, tool: string): Promise<string> => {
+    const [, body] = await call(p, `/${g.token}/origin`, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: { command: "printenv GH_CONFIG_DIR" } } }));
+    return (parse(body).result as { content: { text: string }[] }).content[0]?.text ?? "";
+  };
+  const server = async (g: Grant): Promise<{ pid: number; gh: string }> => parse((await call(p, `/${g.token}/tell`, '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}'))[1]).result as { pid: number; gh: string };
+  try {
+    expect(await gh(own, "run_command")).not.toContain("github-signed-out");
+    expect(await gh(guest, "run_command")).toContain("github-signed-out");
+    expect(await gh(files, "bash")).toContain("github-signed-out");
+    const [a, b] = [await server(own), await server(guest)];
+    expect(a.gh).not.toContain("github-signed-out");
+    expect(b.gh).toContain("github-signed-out");
+    expect(b.pid).not.toBe(a.pid);
+  } finally {
+    for (const g of [own, guest, files]) revoke(g.token);
+    rmSync(hosts, { force: true });
+  }
 });
 
 test("serves_stdio_and_origin_and_refuses_unknown_tokens: serves stdio and origin and refuses unknown tokens", async () => {

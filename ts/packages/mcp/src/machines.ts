@@ -372,7 +372,8 @@ export function setHub(h: Hub | null): void {
   hub = h;
 }
 
-export async function mcp(g: Grant, cwd: string, chatId: number, msg: unknown): Promise<Json | null> {
+/** `signedIn` false: a guest's turn, whose shell and GitHub on this PC go without this PC's sign-ins. */
+export async function mcp(g: Grant, cwd: string, chatId: number, msg: unknown, signedIn = true): Promise<Json | null> {
   if (!isObject(msg) || !("id" in msg)) return null;
   const id = msg.id as Json;
   const p = msg.params;
@@ -390,7 +391,7 @@ export async function mcp(g: Grant, cwd: string, chatId: number, msg: unknown): 
       result = { tools: toolDefs(g) };
       break;
     case "tools/call":
-      result = await callTool(g, cwd, chatId, argStr(p, "name") ?? "", isObject(p) ? (p.arguments ?? null) : null);
+      result = await callTool(g, cwd, chatId, argStr(p, "name") ?? "", isObject(p) ? (p.arguments ?? null) : null, signedIn);
       break;
     case "ping":
       result = {};
@@ -401,7 +402,7 @@ export async function mcp(g: Grant, cwd: string, chatId: number, msg: unknown): 
   return { jsonrpc: "2.0", id, result };
 }
 
-async function callTool(g: Grant, cwd: string, chatId: number, name: string, a: unknown): Promise<Json> {
+async function callTool(g: Grant, cwd: string, chatId: number, name: string, a: unknown, signedIn: boolean): Promise<Json> {
   if (!hub) return text(false, "Hub's mesh isn't running");
   if (name === "list") return text(true, await list(hub, g));
   const allowed = (name === "github" && g.tools.includes("bash")) || g.tools.includes(name);
@@ -411,10 +412,11 @@ async function callTool(g: Grant, cwd: string, chatId: number, name: string, a: 
   const mine = want === "" || want.toLowerCase() === me.name.toLowerCase() || want === me.id || want.toLowerCase() === hostname().toLowerCase();
   if (mine) {
     if (name === "github") {
+      if (!signedIn) return text(false, `${hostname()}'s GitHub login belongs to its owner, so it's off in this chat`);
       const r = await gh(a, true);
       return text(r.ok, r.text);
     }
-    const r = await workspaceCall(cwd, chatId, name, a);
+    const r = await workspaceCall(cwd, chatId, name, a, signedIn);
     return { content: r.content, isError: !r.ok };
   }
   const peer = hub.peers().find((x) => x.name.toLowerCase() === want.toLowerCase() || x.id === want);

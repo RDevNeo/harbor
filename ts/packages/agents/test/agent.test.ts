@@ -279,7 +279,7 @@ describe("command lines per provider", () => {
   });
 
   test("a guest turn runs in its overlay with the account's login named for the runner", async () => {
-    const { cmd } = await agent.build(spec({ account: claude({ configDir: "/x/.claude2" }), context: { overlay: "/g/pc-b", signedIn: false, note: "who is who", machines: null } }));
+    const { cmd } = await agent.build(spec({ account: claude({ configDir: "/x/.claude2" }), context: { overlay: "/g/pc-b", guest: true, signedIn: false, note: "who is who", machines: null } }));
     expect(cmd.env.get("CLAUDE_CONFIG_DIR")).toBe("/g/pc-b");
     expect(cmd.env.get("HARBOR_GUEST_LOGIN")).toBe("/x/.claude2");
     expect(cmd.env.get("HARBOR_GUEST_APPS")).toBe("0");

@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn, type StdioOptions } from "node:child_process";
 import { providers } from "@harbor/agents";
 import { randomHex } from "@harbor/store";
-import { agentEnv } from "./mcp.ts";
+import { agentEnv, agentEnvAs } from "./mcp.ts";
 import { platform, proc } from "@harbor/os";
 
 export const OUTPUT_MAX = 40_000;
@@ -30,9 +30,10 @@ export function osError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export async function agentProcessEnv(): Promise<Record<string, string>> {
+/** `signedIn` false: without this PC's sign-ins (a guest's turn). */
+export async function agentProcessEnv(signedIn = true): Promise<Record<string, string>> {
   const env: Record<string, string | undefined> = { ...process.env, PATH: providers.childPath() };
-  for (const [k, v] of await agentEnv()) {
+  for (const [k, v] of signedIn ? await agentEnv() : await agentEnvAs(false)) {
     if (v === undefined) delete env[k];
     else env[k] = v;
   }
@@ -42,8 +43,8 @@ export async function agentProcessEnv(): Promise<Record<string, string>> {
 }
 
 /** `bash -lc script` in `cwd` in a process group of its own (stopped as a whole). */
-export async function shellCommand(script: string, cwd: string, stdio: StdioOptions): Promise<ChildProcess> {
-  return spawn("bash", ["-lc", script], { cwd, env: await agentProcessEnv(), detached: true, stdio });
+export async function shellCommand(script: string, cwd: string, stdio: StdioOptions, signedIn = true): Promise<ChildProcess> {
+  return spawn("bash", ["-lc", script], { cwd, env: await agentProcessEnv(signedIn), detached: true, stdio });
 }
 
 export function killGroup(pid: number | undefined): void {
@@ -92,8 +93,8 @@ export type ShellResult = { kind: "exit"; code: number; text: string } | { kind:
 const sleep = (ms: number): Promise<"late"> => new Promise((r) => setTimeout(() => r("late"), ms));
 
 /** The output is only its end past OUTPUT_MAX; background children still holding the pipe are killed, or the call would never return. */
-export async function shell(script: string, cwd: string, limitMs: number): Promise<ShellResult> {
-  const child = await shellCommand(script, cwd, ["ignore", "pipe", "ignore"]);
+export async function shell(script: string, cwd: string, limitMs: number, signedIn = true): Promise<ShellResult> {
+  const child = await shellCommand(script, cwd, ["ignore", "pipe", "ignore"], signedIn);
   const out = child.stdout;
   const tail = new Tail();
   const outDone = new Promise<"done">((resolve) => {

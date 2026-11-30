@@ -6,6 +6,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Fixed
+- **A chat commanded from someone else's PC has the same limits on every CLI and device.** When this PC's app sign-ins
+  are off for such a chat, they're now off wherever it runs: with Claude, Codex or OpenCode, on this PC or on an SSH
+  device, and in the commands and servers Hub runs for it. It gets none of Hub's apps (connected or not) and not the
+  user's own Discord server. Its other servers stay, and on an SSH device its agent is told the apps are off. This
+  PC's own chats are unchanged. The same on Linux, macOS and Windows.
 - **Persons: someone saved by Discord username gets their chat, and Add person keeps their socials (PC and phone).**
   Saving a username now finds its user ID at once (exact match only, the section's Discord first; up to 4 s, and the
   person is saved either way). Found later, on connecting or after a friend request or DM, the ID is added without

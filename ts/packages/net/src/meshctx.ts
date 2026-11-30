@@ -409,13 +409,15 @@ export function saveGuests(kv: Kv, guests: ReadonlyMap<number, Guest>): void {
 }
 
 /** Told to a guest turn's agent: whose chat it is and what that means here. */
-export function guestNote(g: Guest, me: string, signedIn: boolean): string {
+export function guestNote(g: Guest, me: string, signedIn: boolean, remote = false): string {
   const who = g.owner === "" ? `the person at '${g.name}'` : `${g.owner} (at '${g.name}')`;
   let s = `This chat is commanded from another PC of the user's Hub mesh: you work for ${who}, not for the owner of '${me}', the PC you run on. `;
   if (g.off) s += `'${g.name}' sent no user instructions or memory, so none are loaded; '${me}'s own aren't either. `;
   else s += `The user instructions, auto-memory and settings loaded are theirs, sent by Hub from '${g.name}'; memory you save goes back there. `;
   s += `'${me}' only lends its compute, files and tools: paths are '${me}' paths.`;
-  if (!signedIn) s += ` '${me}'s GitHub and app sign-ins belong to its owner, so they are off in this chat (gh is signed out).`;
+  // On an SSH device gh is that device's own: only what comes from this PC is off.
+  if (!signedIn && remote) s += ` '${me}'s app sign-ins belong to its owner, so its apps, and its GitHub login in commands run on it, are off in this chat.`;
+  else if (!signedIn) s += ` '${me}'s GitHub and app sign-ins belong to its owner, so they are off in this chat (gh is signed out).`;
   return s;
 }
 
@@ -714,12 +716,12 @@ export function guestOf(guests: ReadonlyMap<number, Guest>, chat: { id: number; 
   return guests.get(chat.id) ?? (chat.parent === null ? null : (guests.get(chat.parent) ?? null));
 }
 
-/** The guest part of a turn's context (`remote`: it runs on an SSH device): the note, the overlay and whether this PC's sign-ins stay on. */
-export function guestTurn(a: { env: Pick<CtxEnv, "dataDir">; guest: Guest; me: string; hostGithub: string; remote: boolean; note: string }): { note: string; overlay: string | null; signedIn: boolean } {
+/** The guest part of a turn's context (`remote`: it runs on an SSH device, with no overlay): that it is one, the note, the overlay and whether this PC's sign-ins stay on (wherever it runs). */
+export function guestTurn(a: { env: Pick<CtxEnv, "dataDir">; guest: Guest; me: string; hostGithub: string; remote: boolean; note: string }): { guest: true; note: string; overlay: string | null; signedIn: boolean } {
   const g = a.guest;
   const same = g.github !== "" && g.github.toLowerCase() === a.hostGithub.toLowerCase();
-  const note = `${guestNote(g, a.me, same || a.remote)}\n\n${a.note}`.trim();
-  return a.remote ? { note, overlay: null, signedIn: false } : { note, overlay: overlay(a.env, g.peer), signedIn: same };
+  const note = `${guestNote(g, a.me, same, a.remote)}\n\n${a.note}`.trim();
+  return { guest: true, note, overlay: a.remote ? null : overlay(a.env, g.peer), signedIn: same };
 }
 
 /** `PATCH /v1/people` hooks: what the body can ask beyond the kv writes. */

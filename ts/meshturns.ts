@@ -29,7 +29,7 @@ export class MeshTurns {
 
   context(chat: Chat, remote: boolean): agent.Context {
     const pcs = this.h.pcs();
-    const c: agent.Context = { overlay: null, signedIn: false, note: peopleNote(pcs), machines: null };
+    const c: agent.Context = { overlay: null, guest: false, signedIn: false, note: peopleNote(pcs), machines: null };
     const guest = guestOf(this.guests, chat);
     if (pcs.length > 1) {
       c.machines = {
