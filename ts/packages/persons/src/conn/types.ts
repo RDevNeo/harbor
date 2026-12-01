@@ -4,7 +4,6 @@
 // Discord's is one account however many sections use it, on Discord Host on the MacBook (discord.ts).
 import type { HostClient, HostMe } from "@harbor/connections";
 import type { DeleteMode } from "../model/deleteMsg.ts";
-import type { TrashedEmail } from "./gmail-core.ts";
 import type { ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, OutgoingFile, SectionId, SendResult } from "../model/types.ts";
 
 export interface ConnMeta {
@@ -71,8 +70,6 @@ export interface Connection extends ConnMeta {
   /** Deletes one of the chat's messages on the platform (model/deleteMsg.ts says which way each can go) and from the
    *  connection's own cache, so it doesn't come back with the next page. Never throws: a refusal says why. */
   deleteMessage?(peer: string, messageId: string, mode: DeleteMode): Promise<{ ok: boolean; error?: string }>;
-  /** Gmail: the sent emails trashed from Hub. They left their chats, but they were sent. */
-  trashed?(): readonly TrashedEmail[];
   typing?(peer: string, on: boolean): Promise<unknown>;
   /** Follow their typing / presence closely while their chat is open. */
   watch?(peer: string): Promise<unknown>;

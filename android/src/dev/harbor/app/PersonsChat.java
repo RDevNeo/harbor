@@ -1458,7 +1458,7 @@ final class PersonsChat {
     // ---- menus ----
 
     /** A message's long-press menu (Person Hub's, as the PC's menus.ts): Reply · Forward to AI · Open Site Request |
-     *  Copy text | Mark as unread | Delete (red, when the PC says how: `del`). Open Site Request where the person panel has site requests (SpokPay people and store
+     *  Copy text | Mark as unread. Open Site Request where the person panel has site requests (SpokPay people and store
      *  owners, SpokPay connected), from the chat's `siteRequests`. */
     private void menu(JSONObject m) {
         String text = PersonsUi.s(m, "text");
@@ -1488,49 +1488,7 @@ final class PersonsChat {
         if (!text.isEmpty()) items.add(Ds.item(Ui.I_COPY, "Copy text", () -> Ui.copy(a, PersonsEmoji.plain(text))));
         items.add(Ds.sep());
         if (!mine) items.add(Ds.item(Ui.I_MAIL_WARNING, "Mark as unread", () -> markUnread(id)));
-        items.add(Ds.sep());
-        String del = PersonsUi.s(m, "del");
-        if (!del.isEmpty()) items.add(Ds.danger(Ui.I_TRASH, "me".equals(del) ? "Delete for me" : "Delete message", () -> confirmDelete(m, del)));
         Ds.menu(a, items);
-    }
-
-    /** Delete, asked first (the PC's words: menus.ts deleteWords). Out of the chat once the platform took it; else
-     *  it stays and a dialog says why. */
-    private void confirmDelete(JSONObject m, String del) {
-        String id = PersonsUi.s(m, "id");
-        JSONObject ch = m.optJSONObject("channel");
-        boolean wa = ch != null && "whatsapp".equals(PersonsUi.s(ch, "kind"));
-        boolean trash = "trash".equals(del), me = "me".equals(del);
-        String title = trash ? "Move this email to Trash?" : me ? "Delete this message for you?" : "Delete this message?";
-        String text = trash ? "It moves to your Gmail Trash, and Gmail removes it after 30 days. This doesn't unsend it: the recipient still has it."
-                : me ? "It goes from this chat in WhatsApp on all your devices. They still have it."
-                : wa ? "It's deleted for everyone in WhatsApp: they see \u201cThis message was deleted\u201d."
-                : "It's deleted in Discord for both of you. This can't be undone.";
-        String done = trash ? "Moved to your Gmail Trash. The recipient still has it." : me ? "Deleted for you" : "Message deleted";
-        Ui.dialog(a).setTitle(title).setMessage(text)
-                .setPositiveButton(trash ? "Move to Trash" : me ? "Delete for me" : "Delete", (d, w) -> {
-                    if (p.hub == null) { Ui.toast(a, "It wasn't deleted: your PC isn't connected."); return; }
-                    JSONObject b = PersonsUi.put(new JSONObject(), "section", section);
-                    PersonsUi.put(b, "account", acctId());
-                    PersonsUi.put(b, "messageId", id);
-                    String path = base() + "/delete";
-                    Ui.bg(a, () -> p.hub.call("POST", path, b), r -> {
-                        if (!r.optBoolean("ok")) {
-                            Ui.dialog(a).setTitle("It wasn't deleted").setMessage(r.optString("error", "Try again.")).setPositiveButton("OK", null).show();
-                            return;
-                        }
-                        Ui.toast(a, done);
-                        if (closed) return;
-                        // (an older page's too: a reload only replaces the newest page)
-                        msgs.removeIf(x -> id.equals(PersonsUi.s(x, "id")));
-                        if (replyTo != null && id.equals(PersonsUi.s(replyTo, "id"))) replyTo = null;
-                        if (forwarded != null && id.equals(PersonsUi.s(forwarded, "id"))) forwarded = null;
-                        render();
-                        composer();
-                        load(false);
-                    });
-                })
-                .setNegativeButton("Cancel", null).show();
     }
 
     private void markUnread(String id) {

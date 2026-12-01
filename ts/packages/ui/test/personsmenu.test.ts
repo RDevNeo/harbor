@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { aiMenu, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, spokpayFields, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
@@ -78,21 +76,6 @@ describe("a message's Delete (its `del`, from the engine's model/deleteMsg.ts)",
     expect(deleteWords("whatsapp", "everyone").text).toContain("for everyone");
     expect(deleteWords("whatsapp", "me")).toMatchObject({ label: "Delete for me", ok: "Delete for me" });
     expect(deleteWords("discord", "everyone").text).toContain("Discord");
-    expect([deleteWords("discord", "everyone").done, deleteWords("whatsapp", "me").done]).toEqual(["Message deleted", "Deleted for you"]);
-  });
-  test("a sent email: Delete message, last and red; its words say Trash and that the recipient still has it", () => {
-    expect(labels({ fromMe: true, del: "trash", kind: "gmail" }).slice(-2)).toEqual(["|", "Delete message"]);
-    expect(messageMenu({ ...base, fromMe: true, del: "trash", kind: "gmail" }).at(-1)).toMatchObject({ action: "delete", icon: "TRASH", danger: true });
-    const w = deleteWords("gmail", "trash");
-    expect(w.text).toContain("30 days");
-    for (const t of [w.text, w.done]) {
-      expect(t).toContain("Gmail Trash");
-      expect(t).toContain("recipient still has it");
-    }
-    expect(Object.values(w).join(" ")).not.toMatch(/everyone|Discord|WhatsApp/);
-    // the phone's are the same
-    const java = readFileSync(join(import.meta.dir, "../../../../android/src/dev/harbor/app/PersonsChat.java"), "utf8");
-    for (const t of [w.title, w.text, w.ok, w.done]) expect(java).toContain(`"${t}"`);
   });
 });
 

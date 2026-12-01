@@ -86,9 +86,8 @@ has it, the API's header leaves it out), except for requests Hub opened (the pro
                          thumb: { src, w, h }|null, media: { src, w, h, play }|null }],   // model/embeds.ts; `play`: a video that opens at `url`
                hideText: bool,   // `text` is only the link of the one picture or GIF in `files`
                preview: bool,    // its link has no preview yet: POST …/previews once it's on screen
-               del: "everyone"|"me"|"trash"|null,   // Delete message (model/deleteMsg.ts): Discord your own; WhatsApp your own
-                                            // for everyone (~60 h), else and theirs for me; Gmail the emails you
-                                            // sent, into your Trash (the recipient keeps theirs); null: none
+               del: "everyone"|"me"|null,   // Delete message (model/deleteMsg.ts): Discord your own; WhatsApp your own
+                                            // for everyone (~60 h), else and theirs for me; null: none
                ai: false }] ,
   ai: [{ id, role: "user"|"assistant", text, at, streaming?,
          parts?, forwarded? }],   // the Person AI chat for this person+section; an answer's `parts` (aiparts.ts):
@@ -126,7 +125,7 @@ no cookies) and the chat changes when a preview comes. What was found, or that t
 A card's picture; a link's direct picture or video, answering as `file` does (both under safeget.ts's rules).
 ## POST /v1/persons/chat/{personId}/delete  { section, account?, messageId } → `{ ok, error? }`
 Deletes the message on its platform the way its `del` says (Discord: `discord_delete` on Discord Host, paced, in the DM
-with them only; WhatsApp: a revoke, or Delete for me; Gmail: that one email into the mailbox's Trash, never its thread), then it's gone from the chat. Ask the user first.
+with them only; WhatsApp: a revoke, or Delete for me), then it's gone from the chat. Ask the user first.
 ## POST /v1/persons/chat/{personId}/read  { section, account? }  → `{ ok }`
 ## POST /v1/persons/chat/{personId}/typing { section, account?, on } → `{ ok }`
 ## POST /v1/persons/chat/{personId}/ai  { section, account?, text, forward?: <message id>, paths?: [file on this PC] } → `{ ok, chat: <hub chat id> }`

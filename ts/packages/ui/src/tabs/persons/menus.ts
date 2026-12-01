@@ -45,27 +45,18 @@ export interface MsgMenuIn {
   kind?: string;
 }
 
-/** "everyone": gone on both sides; "me": WhatsApp's Delete for me; "trash": a sent email, into Gmail's Trash. */
-export type DeleteMode = "everyone" | "me" | "trash";
+/** "everyone": gone on both sides; "me": WhatsApp's Delete for me. */
+export type DeleteMode = "everyone" | "me";
 
-/** Delete's entry, its confirm dialog and its toast, for each way it can go (PersonsChat.java has the same words). */
-export function deleteWords(kind: string, mode: DeleteMode): { label: string; title: string; text: string; ok: string; done: string } {
-  if (mode === "trash")
-    return {
-      label: "Delete message",
-      title: "Move this email to Trash?",
-      text: "It moves to your Gmail Trash, and Gmail removes it after 30 days. This doesn't unsend it: the recipient still has it.",
-      ok: "Move to Trash",
-      done: "Moved to your Gmail Trash. The recipient still has it.",
-    };
+/** Delete's entry and its confirm dialog, for each way it can go. */
+export function deleteWords(kind: string, mode: DeleteMode): { label: string; title: string; text: string; ok: string } {
   const app = kind === "whatsapp" ? "WhatsApp" : "Discord";
-  if (mode === "me") return { label: "Delete for me", title: "Delete this message for you?", text: `It goes from this chat in ${app} on all your devices. They still have it.`, ok: "Delete for me", done: "Deleted for you" };
+  if (mode === "me") return { label: "Delete for me", title: "Delete this message for you?", text: `It goes from this chat in ${app} on all your devices. They still have it.`, ok: "Delete for me" };
   return {
     label: "Delete message",
     title: "Delete this message?",
     text: kind === "whatsapp" ? "It's deleted for everyone in WhatsApp: they see “This message was deleted”." : "It's deleted in Discord for both of you. This can't be undone.",
     ok: "Delete",
-    done: "Message deleted",
   };
 }
 

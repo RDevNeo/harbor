@@ -2984,12 +2984,9 @@ class PersonsTab {
       const c = this.chat;
       if (c && this.ui.open === open) {
         this.chat = { ...c, messages: c.messages.filter((x) => x.id !== id) };
-        // the composer keeps its words, not a quote of what's gone
-        if (this.replyTo?.id === id) this.replyTo = null;
-        if (this.forwarded?.id === id) this.forwarded = null;
         this.render();
       }
-      this.setToast(w.done);
+      this.setToast(m.del === "me" ? "Deleted for you" : "Message deleted");
     });
   }
 
