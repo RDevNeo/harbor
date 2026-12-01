@@ -1310,7 +1310,7 @@ public class Collector extends Base {
             for (int i = 0; every != null && i < every.length(); i++) if (every.optJSONObject(i) != null && sel.equals(listOf(every.optJSONObject(i)))) total++;
             String none = "restricted".equals(sel) ? "Nobody restricted. Restrict a lead (or Reject it in its detail) to keep it out of Available; it stays remembered, so no run collects it again."
                     : "approved".equals(sel) ? "Nobody approved. Open a lead and tap Approve: approved leads leave Available and stay remembered, so no run collects them again."
-                    : "sent".equals(sel) ? "Nobody written to yet. Once a message to a lead goes out (Send message, or from Persons) by email, WhatsApp, Discord or Instagram, it moves here. A failed send doesn't."
+                    : "sent".equals(sel) ? "Nobody written to yet. Send a lead a message (Send message, or from Persons) by email, WhatsApp, Discord or Instagram, and it moves here. One that fails moves it too, marked not sent."
                     : "No leads yet. Collect some from the Collector view.";
             empty = total == 0 ? none : !f.isEmpty() ? "Nobody matches “" + filter.getText().toString().trim() + "”." : "Nobody here on the platforms picked.";
         }
@@ -1585,7 +1585,7 @@ public class Collector extends Base {
             String sl = r.optString("sentLine", ""), al = r.optString("approvedLine", ""), ato = r.optString("approvedTo", "");
             boolean sentLine = "sent".equals(sel) && !sl.isEmpty(), apprLine = "approved".equals(sel) && !al.isEmpty();
             email.setVisibility(sentLine || apprLine ? View.VISIBLE : View.GONE);
-            if (sentLine) email.setText("Sent · " + sl);
+            if (sentLine) email.setText(r.optBoolean("sentFailed") ? sl : "Sent · " + sl);
             else if (apprLine) email.setText(ato.isEmpty() ? al : "Approved · " + al);
             String pn = r.optString("partner", "");
             boolean found = "found".equals(r.optString("partnerTone"));

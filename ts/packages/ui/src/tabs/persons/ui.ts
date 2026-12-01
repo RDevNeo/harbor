@@ -3003,7 +3003,7 @@ class PersonsTab {
       // nobody knows whether it went: sending it again is the user's call, asked first
       const unsure = !!c.outgoing.find((o) => o.key === key)?.unsure;
       this.showEntries(x, y, [
-        { ...retry!, run: () => (unsure ? this.confirm("Send it again?", "It may have been sent already. Check the chat in Discord first.", "Send again", async () => again()) : again()) },
+        { ...retry!, run: () => (unsure ? this.confirm("Send it again?", "It may have been sent already. Check the chat first.", "Send again", async () => again()) : again()) },
         { ...dismiss!, run: () => void this.api("POST", `chat/${encodeURIComponent(open.id)}/retry`, { section: open.section, account: c.account?.id, key, dismiss: true }) },
       ]);
       return;

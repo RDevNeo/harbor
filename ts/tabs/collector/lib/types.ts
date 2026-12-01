@@ -26,12 +26,34 @@ export interface CreatorLink {
   source?: string;
 }
 
+/** A message Send message couldn't send, as it was written: the composer opens on it again. */
+export interface Unsent {
+  channel: string;
+  /** The channel's kind ("discord"), when that connection is gone. */
+  via: string;
+  to: string;
+  subject: string;
+  text: string;
+  template: string;
+  place: string;
+  /** It may have gone (and isn't in their chat in Persons). */
+  unsure?: boolean;
+}
+
+/** The last message to a lead from Send message (sent, or tried and failed) or Persons (only ones that went): what puts
+ *  them in Sent. One that went is never replaced by a failed try; the next one that goes replaces either. */
 export interface Contacted {
   at: string;
+  /** Why it wasn't sent (a failed try); absent when it went. */
+  error?: string;
+  /** The failed try may have gone. */
+  unsure?: boolean;
+  /** A failed try's message (not one that may have gone and is in their chat), also kept beside an earlier message that went. */
+  unsent?: Unsent;
   /** "gmail", "whatsapp", "discord", "instagram". */
   via: string;
   to: string;
-  /** The person it made (or joined) in Persons. */
+  /** The person it made (or joined) in Persons; null for a failed try that couldn't (Persons wasn't up). */
   person: string | null;
   /** Where in Persons: "creators" (also when absent), "spokpay", "neobux", "personal" or "store:<id>"; and its name then. */
   place?: string;
@@ -365,7 +387,7 @@ export function exportRecord(c: CreatorRecord): Record<string, unknown> {
 }
 
 /** Which list a lead is in: Restricted, Approved, else Available. */
-/** The list a lead is in: Restricted (kept out), else Sent (a message reached them, from Collector or Persons), else
+/** The list a lead is in: Restricted (kept out), else Sent (written to: a message that went, from Collector or Persons, or a try from Collector that failed), else
  *  Approved, else Available. */
 export function listOf(c: CreatorRecord): "available" | "approved" | "restricted" | "sent" {
   return c.restricted ? "restricted" : c.contacted ? "sent" : c.approved ? "approved" : "available";

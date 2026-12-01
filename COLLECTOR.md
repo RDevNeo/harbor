@@ -18,9 +18,9 @@ Six views, picked in the sidebar (the phone: the drawer's rows):
   which Persons list Approve put them in and the day, as Sent shows its channel ("Neobux · 27 Nov 2026", "Creators ·
   …"; "Approved · …" for one approved before Approve added to Persons; the phone: "Approved · Neobux · …"), in the
   followers' place. Their detail has no review bar (they're reviewed).
-- **Sent**: leads a message actually went out to, by email, WhatsApp, Discord or Instagram: from Collector's Send
-  message, or typed in Persons to the person a lead is (matched by the address it went to, else their profiles;
-  Persons tells Collector only of sends that went, `PersonsService.onSent`, so a failed send moves nobody). Newest sent
+- **Sent**: leads written to, by email, WhatsApp, Discord or Instagram: from Collector's Send message (also when it
+  failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
+  profiles; Persons tells Collector only of sends that went, `PersonsService.onSent`). Newest sent
   first (Sort doesn't apply there), each card with the channel and the day ("Email · 27 Nov 2026"; the phone: "Sent ·
   Email · …"). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
   every lead is never collected again; the people in Persons places Collector sent to are skipped by runs too.
@@ -197,6 +197,17 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   detail on to the lead that was after it in its list (the one right after, though the lead sent to has just left
   Available or Approved for Sent: `leadAfterSend`), or closes it after the last one; a detail not opened from a list
   stays on the lead (the phone: the same, back to the list at its end).
+- **A send that fails** (paced, refused, signed out, not found, 30 emails a day reached, an account Collector wasn't
+  given) sends nothing past any of those rules, and still moves the lead to Sent ("Discord · not sent · 1 Dec 2026";
+  "may not have been sent" when nobody knows; the detail says why, over Send message) and makes or joins the person in
+  the place picked. The message waits in their chat as a failed one (Retry, Dismiss; `PersonsService.holdFailed` when
+  it couldn't even be tried; kept through a restart in Persons' `outgoing.json`, except ones with files); someone whose
+  username wasn't found is there by it, with no id. It's also kept on the lead (`contacted.unsent`): Send message opens
+  on it again, except one that may have gone and is in their chat (the composer then says so). Trying the same message
+  again replaces the failed one in the chat. A later send that goes, from either place, clears it all; a failure never
+  replaces a message that went. Only a mistake in the form (nothing in To, a bad address, an empty message, a place or
+  channel that's gone, a message sent moments ago) keeps the composer open and changes nothing. `POST send` answers
+  200 `{ok: false, recorded: true, error, notice}` to a client that sends `recorded: true`, a 409 to an older one.
 - **To opens on the lead's own contact** (`composeChannel` in engine.ts): the channel picked last when the lead has
   someone valid there; else their best way of contact that can send, in the card's order (Reach first), with its value
   in To (a Discord contact found as a username counts: Send passes it to Persons, which finds its user ID among

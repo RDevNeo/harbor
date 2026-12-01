@@ -671,7 +671,7 @@ describe("collector", () => {
     await c.settled();
     expect(keysAsked).toEqual(["store:robux"]);
   });
-  it("Sent: a send that went out moves the lead there (newest first); a failed one doesn't; Persons' sends count too", async () => {
+  it("Sent: a send moves the lead there (newest first), one that failed marked not sent until one goes; Persons' sends count too", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     let fail = false;
     let hear: ((e: SentEvent) => void) | null = null;
@@ -691,8 +691,11 @@ describe("collector", () => {
     const call = caller(c);
     type V = { counts: { available: number; sent: number }; creators: { id: string; sent: boolean; sentLine: string; sentAt: string }[] };
     fail = true;
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi" }))!.status).toBe(409);
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "" }))!.status).toBe(409);
     expect(listOf(c.data.creators[0]!)).toBe("available");
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", recorded: true }))!).toMatchObject({ status: 200, body: { ok: false, recorded: true, error: "Gmail said no" } });
+    expect(listOf(c.data.creators[0]!)).toBe("sent");
+    expect(((await call("GET", ""))!.body as V).creators.find((x) => x.id === "youtube:UC1")!.sentLine).toMatch(/^Email · not sent · \d+ [A-Z][a-z]{2} \d{4}$/);
     fail = false;
     expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi" }))!.status).toBe(200);
     expect(listOf(c.data.creators[0]!)).toBe("sent");
@@ -904,10 +907,14 @@ describe("collector", () => {
     const ig = await bridge.send({ rec: rec({ platform: "instagram", platform_id: "4455", name: "Bia", handle: "@bia" }), channel: "ci", to: "@Bia", subject: "", text: "Oi" });
     expect(ig).toMatchObject({ ok: true, created: true });
     expect(people[1]).toMatchObject({ instagram: "4455", instagramUsername: "Bia" });
-    // someone else's handle is looked up through Persons' Instagram; not found: no send, nobody made
+    // someone else's handle is looked up through Persons' Instagram; not found: no send, and they're here by the
+    // username, with no id; another try joins them
     const miss = await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC2", name: "Cy" }), channel: "ci", to: "@cy", subject: "", text: "Oi" });
-    expect(miss.ok).toBe(false);
-    expect([people.length, sends.map((x) => x[2])]).toEqual([2, ["123456789012345678", "4455"]]);
+    expect(miss).toMatchObject({ ok: false, created: true, held: false });
+    expect(people[2]).toMatchObject({ name: "Cy", instagramUsername: "cy", listIds: ["creators"] });
+    expect(people[2]!.instagram).toBeUndefined();
+    expect(await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC2", name: "Cy" }), channel: "ci", to: "@CY", subject: "", text: "Oi" })).toMatchObject({ ok: false, person: people[2]!.id, created: false });
+    expect([people.length, sends.map((x) => x[2])]).toEqual([3, ["123456789012345678", "4455"]]);
   });
   it("Send to a store or SpokPay puts the person there (the list made when missing); never-twice covers those places", async () => {
     type P = { id: string; name: string; discordId: string; email?: string; listIds: string[]; storeIds: string[]; socials?: string[] };

@@ -376,7 +376,7 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
   const matched = q ? shown.filter((c) => [c.name, c.handle, c.email, c.platform, c.short, ...(c.contacts ?? []).map((x) => x.value), ...(c.partners ?? [])].some((x) => x.toLowerCase().includes(q))) : shown;
   // Sent: the newest sent first (Sort doesn't apply there)
   const rows = page === "sent" ? [...matched].sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? "")) : sortRows(matched, v.settings.sort ?? "followers-desc");
-  const none: [string, string] = ({ restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): once it goes out by email, WhatsApp, Discord or Instagram, the lead moves here. A failed send doesn't."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "sent" | "restricted", [string, string]>)[page];
+  const none: [string, string] = ({ restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): by email, WhatsApp, Discord or Instagram, and the lead moves here. One that fails moves it too, marked not sent."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "sent" | "restricted", [string, string]>)[page];
   const emptyTitle = all.length === 0 ? none[0] : "No match";
   const which = LIST_PLATFORMS.filter((p) => only.includes(p.key)).map((p) => p.label).join(" or ");
   const emptyDesc = all.length === 0 ? none[1] : q ? `Nobody matches “${filter.trim()}”${only.length ? ` on ${which}` : ""}.` : `Nobody here on ${which}.`;
@@ -859,7 +859,8 @@ export function createCollectorUi(): TabUi {
     }
     const st = reachState(d, reachKind, b.d_reach_text);
     set("d_reach_hint", st.hint);
-    set("d_reach_error", reachErr || st.error);
+    // (a failed try's why shows there too, over Send message)
+    set("d_reach_error", reachErr || st.error || (d.sentFailed ? d.contacted : ""));
     set("d_reach_can_save", st.canSave);
     set("d_reach_saved", !!d.reach);
     set("d_reach_busy", reachBusy);
@@ -1158,14 +1159,16 @@ export function createCollectorUi(): TabUi {
       sendBusy = true;
       sendError = "";
       render();
-      void call("POST", "v1/collector/send", { id: c.id, channel: c.channel, to: b.s_to.trim(), subject: b.s_subject.trim(), text: b.s_text, template: c.template, place: c.place ?? "creators" })
-        .then(async () => {
+      void call("POST", "v1/collector/send", { id: c.id, channel: c.channel, to: b.s_to.trim(), subject: b.s_subject.trim(), text: b.s_text, template: c.template, place: c.place ?? "creators", recorded: true })
+        .then(async (r) => {
           sendOpen = false;
           sendConfirm = false;
-          ctx?.toast(`Sent to ${c.name}. They're in Persons › ${c.placeLabel ?? "Creators"}.`);
+          // sent, or a failure that moved the lead to Sent all the same: the engine says which
+          const { ok, notice, error } = r as { ok: boolean; notice?: string; error?: string };
+          ctx?.toast(notice ?? (ok ? `Sent to ${c.name}.` : `Not sent: ${error ?? ""}`));
           await load();
           if (!detailOpen || detail?.id !== c.id) return;
-          // Sent from the detail: on to the lead that was after this one in its list (this one may have just left it
+          // Sent (or tried) from the detail: on to the lead that was after this one in its list (this one may have just left it
           // for Sent), the list again at its end; a detail not opened from a list stays, up to date.
           const v = view;
           const next = v ? leadAfterSend(queue, c.id, leadsOf(v, page, b.filter ?? "", historyRun).rows.map((r) => r.id)) : null;

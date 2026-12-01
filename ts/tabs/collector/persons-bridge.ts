@@ -1,13 +1,14 @@
 // Collector ↔ Persons › Creators, in-process: who's already there (so a run never collects them again), the channels a
 // creator can be written on (every connection of Persons › Creators: Gmail, WhatsApp, Discord, Instagram), the CRM's
 // guards (30 new emails a day, no double sends, "already emailed"), and Send: the creator becomes (or joins) a person in
-// Creators, with their picture, profiles, links and the address it went to, and the message goes out through Persons,
-// so it's in that chat. Persons is the only sender: nothing here talks to Gmail, WhatsApp, Discord or Instagram itself.
+// the place picked, with their picture, profiles, links and the address it goes to, and the message goes out through
+// Persons, so it's in that chat; one that fails leaves them there too, the failed message in their chat to retry. Persons is the only sender: nothing here talks to Gmail, WhatsApp, Discord or Instagram itself.
 import type { PersonsService } from "../../packages/persons/src/index.ts";
-import { allPeers, isInstagramId, normWhatsApp, phoneVariants, SECTION_LABEL, serves } from "../../packages/persons/src/model/accounts.ts";
-import { DEFAULT_LISTS, joinScope, socialPhotoKey } from "../../packages/persons/src/model/data.ts";
+import type { Outgoing } from "../../packages/persons/src/service.ts";
+import { allPeers, facets, isInstagramId, normWhatsApp, phoneVariants, SECTION_LABEL, serves } from "../../packages/persons/src/model/accounts.ts";
+import { cleanUsername, DEFAULT_LISTS, joinScope, sameUsername, socialPhotoKey } from "../../packages/persons/src/model/data.ts";
 import { LIST_SECTIONS, parsePlace, type Place } from "../../packages/persons/src/model/move.ts";
-import type { Message, Person, SectionId } from "../../packages/persons/src/model/types.ts";
+import type { Message, Person, SectionId, SendResult } from "../../packages/persons/src/model/types.ts";
 import { resolveContact } from "../../packages/persons/src/model/personal.ts";
 import { normalizeSocials } from "../../packages/persons/src/socials.ts";
 import { personKeys } from "./lib/identity.ts";
@@ -83,11 +84,19 @@ export interface SendInput {
   place?: string;
   subject: string;
   text: string;
+  /** Why it mustn't be sent (the daily limit): the person is made and the message waits in their chat, failed. */
+  refuse?: string;
 }
 
 export interface SendOutcome {
   ok: boolean;
   error?: string;
+  /** What was asked can't be tried at all (no such channel, the store is gone): nothing was changed anywhere. */
+  form?: boolean;
+  /** It may have gone. */
+  unsure?: boolean;
+  /** The failed message is in their chat in Persons, with Retry. */
+  held?: boolean;
   /** The person in Persons (the place sent to). */
   person?: string;
   created?: boolean;
@@ -102,6 +111,8 @@ export interface PersonsBridge {
   places(): PersonsPlace[];
   /** The connections that send for a section (its own, and those shared with it); none given: every one. */
   channels(section?: string): Channel[];
+  /** A connection that sends for the section but Collector wasn't given (Settings › Connections): never sent on. */
+  refused?(channel: string, section: SectionId): Channel | null;
   guard(channel: string, to: string, now?: number): Guard;
   send(i: SendInput): Promise<SendOutcome>;
   /** The review bar's Approve (Persons › Creators) or Neobux: the creator becomes (or joins) a person in that place
@@ -139,7 +150,33 @@ export function socialsOf(rec: CreatorRecord): string[] {
   return normalizeSocials(urls).slice(0, 12);
 }
 
-/** The person in Persons for this creator (by their email or number, else their profiles), joined to Creators with
+/** Whoever has this Discord or Instagram username here. `known`: the id is known (and nobody has it), so only someone
+ *  still waiting for theirs. */
+function named(people: Person[], kind: SendKind, username: string, known: boolean): Person | undefined {
+  if (kind === "discord")
+    return people.find((p) => (known ? !p.discordId && sameUsername(p.discordUsername, username) : facets(p).some((f) => sameUsername(f.discordUsername, username) || (f.identities ?? []).some((x) => x.kind === "discord" && sameUsername(x.username, username)))));
+  if (kind === "instagram") return people.find((p) => (known ? !p.instagram && sameUsername(p.instagramUsername, username) : facets(p).some((f) => sameUsername(f.instagramUsername, username))));
+  return undefined;
+}
+
+/** The id Persons already has for a Discord or Instagram username ("" none, or two different ones). No network. */
+function idOf(people: Person[], kind: "discord" | "instagram", username: string): string {
+  const ids = new Set<string>();
+  for (const f of people.flatMap(facets)) {
+    const id = kind === "discord" ? f.discordId : f.instagram;
+    if (id && sameUsername(kind === "discord" ? f.discordUsername : f.instagramUsername, username)) ids.add(id);
+    for (const x of f.identities ?? []) if (x.kind === kind && sameUsername(x.username, username)) ids.add(x.value);
+  }
+  return ids.size === 1 ? [...ids][0]! : "";
+}
+
+/** Said before another message to someone the last one may have reached. */
+export const MAYBE_WENT = "The last message may have gone: check their chat in Persons first.";
+
+/** Why a send failed, as shown: without Discord Host's words to an agent. */
+export const whyNot = (e: unknown): string => (e instanceof Error ? e.message : String(e ?? "")).replace(/\s*Tell the user instead of retrying\.?\s*$/, "").trim() || "Not sent.";
+
+/** The person in Persons for this creator (by their email, number, id or username, else their profiles), joined to Creators with
  *  what Collector knows filled in; or a new one in Creators. Send's way, used by Approve too. */
 function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to: string, username = "", placeWord = DEFAULT_PLACE): { person: Person; created: boolean } {
   const place: Place = parsePlace(placeWord) ?? { section: "creators" };
@@ -152,7 +189,7 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
   const people = s.data?.people ?? [];
   const socials = socialsOf(rec);
   const set = new Set(socials);
-  const found = (kind && to ? people.find((p) => allPeers(p, kind).includes(to)) : undefined) ?? people.find((p) => (p.socials ?? []).some((u) => set.has(u)));
+  const found = (kind && to ? people.find((p) => allPeers(p, kind).includes(to)) : undefined) ?? (kind ? named(people, kind, username, !!to) : undefined) ?? people.find((p) => (p.socials ?? []).some((u) => set.has(u)));
   const now = new Date().toISOString();
   // A send to WhatsApp made them with the number alone, as before; Approve (no channel) with both when known.
   const email = kind === "gmail" ? to : kind === null ? (rec.email ?? "").trim().toLowerCase() : "";
@@ -162,10 +199,11 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
       id: s.newId("p"),
       name: rec.name,
       discordId: kind === "discord" ? to : "",
-      ...(kind === "discord" && to && username ? { discordUsername: username } : {}),
+      ...(kind === "discord" && username ? { discordUsername: username } : {}),
       ...(email ? { email } : {}),
       ...(wa ? { whatsapp: wa } : {}),
-      ...(kind === "instagram" && to ? { instagram: to, ...(username ? { instagramUsername: username } : {}) } : {}),
+      ...(kind === "instagram" && to ? { instagram: to } : {}),
+      ...(kind === "instagram" && username ? { instagramUsername: username } : {}),
       storeIds: place.section === "stores" ? [place.store] : [],
       listIds: place.section === "stores" ? [] : [place.section],
       socials,
@@ -183,6 +221,9 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
     if (kind === "whatsapp" && to && !n.whatsapp) n = { ...n, whatsapp: to, updatedAt: now };
     if (kind === "discord" && to && !n.discordId) n = { ...n, discordId: to, ...(username && !n.discordUsername ? { discordUsername: username } : {}), updatedAt: now };
     if (kind === "instagram" && to && !n.instagram) n = { ...n, instagram: to, ...(username ? { instagramUsername: username } : {}), updatedAt: now };
+    // not looked up: the username alone, on someone with neither (Persons finds a Discord one's id by itself)
+    if (kind === "discord" && !to && username && !n.discordId && !n.discordUsername) n = { ...n, discordUsername: username, updatedAt: now };
+    if (kind === "instagram" && !to && username && !n.instagram && !n.instagramUsername) n = { ...n, instagramUsername: username, updatedAt: now };
     const merged = normalizeSocials([...(n.socials ?? []), ...socials]).slice(0, 12);
     if (merged.length !== (n.socials ?? []).length) n = { ...n, socials: merged, updatedAt: now };
     return n;
@@ -194,7 +235,7 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
 function peerKey(kind: string, to: string, people: Person[]): string {
   if (kind === "gmail") return to.trim().toLowerCase();
   if (kind === "whatsapp") return normWhatsApp(to);
-  if (kind === "discord") return to.trim().replace(/^@/, "");
+  if (kind === "discord") return /^\d{15,21}$/.test(cleanUsername(to)) ? cleanUsername(to) : idOf(people, "discord", to) || cleanUsername(to);
   const h = instagramHandle(to).toLowerCase();
   return people.find((p) => (p.instagramUsername ?? "").toLowerCase() === h)?.instagram ?? "";
 }
@@ -205,7 +246,7 @@ export const ALWAYS_KNOWN: readonly string[] = ["creators", "neobux"];
 export function livePersons(svc: () => PersonsService | null): PersonsBridge {
   const people = (): Person[] => svc()?.data?.people ?? [];
   return {
-    up: () => !!svc(),
+    up: () => !!svc()?.data,
     places: () => {
       const d = svc()?.data;
       if (!d) return [{ value: "creators", label: "Creators", section: "creators" }];
@@ -273,67 +314,113 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
         .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind) || Number(b.own) - Number(a.own))
         .map(({ own: _, ...c }) => c);
     },
+    refused: (channel, section) => {
+      const s = svc();
+      const v = s?.view(channel);
+      if (!s || !v || !serves(v, section) || !(SEND_KINDS as readonly string[]).includes(v.kind) || collectorAllows(chosenBy(s, v.kind), v.id)) return null;
+      return { id: v.id, kind: v.kind as SendKind, label: SEND_LABEL[v.kind as SendKind], account: null, connected: v.connected, conn: v.label };
+    },
     guard: (channel, to, now = Date.now()) => {
       const v = svc()?.view(channel);
       if (!v) return { sentToday: 0, limit: DAILY_LIMIT, already: null, justSent: false };
       let sentToday = 0;
       if (v.kind === "gmail") for (const c of Object.values(v.convos)) for (const m of c.messages) if (isNewEmail(m) && now - at(m) < DAY_MS) sentToday++;
-      const theirs = v.convos[peerKey(v.kind, to, people())]?.messages ?? [];
+      const peer = peerKey(v.kind, to, people());
+      const theirs = v.convos[peer]?.messages ?? [];
       let last: Message | undefined;
       for (const m of theirs) if ((v.kind === "gmail" ? isNewEmail(m) : m.fromMe) && (!last || at(m) > at(last))) last = m;
-      const already = last ? `You ${v.kind === "gmail" ? "emailed them" : `wrote to them on ${SEND_APP[v.kind as SendKind] ?? v.kind}`} on ${new Date(at(last)).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}${last.subject ? `: “${last.subject}”` : ""}.` : null;
+      const wrote = last ? `You ${v.kind === "gmail" ? "emailed them" : `wrote to them on ${SEND_APP[v.kind as SendKind] ?? v.kind}`} on ${new Date(at(last)).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}${last.subject ? `: “${last.subject}”` : ""}.` : null;
+      // one that may have gone (not a failed one that surely didn't)
+      const maybe = (v.outgoing?.[peer] ?? []).some((o) => o.unsure) ? MAYBE_WENT : "";
+      const already = [maybe, wrote].filter(Boolean).join(" ") || null;
       const justSent = theirs.some((m) => m.fromMe && now - at(m) < REPEAT_GUARD_MS && now >= at(m));
       return { sentToday, limit: v.kind === "gmail" ? DAILY_LIMIT : 0, already, justSent };
     },
     send: async (i) => {
       const s = svc();
-      if (!s) return { ok: false, error: "Persons isn't up." };
+      if (!s?.data) return { ok: false, error: "Persons isn't up." };
       const v = s.view(i.channel);
       const placeWord = i.place && parsePlace(i.place) ? i.place : DEFAULT_PLACE;
       const section = placeSection(placeWord);
-      if (!v || !serves(v, section) || !(SEND_KINDS as readonly string[]).includes(v.kind)) return { ok: false, error: `That channel doesn't send for Persons › ${SECTION_LABEL[section]}.` };
-      // never an account Collector wasn't given (Settings › Connections), whatever asks for it
-      if (!collectorAllows(chosenBy(s, v.kind), v.id)) return { ok: false, error: `Collector doesn't use ${s.accountName(v.id) || v.label}: choose it in Settings › Connections, or send on another.` };
+      if (!v || !serves(v, section) || !(SEND_KINDS as readonly string[]).includes(v.kind)) return { ok: false, form: true, error: `That channel doesn't send for Persons › ${SECTION_LABEL[section]}.` };
+      if (placeWord.startsWith("store:") && !(s.data?.stores ?? []).some((x) => `store:${x.id}` === placeWord)) return { ok: false, form: true, error: "That store isn't in Persons any more." };
       const kind = v.kind as SendKind;
-      if (!v.connected) return { ok: false, error: `The ${v.label} isn't connected${v.state.error ? `: ${v.state.error}` : ` (Persons › ${SECTION_LABEL[v.section]} › Connections)`}.` };
-      if (placeWord.startsWith("store:") && !(s.data?.stores ?? []).some((x) => `store:${x.id}` === placeWord)) return { ok: false, error: "That store isn't in Persons any more." };
-      // who they are on that channel: the address or number as typed; an Instagram handle is looked up for its id
+      // why it can't be tried: never an account Collector wasn't given (Settings › Connections), whatever asks for it
+      let refuse = i.refuse ?? "";
+      if (!collectorAllows(chosenBy(s, v.kind), v.id)) refuse = `Collector doesn't use ${s.accountName(v.id) || v.label}: choose it in Settings › Connections, or send on another.`;
+      else if (!v.connected) refuse = `The ${v.label} isn't connected${v.state.error ? `: ${v.state.error}` : ` (Persons › ${SECTION_LABEL[v.section]} › Connections)`}.`;
+      // who they are on that channel: the address or number as typed; a username is looked up for its id (never on an
+      // account it can't go on). One that couldn't be: the id Persons has for it, else none, never a made-up one.
       let to = "";
       let username = "";
+      const look = async (): Promise<void> => {
+        if (kind !== "discord" && kind !== "instagram") return;
+        try {
+          if (!refuse) {
+            const r = await resolveContact(kind, username, (q) => s.lookup(v.id, q));
+            to = r.id;
+            if (kind === "discord") username = r.username;
+          }
+        } catch (e) {
+          refuse = whyNot(e);
+        }
+        to ||= idOf(people(), kind, username);
+        if (!to && !refuse) refuse = "Their account wasn't found.";
+      };
       if (kind === "gmail") to = i.to.trim().toLowerCase();
       else if (kind === "whatsapp") to = normWhatsApp(i.to);
       else if (kind === "discord") {
         // a user ID as typed; a username is found among whom that Discord account already knows
-        const t = i.to.trim().replace(/^@/, "");
+        const t = cleanUsername(i.to);
         if (/^\d{15,21}$/.test(t)) to = t;
-        else
-          try {
-            const r = await resolveContact("discord", t, (q) => s.lookup(v.id, q));
-            to = r.id;
-            username = r.username;
-          } catch (e) {
-            return { ok: false, error: e instanceof Error ? e.message : String(e) };
-          }
-      }
-      else {
+        else {
+          username = t;
+          if (username) await look();
+        }
+      } else {
         username = instagramHandle(i.to);
         const own = i.rec.platform === "instagram" && (i.rec.handle ?? "").replace(/^@/, "").toLowerCase() === username.toLowerCase() && isInstagramId(i.rec.platform_id) ? i.rec.platform_id : "";
-        try {
-          to = own || (await resolveContact("instagram", username, (q) => s.lookup(v.id, q))).id;
-        } catch (e) {
-          return { ok: false, error: e instanceof Error ? e.message : String(e) };
-        }
+        if (own) to = own;
+        else if (username) await look();
       }
-      if (!to) return { ok: false, error: kind === "gmail" ? "No email address." : kind === "whatsapp" ? "No WhatsApp number." : kind === "discord" ? "A Discord user ID has 17-20 digits." : "No Instagram account." };
-      const { person: p, created } = ensure(s, i.rec, kind, to, username, placeWord);
-      const r = await s.send(p.id, v.id, i.text, { ...(kind === "gmail" && i.subject ? { subject: i.subject } : {}), peer: to });
-      if (!r.ok) {
-        // Persons Hub's rule: a person is only made by a send that went out.
-        // One that may have gone keeps them, with the message, to see whether it did.
-        if (created && !r.unsure) s.deletePerson(p.id);
-        return { ok: false, error: r.error ?? "Not sent." };
+      if (!to && !username) return { ok: false, form: true, error: kind === "gmail" ? "No email address." : kind === "whatsapp" ? "No WhatsApp number." : kind === "discord" ? "A Discord user ID has 17-20 digits." : "No Instagram account." };
+      const subject = kind === "gmail" ? i.subject : "";
+      // the same message in their chat already: going now, it isn't sent twice; failed, this try takes its place
+      const same = (): Outgoing[] => (to ? (s.view(v.id)?.outgoing?.[to] ?? []) : []).filter((o) => o.text === i.text && (o.subject ?? "") === subject && !o.files?.length);
+      const before = same();
+      if (before.some((o) => o.status === "sending")) return { ok: false, form: true, error: "That message is being sent to them right now." };
+      const replaced = (): void => {
+        const old = new Set(before.filter((o) => !o.unsure).map((o) => o.key));
+        for (const o of same()) if (old.has(o.key) && o.status === "failed") s.dismiss(v.id, to, o.key);
+      };
+      let p: Person;
+      let created = false;
+      try {
+        ({ person: p, created } = ensure(s, i.rec, kind, to, username, placeWord));
+      } catch (e) {
+        return { ok: false, error: refuse || whyNot(e) };
       }
-      return { ok: true, person: p.id, created };
+      const made = { person: p.id, created };
+      if (refuse) {
+        const held = !!to && s.holdFailed(p.id, v.id, i.text, refuse, { ...(subject ? { subject } : {}), peer: to });
+        if (held) replaced();
+        return { ok: false, error: refuse, ...made, held };
+      }
+      let r: SendResult;
+      try {
+        r = await s.send(p.id, v.id, i.text, { ...(subject ? { subject } : {}), peer: to });
+      } catch (e) {
+        // (Persons turns a platform's refusal into an answer; anything else says nothing about whether it went)
+        r = { ok: false, unsure: true, error: whyNot(e) };
+      }
+      if (r.ok) {
+        replaced();
+        return { ok: true, ...made };
+      }
+      // they stay in Persons, the failed message in their chat (Retry, Dismiss)
+      const held = same().some((o) => o.status === "failed" && !before.some((x) => x.key === o.key));
+      if (held) replaced();
+      return { ok: false, error: whyNot(r.error), ...made, held, ...(r.unsure ? { unsure: true } : {}) };
     },
     add: (rec, place = DEFAULT_PLACE) => {
       const s = svc();

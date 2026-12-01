@@ -8,6 +8,7 @@ import { emptyData, normalizeData } from "./model/data.ts";
 import { mergeSeen } from "./model/readState.ts";
 import { DATA_VERSION, type AppData, type ChannelKind, type SectionId } from "./model/types.ts";
 import type { ConnMeta } from "./conn/types.ts";
+import type { Outgoing } from "./service.ts";
 
 /** ~/.local/share/hub/persons (HUB_PERSONS_DIR overrides, for the screenshot rig and tests). */
 export function personsDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -46,6 +47,30 @@ export function loadConnections(dir: string): ConnMeta[] {
 export function saveConnections(dir: string, list: ConnMeta[]): void {
   mkdirSync(dir, { recursive: true });
   writeDurable(join(dir, "connections.json"), `${JSON.stringify({ version: 1, connections: list }, null, 2)}\n`);
+}
+
+/** Said of a message Hub was restarted on: nobody knows whether it went. */
+export const CUT = "Hub restarted while this was being sent, so it may have gone: check the chat before sending it again.";
+
+/** The messages that hadn't gone, by connection and chat, all as failed: nothing is ever sent again by itself. */
+export function loadOutgoing(dir: string): Record<string, Record<string, Outgoing[]>> {
+  const out: Record<string, Record<string, Outgoing[]>> = {};
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, "outgoing.json"), "utf8")) as { outgoing?: Record<string, Record<string, unknown>> };
+    for (const [conn, chats] of Object.entries(raw.outgoing ?? {}))
+      for (const [peer, list] of Object.entries(chats ?? {})) {
+        const ok = (Array.isArray(list) ? (list as Outgoing[]) : []).filter((x) => x && typeof x.key === "string" && typeof x.text === "string" && typeof x.at === "string" && !x.files);
+        if (ok.length) (out[conn] ??= {})[peer] = ok.map((x): Outgoing => (x.status === "failed" ? x : { ...x, status: "failed", unsure: true, error: CUT }));
+      }
+  } catch {
+    // none
+  }
+  return out;
+}
+
+export function saveOutgoing(dir: string, outgoing: Record<string, Record<string, Outgoing[]>>): void {
+  mkdirSync(dir, { recursive: true });
+  writeAtomic(join(dir, "outgoing.json"), `${JSON.stringify({ version: 1, outgoing })}\n`);
 }
 
 export class DataFile {

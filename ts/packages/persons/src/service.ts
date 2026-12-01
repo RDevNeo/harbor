@@ -23,7 +23,7 @@ import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
 import { localRuntime, metasOf, openRegistry, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
-import { DataFile, loadConnections, personsDir } from "./store.ts";
+import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
 export interface Outgoing {
   key: string;
@@ -257,7 +257,9 @@ export class PersonsService {
     this.openConnections();
     const load = (d: AppData): AppData => migrateAllSeen(renameSeen(d, (id) => this.registry.runtime(id)?.id ?? id), this.metas);
     this.data = load(this.file.load());
-    for (const m of this.metas) this.slices.set(m.id, emptySlice());
+    const unsent = loadOutgoing(this.dir);
+    for (const m of this.metas) this.slices.set(m.id, { ...emptySlice(), outgoing: unsent[m.id] ?? {} });
+    this.outSaved = JSON.stringify(this.unsent());
     this.file.watch(() => this.data, (d) => {
       this.data = load(d);
       this.changed(false);
@@ -550,6 +552,7 @@ export class PersonsService {
   flush(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    this.flushOutgoing();
     if (this.data) {
       try {
         this.file.save(this.data);
@@ -986,6 +989,8 @@ export class PersonsService {
             for (const [pid, conv] of Object.entries(cached)) n[pid] = mergeMessages(n[pid], conv.messages, conv.channelId);
             return { ...s, convos: n };
           });
+          // one that may have gone before a restart shows up in its chat: it went
+          for (const peer of Object.keys(this.slices.get(m.id)?.outgoing ?? {})) this.arrived(m.id, peer, this.slices.get(m.id)?.convos[peer]?.messages.slice(-SENT_LOOKUP) ?? []);
           this.ready.add(m.id);
           this.wake();
         },
@@ -1628,6 +1633,38 @@ export class PersonsService {
       else delete o[pid];
       return { ...s, outgoing: o };
     });
+    if (this.outTimer || this.stopped || this.o.offline) return;
+    this.outTimer = setTimeout(() => this.flushOutgoing(), 250);
+  }
+
+  private outTimer: ReturnType<typeof setTimeout> | null = null;
+  private outSaved = "{}";
+
+  /** What outgoing.json keeps through a restart: the messages that haven't gone, but those with files (their bytes are
+   *  only in memory, and one must never go without its files). */
+  private unsent(): Record<string, Record<string, Outgoing[]>> {
+    const out: Record<string, Record<string, Outgoing[]>> = {};
+    for (const [id, s] of this.slices)
+      for (const [peer, list] of Object.entries(s.outgoing)) {
+        const keep = list.filter((x) => !x.files?.length);
+        if (keep.length) (out[id] ??= {})[peer] = keep;
+      }
+    return out;
+  }
+
+  private flushOutgoing(): void {
+    if (this.outTimer) clearTimeout(this.outTimer);
+    this.outTimer = null;
+    if (!this.data || this.o.offline) return;
+    const all = this.unsent();
+    const text = JSON.stringify(all);
+    if (text === this.outSaved) return;
+    try {
+      saveOutgoing(this.dir, all);
+      this.outSaved = text;
+    } catch (e) {
+      this.log("outgoing not saved", errText(e));
+    }
   }
 
   private async deliver(m: ConnMeta, pid: string, key: string, item: Outgoing): Promise<SendResult> {
@@ -1653,7 +1690,10 @@ export class PersonsService {
     else this.setOut(m.id, pid, (l) => l.map((x) => (x.key === key ? { ...x, status: "failed", error: r.error ?? "Not sent", ...(r.unsure ? { unsure: true } : {}) } : x)));
     if (r.ok) this.tellSent(m, pid);
     // its message may have come while the answer was awaited
-    else if (r.unsure) this.arrived(m.id, pid, this.slices.get(m.id)?.convos[pid]?.messages.slice(-SENT_LOOKUP) ?? []);
+    else if (r.unsure) {
+      this.arrived(m.id, pid, this.slices.get(m.id)?.convos[pid]?.messages.slice(-SENT_LOOKUP) ?? []);
+      if (!this.slices.get(m.id)?.outgoing[pid]?.some((x) => x.key === key)) return { ok: true };
+    }
     return r;
   }
 
@@ -1709,6 +1749,21 @@ export class PersonsService {
     const r = await this.deliver(m, pid, key, item);
     if (r.ok) this.markSeen(personId, connId, undefined, pid);
     return r;
+  }
+
+  /**
+   * A message that couldn't even be tried (the account is off, a daily limit): put in that person's chat as a failed
+   * one, with why, for Retry or Dismiss there. Nothing is sent, now or later by itself. False when `peer` isn't theirs.
+   */
+  holdFailed(personId: string, connId: string, text: string, error: string, opts: { subject?: string; peer: string }): boolean {
+    const p = this.person(personId);
+    const m = this.metas.find((x) => x.id === connId);
+    if (!p || !m || !allPeers(p, m.kind).includes(opts.peer)) return false;
+    const key = `o${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
+    const item: Outgoing = { key, text, status: "failed", error, at: new Date().toISOString() };
+    if (opts.subject) item.subject = opts.subject;
+    this.setOut(m.id, opts.peer, (l) => [...l, item]);
+    return true;
   }
 
   retry(personId: string, connId: string, key: string, peer?: string): void {

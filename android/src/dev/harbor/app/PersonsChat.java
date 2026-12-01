@@ -1446,7 +1446,7 @@ final class PersonsChat {
             b.setBackground(Ui.round(Ui.G100, Ui.RED, 18));
             // nobody knows whether it went: sending it again is asked first
             if (!o.optBoolean("unsure")) b.setOnClickListener(v -> retry(o));
-            else b.setOnClickListener(v -> Ui.dialog(a).setTitle("Send it again?").setMessage("It may have been sent already. Check the chat in Discord first.")
+            else b.setOnClickListener(v -> Ui.dialog(a).setTitle("Send it again?").setMessage("It may have been sent already. Check the chat first.")
                     .setPositiveButton("Send again", (d, w) -> retry(o)).setNegativeButton("Cancel", null).show());
             b.setOnLongClickListener(v -> { pending.remove(o); render(); return true; });
             b.setContentDescription("Not sent: " + err + ". Tap to retry, long-press to remove.");

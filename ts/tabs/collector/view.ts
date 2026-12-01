@@ -62,10 +62,12 @@ export interface RowView {
   approved: boolean;
   /** A message reached them (Collector's Send message, or Persons): in Sent. */
   sent: boolean;
-  /** When the newest one went (ISO, "" never): Sent's order. */
+  /** When the newest one went, or failed (ISO, "" never): Sent's order. */
   sentAt: string;
-  /** "Email · 27 Nov 2026", "WhatsApp · …" ("" never sent). */
+  /** "Email · 27 Nov 2026", "Discord · not sent · …" after a try that failed ("" never written to). */
   sentLine: string;
+  /** The line is of a try that failed. */
+  sentFailed: boolean;
   /** Where Approve put them: "Creators", "Neobux" (the Persons list), "" (the Approved list alone, or not approved). */
   approvedTo: string;
   /** Approved's line: "Neobux · 27 Nov 2026", "Creators · …", "Approved · …" (the list alone); "" not approved. */
@@ -126,6 +128,18 @@ export const APPROVE_CHOICES: { value: ApproveTo; label: string; tip: string }[]
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
+const notSent = (c: CreatorRecord): string => (!c.contacted?.error ? "" : c.contacted.unsure ? "may not have been sent" : "not sent");
+
+/** The detail's line of the last message: what went, when and to whom; a failed try's why. Where they are in Persons. */
+function contactedLine(c: CreatorRecord): string {
+  const ct = c.contacted;
+  if (!ct) return "";
+  const what = SENT_WHAT[ct.via] ?? "a message";
+  const to = ct.via === "discord" ? shownDiscord(c, ct.to) : ct.to;
+  if (!ct.error) return `Sent ${what} on ${day(ct.at)} to ${to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}`;
+  return `${ct.unsure ? "May not have been sent" : "Not sent"}: ${ct.error} ${ct.person ? `(Persons › ${ct.placeLabel || "Creators"})` : "(not in Persons)"}`;
+}
+
 export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string | null, now = Date.now()): RowView {
   const handle = c.handle ? (c.handle.startsWith("@") ? c.handle : `@${c.handle}`) : "";
   const url = c.profile_url ?? "";
@@ -151,7 +165,8 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     approved: listOf(c) === "approved",
     sent: listOf(c) === "sent",
     sentAt: c.contacted?.at ?? "",
-    sentLine: c.contacted ? `${SENT_VIA[c.contacted.via] ?? "Sent"} · ${day(c.contacted.at)}` : "",
+    sentLine: c.contacted ? [SENT_VIA[c.contacted.via] ?? "Sent", notSent(c), day(c.contacted.at)].filter(Boolean).join(" · ") : "",
+    sentFailed: !!c.contacted?.error,
     approvedTo: c.approved ? (APPROVE_PLACE[c.approved.to]?.label ?? "") : "",
     approvedLine: c.approved ? `${APPROVE_PLACE[c.approved.to]?.label ?? "Approved"} · ${day(c.approved.at)}` : "",
     platformKey: c.platform,
@@ -214,7 +229,8 @@ export interface DetailView extends RowView {
   links: DetailLink[];
   /** "Open channel" (YouTube) or "Open profile". */
   openLabel: string;
-  /** "Sent an email on 3 Nov 2026 to a@b.c" (a WhatsApp, Discord or Instagram message) when Send message reached them. */
+  /** "Sent an email on 3 Nov 2026 to a@b.c" (a WhatsApp, Discord or Instagram message); "Not sent: <why>
+   *  (Persons › Shark Store)" (or "May not have been sent: …") after a try that failed. */
   contacted: string;
   /** Edit's fields as they are. */
   edit: { name: string; handle: string; bio: string; links: string };
@@ -254,7 +270,6 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
   const kind = reachStart(c);
   const drafts = reachDrafts(c);
   const href = c.reach ? reachHref(c.reach) : null;
-  const ct = c.contacted;
   return {
     ...row,
     platformKey: c.platform,
@@ -274,7 +289,7 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
       return { title: linkTitle(l), url: l.url, brand: b.key, color: b.color };
     }),
     openLabel: c.platform === "youtube" ? "Open channel" : "Open profile",
-    contacted: ct ? `Sent ${SENT_WHAT[ct.via] ?? "a message"} on ${new Date(ct.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} to ${ct.via === "discord" ? shownDiscord(c, ct.to) : ct.to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}` : "",
+    contacted: contactedLine(c),
     edit: { name: c.name, handle: c.handle ?? "", bio: c.description ?? "", links: linksText(c.links) },
     note: c.note ?? "",
     partnership: partnershipView(c.partnership, now),

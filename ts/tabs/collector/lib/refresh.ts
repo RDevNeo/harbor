@@ -35,7 +35,7 @@ export function keepRead(cur: CreatorRecord, fresh: Partial<CreatorRecord>, foun
   const before = cur.contacts ?? [];
   const old = before.filter((x) => !x.manual);
   // A found email or number no longer shown makes way for one that is (it stays among the contacts), unless a message
-  // went to it: later messages are known by it.
+  // went to it (or a failed one waits to): later messages are known by it.
   const shown = (kind: Contact["kind"], v: string): boolean => read.some((x) => x.kind === kind && (kind === "whatsapp" ? x.value.replace(/\D/g, "") === v.replace(/\D/g, "") : x.value.toLowerCase() === v.toLowerCase()));
   if (found.email && !cur.email_manual && (!cur.email || (!shown("email", cur.email) && cur.contacted?.via !== "gmail"))) {
     if (cur.email) old.push({ kind: "email", value: cur.email, source: cur.email_source ?? "bio" });

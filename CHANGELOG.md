@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Collector: a failed send moves the lead too.** When Send message can't send (paced, refused, not connected, the
+  username not found, the daily email limit), the lead still goes to Sent, marked "not sent" (or "may not have been
+  sent") with why in its detail, and the person is still added to the Persons place picked. The message waits in their
+  chat to Retry, or, when their account wasn't found, on the lead: Send message opens on it again. Nothing is sent
+  again by itself and no limit is skipped; a later send that goes clears the mark, and a failure never replaces one
+  that went. A mistake in the form still keeps the composer open and moves nothing. Persons' failed messages now
+  survive a restart of Hub (not those with files); one cut while being sent says it may have gone. PC (Linux, macOS
+  and Windows alike) and phone (app code only, no new APK).
 - **Collector: Update.** Available, Approved, Sent and Restricted each have an Update button (left of Copy JSONL; on the
   phone, in the top bar): it reads all of that page's leads again (name, handle, bio, links, numbers, the 3 newest
   videos, the picture, found contacts). The platforms go side by side, YouTube 5 leads at a time, TikTok 2, Instagram one

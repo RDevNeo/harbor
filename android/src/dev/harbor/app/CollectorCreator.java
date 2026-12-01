@@ -436,14 +436,16 @@ final class CollectorCreator {
             restore(keepTo, keepSubject, keepText);
             JSONObject b = new JSONObject();
             try {
-                b.put("id", id).put("channel", channel()).put("to", dest).put("subject", subj).put("text", msg).put("template", template()).put("place", place().isEmpty() ? "creators" : place());
+                b.put("id", id).put("channel", channel()).put("to", dest).put("subject", subj).put("text", msg).put("template", template()).put("place", place().isEmpty() ? "creators" : place()).put("recorded", true);
             } catch (Exception ignored) { }
             Ui.pool.execute(() -> {
                 try {
-                    h.call("POST", "/v1/collector/send", b, 90_000);
+                    JSONObject r = h.call("POST", "/v1/collector/send", b, 90_000);
                     Ui.main.post(() -> {
                         sending = false;
-                        Ui.toast(a, "Sent. They're in Persons › " + placeLabel() + ".");
+                        // sent, or a failure that moved the lead to Sent all the same: the PC says which
+                        String notice = r == null ? "" : r.optString("notice", "");
+                        Ui.toast(a, !notice.isEmpty() ? notice : r != null && !r.optBoolean("ok", true) ? "Not sent: " + r.optString("error") : "Sent. They're in Persons › " + placeLabel() + ".");
                         // over a lead's detail: on to the next lead of its list
                         if (!a.isDestroyed()) a.sent(id);
                     });
@@ -1074,6 +1076,8 @@ final class CollectorCreator {
             String dv = drafts.get(kind);
             field.setText(dv == null ? "" : dv);
             c.addView(field, Ui.fill());
+            // a failed try's why, over Send message (as the PC)
+            if (d.optBoolean("sentFailed")) c.addView(Collector.pad(Ui.text(a, d.optString("contacted"), 12.5f, Ui.RED), 8), Ui.fill());
             LinearLayout btns = Ui.row(a);
             btns.addView(Ui.rowButton(a, "Save", false, v -> save(field.getText().toString().trim())), Ui.wrap());
             final String saved = d.optString("reach");

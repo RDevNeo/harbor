@@ -85,11 +85,11 @@ import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.
 import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
 import { BLANK_TEMPLATE, fillTemplate, loadTemplates, templatePlace, templatesToSave, type Template } from "./lib/templates.ts";
 import { TikTok, TT_NOTE } from "./lib/tiktok.ts";
-import { APPROVE_PLACE, APPROVE_TO, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo } from "./lib/types.ts";
+import { APPROVE_PLACE, APPROVE_TO, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo, type Unsent } from "./lib/types.ts";
 import { YouTube } from "./lib/youtube.ts";
 import { keepRun, runRecord, type RunOutcome } from "./lib/history.ts";
 import { SECTION_LABEL } from "../../packages/persons/src/model/accounts.ts";
-import { DEFAULT_PLACE, fakePersons, livePersons, SEND_APP, SEND_KINDS, SEND_LABEL, socialsOf, type PersonsBridge, type SendKind, type SentEvent } from "./persons-bridge.ts";
+import { DEFAULT_PLACE, fakePersons, livePersons, SEND_APP, SEND_KINDS, MAYBE_WENT, SEND_LABEL, socialsOf, whyNot, type Channel, type PersonsBridge, type PersonsPlace, type SendKind, type SendOutcome, type SentEvent } from "./persons-bridge.ts";
 import { normWhatsApp } from "../../packages/persons/src/model/accounts.ts";
 
 /** Send message: why a channel has nobody to write to yet, and what Send asks for when To is empty. */
@@ -177,6 +177,17 @@ const bare = (error: string): string => error.replace(/^(YouTube|TikTok|Instagra
 
 /** Why a read failed, short (a card says it). */
 const readError = (error: string): string => (/timed? ?out|abort/i.test(error) ? "Timed out" : error.replace(/^could not /i, "Couldn't ").slice(0, 80));
+
+/** Send message's answer. `recorded`: it failed, but the lead moved to Sent (an earlier message that went stays as it
+ *  was); without it a failure changed nothing. `notice`: what happened, as a toast says it. */
+export interface SendAnswer {
+  ok: boolean;
+  error?: string;
+  recorded?: boolean;
+  unsure?: boolean;
+  person?: string;
+  notice?: string;
+}
 
 export class Collector {
   data: CollectorData = defaultData();
@@ -270,7 +281,8 @@ export class Collector {
   }
 
   /** Persons sent a message that went out: the leads that person is (by the address it went to, else their profiles)
-   *  are Sent from now on, the newest send kept. Never a failed send (Persons tells only those that went). */
+   *  are Sent from now on, the newest send kept; a failed try from Collector (its error and message) makes way for it,
+   *  also when only its person says who it was (a username not found then). Persons tells only of sends that went. */
   sentFromPersons(e: SentEvent): number {
     const peer = e.peer.trim();
     const digits = (s: string): string => s.replace(/\D/g, "");
@@ -284,9 +296,10 @@ export class Collector {
         (e.kind === "discord" && c.reach?.kind === "discord" && c.reach.value === peer) ||
         ((e.kind === "discord" || e.kind === "instagram") && contactsOf(c).some((x) => x.kind === e.kind && x.value.replace(/^@/, "").toLowerCase() === peer.replace(/^@/, "").toLowerCase())) ||
         (e.kind === "instagram" && c.platform === "instagram" && c.platform_id === peer) ||
-        (socials.size > 0 && socialsOf(c).some((u) => socials.has(u)));
+        (socials.size > 0 && socialsOf(c).some((u) => socials.has(u))) ||
+        (!!e.person && c.contacted?.person === e.person && !!(c.contacted.error || c.contacted.unsent));
       if (!hit) continue;
-      if (c.contacted && c.contacted.at >= e.at) continue;
+      if (c.contacted && (c.contacted.error ? c.contacted.at > e.at : c.contacted.at >= e.at)) continue;
       const to = e.kind === "whatsapp" ? `+${digits(peer)}` : e.kind === "instagram" && c.platform === "instagram" && c.handle ? `@${c.handle.replace(/^@/, "")}` : peer;
       c.contacted = { at: e.at, via: e.kind, to, person: e.person, place: c.contacted?.place ?? e.place, placeLabel: c.contacted?.placeLabel ?? e.placeLabel };
       n++;
@@ -1540,7 +1553,10 @@ export class Collector {
     if (!c) return null;
     const places = this.o.persons.places();
     // No default template: the one asked for, else the one picked last, else none (an empty message, Blank's).
-    const t = this.templates.find((x) => x.id === templateId) ?? this.templates.find((x) => x.id === this.data.settings.lastTemplate) ?? null;
+    // Opening it (nothing picked in it yet) on a lead whose last message wasn't sent: that message, as it was written.
+    const asked = kind === "email" ? "gmail" : kind;
+    const un = !templateId && !channelId && !placeWord && !byTemplate && c.contacted?.unsent && (!asked || asked === c.contacted.unsent.via) ? c.contacted.unsent : null;
+    const t = this.templates.find((x) => x.id === (un?.template || templateId)) ?? this.templates.find((x) => x.id === this.data.settings.lastTemplate) ?? null;
     const from = t ?? BLANK_TEMPLATE;
     // the template's Persons place ("Robux Paradise" → that store, SpokPay's → SpokPay; Blank and most of the user's own:
     // none); an older saved template's is found by its name once, then kept in templates.json
@@ -1551,9 +1567,10 @@ export class Collector {
     }
     // where in Persons they go: a template just picked with a place, else the place asked for (picked by hand, or the
     // composer's as it was), else the template's when it opens (the one picked last), else the place picked last, else Creators
-    const word = (byTemplate && tp.place) || placeWord || tp.place;
+    const word = un?.place || (byTemplate && tp.place) || placeWord || tp.place;
     const place = places.find((x) => x.value === word) ?? places.find((x) => x.value === this.data.settings.lastPlace) ?? places.find((x) => x.value === DEFAULT_PLACE) ?? places[0] ?? { value: DEFAULT_PLACE, label: "Creators", section: "creators" as const };
     const sectionName = SECTION_LABEL[place.section];
+    this.keepPlaces();
     // a template or channel the user picked in the composer is where the next one opens (kept in state.json: PC and phone)
     if (remember) {
       let moved = false;
@@ -1583,7 +1600,7 @@ export class Collector {
     ]
       .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind))
       .map((ch) => {
-        const to = toOf(ch.kind);
+        const to = un && ch.kind === un.via ? un.to : toOf(ch.kind);
         const why =
           "missing" in ch
             ? `Persons › ${sectionName} has no ${SEND_APP[ch.kind]}: add one there (${sectionName} › Connections).`
@@ -1604,7 +1621,7 @@ export class Collector {
     // the channel picked last, unless Collector has a default of that kind now
     const lastDefault = lastKindNow ? chans.find((x) => x.kind === lastKindNow && isDefault(x.id)) : undefined;
     const valid = (x: (typeof chans)[number]): boolean => x.connected && !!x.to && !sendToError(x.kind === "gmail" ? "email" : x.kind, x.to);
-    const pick = chans.find((x) => x.id === channelId) ?? byKind(want) ?? composeChannel(chans, valid, {
+    const pick = chans.find((x) => x.id === (un?.channel || channelId)) ?? byKind(un ? (un.via as SendKind) : want) ?? composeChannel(chans, valid, {
       // the lead's ways of contact in the card's order (the Reach first): the To it opens on
       theirs: [...new Set([...(reachKind ? [reachKind] : []), ...contactsOf(c).map((x): SendKind => (x.kind === "email" ? "gmail" : x.kind))])].filter((k) => !!toOf(k)),
       last: lastDefault?.id ?? lastId,
@@ -1612,6 +1629,8 @@ export class Collector {
     });
     const shown = (x: (typeof chans)[number]): string => (x.kind === "discord" ? shownDiscord(c, x.to) : x.to);
     const who = { name: c.name, handle: (c.handle ?? "").replace(/^@/, "") };
+    const guard = pick && pick.connected ? this.o.persons.guard(pick.id, pick.to) : null;
+    if (guard && (c.contacted?.unsure || c.contacted?.unsent?.unsure) && !guard.already?.startsWith(MAYBE_WENT)) guard.already = [MAYBE_WENT, guard.already].filter(Boolean).join(" ");
     return {
       id,
       name: c.name,
@@ -1625,24 +1644,38 @@ export class Collector {
       channel: pick?.id ?? "",
       kind: pick?.kind ?? "gmail",
       to: pick ? shown(pick) : "",
-      subject: pick && pick.kind !== "gmail" ? "" : fillTemplate(from.subject, who),
-      text: fillTemplate(from.body, who),
-      guard: pick && pick.connected ? this.o.persons.guard(pick.id, pick.to) : null,
+      subject: pick && pick.kind !== "gmail" ? "" : un ? un.subject : fillTemplate(from.subject, who),
+      text: un ? un.text : fillTemplate(from.body, who),
+      guard,
       contacted: c.contacted ?? null,
     };
   }
 
-  /** A real send, on the user's click: through Persons (the creator becomes a person in Creators, the message is in their chat). */
-  async send(b: Record<string, unknown>): Promise<{ ok: boolean; error?: string; person?: string }> {
+  /** Persons' places and the channels that sent for each, as last seen: what a composer opened before Persons went
+   *  down still knows. */
+  private seenPlaces: PersonsPlace[] = [];
+  private seenChannels = new Map<string, Channel[]>();
+  private keepPlaces(): void {
+    if (!this.o.persons.up()) return;
+    this.seenPlaces = this.o.persons.places();
+    for (const sec of new Set(this.seenPlaces.map((x) => x.section))) this.seenChannels.set(sec, this.o.persons.channels(sec));
+  }
+
+  /** A real send, on the user's click: through Persons (the creator becomes a person in the place picked, the message is
+   *  in their chat). A mistake in the form changes nothing. Any other failure (`recorded`) sends nothing and still moves
+   *  the lead to Sent, with why, and makes the person there: the message waits in their chat, else on the lead.
+   *  `notice` says what happened. */
+  async send(b: Record<string, unknown>): Promise<SendAnswer> {
     const c = this.find(String(b.id ?? ""));
     if (!c) return { ok: false, error: "No such creator." };
     const channel = String(b.channel ?? "");
-    const places = this.o.persons.places();
+    const up = this.o.persons.up();
+    this.keepPlaces();
     const placeWord = typeof b.place === "string" && b.place ? b.place : DEFAULT_PLACE;
-    const place = places.find((x) => x.value === placeWord);
-    if (!place) return { ok: false, error: "That place isn't in Persons any more: pick where they go." };
+    const place = this.seenPlaces.find((x) => x.value === placeWord);
+    if (!place) return { ok: false, error: up ? "That place isn't in Persons any more: pick where they go." : "Persons isn't up." };
     const sectionName = SECTION_LABEL[place.section];
-    const ch = this.o.persons.channels(place.section).find((x) => x.id === channel);
+    const ch = (this.seenChannels.get(place.section) ?? []).find((x) => x.id === channel) ?? (up ? this.o.persons.refused?.(channel, place.section) : null);
     if (!ch) {
       const k = channel.replace(/^none-/, "");
       return { ok: false, error: (SEND_KINDS as readonly string[]).includes(k) ? `Persons › ${sectionName} has no ${SEND_APP[k as SendKind]}: add one there (${sectionName} › Connections).` : "Pick where it goes." };
@@ -1658,12 +1691,29 @@ export class Collector {
     if (ch.kind === "gmail" && !subject) return { ok: false, error: "Add a subject." };
     const g = this.o.persons.guard(ch.id, to);
     if (g.justSent) return { ok: false, error: "Just sent to them: wait a couple of minutes before another." };
-    if (g.limit && g.sentToday >= g.limit) return { ok: false, error: `${g.limit} new emails in the last 24 h already (Gmail flags bursts of cold mail). Try again later.` };
-    const r = await this.o.persons.send({ rec: c, channel: ch.id, to, subject, text, place: place.value });
-    if (!r.ok) return { ok: false, error: r.error ?? "Not sent." };
+    const refuse = g.limit && g.sentToday >= g.limit ? `${g.limit} new emails in the last 24 h already (Gmail flags bursts of cold mail). Try again later.` : "";
+    let r: SendOutcome;
+    try {
+      r = await this.o.persons.send({ rec: c, channel: ch.id, to, subject, text, place: place.value, ...(refuse ? { refuse } : {}) });
+    } catch (e) {
+      // nobody knows how far it got
+      r = { ok: false, unsure: true, error: whyNot(e) };
+    }
+    if (!r.ok && r.form) return { ok: false, error: r.error ?? "Not sent." };
+    const error = r.ok ? "" : whyNot(r.error);
+    const template = typeof b.template === "string" ? b.template : "";
     const cur = this.find(String(b.id));
     if (cur) {
-      cur.contacted = { at: new Date().toISOString(), via: ch.kind, to, person: r.person ?? null, place: place.value, placeLabel: place.label };
+      const at = new Date().toISOString();
+      const was = cur.contacted;
+      const there = { person: r.person ?? null, ...(r.ok || r.person ? { place: place.value, placeLabel: place.label } : {}) };
+      // one that may have gone is only in their chat, where Retry asks first (else here, said so when it's opened)
+      const unsent: Unsent | null = r.unsure && r.held ? null : { channel: ch.id, via: ch.kind, to, subject, text, template, place: place.value, ...(r.unsure ? { unsure: true } : {}) };
+      if (r.ok) cur.contacted = { at, via: ch.kind, to, ...there };
+      // one that went stays as it is (the message that didn't is kept beside it)
+      else if (was && !was.error) cur.contacted = unsent ? { ...was, unsent } : was;
+      // (an earlier try that may have gone still may have)
+      else cur.contacted = { at, via: ch.kind, to, ...there, error, ...(r.unsure || was?.unsure ? { unsure: true } : {}), ...(unsent ? { unsent } : {}) };
       if (ch.kind === "gmail" && !cur.email) {
         cur.email = to.toLowerCase();
         cur.email_source = "typed";
@@ -1676,11 +1726,21 @@ export class Collector {
       // a Discord ID or Instagram handle typed here is kept as their Reach when they have none
       if ((ch.kind === "discord" || ch.kind === "instagram") && !cur.reach) cur.reach = { kind: ch.kind, value: normalizeReach(ch.kind, to) };
     }
-    if (typeof b.template === "string" && b.template) this.data.settings.lastTemplate = b.template;
+    if (template) this.data.settings.lastTemplate = template;
     this.data.settings.lastChannel = ch.id;
     this.data.settings.lastPlace = place.value;
-    this.logLine(`SENT ${ch.kind === "gmail" ? "email" : SEND_APP[ch.kind]} to ${c.name} (${to}); they're in Persons › ${place.label}.`, "ok");
-    return { ok: true, ...(r.person ? { person: r.person } : {}) };
+    const what = `${ch.kind === "gmail" ? "email" : SEND_APP[ch.kind]} to ${c.name} (${to})`;
+    const person = r.person ? { person: r.person } : {};
+    if (r.ok) {
+      this.logLine(`SENT ${what}; they're in Persons › ${place.label}.`, "ok");
+      return { ok: true, ...person, notice: `Sent to ${c.name}. They're in Persons › ${place.label}.` };
+    }
+    const why = /[.!?]$/.test(error) ? error : `${error}.`;
+    this.logLine(`NOT SENT${r.unsure ? " (it may have gone)" : ""} ${what}: ${why} ${r.person ? `They're in Persons › ${place.label}.` : "They aren't in Persons."}`, "error");
+    const inSent = !!cur && listOf(cur) === "sent";
+    const where = r.person ? `They're in ${inSent ? "Sent and in " : ""}Persons › ${place.label}` : `They're ${inSent ? "in Sent, but not" : "not"} in Persons`;
+    const next = r.unsure ? ": check the chat before sending it again." : r.held ? ", with the message to retry." : `. ${cur ? "Send message on them starts with this message." : ""}`;
+    return { ok: false, recorded: true, error, ...person, ...(r.unsure ? { unsure: true } : {}), notice: `${r.unsure ? "May not have been sent" : "Not sent"}: ${why} ${where}${next}`.trim() };
   }
 
   // ---------- sessions ----------
@@ -1892,7 +1952,9 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     }
     case "POST send": {
       const r = await c.send(bodyOf(call));
-      if (!r.ok) return err(409, r.error ?? "Not sent");
+      // a failure that was recorded is an answer for those who know it (`recorded`); an older phone, which reads any
+      // answer as sent, gets it as an error
+      if (!r.ok && !(r.recorded && bodyOf(call).recorded === true)) return err(409, r.notice ?? r.error ?? "Not sent");
       return ok(r as never);
     }
     case "POST session": {
