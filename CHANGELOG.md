@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons: Delete message on the emails you sent, and Delete on the phone.** A sent email's menu ends with a red
+  Delete message (right-click on the PC, long-press on the phone), asked first: that one email, never its thread, moves
+  to your Gmail Trash, where Gmail removes it after 30 days. It doesn't unsend it, and Hub says so: the recipient still
+  has it. It leaves the chat once Gmail took it (or no longer had it) and stays gone; otherwise it stays, with the
+  reason. Replies and other messages stay, and a draft keeps its words. Emails you received have no Delete. No new
+  sign-in. Collector still counts a deleted email as sent (already emailed, just sent, the daily limit), also after a
+  restart. The phone's menu now has Delete for Discord and WhatsApp too, with the PC's rules and words. PC (Linux, macOS
+  and Windows alike) and phone (app code only, no new APK).
 - **Collector: Update.** Available, Approved, Sent and Restricted each have an Update button (left of Copy JSONL; on the
   phone, in the top bar): it reads all of that page's leads again (name, handle, bio, links, numbers, the 3 newest
   videos, the picture, found contacts). The platforms go side by side, YouTube 5 leads at a time, TikTok 2, Instagram one

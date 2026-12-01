@@ -945,6 +945,27 @@ describe("collector", () => {
     expect(bridge.creatorKeys()).toEqual([]);
     expect(bridge.creatorKeys(["store:s1"])).toContain("email:shop@x.com");
   });
+  it("a sent email trashed in Persons still counts: already emailed, just sent, today's limit (once, when it's back in the chat)", () => {
+    const sentAt = "2026-11-30T10:00:00.000Z";
+    const now = Date.parse(sentAt) + 30_000;
+    const mail = { id: "m1", fromMe: true, timestamp: sentAt, subject: "Sua loja profissional" };
+    const trashed = [{ id: "m1", peers: ["ana@x.com"], at: sentAt, subject: mail.subject }, { id: "m2", peers: ["bob@x.com"], at: sentAt, subject: "Re: oi" }];
+    const view = { id: "cg", kind: "gmail", convos: { "ana@x.com": { messages: [mail] } } as Record<string, { messages: (typeof mail)[] }> };
+    let gone: typeof trashed = [];
+    const bridge = livePersons(() => ({ data: { people: [] }, view: () => view, trashedSent: () => gone }) as never);
+    const before = bridge.guard("cg", "Ana@x.com", now);
+    expect(before).toMatchObject({ sentToday: 1, justSent: true });
+    expect(before.already).toContain("Sua loja profissional");
+    view.convos = { "ana@x.com": { messages: [] } };
+    gone = trashed;
+    expect(bridge.guard("cg", "Ana@x.com", now)).toEqual(before);
+    // a reply was never a first email, trashed or not; someone else was never written to
+    expect(bridge.guard("cg", "bob@x.com", now)).toMatchObject({ sentToday: 1, already: null });
+    expect(bridge.guard("cg", "cy@x.com", now)).toMatchObject({ already: null, justSent: false });
+    // restored in Gmail: in the chat again, counted once
+    view.convos = { "ana@x.com": { messages: [mail] } };
+    expect(bridge.guard("cg", "Ana@x.com", now)).toEqual(before);
+  });
   it("Neobux: a place of its own, sent through Creators' shared Gmail; its people are never collected; Persons' sends say Neobux", async () => {
     type P = { id: string; name: string; discordId: string; email?: string; listIds: string[]; storeIds: string[]; socials?: string[] };
     let data = { people: [{ id: "p0", name: "Old", discordId: "", email: "old@x.com", listIds: ["neobux"], storeIds: [], socials: ["https://www.youtube.com/@old"] }] as P[], stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "personal", name: "Personal", accountId: "personal" }] };

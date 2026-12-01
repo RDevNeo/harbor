@@ -18,10 +18,14 @@ describe("how a person chat's message can be deleted (the message menu's Delete)
     expect(mode({ at: "not a time" })).toBe("me");
     expect(mode({ fromMe: false })).toBe("me");
   });
-  test("nothing while signed out, nor in Gmail or Instagram", () => {
+  test("Gmail: the emails you sent, into your Trash (never for everyone); theirs never", () => {
+    expect(mode({ kind: "gmail", at: ago(400 * 24 * 3600_000) })).toBe("trash");
+    expect(mode({ kind: "gmail", fromMe: false })).toBeNull();
+    expect(mode({ kind: "gmail", connected: false })).toBeNull();
+  });
+  test("nothing while signed out, nor in Instagram", () => {
     expect(mode({ connected: false })).toBeNull();
     expect(mode({ kind: "discord", connected: false })).toBeNull();
-    expect(mode({ kind: "gmail" })).toBeNull();
     expect(mode({ kind: "instagram", fromMe: false })).toBeNull();
   });
 });

@@ -810,7 +810,7 @@ export class PersonsRoutes {
       reply: r ? { id: r.id, text: quoted ? messageText(quoted) : r.content !== undefined ? plainText(r) : (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
       files,
       channel: this.channelJson(ch, choices),
-      // the message menu's Delete: "everyone", "me" (WhatsApp's Delete for me) or null (model/deleteMsg.ts)
+      // the message menu's Delete: "everyone", "me" (WhatsApp's Delete for me), "trash" (Gmail) or null (model/deleteMsg.ts)
       del: deleteMode({ kind: conn.kind, fromMe: m.fromMe, at: m.timestamp, connected: conn.connected }),
       ai: false,
     };

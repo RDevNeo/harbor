@@ -12,6 +12,7 @@ import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } 
 import { linkPeople, unlinkPerson } from "./model/link.ts";
 import { lastMessage, mergeMessages } from "./model/conversation.ts";
 import { deleteMode } from "./model/deleteMsg.ts";
+import type { TrashedEmail } from "./conn/gmail-core.ts";
 import { movePerson, type Place } from "./model/move.ts";
 import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
 import { DEFAULT_LISTS } from "./model/data.ts";
@@ -1778,6 +1779,11 @@ export class PersonsService {
     if (r.ok) this.dropMessage(connId, peer, message.id);
     else this.log("delete failed:", r.error ?? "");
     return r;
+  }
+
+  /** The sent emails of a Gmail connection that were trashed from Hub: no longer in a chat, but they were sent. */
+  trashedSent(connId: string): readonly TrashedEmail[] {
+    return this.conns.get(connId)?.trashed?.() ?? [];
   }
 
   sendTyping(connId: string, peer: string, on: boolean): void {

@@ -5,8 +5,8 @@
 // Files in ctx.dir (Person Hub's names, so the migrated ones keep working): google-client.json (the
 // OAuth client; Hub's own Google desktop client when it's missing), gmail-account[-<id>].json (the
 // refresh token, 0600; Electron-sealed ones can't be opened here, so those sign in again),
-// gmail-cache[-<id>].json, attachments under files/<id>/. Access tokens stay in memory. Never log a
-// token, a header or a message body.
+// gmail-cache[-<id>].json, gmail-trashed[-<id>].json (sent emails trashed from Hub), attachments under
+// files/<id>/. Access tokens stay in memory. Never log a token, a header or a message body.
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -83,6 +83,7 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
   const CLIENT_FILE = join(ctx.dir, "google-client.json");
   const ACCOUNT_FILE = join(ctx.dir, `gmail-account${sfx}.json`);
   const CACHE_FILE = join(ctx.dir, `gmail-cache${sfx}.json`);
+  const TRASHED_FILE = join(ctx.dir, `gmail-trashed${sfx}.json`);
   const FILES = join(ctx.dir, "files", core.safeFileName(id, "gmail"));
 
   let status: ConnStatus = "starting";
@@ -100,11 +101,21 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
   const hasContacts = (): boolean => CONTACTS.some((c) => scopes.includes(c));
   const tracked = new Set<string>();
   const convos = new Map<string, Email[]>();
+  /** Trashed in this run: a read that began before it must not bring one back. (Later runs go by Gmail's TRASH
+   *  label, so an email restored in Gmail comes back then.) */
+  const gone = new Set<string>();
+  let trashed: core.TrashedEmail[] = [];
   try {
+    trashed = core.readTrashed(JSON.parse(readFileSync(TRASHED_FILE, "utf8")));
+  } catch {
+    // none yet
+  }
+  try {
+    const out = new Set(trashed.map((m) => m.id));
     const c = obj(JSON.parse(readFileSync(CACHE_FILE, "utf8")));
     for (const [k, v] of Object.entries(obj(c.conversations))) {
       const m = obj(v).messages;
-      if (Array.isArray(m)) convos.set(k, (m as Email[]).slice(-KEEP));
+      if (Array.isArray(m)) convos.set(k, (m as Email[]).filter((x) => !out.has(x.id)).slice(-KEEP));
     }
   } catch {
     // none yet
@@ -175,15 +186,23 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
   }
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  async function writeCache(): Promise<void> {
-    const conversations: Record<string, Conversation> = {};
-    for (const [k, v] of convos) if (tracked.has(k)) conversations[k] = { channelId: null, messages: v.slice(-KEEP) };
-    try {
-      await writeAtomic(CACHE_FILE, JSON.stringify({ version: 1, conversations }));
-    } catch (e) {
-      log("cache write failed", msg(e));
-    }
-  }
+  // one write at a time, each with what's there when its turn comes: an older one never lands last
+  let writing: Promise<void> = Promise.resolve();
+  const write = (file: string, data: () => unknown): Promise<void> =>
+    (writing = writing.then(async () => {
+      try {
+        await writeAtomic(file, JSON.stringify(data()));
+      } catch (e) {
+        log("cache write failed", msg(e));
+      }
+    }));
+  const writeTrashed = (): Promise<void> => write(TRASHED_FILE, () => ({ version: 1, messages: trashed }));
+  const writeCache = (): Promise<void> =>
+    write(CACHE_FILE, () => {
+      const conversations: Record<string, Conversation> = {};
+      for (const [k, v] of convos) if (tracked.has(k)) conversations[k] = { channelId: null, messages: v.slice(-KEEP) };
+      return { version: 1, conversations };
+    });
   function saveCache(): void {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -390,7 +409,7 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
 
   // ---------- conversations ----------
   function merge(email: string, msgs: Email[]): boolean {
-    const next = core.mergeMessages(convos.get(email) ?? [], msgs, KEEP);
+    const next = core.mergeMessages(convos.get(email) ?? [], gone.size ? msgs.filter((m) => !gone.has(m.id)) : msgs, KEEP);
     if (!next) return false;
     convos.set(email, next);
     saveCache();
@@ -398,8 +417,9 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
   }
   const emitMessages = (email: string, messages: Email[]): void => ctx.emit({ type: "messages", peerId: email, messages });
 
+  const getMessage = (mid: string): Promise<Json> => api("GET", `/messages/${encodeURIComponent(mid)}?format=full`);
   async function fullMessage(mid: string): Promise<Email> {
-    return core.slimEmail(await api("GET", `/messages/${encodeURIComponent(mid)}?format=full`), me);
+    return core.slimEmail(await getMessage(mid), me);
   }
 
   /** Thread id → its historyId when last fetched: unchanged threads aren't fetched again. */
@@ -426,7 +446,7 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
       );
       for (const t of chunk)
         for (const mv of arr(t?.messages)) {
-          if (arr(obj(mv).labelIds).some((l) => l === "DRAFT" || l === "SPAM" || l === "TRASH")) continue;
+          if (core.hiddenMail(mv)) continue;
           const s = core.slimEmail(mv, me);
           if (core.involves(s, email)) msgs.push(s);
         }
@@ -463,16 +483,18 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
         for (const h of arr(r.history))
           for (const x of arr(obj(h).messagesAdded)) {
             const m = obj(obj(x).message);
-            if (!arr(m.labelIds).some((l) => l === "DRAFT" || l === "SPAM")) added.add(String(m.id));
+            if (!core.hiddenMail(m)) added.add(String(m.id));
           }
         if (r.historyId) historyId = String(r.historyId);
         page = typeof r.nextPageToken === "string" ? r.nextPageToken : null;
       } while (page);
       const have = new Set([...convos.values()].flatMap((l) => l.map((m) => m.id)));
       for (const mid of added) {
-        if (have.has(mid)) continue; // ours (just sent) or already loaded
-        const m = await fullMessage(mid).catch(() => null);
-        if (!m) continue;
+        if (have.has(mid) || gone.has(mid)) continue; // ours (just sent), already loaded, or trashed here
+        const raw = await getMessage(mid).catch(() => null);
+        // the history says the labels it came with: it may be in the Trash by now
+        if (!raw || core.hiddenMail(raw)) continue;
+        const m = core.slimEmail(raw, me);
         for (const email of tracked) if (core.involves(m, email) && merge(email, [m])) emitMessages(email, [m]);
       }
       saveAccount();
@@ -777,6 +799,33 @@ export function createGmail(ctx: ConnContext, opts: GmailOptions = {}): Connecti
       }
     },
     fetchAttachment,
+    /** Moves one email the user sent to this mailbox's Trash: that message alone, never its thread (the recipient
+     *  keeps theirs). One Gmail doesn't have any more (404) is gone too. It stays in `trashed`: it was sent. */
+    async deleteMessage(peer, messageId, mode) {
+      if (status !== "connected") return { ok: false, error: "Connect Gmail first" };
+      const m = (convos.get(String(peer).trim().toLowerCase()) ?? []).find((x) => x.id === messageId);
+      // (a chat's emails all come from Gmail, with its ids: one still sending or not sent is never among them)
+      if (!m || !/^[\w-]{6,64}$/.test(m.id)) return { ok: false, error: "That email isn't in this chat any more" };
+      if (mode !== "trash" || !m.fromMe) return { ok: false, error: "Only emails you sent can be deleted here" };
+      try {
+        await api("POST", `/messages/${encodeURIComponent(m.id)}/trash`);
+      } catch (e) {
+        if (statusOf(e) !== 404) return { ok: false, error: msg(e) };
+      }
+      gone.add(m.id);
+      // the same email is in the chat of each person it went to
+      const peers = [...convos].filter(([, l]) => l.some((x) => x.id === m.id)).map(([k]) => k);
+      trashed = [...trashed.filter((x) => x.id !== m.id), { id: m.id, peers, at: m.timestamp, subject: m.subject }];
+      for (const k of peers) {
+        convos.set(k, (convos.get(k) ?? []).filter((x) => x.id !== m.id));
+        ctx.emit({ type: "delete", peerId: k, messageId: m.id });
+      }
+      // on disk before it's said to be done
+      await writeTrashed();
+      await writeCache();
+      return { ok: true };
+    },
+    trashed: () => trashed,
     /** Read in Hub: their unread emails lose Gmail's UNREAD label. */
     async markRead(peer) {
       needConnected();

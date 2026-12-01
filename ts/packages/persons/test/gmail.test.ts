@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnEvent } from "../src/model/types.ts";
 import { createGmail } from "../src/conn/gmail.ts";
+import { PersonsRoutes } from "../src/routes.ts";
+import { PersonsService } from "../src/service.ts";
 import type { ConnContext, Connection } from "../src/conn/types.ts";
 
 const REFRESH = "1//refresh-token-secret";
@@ -160,6 +162,180 @@ describe("Gmail connection", () => {
     for (let i = 0; i < 50 && conn.state().status !== "signed-out"; i++) await Bun.sleep(5);
     expect(conn.state().status).toBe("signed-out");
     expect(existsSync(join(dir, "gmail-account.json"))).toBe(false);
+  });
+});
+
+describe("Delete message on a sent email: Gmail's Trash", () => {
+  let dir = "";
+  let conn: Connection | undefined;
+  const events: ConnEvent[] = [];
+  /** fakeGoogle's mail, with m00002 to both Ana and Bob; `trash` answers a trash call, `full` a message read. */
+  const g = (o: { trash?: () => Response | Promise<Response>; labels?: () => string[]; history?: () => unknown; onThread?: () => Promise<void> } = {}) => {
+    const base = fakeGoogle();
+    const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+    const mail = (id: string, fromMe: boolean, labelIds: string[]) => ({ id, threadId: "t1", internalDate: String(Date.UTC(2026, 10, 24, 10, Number(id.slice(-1)))), labelIds, payload: { mimeType: "text/plain", headers: [{ name: "From", value: fromMe ? "me@x.com" : "ana@x.com" }, { name: "To", value: fromMe ? "ana@x.com, bob@y.com" : "me@x.com" }, { name: "Subject", value: "Parceria" }], body: { data: b64(id) } } });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(input));
+      const p = u.pathname.replace("/gmail/v1/users/me", "");
+      const mine = p.endsWith("/trash") || p.startsWith("/threads/") || p === "/messages/m00002" || (p === "/history" && o.history);
+      if (!mine) return base.fetchImpl(input, init);
+      base.calls.push({ method: init?.method ?? "GET", url: String(input), body: init?.body });
+      if (p.endsWith("/trash")) return o.trash ? o.trash() : json({ id: "m00002", labelIds: ["TRASH", "SENT"] });
+      if (p === "/history") return json(o.history?.());
+      if (p === "/messages/m00002") return json(mail("m00002", true, o.labels?.() ?? ["SENT"]));
+      const body = { messages: [mail("m00001", false, ["INBOX"]), mail("m00002", true, o.labels?.() ?? ["SENT"]), mail("m00003", false, ["INBOX"])] };
+      await o.onThread?.();
+      return json(body);
+    }) as typeof fetch;
+    return { calls: base.calls, fetchImpl, trashes: () => base.calls.filter((c) => c.url.includes("/trash")).map((c) => [c.method, c.url, c.body]) };
+  };
+  const open = async (f: typeof fetch): Promise<Connection> => {
+    conn = createGmail({ id: "gmail", kind: "gmail", section: "creators", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} }, { fetch: f });
+    await conn.start();
+    for (let i = 0; i < 50 && conn.state().status !== "connected"; i++) await Bun.sleep(5);
+    return conn;
+  };
+  const ids = async (c: Connection, who = "ana@x.com"): Promise<string[]> => ((await c.track(["ana@x.com", "bob@y.com"]))[who]?.messages ?? []).map((m) => m.id);
+  const TRASH = ["POST", "https://gmail.googleapis.com/gmail/v1/users/me/messages/m00002/trash", undefined];
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "persons-gmail-trash-"));
+    events.length = 0;
+    writeFileSync(join(dir, "google-client.json"), JSON.stringify({ client_id: "cid", client_secret: "csecret" }));
+    writeFileSync(join(dir, "gmail-account.json"), JSON.stringify({ version: 1, account: "me@x.com", refresh_token: { enc: "none", data: REFRESH }, history_id: "10", scopes: "" }));
+  });
+  afterEach(async () => {
+    await conn?.stop();
+    conn = undefined;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("trashes that one message, takes it out of every chat it's in, keeps the replies, and stays gone after a restart", async () => {
+    let labels = ["SENT"];
+    const w = g({ labels: () => labels });
+    let c = await open(w.fetchImpl);
+    await c.track(["ana@x.com", "bob@y.com"]);
+    await c.history("ana@x.com");
+    expect(await ids(c)).toEqual(["m00001", "m00002", "m00003"]);
+    expect(await c.deleteMessage!("ana@x.com", "m00002", "trash")).toEqual({ ok: true });
+    labels = ["SENT", "TRASH"];
+    expect(w.trashes()).toEqual([TRASH]);
+    expect(events.filter((e) => e.type === "delete")).toEqual([{ type: "delete", peerId: "ana@x.com", messageId: "m00002" }]);
+    expect(await ids(c)).toEqual(["m00001", "m00003"]);
+    // on disk already, not only once Hub quits
+    const cache = JSON.parse(readFileSync(join(dir, "gmail-cache.json"), "utf8"));
+    expect(cache.conversations["ana@x.com"].messages.map((m: { id: string }) => m.id)).toEqual(["m00001", "m00003"]);
+    // it was sent: that stays known
+    const sent = [{ id: "m00002", peers: ["ana@x.com"], at: "2026-11-24T10:02:00.000Z", subject: "Parceria" }];
+    expect(c.trashed!()).toEqual(sent);
+    await c.stop();
+    c = await open(w.fetchImpl);
+    expect(await ids(c)).toEqual(["m00001", "m00003"]);
+    await c.history("ana@x.com"); // the thread again: Gmail says TRASH
+    expect(await ids(c)).toEqual(["m00001", "m00003"]);
+    expect(c.trashed!()).toEqual(sent);
+    expect(w.trashes()).toHaveLength(1);
+  });
+
+  it("an email to two people leaves both their chats with one call", async () => {
+    const w = g();
+    const c = await open(w.fetchImpl);
+    await c.track(["ana@x.com", "bob@y.com"]);
+    await c.history("ana@x.com");
+    await c.stop();
+    // it's in Bob's chat too
+    const cache = JSON.parse(readFileSync(join(dir, "gmail-cache.json"), "utf8"));
+    cache.conversations["bob@y.com"] = { channelId: null, messages: cache.conversations["ana@x.com"].messages.filter((m: { id: string }) => m.id === "m00002") };
+    writeFileSync(join(dir, "gmail-cache.json"), JSON.stringify(cache));
+    const d = await open(w.fetchImpl);
+    expect(await ids(d, "bob@y.com")).toEqual(["m00002"]);
+    expect(await d.deleteMessage!("bob@y.com", "m00002", "trash")).toEqual({ ok: true });
+    expect([await ids(d), await ids(d, "bob@y.com")]).toEqual([["m00001", "m00003"], []]);
+    expect(d.trashed!()[0]!.peers.toSorted()).toEqual(["ana@x.com", "bob@y.com"]);
+    expect(w.trashes()).toEqual([TRASH]);
+  });
+
+  it("a refusal keeps it and says why; already gone in Gmail (404) counts as deleted", async () => {
+    let status = 403;
+    const w = g({ trash: () => new Response(JSON.stringify({ error: { message: status === 403 ? "Insufficient Permission" : "Requested entity was not found." } }), { status }) });
+    const c = await open(w.fetchImpl);
+    await c.track(["ana@x.com"]);
+    await c.history("ana@x.com");
+    expect(await c.deleteMessage!("ana@x.com", "m00002", "trash")).toEqual({ ok: false, error: "Insufficient Permission" });
+    expect(await ids(c)).toEqual(["m00001", "m00002", "m00003"]);
+    expect([events.filter((e) => e.type === "delete"), c.trashed!()]).toEqual([[], []]);
+    status = 404;
+    expect(await c.deleteMessage!("ana@x.com", "m00002", "trash")).toEqual({ ok: true });
+    expect(await ids(c)).toEqual(["m00001", "m00003"]);
+    expect(w.trashes()).toEqual([TRASH, TRASH]);
+  });
+
+  it("only emails you sent, that are in the chat, and only to the Trash: anything else asks Gmail nothing", async () => {
+    const w = g();
+    const c = await open(w.fetchImpl);
+    await c.track(["ana@x.com"]);
+    await c.history("ana@x.com");
+    for (const [id, mode] of [["m00001", "trash"], ["m00002", "everyone"], ["m00002", "me"], ["pending-1", "trash"], ["", "trash"], ["t1", "trash"]] as const) expect(await c.deleteMessage!("ana@x.com", id, mode)).toMatchObject({ ok: false });
+    expect(w.trashes()).toEqual([]);
+    expect(await ids(c)).toEqual(["m00001", "m00002", "m00003"]);
+  });
+
+  it("a page being read while it's trashed doesn't bring it back", async () => {
+    let release = (): void => {};
+    let reading = (): void => {};
+    let hold = false;
+    const began = new Promise<void>((r) => (reading = r));
+    const w = g({ onThread: () => (hold ? (reading(), new Promise<void>((r) => (release = r))) : Promise.resolve()) });
+    const first = await open(w.fetchImpl);
+    await first.track(["ana@x.com"]);
+    await first.history("ana@x.com");
+    await first.stop();
+    const c = await open(w.fetchImpl); // (a new run reads the thread again)
+    await c.track(["ana@x.com"]);
+    hold = true;
+    const page = c.history("ana@x.com");
+    await began;
+    expect(await c.deleteMessage!("ana@x.com", "m00002", "trash")).toEqual({ ok: true });
+    release();
+    expect((await page).messages.map((m) => m.id)).toEqual(["m00001", "m00003"]);
+  });
+
+  it("over the API: only the sent email has `del`; a refusal keeps it, then it goes and the replies stay", async () => {
+    const T0 = "2026-11-01T00:00:00.000Z";
+    writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 7, updatedAt: T0, readSince: T0, stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }], people: [{ id: "pa", name: "Ana", discordId: "", email: "ana@x.com", storeIds: [], listIds: ["creators"], createdAt: T0, updatedAt: T0 }] }));
+    writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "gmail", kind: "gmail", section: "creators" }] }));
+    let refuse = true;
+    const w = g({ trash: () => new Response(JSON.stringify(refuse ? { error: { message: "Insufficient Permission" } } : { id: "m00002" }), { status: refuse ? 403 : 200 }) });
+    const s = new PersonsService({ dir, factories: { gmail: (x) => createGmail(x, { fetch: w.fetchImpl }) } });
+    try {
+      await s.start();
+      const r = new PersonsRoutes(s);
+      const call = async (method: string, path: string[], body: unknown = null) => (await r.route({ method, path: ["v1", "persons", "chat", "pa", ...path], query: [["section", "creators"]], body }))!.body as Record<string, unknown>;
+      const dels = async () => ((await call("GET", [])).messages as { id: string; del: string | null }[]).map((m) => [m.id, m.del]);
+      for (let i = 0; i < 80 && (await dels()).length < 3; i++) await Bun.sleep(10);
+      const all = [["m00001", null], ["m00002", "trash"], ["m00003", null]];
+      expect(await dels()).toEqual(all);
+      const del = (messageId: string) => call("POST", ["delete"], { section: "creators", messageId });
+      expect(await del("m00001")).toEqual({ ok: false, error: "This message can't be deleted here" });
+      expect(w.trashes()).toEqual([]);
+      expect(await del("m00002")).toEqual({ ok: false, error: "Insufficient Permission" });
+      expect(await dels()).toEqual(all);
+      refuse = false;
+      expect(await del("m00002")).toEqual({ ok: true });
+      expect(await dels()).toEqual([all[0]!, all[2]!]);
+      expect(s.trashedSent("gmail").map((m) => m.id)).toEqual(["m00002"]);
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it("the poll leaves out an email that is in the Trash by the time it's read", async () => {
+    const w = g({ labels: () => ["SENT", "TRASH"], history: () => ({ historyId: "11", history: [{ messagesAdded: [{ message: { id: "m00002", labelIds: ["SENT"] } }] }] }) });
+    const c = await open(w.fetchImpl);
+    await c.track(["ana@x.com"]);
+    for (let i = 0; i < 80 && !w.calls.some((x) => x.url.includes("/messages/m00002?")); i++) await Bun.sleep(50);
+    await Bun.sleep(20);
+    expect(w.calls.some((x) => x.url.includes("/messages/m00002?"))).toBe(true);
+    expect(await ids(c)).toEqual([]);
   });
 });
 

@@ -130,8 +130,9 @@ export interface SentEvent {
 }
 
 const DAY_MS = 86_400_000;
-const at = (m: Message): number => Date.parse(m.timestamp) || 0;
-const isNewEmail = (m: Message): boolean => m.fromMe && !/^\s*re:/i.test(m.subject ?? "");
+const at = (m: Pick<Message, "timestamp">): number => Date.parse(m.timestamp) || 0;
+type SentMail = Pick<Message, "id" | "fromMe" | "timestamp" | "subject">;
+const isNewEmail = (m: SentMail): boolean => m.fromMe && !/^\s*re:/i.test(m.subject ?? "");
 
 /** The creator's profiles Persons can show (YouTube, TikTok, Instagram): their own page first, then their links. */
 export function socialsOf(rec: CreatorRecord): string[] {
@@ -276,10 +277,14 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
     guard: (channel, to, now = Date.now()) => {
       const v = svc()?.view(channel);
       if (!v) return { sentToday: 0, limit: DAILY_LIMIT, already: null, justSent: false };
-      let sentToday = 0;
+      // a sent email trashed in Persons left its chat, but it was sent: still counted (one restored in Gmail, once)
+      const key = peerKey(v.kind, to, people());
+      const there = new Set(Object.values(v.convos).flatMap((c) => c.messages.map((m) => m.id)));
+      const trashed = (svc()?.trashedSent?.(channel) ?? []).filter((m) => !there.has(m.id)).map((m) => ({ id: m.id, fromMe: true, timestamp: m.at, subject: m.subject, peers: m.peers }));
+      let sentToday = trashed.filter((m) => isNewEmail(m) && now - at(m) < DAY_MS).length;
       if (v.kind === "gmail") for (const c of Object.values(v.convos)) for (const m of c.messages) if (isNewEmail(m) && now - at(m) < DAY_MS) sentToday++;
-      const theirs = v.convos[peerKey(v.kind, to, people())]?.messages ?? [];
-      let last: Message | undefined;
+      const theirs: SentMail[] = [...(v.convos[key]?.messages ?? []), ...trashed.filter((m) => m.peers.includes(key))];
+      let last: SentMail | undefined;
       for (const m of theirs) if ((v.kind === "gmail" ? isNewEmail(m) : m.fromMe) && (!last || at(m) > at(last))) last = m;
       const already = last ? `You ${v.kind === "gmail" ? "emailed them" : `wrote to them on ${SEND_APP[v.kind as SendKind] ?? v.kind}`} on ${new Date(at(last)).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}${last.subject ? `: “${last.subject}”` : ""}.` : null;
       const justSent = theirs.some((m) => m.fromMe && now - at(m) < REPEAT_GUARD_MS && now >= at(m));

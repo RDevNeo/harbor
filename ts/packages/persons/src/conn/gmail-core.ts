@@ -330,7 +330,7 @@ export const accountJson = (me: string, refresh: string, historyId: string | nul
 const COST: [RegExp, number][] = [
   [/^\/messages\/send/, 100],
   [/^\/messages\/batchModify/, 50],
-  [/^\/messages\/[^/]+\/modify/, 5],
+  [/^\/messages\/[^/]+\/(modify|trash)$/, 5],
   [/^\/threads\?/, 10],
   [/^\/threads\//, 10],
   [/^\/history/, 2],
@@ -348,6 +348,25 @@ export const coolMs = (retryAfter: string | null, step: number): number => {
 
 /** "…=s96-c" → "…=s128-c": Google photo URLs take their size at the end. */
 export const sizedPhoto = (url: string): string => String(url).replace(/=s\d+(-[a-z]+)*$/, "=s128-c");
+
+/** Labels of mail that isn't part of a chat. */
+export const hiddenMail = (mv: unknown): boolean => arr(obj(mv).labelIds).some((l) => l === "DRAFT" || l === "SPAM" || l === "TRASH");
+
+/** A sent email trashed from Hub, kept after it left its chats: it was still sent (Collector's guards count it). */
+export interface TrashedEmail {
+  id: string;
+  /** The chats it was in. */
+  peers: string[];
+  at: string;
+  subject: string;
+}
+
+/** The trashed emails' file, checked. */
+export function readTrashed(j: unknown): TrashedEmail[] {
+  return arr(obj(j).messages)
+    .map(obj)
+    .flatMap((m) => (typeof m.id === "string" && typeof m.at === "string" ? [{ id: m.id, peers: arr(m.peers).filter((p): p is string => typeof p === "string"), at: m.at, subject: typeof m.subject === "string" ? m.subject : "" }] : []));
+}
 
 /** Merges messages into a conversation by id (newer copies win), oldest first, at most `keep`. Null when nothing changed. */
 export function mergeMessages<T extends { id: string; timestamp: string }>(list: readonly T[], msgs: readonly T[], keep: number): T[] | null {
