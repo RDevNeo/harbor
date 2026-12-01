@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { Images, MID_PX, cover, decode, decodeBytes, inlineSize, step } from "../src/images.ts";
+import { Images, MID_PX, cover, decode, decodeBytes, inlineSize, step, viewable } from "../src/images.ts";
+import { isPictureFile, pictureHead } from "../src/media.ts";
 
 const dirs: string[] = [];
 const prevData = process.env.XDG_DATA_HOME;
@@ -193,4 +194,62 @@ test("decoded previews are kept by a byte budget, least recently asked first; th
   await imgs.ready(k("i"));
   expect(imgs.hasThumb(k("c"))).toBe(false);
   expect(imgs.kept().thumbs).toBe(3);
+});
+
+test("a cached picture without an extension, or with one like .png_0, is one by its content, and the viewer decodes and browses it", async () => {
+  const d = tmp("cache");
+  const at = (name: string, data: string | Uint8Array): string => {
+    writeFileSync(join(d, name), data);
+    return join(d, name);
+  };
+  const base = await png(40, 20, 1);
+  const bare = at("url_62725a258b4ef94030dc9c7f", base);
+  const zero = at("avatars_1_a.png_0", await sharp(base).webp().toBuffer());
+  const sized = at("avatars_1_b.png_1024", await sharp(base).jpeg().toBuffer());
+  const avif = at("url_avif", await sharp(base).avif().toBuffer());
+  const svg = at("url_svg", '<?xml version="1.0"?>\n<!-- a --><svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>');
+  const pictures = [bare, zero, sized, avif, svg];
+  for (const p of pictures) expect(await isPictureFile(p), p).toBe(true);
+  const others = [
+    at("page.html", "<!doctype html><html><body><svg></svg></body></html>"),
+    at("notes", "The free text of a note"),
+    at("doc.pdf", "%PDF-1.7\n"),
+    at("sound", "\0\0\0\x20ftypM4A \0\0\0\0"),
+    at("empty", ""),
+    join(d, "gone"),
+    d,
+  ];
+  for (const p of others) {
+    expect(await isPictureFile(p), p).toBe(false);
+    expect(await viewable(p, [p]), p).toBeNull();
+  }
+  expect(pictureHead(new Uint8Array())).toBe(false);
+
+  // the gallery keeps its order and leaves out what isn't a picture or video; extensions alone still do
+  expect(await viewable(zero, [bare, others[0]!, zero, "/x/v.mp4", sized])).toEqual([bare, zero, "/x/v.mp4", sized]);
+  expect(await viewable("/x/a.png", [])).toEqual(["/x/a.png"]);
+
+  const imgs = new Images();
+  imgs.openClicked(bare, (await viewable(bare, pictures))!);
+  for (const p of pictures) {
+    expect(imgs.openKey()).toBe(p);
+    await imgs.settled();
+    const v = imgs.view()!;
+    expect([v.video, v.full?.state === "ready" && v.full.dims], p).toEqual([false, [40, 20]]);
+    imgs.pressKey("next");
+    imgs.applyKeys();
+  }
+  imgs.close();
+});
+
+test("a known picture that can't be decoded stays in the viewer, with its error", async () => {
+  const bad = join(tmp("bad"), "url_bad");
+  writeFileSync(bad, "not a picture");
+  expect(await viewable(bad, [bad])).toBeNull();
+  expect(await viewable(bad, [bad], [bad])).toEqual([bad]);
+  const imgs = new Images();
+  imgs.openClicked(bad, [bad]);
+  await imgs.settled();
+  expect(imgs.view()?.full?.state).toBe("failed");
+  imgs.close();
 });

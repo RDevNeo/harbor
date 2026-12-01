@@ -14,8 +14,10 @@ export interface TabCtx {
   dark(): boolean;
   toast(text: string): void;
   openExternal(url: string): void;
-  /** Shows a picture on this PC in Hub's lightbox (Esc closes it), browsing `group` (the pictures it came with). */
-  openImage?(path: string, group?: string[]): void;
+  /** Shows a picture on this PC in Hub's lightbox (Esc closes it), browsing `group` (the pictures it came with).
+   *  `pictures`: those known to be pictures whatever their file's name; the others go by extension, then content, and
+   *  a `path` that is neither a picture nor a video opens in the system's app. */
+  openImage?(path: string, group?: string[], pictures?: string[]): void;
   /** Whether the tab is the one on screen. */
   shown(): boolean;
   /** Called every 3 s while a tab besides Projects is on screen (a phone may have changed something): re-read. */

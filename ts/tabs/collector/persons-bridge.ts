@@ -139,19 +139,6 @@ export function socialsOf(rec: CreatorRecord): string[] {
   return normalizeSocials(urls).slice(0, 12);
 }
 
-/** What the person's notes say about where they came from (links Persons has no field for, stats, the email's source). */
-export function notesOf(rec: CreatorRecord): string {
-  const stats = [
-    rec.subscriber_count === null ? "" : `${rec.subscriber_count} ${rec.platform === "youtube" ? "subscribers" : "followers"}`,
-    rec.video_count === null ? "" : `${rec.video_count} ${rec.platform === "instagram" ? "posts" : "videos"}`,
-  ].filter(Boolean);
-  const lines = [`Collector: ${rec.platform} ${rec.handle ?? rec.platform_id}${stats.length ? ` (${stats.join(", ")})` : ""}, found with "${rec.discovered_via}".`];
-  if (rec.email) lines.push(`Email from ${rec.email_source ?? "Collector"}.`);
-  const other = rec.links.filter((l) => !["youtube", "tiktok", "instagram"].includes(kindOf(l.url)));
-  if (other.length) lines.push("Links:", ...other.slice(0, 20).map((l) => `${l.label ? `${l.label}: ` : ""}${l.url}`));
-  return lines.join("\n");
-}
-
 /** The person in Persons for this creator (by their email or number, else their profiles), joined to Creators with
  *  what Collector knows filled in; or a new one in Creators. Send's way, used by Approve too. */
 function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to: string, username = "", placeWord = DEFAULT_PLACE): { person: Person; created: boolean } {
@@ -182,7 +169,7 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
       storeIds: place.section === "stores" ? [place.store] : [],
       listIds: place.section === "stores" ? [] : [place.section],
       socials,
-      notes: notesOf(rec),
+      notes: "",
       createdAt: now,
       updatedAt: now,
     };
@@ -198,7 +185,6 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
     if (kind === "instagram" && to && !n.instagram) n = { ...n, instagram: to, ...(username ? { instagramUsername: username } : {}), updatedAt: now };
     const merged = normalizeSocials([...(n.socials ?? []), ...socials]).slice(0, 12);
     if (merged.length !== (n.socials ?? []).length) n = { ...n, socials: merged, updatedAt: now };
-    if (!n.notes) n = { ...n, notes: notesOf(rec), updatedAt: now };
     return n;
   });
   return { person: found, created: false };

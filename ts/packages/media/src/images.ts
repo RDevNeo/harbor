@@ -6,7 +6,7 @@ import type { Metadata } from "sharp";
 import { decodeIco, isIco } from "./ico.ts";
 import { fileSize } from "./imagesize.ts";
 import { sharpLib } from "./sharplib.ts";
-import { check, find, generation, isSvg, isVideo, located, type Media, poster, svgPng } from "./media.ts";
+import { check, find, generation, isPictureFile, isSvg, isVideo, located, type Media, poster, svgPng } from "./media.ts";
 
 const EXTS = ["png", "jpg", "jpeg", "gif", "webp"];
 export const THUMB_PX = 384;
@@ -31,6 +31,18 @@ export const FOUND_MAX = 2 ** 20;
 export function isImage(path: string): boolean {
   const e = path.split(".").at(-1)?.toLowerCase() ?? "";
   return path.includes(".") && EXTS.includes(e);
+}
+
+/** What the viewer browses when `path` is clicked in `group`; null: `path` isn't a picture or video it shows. A file
+ * is one by its extension, because the caller knows it's a picture (`pictures`: shown whatever its name, so one that
+ * can't be decoded gives the viewer's error), or else by its first bytes: cached files have no extension, or one
+ * like ".png_128". */
+export async function viewable(path: string, group: readonly string[], pictures: readonly string[] = []): Promise<string[] | null> {
+  const shows = async (p: string): Promise<boolean> => isImage(p) || isVideo(p) || pictures.includes(p) || isPictureFile(p);
+  if (!(await shows(path))) return null;
+  const ok = await Promise.all(group.map(shows));
+  const list = group.filter((_, i) => ok[i]);
+  return list.includes(path) ? list : [path, ...list];
 }
 
 export interface Decoded {

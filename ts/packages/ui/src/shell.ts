@@ -3999,18 +3999,20 @@ export class Shell {
     img.openClicked(path, group);
   }
 
-  /** A tab's picture or video (a Persons message's) in the lightbox, browsing `group`; what it can't show, the system opens. */
-  private openImageIn(path: string, group: string[] = [path]): void {
+  /** The last picture a tab asked for: one clicked before it whose file is still being read doesn't open over it. */
+  private imageAsked = 0;
+
+  /** A tab's picture or video (a Persons message's) in the lightbox, browsing `group`; `pictures`: those known to be
+   *  pictures, which never go to the system's viewer (images.ts `viewable`). What it can't show, the system opens. */
+  private async openImageIn(path: string, group: readonly string[] = [path], pictures: readonly string[] = []): Promise<void> {
+    const asked = ++this.imageAsked;
     const img = this.images;
-    const media = this.media;
-    // videos play in the lightbox too (VideoPane, libmpv drawn natively); what it can't show, the system opens
-    const shows = (p: string): boolean => !!media && (media.images.isImage(p) || media.media.isVideo(p));
-    if (!img || !media || !shows(path)) {
-      osDesktop.open(path);
-      return;
-    }
-    const list = group.filter(shows);
-    img.openClicked(path, list.includes(path) ? list : [path, ...list]);
+    const list = img && this.media ? await this.media.images.viewable(path, group, pictures) : null;
+    if (asked !== this.imageAsked) return;
+    // videos play in the lightbox too (VideoPane, libmpv drawn natively)
+    if (img && list) img.openClicked(path, list);
+    else if (pictures.includes(path)) this.toast("Couldn't show that picture: the image viewer isn't loaded");
+    else osDesktop.open(path);
   }
 
   private refreshLightbox(): void {
@@ -5936,7 +5938,7 @@ export class Shell {
       dark: () => this.dark,
       toast: (t) => this.toast(t),
       openExternal: (url) => this.openExternal(url),
-      openImage: (path, group) => this.openImageIn(path, group),
+      openImage: (path, group, pictures) => void this.openImageIn(path, group, pictures),
       shown: () => tabs.current === id,
       onChanged: (f) => void this.tabChanged.add(f),
       openChat: (chat) => {

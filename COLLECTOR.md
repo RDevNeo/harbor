@@ -103,8 +103,8 @@ the same content as a full-screen sheet:
   **Reject** (R) moves the lead to Restricted; **Skip** (S or ↓) leaves it as it is; **Approve** (A) marks
   it approved (out of Available, into Approved) and adds them to **Persons › Creators**; **Neobux** (N) does the same
   into **Persons › Neobux** instead (`POST approve {to: "persons" | "neobux"}`). Both make (or join) the person the way
-  Send message does (email and WhatsApp number when known, their profiles, Collector's notes; the list made when
-  missing), with no message sent; Unapprove leaves them in Persons. Each then shows the next lead
+  Send message does (email and WhatsApp number when known, their profiles; their notes are left alone, empty
+  for a new person; the list made when missing), with no message sent; Unapprove leaves them in Persons. Each then shows the next lead
   of the list the detail was opened from (its filter and order at that moment; a lead that left that list meanwhile
   is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
   has the focus. Approved and rejected leads stay in the ledger: never collected again. Phone: the same bar at the

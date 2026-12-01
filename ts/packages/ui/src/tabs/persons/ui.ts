@@ -3,7 +3,7 @@
 import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { clipboard, images, sharpLib } from "@harbor/media";
+import { clipboard, images, preview, sharpLib } from "@harbor/media";
 import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
 import { GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
@@ -17,7 +17,7 @@ import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlde
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
 import { aiSlintParts, type PPartData } from "./aiparts.ts";
-import { attachMeta, attachType, attachTypeOf } from "./attachkind.ts";
+import { attachMeta, type AttachType, attachType, attachTypeOf } from "./attachkind.ts";
 import { messageLinks } from "./links.ts";
 import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
@@ -433,8 +433,7 @@ class PersonsTab {
     on("open_attached", ((i: number) => {
       const f = this.curFiles[i];
       if (f === undefined) return;
-      if (this.ctx.openImage) this.ctx.openImage(f, this.curFiles);
-      else this.ctx.openExternal(f);
+      void this.openAttached(f);
     }) as Cb);
     on("play_attached", ((i: number) => this.playAttached(i)) as Cb);
     on("set_to", ((to: string) => this.setTo(to === "ai")) as Cb);
@@ -1248,11 +1247,11 @@ class PersonsTab {
       if (card.url) this.ctx.openExternal(card.url);
       return;
     }
-    // the lightbox goes by a file's extension: the picture as a file of its own
     const u = new URL(card.media.src, "http://hub").searchParams.get("u");
-    const path = u ? await this.fetchPath(`/v1/persons/embed-file?u=${encodeURIComponent(u)}`) : null;
-    if (path && this.ctx.openImage) this.ctx.openImage(path, [path]);
-    else if (card.url) this.ctx.openExternal(card.url);
+    // the full picture, else the one the card shows
+    const path = (u ? await this.fetchPath(`/v1/persons/embed-file?u=${encodeURIComponent(u)}`) : null) ?? (await this.fetchPath(card.media.src));
+    if (path) this.ctx.openImage?.(path, [path], [path]);
+    else this.setToast("Couldn't download that picture");
   }
 
   /** Messages whose link preview was asked for (once each while this window runs). */
@@ -2025,11 +2024,27 @@ class PersonsTab {
     }
     const t = attachTypeOf(f.name, f.type);
     if ((t.kind === "image" || t.kind === "video") && this.ctx.openImage) {
-      this.ctx.openImage(path, [path]);
+      const shown = await this.drawable(path, t);
+      this.ctx.openImage(shown, [shown], t.kind === "image" ? [shown] : []);
       return;
     }
     const why = await osDesktop.openFile(path);
     if (why) this.setToast(`Couldn't open ${f.name}: ${why}`);
+  }
+
+  /** The file the lightbox draws for a picture: itself, or ffmpeg's still of one sharp can't read (BMP, HEIC…).
+   *  Without a still, itself: the lightbox says why it can't be shown. */
+  private async drawable(path: string, t: AttachType): Promise<string> {
+    if (t.kind !== "image" || t.direct) return path;
+    return (await preview.still(path, images.FULL_PX).catch(() => null)) ?? path;
+  }
+
+  /** A composer's file was clicked. */
+  private async openAttached(f: string): Promise<void> {
+    const files = [...this.curFiles];
+    const types = files.map((x) => attachType(x));
+    const shown = await Promise.all(files.map((x, i) => this.drawable(x, types[i]!)));
+    this.ctx.openImage?.(shown[files.indexOf(f)]!, shown, shown.filter((_, i) => types[i]!.kind === "image"));
   }
 
   /** A picture or video in a bubble was clicked: Hub's lightbox (videos play there, natively), browsing every picture
@@ -2067,8 +2082,7 @@ class PersonsTab {
       this.posterPath({ url: clicked.url, poster: clicked.poster, x: 0, y: 0, w: 0, h: 0, video: true }, true);
     }
     const group = paths.filter((p): p is string => !!p);
-    if (this.ctx.openImage) this.ctx.openImage(path, group);
-    else this.ctx.openExternal(path);
+    this.ctx.openImage?.(path, group, paths.filter((p, j): p is string => !!p && imgs[j]!.image));
   }
 
   // ---------- voice messages and audio files ----------
@@ -2792,14 +2806,11 @@ class PersonsTab {
     const paths = await Promise.all(imgs.map(async (f) => this.attachPaths.get(f.src!) || (await this.fetchPath(f.src!))));
     const path = paths[Math.min(Math.max(i, 0), paths.length - 1)];
     if (!path) {
-      const url = imgs[i]?.url;
-      if (url) this.ctx.openExternal(url);
-      else this.setToast("Couldn't download that picture");
+      this.setToast("Couldn't download that picture");
       return;
     }
     const group = paths.filter((x): x is string => !!x);
-    if (this.ctx.openImage) this.ctx.openImage(path, group);
-    else this.ctx.openExternal(path);
+    this.ctx.openImage?.(path, group, group);
   }
 
   /** The status select: the current status, then SpokPay's moves from it; a final one (Complete, Close) asks first. */

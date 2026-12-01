@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataDir, home } from "@harbor/store";
@@ -282,6 +283,32 @@ export function sniff(h: Uint8Array): boolean | null {
   if (startsWith(h, "\x1A\x45\xDF\xA3") || (h.length >= 8 && ["ftyp", "moov", "mdat", "wide", "free", "skip", "pnot"].includes(latin(h, 4, 8)))) return true;
   const t = Buffer.from(h).toString("utf8").replace(/^\ufeff/, "").trimStart().replace(/[A-Z]/g, (c) => c.toLowerCase());
   return t.startsWith("<") && t.includes("<svg") && !h.includes(0) ? false : null;
+}
+
+/** Whether a file's first bytes are a picture the viewer draws, for a name that doesn't say. Stricter than `sniff`,
+ * which only confirms what an extension said: a page or text with an `<svg` in it isn't one, a file that is an SVG is. */
+export function pictureHead(h: Uint8Array): boolean {
+  if (latin(h, 4, 8) === "ftyp") return ["avif", "avis"].includes(latin(h, 8, 12));
+  if (sniff(h) !== false) return false;
+  const t = Buffer.from(h).toString("utf8").replace(/^\ufeff/, "").trimStart();
+  return !t.startsWith("<") || /^(?:<\?[^>]*>\s*|<!--[\s\S]*?-->\s*|<!doctype svg[^>]*>\s*)*<svg[\s>]/i.test(t);
+}
+
+/** `pictureHead` of a file, read off the main thread; false when it can't be read. */
+export async function isPictureFile(path: string): Promise<boolean> {
+  try {
+    // A pipe would hold the read until someone writes to it.
+    if (!(await stat(path)).isFile()) return false;
+    const fd = await open(path, "r");
+    try {
+      const { buffer, bytesRead } = await fd.read(Buffer.alloc(1024), 0, 1024, 0);
+      return pictureHead(buffer.subarray(0, bytesRead));
+    } finally {
+      await fd.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 export type Check = { ok: true; video: boolean } | { ok: false; error: string };

@@ -845,7 +845,10 @@ describe("collector", () => {
   });
   it("Approve to Persons › Creators makes the person Send would (email, number, profiles), or joins the one there; sends nothing", () => {
     type P = { id: string; name: string; email?: string; whatsapp?: string; listIds: string[]; storeIds: string[]; socials?: string[]; notes?: string };
-    let people: P[] = [{ id: "p1", name: "Old", email: "old@x.com", listIds: [], storeIds: [] }];
+    let people: P[] = [
+      { id: "p1", name: "Old", email: "old@x.com", listIds: [], storeIds: [], notes: "" },
+      { id: "p2", name: "Noted", email: "noted@x.com", listIds: [], storeIds: [], notes: "Mine" },
+    ];
     let n = 0;
     let sends = 0;
     const svc = {
@@ -860,12 +863,15 @@ describe("collector", () => {
     const bridge = livePersons(() => svc as never);
     const fresh = bridge.add(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "Ana@Canal.com", whatsapp: "5521975709440", profile_url: "https://www.youtube.com/@ana" }));
     expect(fresh).toMatchObject({ ok: true, person: "p_new1", created: true });
-    expect(people[1]).toMatchObject({ name: "Ana", email: "ana@canal.com", whatsapp: "5521975709440", listIds: ["creators"] });
-    expect(people[1]!.socials?.length).toBe(1);
+    // Collector writes no notes: empty for a new person, and an existing one's stay as they are, empty or not
+    expect(people[2]).toMatchObject({ name: "Ana", email: "ana@canal.com", whatsapp: "5521975709440", listIds: ["creators"], notes: "" });
+    expect(people[2]!.socials?.length).toBe(1);
     const joined = bridge.add(rec({ platform: "tiktok", platform_id: "7", name: "Old one", email: "old@x.com" }));
     expect(joined).toMatchObject({ ok: true, person: "p1", created: false });
-    expect(people[0]!.listIds).toEqual(["creators"]);
-    expect([people.length, sends]).toEqual([2, 0]);
+    expect(people[0]).toMatchObject({ listIds: ["creators"], notes: "" });
+    expect(bridge.add(rec({ platform: "tiktok", platform_id: "8", name: "Noted", email: "noted@x.com" }))).toMatchObject({ person: "p2", created: false });
+    expect(people[1]).toMatchObject({ listIds: ["creators"], notes: "Mine" });
+    expect([people.length, sends]).toEqual([3, 0]);
     expect(livePersons(() => null).add(rec({ platform: "youtube", platform_id: "x" }))).toMatchObject({ ok: false });
   });
   it("Send on Discord or Instagram makes the person with that id in Creators (an Instagram lead's own id, no lookup)", async () => {

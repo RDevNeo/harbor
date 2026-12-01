@@ -196,6 +196,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   the background profile refresh. Saved usernames, the import and matching people Hub already knows stay.
 
 ### Fixed
+- **Persons: every picture opens in Hub's viewer.** On the PC (Linux, macOS and Windows alike), one kept without an
+  extension (a site request's pictures) or with one like `.png_0` opened in the system's viewer: a file whose name
+  doesn't say is now known by its content, files already kept included. A BMP or HEIC shows through ffmpeg; a picture
+  that can't be shown says why in the viewer. Other files still open in the system's app. On the phone, a site
+  request's pictures opened in the browser: they open in Hub's viewer, with swipe (app code only, no new APK).
+- **Collector writes nothing in a person's notes.** Approve, Neobux and Send leave a new person's notes empty and an
+  existing one's as they are; notes already saved stay. PC (Linux, macOS and Windows alike) and phone (it's the PC's
+  engine).
 - **Discord's sign-in picture can be scanned.** It was the whole 1280x768 page, so the QR code was tiny, and it didn't
   renew when Discord's code expired. Now it's the code alone, big on a white border (Settings › Connections and Persons'
   Sign in dialog; the phone's Persons gets the same picture from the hub), taken again every 30 s while that Discord is

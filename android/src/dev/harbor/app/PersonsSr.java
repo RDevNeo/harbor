@@ -550,11 +550,12 @@ final class PersonsSr {
         return t;
     }
 
-    /** Pictures (tap: the full one in the browser) and other files (tap: opened). */
+    /** Pictures (tap: Hub's viewer, swiping through them) and other files (tap: opened). */
     private View gallery(JSONArray fs, int ink) {
         if (fs.length() == 0) return null;
         LinearLayout c = Ui.col(a);
         LinearLayout pics = Ui.row(a);
+        List<String[]> all = new ArrayList<>();
         for (int i = 0; i < fs.length(); i++) {
             JSONObject f = fs.optJSONObject(i);
             if (f == null) continue;
@@ -565,7 +566,9 @@ final class PersonsSr {
                 iv.setBackground(Ui.round(Ui.G200, 0, 8));
                 iv.setClipToOutline(true);
                 iv.setContentDescription(name);
-                iv.setOnClickListener(v -> Ui.openUrl(a, url));
+                int at = all.size();
+                all.add(new String[]{src, name});
+                iv.setOnClickListener(v -> PersonsUi.viewer(a, p.hub, all, at));
                 pics.addView(iv, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(120), Ui.dp(96)), 0, 0, 4, 0));
                 PersonsUi.image(a, p.hub, src, iv, Ui.dp(240), null);
             } else {
