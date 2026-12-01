@@ -275,7 +275,7 @@ public class Settings extends Base {
         LinearLayout c = s.card();
         c.addView(Ui.cardRow(this, Ui.I_IMAGE, myPhoto().isEmpty() ? "Choose a photo" : "Choose another photo", null, Ui.FG, v -> {
             s.dismiss();
-            pickImage(uri -> act(() -> Account.putPhoto(this, Avatars.forUpload(this, uri)), "Photo saved"));
+            Attach.one(this, "Your photo", uri -> act(() -> Account.putPhoto(this, Avatars.forUpload(this, uri)), "Photo saved"));
         }), Ui.fill());
         if (!myPhoto().isEmpty()) {
             c.addView(Ui.gap(this));

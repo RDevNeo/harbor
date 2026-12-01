@@ -1,0 +1,184 @@
+// Hub's one set of attachment parts (DESIGN.md "Attachments"), in every composer that takes files: the clip button
+// and the strip of what was attached. What goes in them is attachthumbs.ts, picking and pasting attach.ts.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Btn, BtnSize, Variant, Glyph, TipArea, FileChip } from "widgets.slint";
+
+export struct FileItem {
+    name: string,
+    image: bool,
+    // An image shown as its picture (`thumb` once decoded; a blank tile until then). False: the chip.
+    tile: bool,
+    thumb: image,
+    // Its number among the message's images: `[Image #N]` in the text.
+    number: int,
+    // Its place among the tiles, or among the chips.
+    slot: int,
+    // Persons': a video (▶ on its tile), what its tip says under the name, a chip a click opens, and an audio
+    // file's button on its chip ("" none, "play", "pause"). Projects leaves them off.
+    video: bool,
+    meta: string,
+    opens: bool,
+    audio: string,
+}
+
+// An attached image above the text (the phone's Attach `tile`): the picture cropped square and rounded,
+// its number on it, the remove button over its top-right corner.
+component ImageTile {
+    in property <image> thumb;
+    in property <string> name;
+    in property <int> number;
+    in property <bool> video;
+    callback remove();
+    callback open();
+    width: 70px;
+    height: 70px;
+    Rectangle {
+        x: 0;
+        y: 6px;
+        width: 64px;
+        height: 64px;
+        border-radius: 12px;
+        background: Theme.gray-100;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.thumb;
+            image-fit: cover;
+        }
+        Rectangle {
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        if root.video: Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: #000000a0;
+            Glyph {
+                icon: Icons.play;
+                size: 11px;
+                color: #ffffff;
+            }
+        }
+        if root.number > 0: Rectangle {
+            x: 4px;
+            y: parent.height - 4px - self.height;
+            width: num.preferred-width + 10px;
+            height: 16px;
+            border-radius: 6px;
+            background: #000000b4;
+            num := Text {
+                text: "#" + root.number;
+                font-size: 11px;
+                color: #ffffff;
+                vertical-alignment: center;
+            }
+        }
+    }
+    TipArea {
+        width: root.width;
+        height: root.height;
+        tip: root.name;
+        clicked => {
+            root.open();
+        }
+    }
+    Rectangle {
+        x: parent.width - 21px;
+        y: 0;
+        width: 21px;
+        height: 21px;
+        border-radius: 10.5px;
+        background: x-area.has-hover ? Theme.gray-800 : Theme.fg;
+        border-width: 1.5px;
+        border-color: Theme.dark ? Theme.bg200 : Theme.bg100;
+        Glyph {
+            icon: Icons.x;
+            size: 11px;
+            color: Theme.dark ? Theme.bg200 : Theme.bg100;
+        }
+        x-area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+}
+
+// The button that opens the file picker.
+export component AttachButton inherits Btn {
+    icon: Icons.clip;
+    size: BtnSize.icon-sm;
+    variant: Variant.ghost-muted;
+    tip: "Attach files or images (or drop them here)";
+}
+
+// The pictures first, in rows of 70 px tiles; then the other files, in rows of equal cells where
+// a long name elides. Rows wrap at the composer's width, so nothing runs past its edge.
+export component AttachStrip inherits Rectangle {
+    in property <[FileItem]> files;
+    // How many of them are tiles (a model can't be counted here), and the tallest it gets before it scrolls.
+    in property <int> tiles;
+    in property <length> max-h: 280px;
+    callback remove(int);
+    callback open(int);
+    callback play(int);
+    property <length> gap: 8px;
+    property <int> chip-count: root.files.length - root.tiles;
+    property <int> tile-cols: max(1, floor((self.width + gap) / (70px + gap)));
+    property <int> chip-cols: max(1, floor((self.width + gap) / (200px + gap)));
+    property <length> chip-w: min(200px, self.width);
+    property <length> tiles-h: tiles == 0 ? 0 : ceil(tiles / tile-cols) * (70px + gap) - gap;
+    property <length> chips-top: tiles-h + (tiles > 0 && chip-count > 0 ? gap : 0px);
+    property <length> content-h: chips-top + (chip-count == 0 ? 0px : ceil(chip-count / chip-cols) * (26px + gap) - gap);
+    height: min(content-h, root.max-h) + 6px;
+    Flickable {
+        width: parent.width;
+        height: parent.height - 6px;
+        content-width: self.width;
+        content-height: root.content-h;
+        for f[i] in root.files: Rectangle {
+            x: f.tile ? mod(f.slot, tile-cols) * (70px + gap) : mod(f.slot, chip-cols) * (chip-w + gap);
+            y: f.tile ? floor(f.slot / tile-cols) * (70px + gap) : chips-top + floor(f.slot / chip-cols) * (26px + gap);
+            width: f.tile ? 70px : chip-w;
+            height: f.tile ? 70px : 26px;
+            if f.tile: ImageTile {
+                x: 0;
+                y: 0;
+                thumb: f.thumb;
+                name: f.meta == "" ? f.name : f.name + " · " + f.meta;
+                number: f.number;
+                video: f.video;
+                remove => {
+                    root.remove(i);
+                }
+                open => {
+                    root.open(i);
+                }
+            }
+            if !f.tile: FileChip {
+                x: 0;
+                y: 0;
+                limit: chip-w;
+                name: f.name;
+                image: f.image;
+                meta: f.meta;
+                opens: f.opens;
+                audio: f.audio;
+                open => {
+                    root.open(i);
+                }
+                play => {
+                    root.play(i);
+                }
+                remove => {
+                    root.remove(i);
+                }
+            }
+        }
+    }
+}

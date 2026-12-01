@@ -35,6 +35,13 @@ public class CamProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/" + name);
     }
 
+    /** A picture's bytes as a file of ours (one forwarded from the PC): its address. */
+    static Uri keep(Context c, byte[] bytes) throws java.io.IOException {
+        File f = File.createTempFile("photo-", ".jpg", dir(c));
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { out.write(bytes); }
+        return Uri.parse("content://" + AUTHORITY + "/" + f.getName());
+    }
+
     /** Android 9 and older: what the PCs send (Inbox) stays in the app's own folder, shared
      *  from here as content://dev.harbor.app.cam/recv/<name>. */
     static File received(Context c) {

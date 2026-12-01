@@ -951,7 +951,10 @@ export class PersonsRoutes {
       const up = str(f.upload);
       const data = up ? this.uploaded(up) ?? new Uint8Array() : new Uint8Array(Buffer.from(str(f.data) ?? "", "base64"));
       return { name: str(f.name) ?? "file", type: str(f.type) ?? "application/octet-stream", data };
-    }).filter((f) => f.data.length > 0);
+    });
+    // never sent without a file the user attached
+    const gone = files.find((f) => f.data.length === 0);
+    if (gone) return err(400, `${gone.name} is empty or isn't on the PC any more, so nothing was sent: attach it again`);
     if (!text.trim() && !files.length) return err(400, "nothing to send");
     const opts: { files?: OutgoingFile[]; replyTo?: string; subject?: string; peer?: string } = { peer: r.peer };
     if (files.length) opts.files = files;

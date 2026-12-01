@@ -1,7 +1,6 @@
 package dev.harbor.app;
 
 import android.app.Activity;
-import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.content.Intent;
@@ -32,7 +31,6 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -85,12 +83,13 @@ final class PersonsChat {
     private final LinearLayout box, head, replyBox, fwdBox, seg, segAi, segPerson, sendPill;
     private final FrameLayout headMark, sendRound;
     private final View headLine;
-    private final TextView headText, headNote, blocked, replyText, fwdText, toLabel, attach;
+    private final TextView headText, headNote, blocked, replyText, fwdText, toLabel;
+    private final View plus;
+    /** The photos, videos and files about to go: Hub's shared picker and strip, as Projects' (Attach). */
+    private final Attach attach;
     private final EditText subject, edit;
     /** A message forwarded to the AI (Forward to AI): quoted in the AI composer, sent with the next note. */
     private JSONObject forwarded;
-    private final HorizontalScrollView draftsScroll;
-    private final LinearLayout drafts;
 
     private JSONObject data;
     private final List<JSONObject> msgs = new ArrayList<>();
@@ -110,9 +109,6 @@ final class PersonsChat {
     private String rowSig = "";
     private JSONObject replyTo;
     private final Runnable keepDraft = this::keepDraft;
-    /** Pictures about to go: {name, type, data (base64)}, with their thumbnails. */
-    private final List<JSONObject> files = new ArrayList<>();
-    private final List<Bitmap> thumbs = new ArrayList<>();
     /** Sent from here, not in the chat yet: {text, files, error?}. */
     private final List<JSONObject> pending = new ArrayList<>();
     private long lastTyping;
@@ -214,11 +210,14 @@ final class PersonsChat {
         fwdText = Ui.subtitle(Ui.text(a, "", 13, Ui.G700));
         fwdBox = quoteRow(Ui.I_FORWARD, fwdText, "Cancel forward", () -> { forwarded = null; composer(); }, true);
         body.addView(fwdBox, Ui.margins(Ui.fill(), 0, 0, 0, 8));
-        draftsScroll = new HorizontalScrollView(a);
-        draftsScroll.setHorizontalScrollBarEnabled(false);
-        drafts = Ui.row(a);
-        draftsScroll.addView(drafts);
-        body.addView(draftsScroll, Ui.margins(Ui.fill(), 0, 0, 0, 8));
+        Attach.Opts opts = new Attach.Opts(this::ready);
+        opts.videos = true;
+        opts.max = MAX_FILES;
+        opts.full = "Up to " + MAX_FILES + " files a message";
+        opts.refuse = this::noFiles;
+        attach = new Attach(a, p.hub, opts);
+        attach.onShow = attach.onChange = this::sendState;
+        body.addView(attach.view, Ui.margins(Ui.fill(), 0, 0, 0, 4));
         blocked = Ui.text(a, "", 13, Ui.G700);
         blocked.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(8));
         body.addView(blocked, Ui.fill());
@@ -229,7 +228,7 @@ final class PersonsChat {
         mentionScroll.addView(mentionRow);
         mentionScroll.setVisibility(View.GONE);
         body.addView(mentionScroll, Ui.margins(Ui.fill(), 0, 0, 0, 6));
-        edit = new EditText(a);
+        edit = new Attach.Field(a, attach);
         edit.setBackground(null);
         edit.setTextColor(Ui.FG);
         edit.setHintTextColor(Ui.G600);
@@ -253,9 +252,9 @@ final class PersonsChat {
         body.addView(edit, Ui.fill());
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        attach = Ui.iconButton(a, Ui.I_CLIP, Ui.G700, v -> { if (a instanceof Base) ((Base) a).pickMedia(this::addPhoto); });
-        attach.setContentDescription("Attach a photo");
-        row.addView(attach, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        plus = Attach.button(a, () -> attach.open("Add to message"));
+        plus.setContentDescription("Add photos or files");
+        row.addView(plus);
         toLabel = Ui.text(a, "To", 13, Ui.G700);
         row.addView(toLabel, Ui.margins(Ui.wrap(), 4, 0, 6, 0));
         seg = Ui.row(a);
@@ -617,6 +616,7 @@ final class PersonsChat {
         savePlace();
         keepDraft();
         closed = true;
+        attach.close();
         typingOff();
         PersonsAudio.stop();
     }
@@ -1712,7 +1712,7 @@ final class PersonsChat {
 
     private void sendState() {
         boolean has = edit.getText().toString().trim().length() > 0;
-        boolean can = toAi ? has || forwarded != null : blockedNote() == null && (has || !files.isEmpty());
+        boolean can = toAi ? has || forwarded != null : blockedNote() == null && (has || attach.any());
         sendPill.setEnabled(can);
         sendPill.setAlpha(can ? 1f : 0.45f);
         sendPill.setBackground(Ui.round(can ? Ui.INK : Ui.G300, 0, 18));
@@ -1768,9 +1768,7 @@ final class PersonsChat {
             fwdText.setText(quote("Forwarding", forwarded.optBoolean("fromMe") ? "You" : n, ft.isEmpty() ? "Message" : ft));
             fwdBox.setVisibility(View.VISIBLE);
         } else fwdBox.setVisibility(View.GONE);
-        drafts.removeAllViews();
-        for (int i = 0; i < files.size(); i++) drafts.addView(draftChip(i), Ui.margins(Ui.wrap(), 0, 0, 6, 0));
-        draftsScroll.setVisibility(!toAi && !files.isEmpty() ? View.VISIBLE : View.GONE);
+        attach.hide(toAi);
         // the field, or why it can't write to them
         blocked.setText(blockedNow ? note : "");
         blocked.setVisibility(blockedNow ? View.VISIBLE : View.GONE);
@@ -1780,10 +1778,10 @@ final class PersonsChat {
         String from = data == null ? "" : PersonsUi.s(data, "from").replaceFirst("^Discord( · )?", "");
         edit.setHint(toAi ? (forwarded != null ? "Ask about this message (empty: \u201cWhat should I reply to this?\u201d)" : "Tell the AI what to do about " + n)
                 : "gmail".equals(k) ? "Email " + n + "…" : "Message " + n + (k.isEmpty() ? "" : " on " + PersonsUi.kindLabel(k)) + (from.isEmpty() ? "" : " as " + from));
-        // attach (photos to the person), the switch, send
-        attach.setVisibility(toAi ? View.GONE : View.VISIBLE);
-        attach.setEnabled(!blockedNow && a instanceof Base);
-        attach.setAlpha(!blockedNow ? 1f : 0.45f);
+        // + (photos and files to the person), the switch, send
+        plus.setVisibility(toAi ? View.GONE : View.VISIBLE);
+        plus.setEnabled(!blockedNow && a instanceof Base);
+        plus.setAlpha(!blockedNow ? 1f : 0.45f);
         boolean sw = aiOn();
         toLabel.setVisibility(sw ? View.VISIBLE : View.GONE);
         seg.setVisibility(sw ? View.VISIBLE : View.INVISIBLE);
@@ -1803,93 +1801,35 @@ final class PersonsChat {
         return g;
     }
 
-    private View draftChip(int i) {
-        JSONObject f = files.get(i);
-        LinearLayout r = Ui.row(a);
-        r.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(2), Ui.dp(4));
-        r.setBackground(Ui.round(Ui.BG, Ui.LINE, 10));
-        ImageView iv = new ImageView(a);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackground(Ui.round(Ui.G100, 0, 6));
-        iv.setClipToOutline(true);
-        if (i < thumbs.size()) iv.setImageBitmap(thumbs.get(i));
-        r.addView(iv, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
-        TextView n = Ui.subtitle(Ui.text(a, PersonsUi.s(f, "name"), 12, Ui.G900));
-        n.setMaxWidth(Ui.dp(120));
-        r.addView(n, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
-        TextView x = Ui.icon(a, Ui.I_X, 14, Ui.G700);
-        x.setOnClickListener(v -> { files.remove(f); if (i < thumbs.size()) thumbs.remove(i); composer(); });
-        x.setContentDescription("Remove " + PersonsUi.s(f, "name"));
-        r.addView(x, new LinearLayout.LayoutParams(Ui.dp(26), Ui.dp(26)));
-        return r;
+    /** The most files a message takes (Discord's and WhatsApp's connections, as on the PC). */
+    private static final int MAX_FILES = 10;
+    /** Videos the phone sends: WhatsApp's own limit; other files: the PC composer's. */
+    private static final long MAX_VIDEO = 100L << 20, MAX_FILE = 25L << 20;
+
+    /** Why no file can go with this message (null: it can). */
+    private String noFiles() {
+        if (toAi) return "Photos and files go to " + name() + ", not to the AI";
+        if ("instagram".equals(kind())) return "Pictures and files can't be sent to Instagram from here yet: send the text alone";
+        return blockedNote();
     }
 
-    /** Videos the phone sends: WhatsApp's own limit. */
-    private static final long MAX_VIDEO = 100L << 20;
-
-    /** A video from the picker: sent ahead to the PC (POST /v1/upload, streamed from the picker's file), then goes
-     *  with the message as {name, type, upload}; its chip shows its first frame (MediaMetadataRetriever). */
-    private void addVideo(Uri uri, String type) {
-        if (files.size() >= 6) { Ui.toast(a, "Up to 6 files at once"); return; }
-        Ui.toast(a, "Getting the video ready…");
-        Ui.bg(a, () -> {
-            String name = "video.mp4";
-            long len = -1;
-            try (android.database.Cursor c = a.getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE}, null, null, null)) {
-                if (c != null && c.moveToFirst()) {
-                    if (c.getString(0) != null) name = c.getString(0);
-                    if (!c.isNull(1)) len = c.getLong(1);
-                }
-            } catch (RuntimeException ignored) { }
-            if (len <= 0) throw new java.io.IOException("Couldn't read that video");
-            if (len > MAX_VIDEO) throw new java.io.IOException("Videos up to 100 MB");
-            Bitmap thumb = null;
-            android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
-            try {
-                r.setDataSource(a, uri);
-                Bitmap b = r.getFrameAtTime(0);
-                if (b != null) thumb = Bitmap.createScaledBitmap(b, Math.max(1, b.getWidth() * 96 / Math.max(b.getWidth(), b.getHeight())),
-                        Math.max(1, b.getHeight() * 96 / Math.max(b.getWidth(), b.getHeight())), true);
-            } catch (RuntimeException ignored) {
-            } finally {
-                try { r.release(); } catch (Exception ignored) { }
-            }
-            JSONObject up;
-            try (java.io.InputStream in = a.getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new java.io.IOException("Couldn't read that video");
-                up = p.hub.upload(name, null, in, len);
-            }
-            String id = PersonsUi.s(up, "id");
-            if (id.isEmpty()) throw new java.io.IOException("The PC didn't take the video");
-            JSONObject f = new JSONObject();
-            PersonsUi.put(f, "name", name);
-            PersonsUi.put(f, "type", type);
-            PersonsUi.put(f, "upload", id);
-            return new Object[]{f, thumb != null ? thumb : Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)};
-        }, r -> {
-            if (closed) return;
-            files.add((JSONObject) r[0]);
-            thumbs.add((Bitmap) r[1]);
-            composer();
-        });
+    /** A file for the message, sent ahead to the PC (POST /v1/upload): {name, type, upload}. A photo is scaled to
+     *  1600 px and sent as JPEG; a video, or what was picked under Files, goes as it is. */
+    private JSONObject ready(Attach.Up u) throws Exception {
+        String name = u.name, type = u.type != null ? u.type : "application/octet-stream";
+        JSONObject up;
+        if (u.photo()) {
+            byte[] jpg = Attach.jpeg(a, u.uri);
+            name = Attach.jpegName(name);
+            type = "image/jpeg";
+            up = p.hub.upload(name, null, new java.io.ByteArrayInputStream(jpg), jpg.length);
+        } else up = Attach.upload(a, p.hub, u, null, u.video() ? MAX_VIDEO : MAX_FILE);
+        String id = PersonsUi.s(up, "id");
+        if (id.isEmpty()) throw new java.io.IOException("The PC didn't take it");
+        JSONObject f = PersonsUi.put(new JSONObject(), "name", name);
+        PersonsUi.put(f, "type", type);
+        return PersonsUi.put(f, "upload", id);
     }
-
-    /** A photo from the picker: scaled to 1600 px and sent as JPEG (bodies stay small); a video goes as it is. */
-    private void addPhoto(Uri uri) {
-        String type = a.getContentResolver().getType(uri);
-        if (type != null && type.startsWith("video/")) { addVideo(uri, type); return; }
-        addPhoto(() -> Images.decode(a.getContentResolver(), uri, 1600), () -> {
-            try (android.database.Cursor c = a.getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0).replaceAll("\\.[^.]*$", "") + ".jpg";
-            } catch (RuntimeException ignored) { }
-            return "photo.jpg";
-        }, null);
-    }
-
-    /** Forwarded pictures (Forward to <owner>): the route on the PC each came from, by the file it became here. */
-    private final Map<JSONObject, String> fwdSrc = new java.util.HashMap<>();
-    /** Forwarded pictures still being read. */
-    private final java.util.Set<String> fwdReading = new java.util.HashSet<>();
 
     /**
      * Forward to <owner> from a site request (PersonsSr): the words go under this chat's draft to the person (once) and
@@ -1906,48 +1846,8 @@ final class PersonsChat {
             keepDraft();
         }
         edit.requestFocus();
-        for (String src : srcs) {
-            boolean had = fwdReading.contains(src);
-            for (JSONObject f : files) if (src.equals(fwdSrc.get(f))) had = true;
-            if (had) continue;
-            fwdReading.add(src);
-            addPhoto(() -> PersonsUi.decode(PersonsUi.bytes(p.hub, src), 1600), () -> "photo.jpg", src);
-        }
+        for (String src : srcs) attach.fetch(src, "photo.jpg", () -> CamProvider.keep(a, PersonsUi.bytes(p.hub, src)));
         composer();
-    }
-
-    /** A photo for the message (picked, or forwarded from a site request: `src`), as JPEG with its thumbnail. */
-    private void addPhoto(Ui.Job<Bitmap> read, Ui.Job<String> named, String src) {
-        if (files.size() >= 6) { if (src != null) fwdReading.remove(src); Ui.toast(a, "Up to 6 photos at once"); return; }
-        Ui.bg(a, () -> {
-            Bitmap b;
-            String name;
-            try {
-                b = read.run();
-                name = named.run();
-            } finally {
-                if (src != null) Ui.main.post(() -> fwdReading.remove(src));
-            }
-            if (b == null) throw new java.io.IOException("Couldn't read that image");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            b.compress(Bitmap.CompressFormat.JPEG, 85, out);
-            JSONObject f = new JSONObject();
-            PersonsUi.put(f, "name", name);
-            PersonsUi.put(f, "type", "image/jpeg");
-            PersonsUi.put(f, "data", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
-            Bitmap thumb = Bitmap.createScaledBitmap(b, Math.max(1, b.getWidth() * 96 / Math.max(b.getWidth(), b.getHeight())),
-                    Math.max(1, b.getHeight() * 96 / Math.max(b.getWidth(), b.getHeight())), true);
-            return new Object[]{f, thumb};
-        }, r -> {
-            if (closed) return;
-            // several forwarded at once: the cap holds when they arrive
-            if (files.size() >= 6) { Ui.toast(a, "Up to 6 photos at once"); return; }
-            JSONObject f = (JSONObject) r[0];
-            if (src != null) fwdSrc.put(f, src);
-            files.add(f);
-            thumbs.add((Bitmap) r[1]);
-            composer();
-        });
     }
 
     private HorizontalScrollView mentionScroll;
@@ -2014,7 +1914,9 @@ final class PersonsChat {
         if (toAi) { askAi(text); return; }
         String ac = acctId();
         if (ac == null || data == null || blockedNote() != null) return;
-        if (text.isEmpty() && files.isEmpty()) return;
+        if (text.isEmpty() && !attach.any()) return;
+        String waits = attach.waits();
+        if (waits != null) { Ui.toast(a, waits); return; }
         boolean subj = needSubject();
         String su = subject.getText().toString().trim();
         if (subj && su.isEmpty()) { Ui.toast(a, "Add a subject for the first email"); return; }
@@ -2023,19 +1925,14 @@ final class PersonsChat {
         PersonsUi.put(b, "text", text);
         if (replyTo != null) PersonsUi.put(b, "replyTo", PersonsUi.s(replyTo, "id"));
         if (subj) PersonsUi.put(b, "subject", su);
-        if (!files.isEmpty()) {
-            JSONArray fa = new JSONArray();
-            for (JSONObject f : files) fa.put(f);
-            PersonsUi.put(b, "files", fa);
-        }
+        if (attach.any()) PersonsUi.put(b, "files", attach.outs());
         JSONObject pend = PersonsUi.put(new JSONObject(), "text", text);
-        PersonsUi.put(pend, "files", files.size());
+        PersonsUi.put(pend, "files", attach.count());
         pending.add(pend);
         typingOff();
         edit.setText("");
         replyTo = null;
-        files.clear();
-        thumbs.clear();
+        attach.clear();
         composer();
         toBottom = true;
         render();

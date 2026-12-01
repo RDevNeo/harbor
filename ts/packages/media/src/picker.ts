@@ -1,5 +1,7 @@
 import { desktop as osDesktop } from "@harbor/os";
 export const IMAGES: readonly string[] = ["*.png", "*.svg", "*.ico", "*.jpg", "*.jpeg", "*.webp", "*.gif"];
+/** The photo formats messages to people take. */
+export const PHOTOS: readonly string[] = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"];
 export const NO_PICKER = "No file picker found: install zenity (or kdialog on KDE).";
 const SHOW_FOR_MS = 8000;
 

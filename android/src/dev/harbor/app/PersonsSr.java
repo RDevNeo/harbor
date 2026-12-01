@@ -1,9 +1,7 @@
 package dev.harbor.app;
 
 import android.app.Activity;
-import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
@@ -24,7 +22,6 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,7 +30,7 @@ import java.util.List;
  *  chip with SpokPay's moves; Complete and Close ask first), the Request brief card, the timeline (events as centered
  *  lines, the author and time over each run's first bubble, the store's on the left, SpokPay's dark ones on the right)
  *  and the composer, the person chats' own (PersonsChat): "To <avatar> <owner>", up to 5 photos, the field "Message
- *  <owner> on SpokPay", attach / "To: AI | <owner>" / Send (to the store as SpokPay; the AI gets a note about the
+ *  <owner> on SpokPay", + / "To: AI | <owner>" / Send (to the store as SpokPay; the AI gets a note about the
  *  request in its Person AI chat on the PC). A long-press on a message: PersonsChat's menu as far as SpokPay's admin
  *  API goes (Quote, Forward to AI, Copy text, Open attachment). Read from the PC
  *  (GET /v1/persons/site-request/{ref}: opening it marks what the store wrote seen), again every 30 s while open and
@@ -45,9 +42,12 @@ final class PersonsSr {
     final LinearLayout view;
     private final FrameLayout headBox;
     private final ScrollView sv;
-    private final LinearLayout content, bottom, thumbs;
+    private final LinearLayout content, bottom;
     private final EditText edit;
-    private final TextView finished, blocked, headText, headNote, toLabel, attach;
+    private final TextView finished, blocked, headText, headNote, toLabel;
+    private final View plus;
+    /** The photos about to go: Hub's shared picker and strip, as Projects' (Attach). */
+    private final Attach attach;
     private final LinearLayout box, head, seg, segAi, segPerson, sendPill;
     private final FrameLayout headMark, sendRound;
     private final View headLine;
@@ -61,9 +61,6 @@ final class PersonsSr {
     private LinearLayout fwdBox;
     private TextView fwdText;
     private long rowAt;
-    /** Photos about to go: {name, type, data (base64)}, with their thumbnails. */
-    private final List<JSONObject> files = new ArrayList<>();
-    private final List<Bitmap> thumbBits = new ArrayList<>();
 
     PersonsSr(PersonsState p, String ref) {
         this.p = p;
@@ -89,7 +86,7 @@ final class PersonsSr {
         finished.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(14));
         bottom.addView(finished, Ui.fill());
         // The composer (PersonsChat's): who it goes to on top ("To <owner>", or "Note to the AI · never sent to them"
-        // in the AI's tint), the photos, the field (or why the key can't reply), and attach / "To: AI | <owner>" / Send.
+        // in the AI's tint), the photos, the field (or why the key can't reply), and + / "To: AI | <owner>" / Send.
         box = Ui.col(a);
         head = Ui.row(a);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -107,11 +104,18 @@ final class PersonsSr {
         LinearLayout body = Ui.col(a);
         body.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(6));
         box.addView(body, Ui.fill());
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        thumbs = Ui.row(a);
-        hs.addView(thumbs);
-        body.addView(hs, Ui.margins(Ui.fill(), 0, 0, 0, 8));
+        Attach.Opts opts = new Attach.Opts(this::ready);
+        opts.pictures = true;
+        opts.max = 5;
+        opts.full = "SpokPay takes up to 5 photos a message";
+        opts.refuse = () -> {
+            if (toAi) return "Photos go to " + name() + ", not to the AI";
+            String why = PersonsUi.s(pane, "writeBlocked");
+            return why.isEmpty() ? null : why;
+        };
+        attach = new Attach(a, p.hub, opts);
+        attach.onShow = attach.onChange = this::sendState;
+        body.addView(attach.view, Ui.margins(Ui.fill(), 0, 0, 0, 4));
         fwdBox = Ui.row(a);
         fwdBox.setGravity(Gravity.CENTER_VERTICAL);
         fwdBox.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(2), Ui.dp(2));
@@ -130,7 +134,7 @@ final class PersonsSr {
         blocked = Ui.text(a, "", 13, Ui.G700);
         blocked.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(8));
         body.addView(blocked, Ui.fill());
-        edit = new EditText(a);
+        edit = new Attach.Field(a, attach);
         edit.setBackground(null);
         edit.setTextColor(Ui.FG);
         edit.setHintTextColor(Ui.G600);
@@ -147,9 +151,9 @@ final class PersonsSr {
         body.addView(edit, Ui.fill());
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        attach = Ui.iconButton(a, Ui.I_CLIP, Ui.G700, v -> { if (a instanceof Base) ((Base) a).pickImage(this::addPhoto); });
-        attach.setContentDescription("Attach a photo");
-        row.addView(attach, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        plus = Attach.button(a, () -> attach.open("Add to message"));
+        plus.setContentDescription("Add photos");
+        row.addView(plus);
         toLabel = Ui.text(a, "To", 13, Ui.G700);
         row.addView(toLabel, Ui.margins(Ui.wrap(), 4, 0, 6, 0));
         seg = Ui.row(a);
@@ -193,6 +197,7 @@ final class PersonsSr {
 
     void close() {
         closed = true;
+        attach.close();
         Ui.main.removeCallbacks(tick);
         Ui.main.removeCallbacks(aiTick);
     }
@@ -626,21 +631,7 @@ final class PersonsSr {
             box.setBackground(g);
         } else box.setBackground(Ui.round(Ui.CARD, Ui.LINE, 20));
         // the photos (to the store), the field or why the key can't reply
-        thumbs.removeAllViews();
-        for (int i = 0; i < thumbBits.size(); i++) {
-            int at = i;
-            FrameLayout f = new FrameLayout(a);
-            ImageView iv = new ImageView(a);
-            iv.setImageBitmap(thumbBits.get(i));
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackground(Ui.round(Ui.G200, 0, 8));
-            iv.setClipToOutline(true);
-            f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            f.setOnClickListener(v -> { files.remove(at); thumbBits.remove(at); composer(); });
-            f.setContentDescription("Remove this photo");
-            thumbs.addView(f, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(56), Ui.dp(56)), 0, 0, 6, 0));
-        }
-        ((View) thumbs.getParent()).setVisibility(toAi || thumbBits.isEmpty() ? View.GONE : View.VISIBLE);
+        attach.hide(toAi);
         if (toAi && forwarded != null) {
             String ft = PersonsUi.s(forwarded, "text");
             fwdText.setText(quote("Forwarding", PersonsUi.s(forwarded, "author"), ft.isEmpty() ? "Photo" : ft.replace('\n', ' ')));
@@ -650,10 +641,10 @@ final class PersonsSr {
         blocked.setVisibility(blockedNow ? View.VISIBLE : View.GONE);
         edit.setVisibility(blockedNow ? View.GONE : View.VISIBLE);
         edit.setHint(toAi ? (forwarded != null ? "Ask about this message (empty: \u201cWhat should I reply to this?\u201d)" : "Tell the AI what to do about " + ref) : PersonsUi.s(pane, "placeholder"));
-        // attach (photos to the store), the switch, send
-        attach.setVisibility(toAi ? View.GONE : View.VISIBLE);
-        attach.setEnabled(!blockedNow && a instanceof Base);
-        attach.setAlpha(!blockedNow ? 1f : 0.45f);
+        // + (photos to the store), the switch, send
+        plus.setVisibility(toAi ? View.GONE : View.VISIBLE);
+        plus.setEnabled(!blockedNow && a instanceof Base);
+        plus.setAlpha(!blockedNow ? 1f : 0.45f);
         seg.setBackground(Ui.round(Ui.BG, Ui.LINE, 17));
         paintSegment(segAi, "AI", toAi);
         paintSegment(segPerson, n, !toAi);
@@ -665,7 +656,7 @@ final class PersonsSr {
 
     private void sendState() {
         boolean has = edit.getText().toString().trim().length() > 0;
-        boolean can = pane != null && (toAi ? has || forwarded != null : !sending && PersonsUi.s(pane, "writeBlocked").isEmpty() && (has || !files.isEmpty()));
+        boolean can = pane != null && (toAi ? has || forwarded != null : !sending && PersonsUi.s(pane, "writeBlocked").isEmpty() && (has || attach.any()));
         sendPill.setEnabled(can);
         sendPill.setAlpha(can ? 1f : 0.45f);
         sendPill.setBackground(Ui.round(can ? Ui.INK : Ui.G300, 0, 18));
@@ -777,27 +768,11 @@ final class PersonsSr {
         if (p.chat != null) p.chat.forward(text, srcs);
     }
 
-    /** A photo from the picker: scaled to 1600 px and sent as JPEG (SpokPay takes up to 5 a message). */
-    private void addPhoto(Uri uri) {
-        if (files.size() >= 5) { Ui.toast(a, "SpokPay takes up to 5 photos a message"); return; }
-        Ui.bg(a, () -> {
-            Bitmap b = Images.decode(a.getContentResolver(), uri, 1600);
-            if (b == null) throw new java.io.IOException("Couldn't read that image");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            b.compress(Bitmap.CompressFormat.JPEG, 85, out);
-            JSONObject f = new JSONObject();
-            PersonsUi.put(f, "name", "photo.jpg");
-            PersonsUi.put(f, "type", "image/jpeg");
-            PersonsUi.put(f, "data", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
-            Bitmap thumb = Bitmap.createScaledBitmap(b, Math.max(1, b.getWidth() * 112 / Math.max(b.getWidth(), b.getHeight())),
-                    Math.max(1, b.getHeight() * 112 / Math.max(b.getWidth(), b.getHeight())), true);
-            return new Object[]{f, thumb};
-        }, r -> {
-            if (closed) return;
-            files.add((JSONObject) r[0]);
-            thumbBits.add((Bitmap) r[1]);
-            composer();
-        });
+    /** A photo for the reply, scaled to 1600 px, as JPEG: {name, type, data (base64)} (SpokPay takes pictures only). */
+    private JSONObject ready(Attach.Up u) throws Exception {
+        JSONObject f = PersonsUi.put(new JSONObject(), "name", "photo.jpg");
+        PersonsUi.put(f, "type", "image/jpeg");
+        return PersonsUi.put(f, "data", android.util.Base64.encodeToString(Attach.jpeg(a, u.uri), android.util.Base64.NO_WRAP));
     }
 
     /** "To: AI": a note about the request to its Person AI chat on the PC (the request goes along as context). */
@@ -844,18 +819,15 @@ final class PersonsSr {
     private void send() {
         if (toAi) { askAi(); return; }
         String text = edit.getText().toString().trim();
-        if (pane == null || sending || (text.isEmpty() && files.isEmpty())) return;
+        if (pane == null || sending || (text.isEmpty() && !attach.any())) return;
+        String waits = attach.waits();
+        if (waits != null) { Ui.toast(a, waits); return; }
         JSONObject b = PersonsUi.put(new JSONObject(), "text", text);
-        JSONArray fa = new JSONArray();
-        for (JSONObject f : files) fa.put(f);
-        PersonsUi.put(b, "images", fa);
+        PersonsUi.put(b, "images", attach.outs());
         PersonsUi.put(b, "key", java.util.UUID.randomUUID().toString());
-        List<JSONObject> keptFiles = new ArrayList<>(files);
-        List<Bitmap> keptThumbs = new ArrayList<>(thumbBits);
         sending = true;
         edit.setText("");
-        files.clear();
-        thumbBits.clear();
+        List<Attach.Up> went = attach.take();
         composer();
         Ui.pool.execute(() -> {
             JSONObject got = null;
@@ -872,7 +844,7 @@ final class PersonsSr {
                     p.refresh();
                 } else {
                     if (edit.getText().length() == 0) edit.setText(text);
-                    if (files.isEmpty()) { files.addAll(keptFiles); thumbBits.addAll(keptThumbs); }
+                    attach.putBack(went);
                     Ui.toast(a, "Not sent: " + w);
                 }
                 render();

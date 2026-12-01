@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, spokpayFields, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
+import { aiMenu, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, spokpayFields, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
 const base: MsgMenuIn = { fromMe: false, hasText: true, hasFiles: false, canSend: true, aiOn: true, siteRequests: false };
@@ -44,8 +44,6 @@ describe("a site request message's menu (the same menu, as far as SpokPay's admi
     expect(a).toBe(forwardedStem("v1/persons/sr/file?ref=SR-1&i=0"));
     expect(a).not.toBe(forwardedStem("v1/persons/sr/file?ref=SR-1&i=1"));
     expect(a).toMatch(/^forwarded-[0-9a-f]{16}$/);
-    expect(attachOnce(["/p/x.png"], ["/p/x.png", "/p/y.jpg"], 10)).toEqual({ files: ["/p/x.png", "/p/y.jpg"], dropped: 0 });
-    expect(attachOnce(["/a", "/b"], ["/c", "/d", "/a"], 3)).toEqual({ files: ["/a", "/b", "/c"], dropped: 1 });
   });
   test("a forwarded picture's type comes from its bytes, else its name; anything else isn't one", () => {
     const bytes = (...b: number[]): Uint8Array => new Uint8Array(b);

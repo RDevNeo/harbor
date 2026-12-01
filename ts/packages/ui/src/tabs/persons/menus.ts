@@ -133,18 +133,6 @@ export function forwardedStem(src: string): string {
   return `forwarded-${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 
-/** The composer's files with the forwarded ones added: each once, up to `max`; `dropped` the ones that didn't fit. */
-export function attachOnce(files: readonly string[], add: readonly string[], max: number): { files: string[]; dropped: number } {
-  const out = [...files];
-  let dropped = 0;
-  for (const f of add) {
-    if (out.includes(f)) continue;
-    if (out.length >= max) dropped++;
-    else out.push(f);
-  }
-  return { files: out, dropped };
-}
-
 /** A forwarded picture's file extension, from its bytes (PNG, JPEG, GIF, WebP), else its name's; null: not a picture SpokPay takes. */
 export function pictureExt(head: Uint8Array, name: string): string | null {
   const b = (i: number): number => head[i] ?? -1;

@@ -136,7 +136,7 @@ final class ProjectMenu {
                 Ui.bg(a, () -> run(hub, pid, act, null), r -> Ui.toast(a, act.equals("refresh_icon") ? "Icon refreshed on " + m.optString("pc_name", "the PC") : "Back to the website's icon"));
                 break;
             case "choose_icon":
-                a.pickImage(uri -> {
+                Attach.one(a, "Project icon", uri -> {
                     Ui.toast(a, "Sending the icon…");
                     Ui.bg(a, () -> {
                         JSONObject up = upload(a, hub, uri);

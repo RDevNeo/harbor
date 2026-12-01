@@ -63,6 +63,7 @@ import { kindOfAccount, type Pixels, providerLogo } from "./logos.ts";
 import { MediaRows } from "./mediarows.ts";
 import { paneTitle } from "./logic/splitpanes.ts";
 import { type PaneInfo, type PaneTarget, SplitPanes } from "./splitrun.ts";
+import { addFiles, pastedImage, pickFiles } from "./attach.ts";
 import { AttachThumbs, sameFile } from "./attachthumbs.ts";
 import { VideoPane } from "./videopane.ts";
 import { emptyText, Favorites, type PickerLook, type PickerState, pickerRows, railStep, railTip, type Row, workspaceLine } from "./picker.ts";
@@ -2447,8 +2448,8 @@ export class Shell {
   private async pickIcon(repo: number): Promise<void> {
     const r = this.data.repo(repo);
     if (!r) return;
-    const { favicon, picker } = await import("@harbor/media");
-    const [file] = await picker.pick({ title: "Project icon", filter: ["Images", picker.IMAGES], dir: r.local ?? r.path });
+    const { favicon } = await import("@harbor/media");
+    const [file] = await pickFiles({ title: "Project icon", multiple: false, pictures: "all", dir: r.local ?? r.path });
     if (file !== undefined && favicon.setCustom(repo, file)) this.loadIcon(repo, false);
   }
 
@@ -3433,15 +3434,8 @@ export class Shell {
   /** An image on the clipboard joins the message (app.rs `save_pasted_image`); text pastes as usual. */
   private async pasteImage(): Promise<void> {
     const key = this.key();
-    const { clipboard } = await import("@harbor/media");
-    const clip = await clipboard.read();
-    if (clip?.type !== "image") return;
-    const dir = join(dataDir(), "pastes");
-    mkdirSync(dir, { recursive: true });
-    const png = clip.bytes[0] === 0x89 && clip.bytes[1] === 0x50;
-    const path = join(dir, `pasted-${Date.now()}.${png ? "png" : "jpg"}`);
-    writeFileSync(path, clip.bytes);
-    this.attachImage(key, path);
+    const path = await pastedImage();
+    if (path !== null) this.attachImage(key, path);
   }
 
   /** `path` joins draft `key`'s message, its `[Image #N]` written at the cursor. */
@@ -3480,12 +3474,9 @@ export class Shell {
 
   private async attach(): Promise<void> {
     const key = this.key();
-    const { picker } = await import("@harbor/media");
-    const picked = await picker.pick({ title: "Attach files", multiple: true });
+    const picked = await pickFiles({ title: "Attach files" });
     if (picked.length === 0) return;
-    const list = this.attached.get(key) ?? [];
-    for (const p of picked) if (!list.includes(p)) list.push(p);
-    this.attached.set(key, list);
+    this.attached.set(key, addFiles(this.attached.get(key) ?? [], picked).files);
     this.refreshFiles();
   }
 
@@ -5344,8 +5335,7 @@ export class Shell {
     const d = this.paired.find((p) => p.key === key);
     if (!d) return;
     const pick = (kind: DeviceSendKind, title: string, images: boolean, multiple: boolean) => () =>
-      void import("@harbor/media").then(async ({ picker }) => {
-        const files = await picker.pick({ title, multiple, ...(images ? { filter: ["Images", picker.IMAGES] as const } : {}) });
+      void pickFiles({ title, multiple, ...(images ? { pictures: "all" as const } : {}) }).then((files) => {
         if (files.length > 0) this.sendToDevice(d, kind, null, files);
       });
     const note = sendMenuNote(d);
@@ -5452,8 +5442,7 @@ export class Shell {
         fb.list(fb.path);
         break;
       case "upload":
-        void import("@harbor/media").then(async ({ picker }) => {
-          const files = await picker.pick({ title: "Upload files", multiple: true });
+        void pickFiles({ title: "Upload files" }).then((files) => {
           if (files.length > 0) fb.upload(files);
         });
         break;

@@ -2934,13 +2934,9 @@ public class Chat extends Base implements Images.Gallery {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
         super.onRequestPermissionsResult(req, perms, granted);
-        attach.permission(req, granted);
         if (comp.voice != null) comp.voice.permission(req, granted);
     }
 
     @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        attach.result(req, res, data);
-    }
+    Attach attach() { return attach; }
 }

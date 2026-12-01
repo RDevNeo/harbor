@@ -6,6 +6,18 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **One picker of photos and files in all of Hub, Projects' own.** On the phone, a person's chat and a site request
+  have Projects' + button and its sheet (Camera, Photos, Files), pick several at once, show them as Projects' tiles
+  (✕ on the corner, a veil while one uploads or if it failed, a tap opens the viewer with swipe; a video shows its
+  first frame and plays in the phone's player), and take a pasted picture or one from the keyboard. A person's message takes up
+  to 10 files (any kind; it was 6 photos or videos), a site request's reply up to 5 pictures. A project's icon and
+  your photo open the same sheet, for one picture. On the PC (Linux, macOS and Windows alike), Persons' composers show
+  Projects' tiles and chips in place of their own cards; a video's still, a PDF's first page, an audio file's play button
+  and opening a file stay, and its type, length and size are in the tip. No image numbers go into messages to people.
+  A file that doesn't fit is always said; a message to a person waits on the phone for its files (and for one that
+  failed to be removed); a file picked while another chat was opened is never attached to that other person; and the PC
+  refuses a message whose file is gone instead of sending it without the file. Routine and Collector have nowhere to
+  add files. Phone: app code only (no new APK).
 - **Persons: a Discord username just works.** Typed in Add or Edit person (`@name` or `name`, any case), it's looked
   up on the Discord of the person's section (Stores: account #1, SpokPay: Fagner's): its friends, DM contacts and the
   members of its servers Discord Host has seen, through its local find (nothing is sent to Discord). The exact username

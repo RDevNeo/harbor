@@ -1,6 +1,5 @@
 package dev.harbor.app;
 
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -17,6 +16,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+
 
 /** A new session: the serif prompt, which project it runs in, and the composer with the run
  *  settings (account, model, effort, access, device, fast) in its + sheet and model badges.
@@ -73,7 +73,7 @@ public class NewChat extends Base {
         stage.addView(mid, frameFill());
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        attach = new Attach(this, hub, null);
+        attach = new Attach(this, hub, (String) null);
         comp = new Composer(this, attach, "Chat with Claude…");
         comp.onSend = this::start;
         comp.onModel = () -> { if (run != null) run.pickModel(this, this::change); };
@@ -300,13 +300,9 @@ public class NewChat extends Base {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
         super.onRequestPermissionsResult(req, perms, granted);
-        attach.permission(req, granted);
         if (comp.voice != null) comp.voice.permission(req, granted);
     }
 
     @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        attach.result(req, res, data);
-    }
+    Attach attach() { return attach; }
 }

@@ -366,7 +366,7 @@ export interface FilesData {
   hidden: boolean;
 }
 
-/** composer.slint `FileItem`: an attachment over the composer's text. */
+/** attach.slint `FileItem`: an attachment over the composer's text. */
 export interface FileItem {
   name: string;
   image: boolean;
@@ -375,6 +375,14 @@ export interface FileItem {
   number: number;
   /** Its place among the tiles, or among the chips. */
   slot: number;
+  /** A video: ▶ on its tile. */
+  video: boolean;
+  /** Its kind, length and size, in its tip. */
+  meta: string;
+  /** A click on its chip opens it. */
+  opens: boolean;
+  /** An audio file's button: "play", "pause", or "" without one. */
+  audio: string;
 }
 
 export interface FileRow {

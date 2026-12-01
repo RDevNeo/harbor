@@ -950,7 +950,13 @@ export component FileChip {
     in property <bool> image;
     // The widest it may be: a longer name elides.
     in property <length> limit: 100000px;
+    // A click on it opens it (its tip is the name and `meta`); an audio file's "play" / "pause" button, "" without.
+    in property <bool> opens;
+    in property <string> meta;
+    in property <string> audio;
     callback remove;
+    callback open;
+    callback play;
     height: 26px;
     width: min(label.preferred-width + 52px, root.limit);
     Rectangle {
@@ -959,12 +965,26 @@ export component FileChip {
         border-color: Theme.border;
         border-radius: Theme.radius-md;
     }
+    if root.opens: TipArea {
+        tip: root.meta == "" ? root.name : root.name + " · " + root.meta;
+        clicked => {
+            root.open();
+        }
+    }
     Glyph {
         x: 6.5px;
         width: 13px;
-        icon: root.image ? Icons.image : Icons.clip;
+        icon: root.audio == "play" ? Icons.play : root.audio == "pause" ? Icons.pause : root.image ? Icons.image : Icons.clip;
         size: 13px;
-        color: Theme.subtle;
+        color: root.audio != "" ? Theme.fg : Theme.subtle;
+    }
+    if root.audio != "": TipArea {
+        x: 0;
+        width: 24px;
+        tip: root.audio == "pause" ? "Pause" : "Play";
+        clicked => {
+            root.play();
+        }
     }
     label := Text {
         x: 24px;

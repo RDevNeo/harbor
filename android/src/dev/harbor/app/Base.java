@@ -148,39 +148,30 @@ abstract class Base extends Activity {
     /** Fetch /v1/state again and redraw (after a rename, settle, delete from a menu). */
     void refresh() { }
 
-    // ---- one image picked for a caller (a project's icon, ProjectMenu) ----
+    // ---- photos and files picked (Attach) ----
 
-    static final int PICK_IMAGE = 0x7a1;
+    /** Whose picker, camera or camera permission is open: its answer is theirs. */
+    Attach picking;
 
-    interface Picked { void on(android.net.Uri uri); }
-
-    private Picked picked;
-
-    /** The system photo picker (Android 13+), else any image picker; `then` gets the image. */
-    void pickImage(Picked then) {
-        picked = then;
-        Intent i = Build.VERSION.SDK_INT >= 33
-                ? new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
-                : new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-        try { startActivityForResult(i, PICK_IMAGE); } catch (Exception e) { picked = null; Ui.toast(this, "No app to pick images with"); }
-    }
-
-    /** The system photo picker with photos and videos (Android 13+), else any picker of either; `then` gets the file. */
-    void pickMedia(Picked then) {
-        picked = then;
-        Intent i = Build.VERSION.SDK_INT >= 33
-                ? new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
-                : new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}).addCategory(Intent.CATEGORY_OPENABLE);
-        try { startActivityForResult(i, PICK_IMAGE); } catch (Exception e) { picked = null; Ui.toast(this, "No app to pick photos or videos with"); }
-    }
+    /** This screen's composer's: an answer that comes back to a new instance of the screen is for it. */
+    Attach attach() { return null; }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != PICK_IMAGE) return;
-        Picked p = picked;
-        picked = null;
-        if (p != null && res == RESULT_OK && data != null && data.getData() != null) p.on(data.getData());
+        if (req != Attach.PICK && req != Attach.SHOT) return;
+        Attach to = picking != null ? picking : attach();
+        picking = null;
+        if (to != null) to.result(req, res, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
+        super.onRequestPermissionsResult(req, perms, granted);
+        if (req != Attach.SHOT) return;
+        Attach to = picking != null ? picking : attach();
+        picking = null;
+        if (to != null) to.permission(req, granted);
     }
 
     // ---- the tab frame: every tab's screen is its page over the tab bar, the tab's drawer sliding in from the

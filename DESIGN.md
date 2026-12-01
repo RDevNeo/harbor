@@ -41,7 +41,7 @@ A new shared need goes into `ds-*.slint` / `Ds.java` first and is then used by t
 | Buttons | `Btn` (primary, outline, ghost, ghost-muted, destructive; normal/sm/xs/icon sizes) | `Btn` + a custom + square | `Btn` + IconBtn (round 32) | **Btn** everywhere; icon buttons are `Btn` icon-xs/icon-sm ghost-muted (radius 6) |
 | Chips | n/a | f-chips 26px blue when on; account chip 26px gray-100 | Chip 32px (gray-1000 when on), segment pills 30px | **Chip** 32px (sm 26px), gray-200 → primary fill when on, red when danger |
 | Inputs | `Input` 36px, `SearchField` | `Input`, `SearchField` in a framed box, custom notes box | `Input` | `Input`, `SearchField`, **TextBox** (multi-line, same frame), **Field** (label + input), **FieldLabel** |
-| Composer | Composer (radius 12) | own composer (radius 10) | Coach input row | Persons keeps its own (AI toggle, attach, subject) on the radius-xl frame |
+| Composer | Composer (radius 12) | own composer (radius 10) | Coach input row | Persons keeps its own (AI toggle, subject) on the radius-xl frame, with the shared attachments (below) |
 | Menus | PopoverFrame + MenuItem / MenuLabel / MenuSeparator | own Menu (gray-100 in dark, 30/40px rows) | n/a | **MenuPanel** + MenuItem (now with `danger`) / MenuLabel / MenuSeparator; channel marks in the icon's place |
 | Dialogs | app.slint: scrim, radius 12, 25px padding, 20px title, × in the corner, Cancel + primary | own Dialog (16px title, 20px padding) | Sheet (radius 14, 17px title, round close) | **DialogFrame** (app.slint's) + **DialogActions** |
 | Toast | PopoverFrame over the bottom edge, 14px, xs Btn | an inverted dark pill | n/a | **Toast** (Projects') |
@@ -139,6 +139,27 @@ Per tab:
   border, radius 12; under it "Add to Persons ›" and the place pill, "Template" and its pill, Save as template / Edit
   template; the pills open a list over the screen (CARD, radius 18, 56dp rows: tinted mark, title, who / why, tick);
   a sticky foot over the keyboard: "From … · Creators Gmail" (or why not, amber) and the black Send pill.
+
+## Attachments (every tab)
+
+Adding pictures and files is one component per platform, taken from Projects. A tab passes options; it never opens a
+picker, saves a pasted picture or draws a strip of its own.
+
+- **Desktop**: `slint/attach.slint` (in `ds.slint`): **AttachButton** (the clip button) and **AttachStrip** (the
+  pictures as 70px tiles, × on the corner, a click opens the lightbox; the other files as 26px chips under them).
+  `src/attachthumbs.ts` fills it, `src/attach.ts` picks (`pickFiles`: one or several, pictures only), keeps a pasted
+  picture (`pastedImage`) and adds files within a message's limits (`addFiles`: what doesn't fit is said). Used by
+  Projects' composers and Persons' (person, AI note, site request); `pickFiles` also by a project's icon, sending to
+  a device and a device's files. Persons' tiles also show a video's still (▶) and a PDF's first page; its chips open
+  on a click, an audio file's plays, and their tips have the type, length and size.
+- **Android**: `Attach.java`: `Attach.button` (the round +), its sheet (Camera / Photos / Files), the strip (64dp
+  tiles, the other files as chips, a veil while a file uploads or when it failed) and `Attach.Field` (the text box
+  whose pasted pictures are attached). `Attach.Opts` is what differs: how a file gets ready, the most files,
+  pictures only, videos, why nothing can be attached. `Attach.one` is the same sheet for a single picture (a
+  project's icon, your photo). Its answers come back through `Base`. Used by Chat, NewChat, PersonsChat, PersonsSr,
+  ProjectMenu and Settings.
+- `[Image #N]` numbers are for agents' prompts only (Projects), never in a message to a person.
+- Routine and Collector have nowhere to add files; one added there uses these.
 
 ## Scrolling (every tab)
 

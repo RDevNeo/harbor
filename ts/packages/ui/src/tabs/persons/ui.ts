@@ -3,13 +3,16 @@
 import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { clipboard, images, picker, sharpLib } from "@harbor/media";
+import { clipboard, images, sharpLib } from "@harbor/media";
 import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
 import { GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
 import { basename, extname, join } from "node:path";
 import type { TabCtx, TabUi } from "../api.ts";
 import { sameRow, syncKeyed, syncRows } from "../../modelsync.ts";
+import { addFiles, type Limits, pastedImage, pickFiles } from "../../attach.ts";
+import { AttachThumbs, sameFile } from "../../attachthumbs.ts";
+import type { FileItem } from "../../window.ts";
 import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
@@ -24,7 +27,7 @@ import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/sto
 import { splitBlox } from "../../../../persons/src/storecards.ts";
 import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
-import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -85,6 +88,9 @@ interface StoreCardJson {
 const STORES_SHOWN = 4;
 
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", mp4: "video/mp4", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", m4a: "audio/mp4", wav: "audio/wav", txt: "text/plain", zip: "application/zip" };
+/** What a message (or a note to the AI) takes, and a site request's reply (SpokPay's limits). */
+const MSG_FILES: Limits = { max: 10, full: "Up to 10 files a message", bytes: 25 << 20 };
+const SR_FILES: Limits = { max: 5, full: "SpokPay takes up to 5 pictures a message", bytes: 10 << 20, picture: (p) => mimeOf(p).startsWith("image/") };
 const mimeOf = (f: string): string => MIME[f.toLowerCase().split(".").pop() ?? ""] ?? "application/octet-stream";
 
 const initials = (name: string): string => {
@@ -264,8 +270,12 @@ class PersonsTab {
   private sideModel = new slint.ArrayModel<Record<string, unknown>>([]);
   private listModel = new slint.ArrayModel<Record<string, unknown>>([]);
   private msgModel = new slint.ArrayModel<Record<string, unknown>>([]);
-  /** The files going with the next message, as preview tiles over the composer (PAttach). */
-  private tileModel = new slint.ArrayModel<Record<string, unknown>>([]);
+  /** The files going with the next message, in the composer's strip (the shared AttachStrip). */
+  private fileModel = new slint.ArrayModel<FileItem>([]);
+  private readonly attachThumbs = new AttachThumbs(
+    (p, cap) => images.decode(p, null, cap).then((r) => r.image),
+    () => this.render(),
+  );
   private previews: AttachPreviews;
   /** The same for the chat's received and sent files (a PDF's first page, an odd picture's still), bigger. */
   private bubblePreviews: AttachPreviews;
@@ -313,7 +323,7 @@ class PersonsTab {
     this.draftsKept = draftsJson(this.drafts, this.toAi);
     const b = this.bus;
     b.side = this.sideModel;
-    b.attach_tiles = this.tileModel;
+    b.attach_files = this.fileModel;
     b.list = this.listModel;
     b.msgs = this.msgModel;
     const on = (name: string, f: Cb): void => {
@@ -395,7 +405,7 @@ class PersonsTab {
     on("mention_pick", ((id: string) => this.mentionPick(id)) as Cb);
     on("mention_nav", ((k: string) => this.mentionNav(k)) as Cb);
     on("open_image", ((id: string, i: number) => void this.openImage(id, i)) as Cb);
-    on("attach", () => void (this.sr && !this.aiMode ? this.srAttach() : this.attach()));
+    on("attach", () => void this.attach());
     // the composer's emoji picker: the smiley button, a tab, the search, a pick (into the draft at its cursor)
     b.emoji_cats = [{ icon: "🕘", label: "Recent" }, ...emojiCategories().map((c) => ({ icon: c.icon, label: c.label }))];
     on("emoji_toggle", ((x: number, y: number) => this.emojiToggle(x, y)) as Cb);
@@ -874,30 +884,29 @@ class PersonsTab {
     else this.files = v;
   }
 
-  /** The composer's attachments as preview tiles: a picture, a video's still, a PDF's first page (decoded small, once),
-   *  an audio file's play button, else the type's icon; each with its name, type, length or pages, and size. */
+  /** The composer's attachments in the shared strip: a picture, a video's still or a PDF's first page as its tile
+   *  (decoded small, once), the rest (an audio file with its play button) as chips; the tip has its type, length or
+   *  pages, and size. No image numbers: those are for prompts. */
   private paintAttached(b: Bus): void {
     const list = this.curFiles;
     b.attached = list.map((f) => basename(f)).join(", ");
-    this.previews.keepOnly([...this.files, ...this.aiFiles, ...this.srFiles]);
+    const all = [...this.files, ...this.aiFiles, ...this.srFiles];
+    this.previews.keepOnly(all);
+    this.attachThumbs.keep([all.flatMap((f) => this.previews.get(f).still ?? [])]);
     if (this.tilePlay && !list.includes(this.tilePlay.path)) this.stopTileAudio();
-    const tiles = list.map((p) => {
+    const items = this.attachThumbs.items(list, (p) => {
       const t = attachType(p);
       const info = this.previews.get(p);
-      const px = info.still ? this.pics.get(info.still, 192) : null;
       return {
-        name: basename(p),
-        kind: t.kind,
-        thumb: px ?? NO_PX,
-        has_thumb: !!px,
-        icon: GLYPHS[t.icon],
-        tint: t.tint,
-        ext: t.ext.length > 5 ? t.ext.slice(0, 4) : t.ext,
+        still: info.still,
+        image: t.kind === "image",
+        video: t.kind === "video",
         meta: attachMeta(t, info),
-        playing: this.tilePlay?.path === p && !!this.tilePlay.handle,
+        audio: t.kind !== "audio" ? "" : this.tilePlay?.path === p && this.tilePlay.handle ? "pause" : "play",
       };
     });
-    syncRows(this.tileModel, tiles, (x, y) => x.thumb === y.thumb && sameRow({ ...x, thumb: 0 }, { ...y, thumb: 0 }));
+    syncRows(this.fileModel, items, sameFile);
+    b.attach_tiles = items.filter((f) => f.tile).length;
   }
 
   /** An audio tile's play / pause: played here, from where it was paused (one at a time: a bubble's audio pauses). */
@@ -1927,40 +1936,34 @@ class PersonsTab {
     });
   }
 
-  /** The file picker, its failure (no picker on this PC…) said in a toast: media's own toast is shown nowhere here. */
-  private async pickFiles(o: picker.Opts): Promise<string[]> {
-    const before = picker.toast()?.msg;
-    const got = await picker.pick(o).catch(() => [] as string[]);
-    const err = picker.toast()?.msg;
-    if (!got.length && err && err !== before) this.setToast(err);
-    return got;
+  /** The composer files are added to: the AI's, a site request's reply's or the person's. A picker stays open while
+   *  the user may go elsewhere: what it brings is for where it was opened, never for someone else. */
+  private filesPlace(): { what: "ai" | "sr" | "person"; at: string } {
+    return { what: this.aiMode ? "ai" : this.sr ? "sr" : "person", at: `${this.sr?.ref ?? ""}|${this.ui.open?.id ?? ""}|${this.ui.open?.section ?? ""}` };
   }
 
-  /** A picture on the clipboard (Ctrl+V in the composer) joins the next message, as in Projects' composer: saved
-   * under Hub's pastes folder, then attached like a picked file (to the AI, to the person, or a site request's reply). */
+  /** Files picked, pasted or forwarded join the message they're for, within its limits (what isn't attached is said). */
+  private addTo(to: { what: "ai" | "sr" | "person"; at: string }, got: readonly string[], skipped = ""): void {
+    if (got.length === 0 && skipped === "") return;
+    if (this.filesPlace().at !== to.at) return this.setToast("Not attached: that chat isn't open any more");
+    const key = to.what === "ai" ? "aiFiles" : to.what === "sr" ? "srFiles" : "files";
+    const r = addFiles(this[key], got, to.what === "sr" ? SR_FILES : MSG_FILES);
+    this[key] = r.files;
+    const said = [r.said, skipped].filter((x) => x !== "").join("; ");
+    if (said !== "") this.setToast(said);
+    this.focusField();
+    this.render();
+  }
+
+  /** A picture on the clipboard (Ctrl+V in the composer) joins the next message, as in Projects' composer. */
   private async pasteImage(): Promise<void> {
     if (!this.ui.open && !this.sr) return;
-    const clip = await clipboard.read().catch(() => null);
-    if (clip?.type !== "image" || this.noFiles()) return;
-    const png = clip.bytes[0] === 0x89 && clip.bytes[1] === 0x50;
-    const dir = join(dataDir(), "pastes");
-    const path = join(dir, `pasted-${Date.now()}.${png ? "png" : "jpg"}`);
-    try {
-      await mkdir(dir, { recursive: true });
-      await writeFile(path, clip.bytes);
-    } catch {
-      return this.setToast("Couldn't keep the pasted picture");
-    }
-    if (this.aiMode) this.aiFiles = [...this.aiFiles, path].slice(0, 10);
-    else if (this.sr) {
-      if (this.srFiles.length >= 5) return this.setToast("SpokPay takes up to 5 pictures a message");
-      if (clip.bytes.length > 10 << 20) return this.setToast("The picture is over 10 MB");
-      this.srFiles = [...this.srFiles, path];
-    } else {
-      if (clip.bytes.length > 25 << 20) return this.setToast("The picture is over 25 MB");
-      this.files = [...this.files, path].slice(0, 10);
-    }
-    this.render();
+    const to = this.filesPlace();
+    const path = await pastedImage().catch(() => {
+      this.setToast("Couldn't keep the pasted picture");
+      return null;
+    });
+    if (path !== null && !this.noFiles()) this.addTo(to, [path]);
   }
 
   /** The chat the composer sends on takes no files (Instagram's connector sends text only): said, true. */
@@ -1970,21 +1973,12 @@ class PersonsTab {
     return true;
   }
 
+  /** The clip button: files, or pictures for a site request's reply (all SpokPay takes). */
   private async attach(): Promise<void> {
     if (this.noFiles()) return;
-    const got = await this.pickFiles({ title: "Attach files", multiple: true });
-    const ok: string[] = [];
-    for (const f of got) {
-      try {
-        if (statSync(f).size > 25 << 20) this.setToast(`${basename(f)} is over 25 MB`);
-        else ok.push(f);
-      } catch {
-        // gone
-      }
-    }
-    if (this.aiMode) this.aiFiles = [...this.aiFiles, ...ok].slice(0, 10);
-    else this.files = [...this.files, ...ok].slice(0, 10);
-    this.render();
+    const to = this.filesPlace();
+    const say = (msg: string): void => this.setToast(msg);
+    this.addTo(to, await pickFiles(to.what === "sr" ? { title: "Attach pictures", pictures: "photos", say } : { title: "Attach files", say }));
   }
 
   private typing(): void {
@@ -2915,26 +2909,6 @@ class PersonsTab {
     this.render();
   }
 
-  /** Pictures for the reply (SpokPay takes up to 5 images of 10 MB each). */
-  private async srAttach(): Promise<void> {
-    const got = await this.pickFiles({ title: "Add pictures", multiple: true, filter: ["Images", ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"]] });
-    const ok: string[] = [];
-    for (const f of got) {
-      try {
-        if (!mimeOf(f).startsWith("image/")) this.setToast(`${basename(f)} is not a picture`);
-        else if (statSync(f).size > 10 << 20) this.setToast(`${basename(f)} is over 10 MB`);
-        else ok.push(f);
-      } catch {
-        // gone
-      }
-    }
-    const all = [...this.srFiles, ...ok];
-    if (all.length > 5) this.setToast("SpokPay takes up to 5 pictures a message");
-    this.srFiles = all.slice(0, 5);
-    this.focusField();
-    this.render();
-  }
-
   /** Right-click › Copy link (the request's admin page). */
   private siteRequestMenu(ref: string, x: number, y: number): void {
     const r = this.state?.siteRequests?.rows.find((x) => x.ref === ref);
@@ -3171,12 +3145,7 @@ class PersonsTab {
       }
     }
     if (this.ui.open !== open) return;
-    const { files, dropped } = attachOnce(this.files, got, 10);
-    this.files = files;
-    if (dropped) this.setToast("Up to 10 files a message: the rest weren't attached");
-    else if (skipped.length) this.setToast(`Not attached: ${skipped.join(", ")}`);
-    this.focusField();
-    this.render();
+    this.addTo({ what: "person", at: this.filesPlace().at }, got, skipped.length ? `Not attached: ${skipped.join(", ")}` : "");
   }
 
   // ---------- Forward to Projects ----------

@@ -3,7 +3,17 @@ import type { Pixels } from "./logos.ts";
 import { isImage } from "./logic/images.ts";
 import { type FileItem, noPixels } from "./window.ts";
 
-/** The composer's attachments as `FileItem`s: an image is a tile showing its picture, anything else (or an image
+/** What a tab knows of a file besides its name (Persons: videos, PDFs, audio). */
+export interface Look {
+  /** The picture its tile shows; null: none (yet), a chip. */
+  still: string | null;
+  image: boolean;
+  video: boolean;
+  meta: string;
+  audio: "" | "play" | "pause";
+}
+
+/** A composer's attachments as `FileItem`s (attach.slint), in every tab: an image is a tile showing its picture, anything else (or an image
  * that can't be decoded) a chip. Each picture is decoded once, small (`CAP` px on its long side: a 64 px picture on
  * a scaled or zoomed screen), and handed to the window as its own image, so redraws share it. */
 export class AttachThumbs {
@@ -19,17 +29,27 @@ export class AttachThumbs {
     private native: (p: Pixels) => Pixels = (p) => p,
   ) {}
 
-  items(files: readonly string[]): FileItem[] {
+  /** Numbered images (`[Image #N]` in an agent's prompt); with `look`, what it says of each file and no numbers (a message to a person). */
+  items(files: readonly string[], look?: (path: string) => Look): FileItem[] {
     let n = 0;
     let tiles = 0;
     let chips = 0;
     return files.map((p) => {
-      const name = basename(p);
-      if (!isImage(p)) return { name, image: false, tile: false, thumb: noPixels, number: 0, slot: chips++ };
-      n++;
-      const t = this.thumb(p);
+      const l: Look = look?.(p) ?? { still: isImage(p) ? p : null, image: isImage(p), video: false, meta: "", audio: "" };
+      const t = l.still === null ? false : this.thumb(l.still);
       const tile = t !== false;
-      return { name, image: true, tile, thumb: t || noPixels, number: n, slot: tile ? tiles++ : chips++ };
+      return {
+        name: basename(p),
+        image: l.image,
+        tile,
+        thumb: t || noPixels,
+        number: !look && l.image ? ++n : 0,
+        slot: tile ? tiles++ : chips++,
+        video: l.video,
+        meta: l.meta,
+        opens: look !== undefined,
+        audio: l.audio,
+      };
     });
   }
 
@@ -65,5 +85,5 @@ export class AttachThumbs {
 
 /** Rows are the same when the model needn't change: a picture that arrived makes a new row. */
 export function sameFile(a: FileItem, b: FileItem): boolean {
-  return a.name === b.name && a.image === b.image && a.tile === b.tile && a.number === b.number && a.slot === b.slot && a.thumb === b.thumb;
+  return a.name === b.name && a.image === b.image && a.tile === b.tile && a.number === b.number && a.slot === b.slot && a.thumb === b.thumb && a.video === b.video && a.meta === b.meta && a.opens === b.opens && a.audio === b.audio;
 }

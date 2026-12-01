@@ -1,5 +1,5 @@
-// The composer's attachments as preview tiles (PAttach): each file's kind by its extension (a picture, video, audio,
-// PDF or other file), the type's icon and colour for the tile without a picture, and the line under its name
+// Persons' files (the composer's and the messages'): each file's kind by its extension (a picture, video, audio,
+// PDF or other file), the type's icon and colour for a card without a picture, and the line that says more
 // ("MP4 · 0:42 · 12.3 MB", "PDF · 3 pages · 812 KB").
 import type { GlyphName } from "@harbor/net";
 

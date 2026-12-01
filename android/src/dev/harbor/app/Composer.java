@@ -2,26 +2,13 @@ package dev.harbor.app;
 
 import android.app.Activity;
 import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
-import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
-import android.view.ActionMode;
-import android.view.ContentInfo;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputConnectionWrapper;
-import android.view.inputmethod.InputContentInfo;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -137,7 +124,7 @@ final class Composer {
 
         LinearLayout row = Ui.row(a);
         row.setPadding(Ui.dp(4), Ui.dp(4), 0, 0);
-        row.addView(Ui.roundButton(a, Ui.I_PLUS, Ui.G100, Ui.FG, 44, v -> { if (onPlus != null) onPlus.run(); }));
+        row.addView(Attach.button(a, () -> { if (onPlus != null) onPlus.run(); }));
         row.addView(new View(a), new LinearLayout.LayoutParams(0, Ui.dp(44), 1));
         mic = Ui.roundButton(a, new Ui.Draw(Ui.Draw.MIC, Ui.FG), Ui.G100, Ui.FG, 44, v -> { if (voice != null) voice.toggle(); });
         mic.setContentDescription("Dictate");
@@ -382,17 +369,11 @@ final class Composer {
         Suggest.refresh(this);
     }
 
-    // ---- pasting images ----
+    // ---- the text ----
 
-    static final String[] IMAGES = {"image/*", "image/png", "image/jpeg", "image/gif", "image/webp"};
-
-    /** The text box. An image pasted (long press › Paste, the keyboard's clipboard or its image
-     *  and GIF insertion) is attached instead of pasted as its address; text pastes as ever.
-     *  Android 12+ hands all of these to one OnReceiveContentListener; before, paste and the
-     *  keyboard's commitContent come apart. */
-    static final class Edit extends EditText {
-        private final Attach attach;
-        private ActionMode menu; // the floating Paste toolbar while it shows
+    /** The text box (Attach.Field: pasted images are attached), with the images' tokens, picked
+     *  tokens erased whole, and messages copied with their images pasted back. */
+    static final class Edit extends Attach.Field {
         /** The cursor moved (the slash menu follows the word under it). */
         Runnable onSelection;
         /** While it says true, Back goes to onBack before the keyboard sees it (the slash menu
@@ -524,40 +505,8 @@ final class Composer {
         };
 
         Edit(Context c, Attach attach) {
-            super(c);
-            this.attach = attach;
+            super(c, attach);
             addTextChangedListener(whole);
-            if (attach == null) return;
-            if (Build.VERSION.SDK_INT >= 31) Receive.on(this, attach);
-            // An image paste changes no text, so the toolbar would stay up: attached() closes it.
-            ActionMode.Callback keep = new ActionMode.Callback() {
-                @Override public boolean onCreateActionMode(ActionMode m, Menu x) { menu = m; return true; }
-                @Override public boolean onPrepareActionMode(ActionMode m, Menu x) { return false; }
-                @Override public boolean onActionItemClicked(ActionMode m, MenuItem i) { return false; }
-                @Override public void onDestroyActionMode(ActionMode m) { if (menu == m) menu = null; }
-            };
-            setCustomInsertionActionModeCallback(keep);
-            setCustomSelectionActionModeCallback(keep);
-        }
-
-        /** Images went to the attachments: the Paste toolbar has done its job. */
-        void attached() {
-            post(() -> { if (menu != null) menu.finish(); });
-        }
-
-        @Override public InputConnection onCreateInputConnection(EditorInfo out) {
-            InputConnection ic = super.onCreateInputConnection(out);
-            if (attach == null || Build.VERSION.SDK_INT >= 31 || ic == null) return ic;
-            out.contentMimeTypes = IMAGES;
-            return new InputConnectionWrapper(ic, false) {
-                @Override public boolean commitContent(InputContentInfo info, int flags, Bundle opts) {
-                    if ((flags & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
-                        try { info.requestPermission(); } catch (Exception e) { return false; }
-                    }
-                    attach.paste(info.getContentUri(), info::releasePermission);
-                    return true;
-                }
-            };
         }
 
         @Override public boolean onTextContextMenuItem(int id) {
@@ -566,7 +515,6 @@ final class Composer {
                 clipText = getText().subSequence(a, b).toString();
                 clip = attach.named(TagList.images(clipText));
             }
-            if (attach != null && Build.VERSION.SDK_INT < 31 && (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) && pasteImages()) return true;
             return super.onTextContextMenuItem(id);
         }
 
@@ -574,7 +522,7 @@ final class Composer {
          *  types at the cursor with each `[Image #k]` naming the k-th of them now (a user message's),
          *  and those its text doesn't name get their tokens after it, as on the desktop
          *  (ts usertext.ts `pastedCopy`). False: the clip isn't such a copy. */
-        boolean pasteCopy(ClipData from) {
+        @Override boolean pasteCopy(ClipData from) {
             Copied.Info c = attach == null ? null : Copied.mine(getContext(), from);
             if (c == null) return false;
             List<Attach.Up> ups = attachCopy(c);
@@ -626,91 +574,14 @@ final class Composer {
             if (c.named) for (int[] t : TagList.images(c.text)) said.add(t[2]);
             for (int i = 0; i < ups.size(); i++) if (!said.contains(i + 1) && ups.get(i).number > 0 && !ups.get(i).dropped) insertImage(ups.get(i).number);
         }
-
-        /** Attaches the clipboard's images and types its text; false when it holds no image. */
-        private boolean pasteImages() {
-            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData clip = cm == null ? null : cm.getPrimaryClip();
-            if (clip == null) return false;
-            if (pasteCopy(clip)) return true;
-            List<Uri> images = new ArrayList<>();
-            StringBuilder text = new StringBuilder();
-            for (int i = 0; i < clip.getItemCount(); i++) {
-                ClipData.Item it = clip.getItemAt(i);
-                boolean image = it.getUri() != null && Attach.image(getContext(), it.getUri(), clip.getDescription());
-                if (image) images.add(it.getUri());
-                // An item can hold an image and its text both (a message copied with its image).
-                if (it.getText() != null) text.append(it.getText());
-            }
-            if (images.isEmpty()) return false;
-            for (Uri u : images) attach.paste(u, null);
-            attached();
-            if (text.length() > 0) {
-                int a = Math.max(0, getSelectionStart()), b = Math.max(0, getSelectionEnd());
-                getText().replace(Math.min(a, b), Math.max(a, b), text);
-            }
-            return true;
-        }
-    }
-
-    /** Android 12+: paste, drag and drop and the keyboard all arrive here; what isn't an image
-     *  goes on to the text box as usual. */
-    private static final class Receive {
-        static void on(Edit e, Attach attach) {
-            e.setOnReceiveContentListener(IMAGES, (v, payload) -> {
-                ClipData all = payload.getClip();
-                if (e.pasteCopy(all)) return null;
-                ClipData rest = null;
-                boolean took = false;
-                for (int i = 0; i < all.getItemCount(); i++) {
-                    ClipData.Item it = all.getItemAt(i);
-                    ClipData.Item left = it;
-                    if (it.getUri() != null && Attach.image(v.getContext(), it.getUri(), all.getDescription())) {
-                        attach.paste(it.getUri(), null);
-                        took = true;
-                        // An item can hold an image and its text both (a message copied with its image): the text goes on.
-                        left = it.getText() != null && it.getText().length() > 0 ? new ClipData.Item(it.getText()) : null;
-                    }
-                    if (left == null) continue;
-                    if (rest == null) rest = new ClipData(all.getDescription(), left);
-                    else rest.addItem(left);
-                }
-                if (took) e.attached();
-                return rest == null ? null : new ContentInfo.Builder(payload).setClip(rest).build();
-            });
-        }
     }
 
     /** The "Add to session" sheet: Camera / Photos / Files tiles, then the run settings. */
     static Sheet addSheet(Activity a, Attach attach, Run run, Run.Changed ch) {
-        Sheet s = new Sheet(a, "Add to session");
-        LinearLayout tiles = Ui.row(a);
-        tiles.addView(tile(a, s, new Ui.Draw(Ui.Draw.CAMERA, Ui.FG), "Camera", attach::camera), tileParams(0));
-        tiles.addView(tile(a, s, Ui.I_IMAGE, "Photos", attach::photos), tileParams(10));
-        tiles.addView(tile(a, s, Ui.I_UPLOAD, "Files", attach::files), tileParams(10));
-        s.body.addView(tiles, Ui.margins(Ui.fill(), 0, 0, 0, 12));
+        Sheet s = attach.sheet("Add to session");
         if (run != null) run.rows(a, s, (f, v) -> { s.dismiss(); ch.apply(f, v); });
         s.card().addView(Ui.cardRow(a, Ui.I_GAUGE, "Claude usage", "5-hour and weekly limits", Ui.FG,
                 v -> { s.dismiss(); Limits.show(a, attach.hub()); }), Ui.fill());
         return s.show();
-    }
-
-    private static LinearLayout.LayoutParams tileParams(float left) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-        p.leftMargin = Ui.dp(left);
-        return p;
-    }
-
-    private static View tile(Activity a, Sheet s, Object glyph, String label, Runnable on) {
-        LinearLayout t = Ui.col(a);
-        t.setGravity(Gravity.CENTER_HORIZONTAL);
-        t.setPadding(0, Ui.dp(18), 0, Ui.dp(16));
-        t.setBackground(Ui.press(Ui.CARD, Ui.dark ? 0 : Ui.LINE, 20));
-        t.addView(Ui.disc(a, glyph, 52));
-        TextView l = Ui.text(a, label, 16, Ui.FG);
-        l.setGravity(Gravity.CENTER);
-        t.addView(l, Ui.margins(Ui.fill(), 0, 10, 0, 0));
-        t.setOnClickListener(v -> { s.dismiss(); on.run(); });
-        return t;
     }
 }
