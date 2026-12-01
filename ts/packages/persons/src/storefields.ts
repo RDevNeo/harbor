@@ -1,5 +1,5 @@
-// Edit person's "SpokPay store" and "Blox Survivors" fields: what is typed, read into what a person keeps
-// (Person.spokpayStores, Person.bloxSurvivors). Pure, no imports: the model, the engine and the tab all use it.
+// Edit person's "SpokPay store", "Blox Survivors" and "Discord server" fields: what is typed, read into what a person
+// keeps (Person.spokpayStores, Person.bloxSurvivors, Person.discordServer). Pure, no imports: the model, the engine and the tab all use it.
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 /** The same test as spokpay-view's isSlug. */
@@ -64,3 +64,19 @@ export const bloxUrl = (text: string): string => webUrl(text);
 
 /** Shown under the card's name: the link without https:// (nor a lone trailing slash). */
 export const bloxSub = (url: string): string => url.replace(/^https?:\/\//, "").replace(/^([^/]+)\/$/, "$1");
+
+/** A Discord invite's code (its case counts). */
+export const isInviteCode = (s: string): boolean => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])$/.test(s);
+
+/** The code of an invite link as typed: discord.gg/CODE, discord.com/invite/CODE, discordapp.com/invite/CODE, with or
+ *  without https://, www. and a query; "" for anything else. */
+export function discordCode(text: string): string {
+  const code = /^(?:https?:\/\/)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/([^\s/?#]+)\/?(?:[?#]\S*)?$/i.exec(text.trim())?.[1] ?? "";
+  return isInviteCode(code) ? code : "";
+}
+
+/** An invite link as kept: https://discord.gg/CODE; "" when blank or not an invite. */
+export function discordUrl(text: string): string {
+  const code = discordCode(text);
+  return code && `https://discord.gg/${code}`;
+}

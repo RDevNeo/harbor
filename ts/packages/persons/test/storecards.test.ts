@@ -160,6 +160,7 @@ describe("PersonStores", () => {
         web: {
           page: async (url: string) => (asked.push(`page ${url}`), o.page ? o.page() : { html: SHARK, url }),
           home: async (slug: string) => (asked.push(`home ${slug}`), (o.homes ?? { "shark-store": "sharkrobux.com", "shark-store-2": "other.com" })[slug] ?? null),
+          invite: async () => null,
         },
       };
     }
@@ -267,14 +268,16 @@ describe("Edit person's store fields", () => {
     expect(bloxCard(person())).toEqual([]);
     expect(bloxCard(person({ bloxSurvivors: "https://bloxsurvivors.com/p/ana" }))).toEqual([{ kind: "blox", slug: "", name: "Blox Survivors", url: "https://bloxsurvivors.com/p/ana", sub: "bloxsurvivors.com/p/ana", state: "", iconUrl: null }]);
   });
-  it("the Blox Survivors card apart from the stores (not counted as one)", async () => {
-    const { splitBlox } = await import("../src/storecards.ts");
+  it("Blox Survivors and Discord apart from the stores (not counted as one), in that order", async () => {
+    const { splitCards } = await import("../src/storecards.ts");
     const a = { kind: "spokpay" as const, slug: "a" };
     const x = { kind: "blox" as const, slug: "" };
-    expect(splitBlox([a, x])).toEqual({ stores: [a], blox: x });
-    expect(splitBlox([x])).toEqual({ stores: [], blox: x });
+    const d = { kind: "discord" as const, slug: "" };
+    expect(splitCards([d, a, x])).toEqual({ stores: [a], tabs: [x, d] });
+    expect(splitCards([a, d])).toEqual({ stores: [a], tabs: [d] });
+    expect(splitCards([x])).toEqual({ stores: [], tabs: [x] });
     const old: { kind?: string; slug: string } = { slug: "old" };
-    expect(splitBlox([old])).toEqual({ stores: [old], blox: null });
+    expect(splitCards([old])).toEqual({ stores: [old], tabs: [] });
   });
 });
 

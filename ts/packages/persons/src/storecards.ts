@@ -4,6 +4,9 @@
 // Sources, one card per slug: the remembered links (spokpay-links.json), the imported notes, the CRM by Discord handle.
 // The first two need no API, so cards still show without a key, without crm:read, rate limited or offline.
 // Stores set in Edit person (Person.spokpayStores) replace all of these ([] = none); a Blox Survivors link adds its card.
+// Their Discord server adds one too: the invite set in Edit person (Person.discordServer), else the first store's: the
+// CRM's, else the one its site links to most (storediscord.ts). Its name and icon are Discord's public answer. None of
+// the last two needs SpokPay's API, and SpokPay's pauses and theirs are apart.
 // A store set by its own site (custom domain) opens that site; it shows as its SpokPay store: first the one whose slug
 // or name is the domain's name (claraboustore.com: slug claraboustore, or "Clara Bou Store"), else the one the site's
 // page names whose spokpay.com address redirects to the site (sharkrobux.com: "Shark Store", slug shark-store; see
@@ -15,7 +18,8 @@ import { groupOf } from "./model/spokpay-group.ts";
 import type { AppData, Person } from "./model/types.ts";
 import { STORE_STATES, type OwnerStore, type SpStore } from "./spokpay-core.ts";
 import { discordUsernames, isSlug, personStores, spError } from "./spokpay-view.ts";
-import { bloxSub, isStoreEntry, siteHost } from "./storefields.ts";
+import { isPlatformInvite, SPOKPAY_SERVER, storeInvite, type DiscordLook } from "./storediscord.ts";
+import { bloxSub, discordCode, isInviteCode, isStoreEntry, siteHost } from "./storefields.ts";
 import { sitePage, type SiteLook, type SiteWeb } from "./storesite.ts";
 import type { SpLinks, Spokpay } from "./spokpay.ts";
 
@@ -63,8 +67,8 @@ export interface StoreInfo {
 }
 
 export interface StoreCard {
-  /** "blox": their Blox Survivors partnership (slug ""). */
-  kind: "spokpay" | "blox";
+  /** "blox": their Blox Survivors partnership, "discord": their store's Discord server (slug ""). */
+  kind: "spokpay" | "blox" | "discord";
   /** "" for a site no SpokPay store was found for. */
   slug: string;
   name: string;
@@ -96,10 +100,20 @@ export function storeCards(stores: readonly string[], crm: readonly OwnerStore[]
 export const bloxCard = (p: Pick<Person, "bloxSurvivors">): StoreCard[] =>
   p.bloxSurvivors ? [{ kind: "blox", slug: "", name: "Blox Survivors", url: p.bloxSurvivors, sub: bloxSub(p.bloxSurvivors), state: "", iconUrl: null }] : [];
 
-/** The SpokPay store cards and the Blox Survivors one apart: the panel hangs that one under the first store as a tab
- *  (alone, a card of its own); it never counts as a store. */
-export function splitBlox<T extends { kind?: string }>(cards: readonly T[]): { stores: T[]; blox: T | null } {
-  return { stores: cards.filter((c) => c.kind !== "blox"), blox: cards.find((c) => c.kind === "blox") ?? null };
+/** A Discord server as a card: what Discord says of its invite, else just "Discord". */
+export const discordCard = (code: string, look: DiscordLook | null): StoreCard => ({ kind: "discord", slug: "", name: look?.name ?? "Discord", url: `https://discord.gg/${code}`, sub: `discord.gg/${code}`, state: "", iconUrl: look?.iconUrl ?? null });
+
+/** The cards of what is set in Edit person alone (no store or invite looked up). */
+export function ownCards(p: Pick<Person, "bloxSurvivors" | "discordServer">): StoreCard[] {
+  const code = discordCode(p.discordServer ?? "");
+  return [...bloxCard(p), ...(code ? [discordCard(code, null)] : [])];
+}
+
+/** The SpokPay store cards, and apart the ones that never count as a store: Blox Survivors, then Discord. The panel
+ *  hangs those under the first store as tabs (with no store, the first is a card and the other hangs under it). */
+export function splitCards<T extends { kind?: string }>(cards: readonly T[]): { stores: T[]; tabs: T[] } {
+  const tabs = ["blox", "discord"].flatMap((k) => cards.find((c) => c.kind === k) ?? []);
+  return { stores: cards.filter((c) => c.kind !== "blox" && c.kind !== "discord"), tabs };
 }
 
 const CRM_TTL = 10 * 60_000;
@@ -107,11 +121,15 @@ const INFO_TTL = 6 * 3_600_000;
 /** After a failed read (offline, rate limited…) SpokPay isn't asked again for this long. */
 const PAUSE = 60_000;
 const READS_AT_ONCE = 4;
+/** Once the stores are read, the cards wait this long at most for the Discord server; a later answer is kept for next time. */
+const DISCORD_WAIT = 3_000;
 /** A site's store is looked for among this many stores (each one GET of its spokpay.com address). */
 const SITE_TRIES = 6;
 const KEPT = 500;
 
 type Kept<T> = Record<string, { at: number; v: T }>;
+/** A site's page (SiteWeb.page), asked for once in a `read`: its store and its Discord are both read from it. */
+type Page = SiteWeb["page"];
 type Api = Pick<Spokpay, "status" | "stores" | "ownerTies" | "links">;
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -138,11 +156,17 @@ const readLook = (x: unknown): SiteLook | null | undefined => {
   return typeof l.name === "string" ? { name: l.name, iconUrl: typeof l.iconUrl === "string" && l.iconUrl.startsWith("https://") ? l.iconUrl : null } : undefined;
 };
 
+const readServer = (x: unknown): DiscordLook | null | undefined => {
+  if (x === null) return null;
+  const l = obj(x);
+  return typeof l.id === "string" && typeof l.name === "string" ? { id: l.id, name: l.name, iconUrl: typeof l.iconUrl === "string" && l.iconUrl.startsWith("https://") ? l.iconUrl : null } : undefined;
+};
+
 const readTies = (x: unknown): OwnerStore[] | undefined =>
   Array.isArray(x)
     ? x.map(obj).flatMap((s): OwnerStore[] => {
         const state = STORE_STATES.find((k) => k === s.state);
-        return typeof s.slug === "string" && state ? [{ slug: s.slug, name: String(s.name ?? ""), state, role: String(s.role ?? ""), contact: String(s.contact ?? "") }] : [];
+        return typeof s.slug === "string" && state ? [{ slug: s.slug, name: String(s.name ?? ""), state, role: String(s.role ?? ""), contact: String(s.contact ?? ""), ...(typeof s.server === "string" && isInviteCode(s.server) ? { server: s.server } : {}) }] : [];
       })
     : undefined;
 
@@ -154,6 +178,12 @@ export class PersonStores {
   private sites: Kept<string | null> = {};
   /** A site's host → the name and icon its page shows (a site no store was found for); null: none. */
   private looks: Kept<SiteLook | null> = {};
+  /** A store card's url → the Discord invite code its site links to; null: none. */
+  private codes: Kept<string | null> = {};
+  /** An invite code → its server; null: no such invite (any more). */
+  private invites: Kept<DiscordLook | null> = {};
+  /** After a failed read, when a site ("page:<url>") or Discord ("invites") may be asked again. */
+  private webAfter = new Map<string, number>();
   private asking = new Map<string, Promise<void>>();
   private running = 0;
   private waiting: (() => void)[] = [];
@@ -164,7 +194,8 @@ export class PersonStores {
   constructor(
     private readonly sp: Api,
     dir: string,
-    /** `web`: a site's page and spokpay.com's redirects (storesiteweb.ts); without it a site is matched by name only. */
+    /** `web`: a site's page, spokpay.com's redirects and Discord's invites (storesiteweb.ts); without it a site is
+     *  matched by name only and no Discord server is looked up. */
     private readonly o: { offline?: boolean; now?: () => number; web?: SiteWeb } = {},
   ) {
     this.file = join(dir, "spokpay-stores.json");
@@ -174,6 +205,8 @@ export class PersonStores {
       this.info = readKept(j.info, readInfo);
       this.sites = readKept(j.sites, (x) => (x === null || (typeof x === "string" && isSlug(x)) ? x : undefined));
       this.looks = readKept(j.looks, readLook);
+      this.codes = readKept(j.codes, (x) => (x === null || (typeof x === "string" && isInviteCode(x)) ? x : undefined));
+      this.invites = readKept(j.invites, readServer);
     } catch {
       // none yet
     }
@@ -181,7 +214,28 @@ export class PersonStores {
 
   /** The cards from what is known here: no call. */
   now(p: Person, data: Pick<AppData, "stores">): StoreCard[] {
-    return [...this.spokpay(p, data), ...bloxCard(p)];
+    const stores = this.spokpay(p, data);
+    return [...stores, ...bloxCard(p), ...this.discord(p, stores[0])];
+  }
+
+  /** The Discord server's card: the invite set by hand, whatever Discord says of it; else the first store's, unless
+   *  Discord says it's no invite or SpokPay's own server (one it answered for before one not asked yet). */
+  private discord(p: Person, first: StoreCard | undefined): StoreCard[] {
+    const own = discordCode(p.discordServer ?? "");
+    const found = own || !first ? [] : [this.crmServer(p, first), this.codes[first.url]?.v].filter((c): c is string => !!c && this.fits(c));
+    const code = own || (found.find((c) => this.invites[c]) ?? found[0]);
+    return code ? [discordCard(code, this.invites[code]?.v ?? null)] : [];
+  }
+
+  /** The store's server in the CRM, if it has one. */
+  private crmServer(p: Person, store: StoreCard): string | undefined {
+    return store.slug ? this.ties(p).find((s) => s.slug === store.slug)?.server : undefined;
+  }
+
+  /** Whether a found invite may be the store's, as far as is known here. */
+  private fits(code: string): boolean {
+    const look = this.invites[code]?.v;
+    return !isPlatformInvite(code) && look !== null && look?.id !== SPOKPAY_SERVER;
   }
 
   private spokpay(p: Person, data: Pick<AppData, "stores">): StoreCard[] {
@@ -198,13 +252,52 @@ export class PersonStores {
         this.crm[key] = { at: this.time(), v: await this.sp.ownerTies(names) };
       });
     }
+    const pages = new Map<string, ReturnType<Page>>();
+    const page: Page = (url) => {
+      const got = pages.get(url) ?? this.o.web?.page(url) ?? Promise.resolve(null);
+      pages.set(url, got);
+      return got;
+    };
+    const discord = this.readDiscord(p, this.spokpay(p, data)[0], page);
     // a site no store was found for yet: SpokPay's store list searched by its domain name, then by its page's name
     const crm = this.ties(p);
     const sites = this.spokpay(p, data).filter((c) => !c.slug && this.old(this.sites[siteHost(c.url)], INFO_TTL));
-    await Promise.all(sites.map((c) => this.once(`site:${siteHost(c.url)}`, "stores:read", () => this.readSite(c.url, crm))));
+    await Promise.all(sites.map((c) => this.once(`site:${siteHost(c.url)}`, "stores:read", () => this.readSite(c.url, crm, page))));
     const todo = this.spokpay(p, data).filter((c) => c.slug && this.old(this.info[c.slug], INFO_TTL));
     await Promise.all(todo.map((c) => this.once(`info:${c.slug}`, "stores:read", () => this.readInfo(c))));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([discord, new Promise<void>((r) => (timer = setTimeout(r, DISCORD_WAIT)))]);
+    clearTimeout(timer);
     return this.now(p, data);
+  }
+
+  /** Their Discord server where the kept answers are old: the invite set by hand, else the CRM's, else the one on the
+   *  first store's site. */
+  private async readDiscord(p: Person, first: StoreCard | undefined, read: Page): Promise<void> {
+    const own = discordCode(p.discordServer ?? "");
+    if (own) return this.readInvite(own);
+    if (!first) return;
+    const crm = this.crmServer(p, first);
+    if (crm && !isPlatformInvite(crm)) {
+      await this.readInvite(crm);
+      if (this.fits(crm)) return;
+    }
+    const { url } = first;
+    if (this.old(this.codes[url], INFO_TTL)) {
+      await this.onWeb(`page:${url}`, `page:${url}`, async () => {
+        const page = await read(url);
+        this.codes[url] = { at: this.time(), v: page && storeInvite(page.html) };
+      });
+    }
+    const code = this.codes[url]?.v;
+    if (code) await this.readInvite(code);
+  }
+
+  private async readInvite(code: string): Promise<void> {
+    if (!this.old(this.invites[code], INFO_TTL)) return;
+    await this.onWeb(`invite:${code}`, "invites", async (web) => {
+      this.invites[code] = { at: this.time(), v: await web.invite(code) };
+    });
   }
 
   private ties(p: Person): OwnerStore[] {
@@ -220,7 +313,7 @@ export class PersonStores {
 
   /** The store whose slug or name is the domain's name; else one the page names (or theirs in the CRM) whose spokpay.com
    *  address redirects to this site. A network error on the site's side leaves it unknown (asked again next time). */
-  private async readSite(url: string, crm: readonly OwnerStore[]): Promise<void> {
+  private async readSite(url: string, crm: readonly OwnerStore[], read: Page): Promise<void> {
     const host = siteHost(url);
     const keep = (hit: SpStore | undefined, look: SiteLook | null): void => {
       const at = this.time();
@@ -233,7 +326,7 @@ export class PersonStores {
     const web = this.o.web;
     if (named || !web) return keep(named, null);
     let failed = false;
-    const page = await web.page(url).catch(() => ((failed = true), null));
+    const page = await read(url).catch(() => ((failed = true), null));
     const look = page ? sitePage(page.html, page.url) : null;
     const found = new Map<string, { slug: string; name: string; full?: SpStore }>();
     const byName = look ? await this.sp.stores(look.name) : [];
@@ -291,6 +384,26 @@ export class PersonStores {
     return run;
   }
 
+  /** `once` for a site or Discord: no key needed, none of SpokPay's reads or pauses; a failure stops only `lane`'s. */
+  private onWeb(key: string, lane: string, read: (web: SiteWeb) => Promise<void>): Promise<void> {
+    const had = this.asking.get(key);
+    if (had) return had;
+    const web = this.o.web;
+    if (!web || this.o.offline || this.time() < (this.webAfter.get(lane) ?? 0)) return Promise.resolve();
+    const run = (async () => {
+      try {
+        await read(web);
+        this.save();
+      } catch (e) {
+        this.webAfter.set(lane, this.time() + Math.max(PAUSE, retryMs(e)));
+      } finally {
+        this.asking.delete(key);
+      }
+    })();
+    this.asking.set(key, run);
+    return run;
+  }
+
   /** Written in order, atomically, off the main thread; the newest entries only. */
   private save(): void {
     this.saving = this.saving
@@ -302,7 +415,7 @@ export class PersonStores {
               .slice(0, KEPT),
           );
         const tmp = `${this.file}.${process.pid}.tmp`;
-        await writeFile(tmp, JSON.stringify({ crm: newest(this.crm), info: newest(this.info), sites: newest(this.sites), looks: newest(this.looks) }), { mode: 0o600 });
+        await writeFile(tmp, JSON.stringify({ crm: newest(this.crm), info: newest(this.info), sites: newest(this.sites), looks: newest(this.looks), codes: newest(this.codes), invites: newest(this.invites) }), { mode: 0o600 });
         await rename(tmp, this.file);
       })
       .catch(() => {});

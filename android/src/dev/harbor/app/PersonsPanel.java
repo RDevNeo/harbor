@@ -93,9 +93,10 @@ final class PersonsPanel {
         });
     }
 
-    /** The store cards as SpokPay has them now; a late answer, or one after the page closed, is dropped. */
+    /** The store cards as SpokPay, the store's site and Discord have them now; a late answer, or one after the page closed, is dropped. */
     private void loadStores() {
-        if (p.hub == null || PersonsHome.groupOf(person()).isEmpty()) return;
+        JSONObject q = person();
+        if (p.hub == null || PersonsHome.groupOf(q).isEmpty() && PersonsUi.arr(q, "spokpayStores").length() == 0 && PersonsUi.s(q, "discordServer").isEmpty()) return;
         int ask = ++storesAsk;
         Ui.pool.execute(() -> {
             JSONObject r = null;
@@ -110,44 +111,55 @@ final class PersonsPanel {
         });
     }
 
-    /** Their SpokPay stores, one card each: a tap opens the store's site. Their Blox Survivors partnership isn't a store
-     *  (the desktop's splitBlox): it hangs under the first store's card as a tab (bloxTab), and is a card of its own only
-     *  when they have no store. None: nothing. */
+    /** Their SpokPay stores, one card each: a tap opens the store's site. Their Blox Survivors partnership and
+     *  Discord server aren't stores (the desktop's splitCards): they hang under the first store's card as tabs (tab), in
+     *  that order; with no store the first of them is the card and the other hangs under it. None: nothing. */
     private void drawStores() {
         if (stores == null) return;
         stores.removeAllViews();
         List<JSONObject> list = new ArrayList<>();
-        JSONObject blox = null;
+        JSONObject blox = null, discord = null;
         for (JSONObject s : PersonsHome.objs(PersonsUi.arr(data, "storeCards"))) {
             if ("blox".equals(PersonsUi.s(s, "kind"))) { if (blox == null) blox = s; }
+            else if ("discord".equals(PersonsUi.s(s, "kind"))) { if (discord == null) discord = s; }
             else list.add(s);
         }
-        if (list.isEmpty() && blox == null) return;
+        List<JSONObject> tabs = new ArrayList<>();
+        if (blox != null) tabs.add(blox);
+        if (discord != null) tabs.add(discord);
+        if (list.isEmpty() && tabs.isEmpty()) return;
         stores.addView(label(list.size() > 1 ? "Stores (" + list.size() + ")" : "Stores"));
         if (list.isEmpty()) {
-            stores.addView(store(blox), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+            stores.addView(withTabs(tabs.get(0), tabs.subList(1, tabs.size())), Ui.margins(Ui.fill(), 0, 0, 0, 8));
             return;
         }
         boolean fold = !allStores && list.size() > STORES_SHOWN;
         List<JSONObject> shown = fold ? list.subList(0, STORES_SHOWN) : list;
         for (int i = 0; i < shown.size(); i++) {
-            if (i == 0 && blox != null) {
-                LinearLayout g = Ui.col(a);
-                g.addView(store(shown.get(0)), Ui.fill());
-                // the tab: narrower than the card (inset by its corner radius), its top on the card's bottom edge
-                g.addView(bloxTab(blox), Ui.margins(new LinearLayout.LayoutParams(-1, Ui.dp(36)), 20, 0, 20, 0));
-                stores.addView(g, Ui.margins(Ui.fill(), 0, 0, 0, 8));
-            } else stores.addView(store(shown.get(i)), Ui.margins(Ui.fill(), 0, 0, 0, 8));
+            View v = i == 0 ? withTabs(shown.get(0), tabs) : store(shown.get(i));
+            stores.addView(v, Ui.margins(Ui.fill(), 0, 0, 0, 8));
         }
         if (!fold) return;
         stores.addView(Ds.chip(a, "Show all " + list.size(), false, v -> { allStores = true; drawStores(); }), Ui.wrap());
     }
 
-    /** Their Blox Survivors partnership hung under the store's card like a drawer's tab (the desktop's BloxTab): rounded
-     *  below only, no top edge of its own; the game's icon, its name, the link without https:// and the open icon. A tap opens it. */
-    private View bloxTab(JSONObject s) {
-        String name = PersonsUi.s(s, "name"), url = PersonsUi.s(s, "url");
-        float r = Ui.dp(12);
+    /** A card with these tabs under it, one below the other (the desktop's StoreWithTabs). */
+    private View withTabs(JSONObject s, List<JSONObject> tabs) {
+        if (tabs.isEmpty()) return store(s);
+        LinearLayout g = Ui.col(a);
+        g.addView(store(s), Ui.fill());
+        // a tab: narrower than the card (inset by its corner radius), its top on the bottom edge above it
+        for (int i = 0; i < tabs.size(); i++)
+            g.addView(tab(tabs.get(i), i == tabs.size() - 1), Ui.margins(new LinearLayout.LayoutParams(-1, Ui.dp(36)), 20, 0, 20, 0));
+        return g;
+    }
+
+    /** Their Blox Survivors partnership or Discord server hung under the store's card like a drawer's tab (the desktop's
+     *  StoreTab): the last one rounded below, no top edge of its own; its icon, its name, the link without https:// and
+     *  the open icon. A tap opens it. */
+    private View tab(JSONObject s, boolean last) {
+        String name = PersonsUi.s(s, "name"), url = PersonsUi.s(s, "url"), kind = PersonsUi.s(s, "kind"), pic = PersonsUi.s(s, "icon");
+        float r = last ? Ui.dp(12) : 0;
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setColor(Ui.G100);
         g.setStroke(Math.max(1, Ui.dp(1)), Ui.LINE);
@@ -161,8 +173,10 @@ final class PersonsPanel {
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setPadding(Ui.dp(10), 0, Ui.dp(12), 0);
         t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.dark ? 0x33ffffff : 0x1f000000), bg, mask));
-        android.graphics.Bitmap icon = bloxIcon(a);
-        if (icon != null) {
+        android.graphics.Bitmap icon = "blox".equals(kind) ? bloxIcon(a) : null;
+        if ("discord".equals(kind)) {
+            t.addView(discordLogo(pic, 22, 5), new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        } else if (icon != null) {
             ImageView iv = new ImageView(a);
             iv.setImageBitmap(icon);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -175,7 +189,11 @@ final class PersonsPanel {
             ini.setBackground(Ui.round(Ui.G200, 0, 5));
             t.addView(ini, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
         }
-        t.addView(Ui.text(a, name, 13, Ui.FG), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+        TextView nt = Ui.text(a, name, 13, Ui.FG);
+        nt.setSingleLine(true);
+        nt.setEllipsize(TextUtils.TruncateAt.END);
+        nt.setMaxWidth(Ui.dp(150)); // a long server name leaves room for the link
+        t.addView(nt, Ui.margins(Ui.wrap(), 8, 0, 0, 0));
         TextView sub = Ui.text(a, PersonsUi.s(s, "sub"), 13, Ui.G600);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
@@ -184,6 +202,22 @@ final class PersonsPanel {
         if (!url.isEmpty()) t.setOnClickListener(v -> Ui.openUrl(a, url));
         t.setContentDescription("Open " + name);
         return t;
+    }
+
+    /** A Discord server's icon over Discord's logo, which shows until it's here (or when it has none); `size`, `radius` dp. */
+    private View discordLogo(String icon, int size, int radius) {
+        FrameLayout f = new FrameLayout(a);
+        f.setBackground(Ui.round(Ui.G200, 0, radius));
+        f.setClipToOutline(true);
+        int m = Math.round(size * 0.62f);
+        View mark = BrandMark.view(a, "discord", m, 0);
+        f.addView(mark, new FrameLayout.LayoutParams(Ui.dp(m), Ui.dp(m), Gravity.CENTER));
+        if (icon.isEmpty()) return f;
+        ImageView iv = new ImageView(a);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        Images.image(a, p.hub, icon, iv, Ui.dp(size), b -> mark.setVisibility(View.GONE), null);
+        return f;
     }
 
     private static android.graphics.Bitmap bloxPx;
@@ -209,13 +243,15 @@ final class PersonsPanel {
 
     private View store(JSONObject s) {
         String name = PersonsUi.s(s, "name"), url = PersonsUi.s(s, "url"), state = PersonsUi.s(s, "state"), icon = PersonsUi.s(s, "icon");
+        boolean discord = "discord".equals(PersonsUi.s(s, "kind"));
         FrameLayout logo = new FrameLayout(a);
         TextView ini = Ui.text(a, PersonsUi.s(s, "initials"), 13, Ui.G700);
         ini.setGravity(Gravity.CENTER);
         ini.setBackground(Ui.round(Ui.G200, 0, 8));
         logo.addView(ini, new FrameLayout.LayoutParams(-1, -1));
         android.graphics.Bitmap game = "blox".equals(PersonsUi.s(s, "kind")) ? bloxIcon(a) : null;
-        if (game != null) {
+        if (discord) logo.addView(discordLogo(icon, 36, 8), new FrameLayout.LayoutParams(-1, -1));
+        else if (game != null) {
             ImageView iv = new ImageView(a);
             iv.setImageBitmap(game);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);

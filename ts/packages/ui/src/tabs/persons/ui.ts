@@ -23,8 +23,8 @@ import { messageLinks } from "./links.ts";
 import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
-import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
-import { splitBlox } from "../../../../persons/src/storecards.ts";
+import { bloxUrl, discordUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
+import { splitCards } from "../../../../persons/src/storecards.ts";
 import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
@@ -52,7 +52,7 @@ interface Bus extends Record<string, unknown> {
 }
 
 interface PanelJson {
-  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; spokpayStores?: string[]; bloxSurvivors?: string; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
+  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; spokpayStores?: string[]; bloxSurvivors?: string; discordServer?: string; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
   name: string;
   initials: string;
   color: string;
@@ -69,8 +69,8 @@ interface PanelJson {
 
 /** A SpokPay store of the open person (engine: persons/src/storecards.ts). */
 interface StoreCardJson {
-  /** "blox": their Blox Survivors partnership. */
-  kind?: "spokpay" | "blox";
+  /** "blox": their Blox Survivors partnership; "discord": their store's Discord server. */
+  kind?: "spokpay" | "blox" | "discord";
   slug: string;
   name: string;
   url: string;
@@ -1351,17 +1351,18 @@ class PersonsTab {
     b.p_has_avatar = !!px;
     const p = d.person;
     b.p_sub = [p.discordUsername ? `@${p.discordUsername}` : "", p.email ?? ""].filter(Boolean).join(" · ");
-    // their Blox Survivors partnership isn't a store: a tab under the first store's card, or a card of its own with no store
-    const { stores, blox } = splitBlox(d.storeCards ?? []);
+    // their Blox Survivors partnership and Discord server aren't stores: tabs under the first store's card; with no
+    // store the first of them is the card and the other hangs under it
+    const { stores, tabs } = splitCards(d.storeCards ?? []);
     const fold = stores.length > STORES_SHOWN && this.storesAll !== p.id;
     const card = (s: StoreCardJson) => {
       const logo = s.kind === "blox" ? this.bloxIcon() : s.iconUrl ? this.urlPic(s.iconUrl, 96) : null;
-      return { name: s.name, sub: s.sub, url: s.url, state: s.state === "frozen" ? "Frozen" : s.state === "closed" ? "Closed" : "", initials: s.initials, logo: logo ?? NO_PX, has_logo: !!logo };
+      return { name: s.name, sub: s.sub, url: s.url, state: s.state === "frozen" ? "Frozen" : s.state === "closed" ? "Closed" : "", initials: s.initials, mark: s.kind === "discord" ? "discord" : "", logo: logo ?? NO_PX, has_logo: !!logo };
     };
     const shown = (fold ? stores.slice(0, STORES_SHOWN) : stores).map(card);
-    b.p_blox_attached = !!blox && shown.length > 0;
-    b.p_blox = blox ? card(blox) : { name: "", sub: "", url: "", state: "", initials: "", logo: NO_PX, has_logo: false };
-    b.p_stores = blox && !shown.length ? [card(blox)] : shown;
+    const hung = tabs.map(card);
+    b.p_stores = shown.length ? shown : hung.splice(0, 1);
+    b.p_tabs = hung;
     b.p_stores_total = stores.length;
     b.p_stores_more = fold;
     b.p_socials = d.socials.map((s) => ({
@@ -1601,9 +1602,10 @@ class PersonsTab {
     this.bus.p_socials_loading = false;
   }
 
-  /** The store cards as SpokPay has them now; a late answer, or one for someone no longer open, is dropped. */
+  /** The store cards as SpokPay, the store's site and Discord have them now; a late answer, or one for someone no longer open, is dropped. */
   private async loadStores(id: string): Promise<void> {
-    if (!this.panelData?.spokpayGroup && !this.panelData?.person.spokpayStores?.length) return;
+    const p = this.panelData?.person;
+    if (!this.panelData?.spokpayGroup && !p?.spokpayStores?.length && !p?.discordServer) return;
     const ask = ++this.storesAsk;
     const r = await this.api("GET", `person/${encodeURIComponent(id)}/stores`).catch(() => null);
     const cards = (r?.body as { storeCards?: StoreCardJson[] } | undefined)?.storeCards;
@@ -3316,7 +3318,7 @@ class PersonsTab {
         if (r.status !== 200) return;
         const panel = r.body as unknown as PanelJson;
         p = panel.person;
-        found = (panel.storeCards ?? []).filter((c) => c.kind !== "blox" && c.slug).map((c) => c.slug);
+        found = splitCards(panel.storeCards ?? []).stores.filter((c) => c.slug).map((c) => c.slug);
       }
       // the SpokPay store field: the stores set here, else the ones the panel finds on its own (left as is, they stay found)
       const storesShown = storeFieldText(p?.spokpayStores ?? found);
@@ -3327,10 +3329,11 @@ class PersonsTab {
       b.f_socials = (p?.socials ?? []).join(" ");
       b.f_spstore = storesShown;
       b.f_blox = p?.bloxSurvivors ?? "";
+      b.f_server = p?.discordServer ?? "";
       for (const sid of p?.storeIds ?? (store ? [store] : [])) this.chipState.set(`s:${sid}`, true);
       for (const lid of p?.listIds ?? (section && section !== "stores" ? [section] : [])) this.chipState.set(`l:${lid}`, true);
       this.renderChips();
-      // SpokPay store and Blox Survivors: only when opened from the SpokPay section
+      // SpokPay store, Blox Survivors and Discord server: only when opened from the SpokPay section
       const spokpay = spokpayFields(section);
       b.f_spokpay = spokpay;
       this.openDialog("person", p ? `Edit ${p.name || "person"}` : "Add person", "", p ? "Save" : "Add", async () => {
@@ -3344,6 +3347,9 @@ class PersonsTab {
         const bloxText = spokpay ? String(b.f_blox ?? "").trim() : "";
         const blox = bloxUrl(bloxText);
         if (bloxText && !blox) throw new Error(`Not a web address: ${bloxText}`);
+        const serverText = spokpay ? String(b.f_server ?? "").trim() : "";
+        const server = discordUrl(serverText);
+        if (serverText && !server) throw new Error(`Not a Discord invite (discord.gg/…): ${serverText}`);
         const fields: Record<string, unknown> = {
           name: String(b.f_name ?? "").trim(),
           email: String(b.f_email ?? "").trim(),
@@ -3352,7 +3358,7 @@ class PersonsTab {
           listIds: [...this.chipState].filter(([k, v]) => v && k.startsWith("l:")).map(([k]) => k.slice(2)),
           socials: socials.urls,
         };
-        if (spokpay) fields.bloxSurvivors = blox;
+        if (spokpay) Object.assign(fields, { bloxSurvivors: blox, discordServer: server });
         if (spokpay && (p?.spokpayStores || storeText !== storesShown.trim())) fields.spokpayStores = stores.stores;
         if (/^\d{15,21}$/.test(discord)) fields.discordId = discord;
         else if (discord) fields.discordUsername = discord;

@@ -160,7 +160,7 @@ export struct PUpload { title: string, meta: string, url: string, thumb: image, 
 export struct PSocial { platform: string, handle: string, url: string, uploads: [PUpload], note: string }
 
 /** A SpokPay store of the person (the panel's STORES): a click opens its site. `state`: "Frozen" | "Closed" | "". */
-export struct PStoreCard { name: string, sub: string, url: string, state: string, initials: string, logo: image, has-logo: bool }
+export struct PStoreCard { name: string, sub: string, url: string, state: string, initials: string, mark: string, logo: image, has-logo: bool } // mark: the brand drawn until there is a logo ("discord"), "" = the initials
 
 export struct PChip { id: string, label: string, on: bool, color: color }
 /** Forward to Projects' picker: a group's heading ("head"), a project ("item") or "empty"; `hi` = the keyboard's row. */
@@ -291,8 +291,7 @@ export global PersonsBus {
     in-out property <string> p-notes;
     in property <[PStoreCard]> p-stores; // the ones shown
     in property <int> p-stores-total;
-    in property <PStoreCard> p-blox; // their Blox Survivors partnership, as a tab under the first store
-    in property <bool> p-blox-attached; // p-blox shows (they have a store; else it is in p-stores as a card)
+    in property <[PStoreCard]> p-tabs; // Blox Survivors, then their Discord server: tabs under the first card (with no store, the first is in p-stores)
     in property <bool> p-stores-more; // some are folded: "Show all N"
     callback all-stores();
     in property <[PSocial]> p-socials;
@@ -326,7 +325,8 @@ export global PersonsBus {
     in-out property <string> f-socials;
     in-out property <string> f-spstore; // Edit person: their SpokPay store(s)
     in-out property <string> f-blox; // Edit person: their Blox Survivors partnership link
-    in property <bool> f-spokpay; // Edit / Add person: opened from the SpokPay section, so its two fields show
+    in-out property <string> f-server; // Edit person: their store's Discord invite
+    in property <bool> f-spokpay; // Edit / Add person: opened from the SpokPay section, so its three fields show
     in-out property <string> f-store;
     in-out property <string> f-subject;
     in-out property <string> f-details;
@@ -3566,7 +3566,13 @@ component StoreCard inherits Rectangle {
                 border-radius: 6px;
                 background: Theme.gray-200;
                 clip: true;
-                if !root.s.has-logo: Text {
+                if !root.s.has-logo && root.s.mark != "": BrandMark {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    kind: root.s.mark;
+                    size: 20px;
+                }
+                if !root.s.has-logo && root.s.mark == "": Text {
                     text: root.s.initials;
                     font-size: 12px;
                     font-weight: 600;
@@ -3624,13 +3630,15 @@ component StoreCard inherits Rectangle {
     }
 }
 
-/** Their Blox Survivors partnership, hung under their store's card like a drawer's tab: narrower, rounded below only
- *  (StoreWithTab clips off its top border so the card's bottom border is the join). The game's icon, the link without https://; a click opens it. */
-component BloxTab inherits Rectangle {
+/** Their Blox Survivors partnership or Discord server, hung under their store's card like a drawer's tab: narrower, the
+ *  last one rounded below (StoreWithTabs clips off its top border so the bottom border above is the join). Its icon, its
+ *  name, the link without https://; a click opens it. */
+component StoreTab inherits Rectangle {
     in property <PStoreCard> s;
+    in property <bool> last;
     height: 32px;
-    border-bottom-left-radius: Ds.radius-md;
-    border-bottom-right-radius: Ds.radius-md;
+    border-bottom-left-radius: root.last ? Ds.radius-md : 0px;
+    border-bottom-right-radius: root.last ? Ds.radius-md : 0px;
     border-width: 1px;
     border-color: tab-area.has-hover ? Theme.gray-600 : Theme.border;
     background: tab-area.has-hover ? Theme.gray-100 : Theme.bg200;
@@ -3652,7 +3660,13 @@ component BloxTab inherits Rectangle {
                 border-radius: 4px;
                 background: Theme.gray-200;
                 clip: true;
-                if !root.s.has-logo: Text {
+                if !root.s.has-logo && root.s.mark != "": BrandMark {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    kind: root.s.mark;
+                    size: 13px;
+                }
+                if !root.s.has-logo && root.s.mark == "": Text {
                     text: root.s.initials;
                     font-size: 9px;
                     font-weight: 600;
@@ -3673,6 +3687,9 @@ component BloxTab inherits Rectangle {
             font-size: Ds.t-xs;
             color: Theme.fg;
             vertical-alignment: center;
+            // a long server name gives way to the link; "Blox Survivors" stays whole
+            overflow: elide;
+            min-width: min(self.preferred-width, 96px);
         }
         Text {
             text: root.s.sub;
@@ -3693,25 +3710,27 @@ component BloxTab inherits Rectangle {
     }
 }
 
-/** A store's card with their Blox Survivors tab hanging under it (inset 16px each side). The tab sits behind the card and
- *  starts right under it, in a clip that cuts off its top border row: the card's own bottom border is the join, one line
- *  in the card's colour, and the tab shows only its sides and rounded bottom. Neither hover (background or border) crosses
- *  the join: each shape keeps to its own rows. */
-component StoreWithTab inherits Rectangle {
+/** A store's card with their tabs (Blox Survivors, Discord) hanging under it, one below the other, inset 16px each side.
+ *  Each starts right under the shape above it, in a clip that cuts off its own top border row: the bottom border above is
+ *  the join, one line in that shape's colour, and the tab shows only its sides and bottom (the last one's rounded). No
+ *  hover (background or border) crosses a join: each shape keeps to its own rows. */
+component StoreWithTabs inherits Rectangle {
     in property <PStoreCard> s;
-    in property <PStoreCard> tab;
-    height: 48px + 32px - 1px;
-    Rectangle {
+    in property <[PStoreCard]> tabs;
+    property <length> step: 32px - 1px;
+    height: 48px + root.tabs.length * root.step;
+    for t[i] in root.tabs: Rectangle {
         x: 16px;
-        y: 48px;
+        y: 48px + i * root.step;
         width: parent.width - 32px;
-        height: 32px - 1px;
+        height: root.step;
         clip: true;
-        BloxTab {
+        StoreTab {
             x: 0;
             y: -1px;
             width: parent.width;
-            s: root.tab;
+            s: t;
+            last: i == root.tabs.length - 1;
         }
     }
     StoreCard {
@@ -3847,14 +3866,14 @@ component Panel inherits PanelSurface {
                 // Their SpokPay stores: a click anywhere on a card opens the store's site
                 if PersonsBus.p-stores.length > 0: PanelSection {
                     title: PersonsBus.p-stores-total > 1 ? "STORES (" + PersonsBus.p-stores-total + ")" : "STORES";
-                    // their Blox Survivors partnership hangs under the first store (with no store, p-stores has it as a card)
+                    // Blox Survivors and their Discord server hang under the first card
                     for s[i] in PersonsBus.p-stores: VerticalLayout {
-                        if i != 0 || !PersonsBus.p-blox-attached: StoreCard {
+                        if i != 0 || PersonsBus.p-tabs.length == 0: StoreCard {
                             s: s;
                         }
-                        if i == 0 && PersonsBus.p-blox-attached: StoreWithTab {
+                        if i == 0 && PersonsBus.p-tabs.length > 0: StoreWithTabs {
                             s: s;
-                            tab: PersonsBus.p-blox;
+                            tabs: PersonsBus.p-tabs;
                         }
                     }
                     if PersonsBus.p-stores-more: HorizontalLayout {
@@ -4641,6 +4660,11 @@ component Dialog inherits DialogFrame {
                 label: "Blox Survivors";
                 hint: "Partnership link (empty: no card)";
                 text <=> PersonsBus.f-blox;
+            }
+            if PersonsBus.f-spokpay: Field {
+                label: "Discord server";
+                hint: "discord.gg/invite (empty: the one on their store's site)";
+                text <=> PersonsBus.f-server;
             }
             if PersonsBus.f-chips.length > 0: VerticalLayout {
                 spacing: 6px;

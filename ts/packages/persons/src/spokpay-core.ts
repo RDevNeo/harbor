@@ -11,6 +11,7 @@
 //   convex/siteRequests/{validators,rules}.ts  categories, statuses, events, limits
 // spokpay.ts does the I/O.
 
+import { isInviteCode } from "./storefields.ts";
 export const DEFAULT_BASE = "https://modest-chipmunk-857.convex.site/assistant/v1";
 export const KEY_FORMAT = /^spk_admin_[0-9a-f]{64}$/;
 
@@ -163,11 +164,15 @@ export interface CrmContact {
   kind: string;
   name: string;
   discord: string;
+  /** Their Discord server's invite code, when the CRM has one. */
+  server?: string;
   stores: CrmStore[];
 }
 /** A store of a CRM store owner (crmApiStoreValidator) found by their Discord handle. */
 export interface OwnerStore extends CrmStore {
   contact: string;
+  /** Its Discord server's invite code: the owner's in the CRM, when this is their only store. */
+  server?: string;
 }
 
 export function readRow(xv: unknown): SrRow {
@@ -268,6 +273,7 @@ export function readCrmPage(body: unknown): CrmContact[] {
     kind: str(c.kind),
     name: str(c.name),
     discord: str(obj(c.channels).discord),
+    ...(isInviteCode(str(obj(c.channels).discordServer)) ? { server: str(obj(c.channels).discordServer) } : {}),
     stores: arr(c.stores)
       .map(obj)
       .filter((s) => typeof s.slug === "string" && s.slug)
@@ -361,12 +367,13 @@ const folded = (s: unknown): string =>
  * The stores whose CRM contact has one of these Discord usernames (SpokPay's CRM keeps a store
  * owner's Discord handle as `channels.discord`), deleted ones too; one entry per slug.
  */
-export function tiesOfDiscord(contacts: readonly Pick<CrmContact, "ref" | "discord" | "stores">[], usernames: readonly string[]): OwnerStore[] {
+export function tiesOfDiscord(contacts: readonly Pick<CrmContact, "ref" | "discord" | "server" | "stores">[], usernames: readonly string[]): OwnerStore[] {
   const want = new Set(usernames.map(folded).filter(Boolean));
   const out = new Map<string, OwnerStore>();
   for (const c of contacts) {
     if (!want.has(folded(c.discord))) continue;
-    for (const s of c.stores) if (!out.has(s.slug)) out.set(s.slug, { slug: s.slug, name: s.name, state: s.state, role: s.role, contact: c.ref });
+    const server = c.server && c.stores.filter((s) => s.state !== "deleted").length === 1 ? { server: c.server } : {};
+    for (const s of c.stores) if (!out.has(s.slug)) out.set(s.slug, { slug: s.slug, name: s.name, state: s.state, role: s.role, contact: c.ref, ...server });
   }
   return [...out.values()];
 }

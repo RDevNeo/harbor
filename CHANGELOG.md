@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons: the store's Discord server, under the store.** In a person's details a second tab hangs under the first
+  store, below Blox Survivors: the server's icon, its name and its invite; a click or tap opens it. The invite is found
+  on the store's own site (or in SpokPay's CRM), never SpokPay's own server; the name and icon are Discord's public
+  answer, asked without any account, and nothing is joined. Both are kept 6 hours. Add / Edit person (PC, from the
+  SpokPay section) has a Discord server field, which wins; empty finds it again. An expired invite found on its own
+  shows nothing. PC (Linux, macOS, Windows) and phone (app code only, no new APK).
 - **One file preview in all of Hub: Projects shows files as Persons does.** A message's files are the same cards in both
   tabs, on the PC and on the phone: a PDF's first page and "PDF · 2 pages · 65 KB", a video's frame with ▶, else the
   type's icon, colour and extension, with the size. Pictures (WebP, JPG, PNG, GIF…) are the same grid: one at its

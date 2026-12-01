@@ -52,6 +52,9 @@ export interface Person {
   spokpayStores?: string[];
   /** Their Blox Survivors partnership link (https): a card in the panel's STORES. */
   bloxSurvivors?: string;
+  /** Their store's Discord server as set in Edit person (https://discord.gg/CODE). Absent: the one found on their
+   *  first store's site (storecards.ts). */
+  discordServer?: string;
   /** In SpokPay: Clients or Leads (none = Leads: whoever joins SpokPay starts there). Only while in SpokPay. */
   spokpayGroup?: SpokpayGroup;
   /** Sections they were moved out of (Move to…): those sections' chats with them still show, and can be sent on. */

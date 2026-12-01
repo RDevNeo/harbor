@@ -2,7 +2,8 @@
 // a store's site (storeStorefronts.migratedUrl), but spokpay.com/<slug> answers with a redirect (308) to it. So the
 // site's page says its name (og:site_name "Shark Store"), the store list is searched by that name, and a store counts
 // only when its spokpay.com address leads to this very site. When none does, the card shows the page's name and icon.
-// Pure, no imports: storecards.ts (also read by the tab's UI) uses it; the network is in storesiteweb.ts.
+// Pure: storecards.ts (also read by the tab's UI) uses it; the network is in storesiteweb.ts.
+import type { DiscordLook } from "./storediscord.ts";
 
 /** What a site's page says of itself. */
 export interface SiteLook {
@@ -10,7 +11,7 @@ export interface SiteLook {
   iconUrl: string | null;
 }
 
-/** The network a site lookup uses (storesiteweb.ts; tests give their own). */
+/** The network a site or Discord lookup uses (storesiteweb.ts; tests give their own). */
 export interface SiteWeb {
   /** The site's page and where it ended up; null when it isn't a page or isn't fetched (for good). Throws on a
    *  network error (asked again later). */
@@ -18,6 +19,9 @@ export interface SiteWeb {
   /** The host spokpay.com/<slug> sends to ("sharkrobux.com", no www); null when it sends nowhere (no own site, no
    *  store). Throws on a network error. */
   home(slug: string): Promise<string | null>;
+  /** The server a Discord invite leads to, asked without an account; null when the invite doesn't exist (any more) or
+   *  isn't a server's. Throws on a network error or a rate limit (`retryAfter`: seconds, when Discord says). */
+  invite(code: string): Promise<DiscordLook | null>;
 }
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–" };

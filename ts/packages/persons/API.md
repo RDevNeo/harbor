@@ -147,11 +147,16 @@ spokpay: {...}|null, storeCards: [{ slug, name, url, sub, state: ""|"frozen"|"cl
 `storeCards`: the SpokPay stores of someone in SpokPay (else empty), as known on the PC, without a call (`storecards.ts`:
 remembered links, the imported "C-7 · slug, slug · active" note, SpokPay's CRM by Discord handle). `url` redirects to
 the store's site; `icon` is an `img/url` path.
+Last, never counted as stores: `kind: "blox"` (Blox Survivors) and `kind: "discord"` (the store's Discord server: its
+name and icon, `url` the invite; `discordServer`, else the first store's, from the CRM or its site).
 ## GET /v1/persons/person/{id}/stores → `{ storeCards }`
-The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h; a failed read keeps what is known).
-## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials?, spokpayStores?: string[]|null, bloxSurvivors?: string } → `{ ok, person }`
+The same once SpokPay is read (CRM answers are kept 10 min, names and logos 6 h; a failed read keeps what is known). The Discord server too, kept 6 h: the first store's site, then
+Discord's public answer for the invite (no account); neither needs a SpokPay key.
+## PATCH /v1/persons/person/{id}  { name?, notes?, settle?: { section, on }, spokpayGroup?: "clients"|"leads", storeIds?, listIds?, email?, whatsapp?, discordId?, discordUsername?, socials?, spokpayStores?: string[]|null, bloxSurvivors?: string, discordServer?: string } → `{ ok, person }`
 `spokpayStores` (Edit person's SpokPay store: slugs or spokpay.com/slug, or a store's own site, kept as its https URL) makes the panel's SpokPay cards these only (`[]` = none, `null` = found
 on their own again). `bloxSurvivors` (a link, "" = none) adds a "Blox Survivors" card to `storeCards` (`kind: "blox"`).
+`discordServer` (a Discord invite link, kept as `https://discord.gg/CODE`, "" = none) is their store's server, instead of
+the one found on its own.
 Another `discordUsername` without a `discordId` drops the old id; the new one is matched as POST people does.
 `spokpayGroup` is SpokPay's Move to Clients / Move to Leads (400 when they aren't in SpokPay). Everyone who joins SpokPay
 (Add contact, Move to, a send from Collector or Persons) is a Lead; data.json version 8 made the people already there

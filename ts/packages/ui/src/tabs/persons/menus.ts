@@ -243,7 +243,7 @@ export function quoteInto(draft: string, text: string): string {
   return `${q}\n\n${draft.replace(/^\s+/, "")}`;
 }
 
-/** Add / Edit person shows the SpokPay store and Blox Survivors fields only when opened from the SpokPay section
+/** Add / Edit person shows the SpokPay store, Blox Survivors and Discord server fields only when opened from the SpokPay section
  *  (whatever sections the person is in); from Stores, Creators, All people… they're hidden and kept as they are. */
 export const spokpayFields = (section: string | null | undefined): boolean => section === "spokpay";
 
