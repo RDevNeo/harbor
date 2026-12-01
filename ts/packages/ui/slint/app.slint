@@ -615,6 +615,7 @@ export component AppWindow inherits Window {
     callback mic();
     callback remove-file(int);
     callback open-file(int);
+    callback play-file(int);
     callback menu-pick(int);
     callback menu-hover(int);
     callback popup(string, length, length);
@@ -1456,6 +1457,9 @@ export component AppWindow inherits Window {
                                 }
                                 open-file(i) => {
                                     root.open-file(i);
+                                }
+                                play-file(i) => {
+                                    root.play-file(i);
                                 }
                                 menu-pick(i) => {
                                     root.menu-pick(i);

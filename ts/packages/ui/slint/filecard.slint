@@ -1,0 +1,269 @@
+// A message's files and pictures, the same in every tab (DESIGN.md "Files in messages"): `FileCard`, `PicGrid` and the
+// `PicTile` they and the replies' large media are drawn with. filecards.ts fills them.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Btn, BtnSize, Glyph, Spinner, TipArea } from "widgets.slint";
+
+// A file (filecards.ts `FileCards.card`): kind image | video | audio | pdf | file; `area`: it has room for a picture, `thumb`
+// once it's here (its type's icon until then, or when there's none); `meta` "PDF · 2 pages · 65 KB"; `loading` while a
+// click downloads it, `failed` when that failed (a click tries again); `can-open`: not still being sent; `download`: it
+// has the Download button, which asks for `path`; `after`: a reply's blocks before it.
+export struct FileCardData {
+    key: string,
+    name: string,
+    kind: string,
+    thumb: image,
+    has-thumb: bool,
+    area: bool,
+    icon: string,
+    tint: color,
+    ext: string,
+    meta: string,
+    loading: bool,
+    failed: bool,
+    can-open: bool,
+    path: string,
+    download: bool,
+    after: int,
+}
+
+// A picture or video at its place in its message's box (`PicGrid`). A video's: its poster (`image`, empty until it's
+// here) with ▶ and its length (`dur`); `loading` while a click downloads it; `at`: what a click opens.
+export struct PicData {
+    image: image,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    video: bool,
+    dur: string,
+    loading: bool,
+    at: int,
+    tip: string,
+}
+
+// ▶ in a dark disc over a video's picture (a spinner while it downloads).
+export component PlayDisc inherits Rectangle {
+    in property <bool> hover;
+    in property <bool> loading;
+    in property <length> size: 48px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: black.with-alpha((root.hover ? 210 : 150) / 255);
+    if !root.loading: Glyph {
+        x: 2px;
+        width: parent.width;
+        height: parent.height;
+        icon: Icons.play;
+        size: root.size * 0.46;
+        color: white;
+    }
+    if root.loading: Spinner {
+        radius: 9px;
+        color: white;
+    }
+}
+
+// A picture or a video's poster. Its place is its own size before it's there: a quiet box until then.
+export component PicTile inherits Rectangle {
+    in property <image> image;
+    in property <bool> video;
+    in property <bool> loading;
+    // Over a video's corner: its length or its name.
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> whole: false; // all of it (a large picture), not cropped to the tile
+    callback clicked();
+    // A right-click, where it was.
+    callback menu(length, length);
+    border-radius: Theme.radius-lg;
+    clip: true;
+    background: root.video ? #181818 : root.image.width <= 1 ? Theme.fg.with-alpha(0.06) : transparent;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.image;
+        image-fit: root.whole && !root.video ? contain : cover;
+    }
+    if root.video: PlayDisc {
+        hover: area.has-hover;
+        loading: root.loading;
+    }
+    if root.video && root.label != "": Rectangle {
+        x: 6px;
+        y: parent.height - 6px - self.height;
+        width: min(text.preferred-width + 10px, parent.width - 12px);
+        height: text.preferred-height + 4px;
+        border-radius: 4px;
+        background: black.with-alpha(150 / 255);
+        text := Text {
+            x: 5px;
+            y: 2px;
+            width: parent.width - 10px;
+            text: root.label;
+            font-size: 11.5px;
+            color: #f0f0f0;
+            overflow: elide;
+        }
+    }
+    area := TipArea {
+        tip: root.tip;
+        clicked => {
+            root.clicked();
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+// A message's pictures and videos, each at its place (filecards.ts `pictureGrid`), in a box of `box-w` × `box-h`; a
+// narrower message draws them all smaller.
+export component PicGrid inherits Rectangle {
+    in property <[PicData]> pics;
+    in property <length> box-w;
+    in property <length> box-h;
+    in property <length> avail: root.box-w;
+    callback open(int);
+    callback menu(length, length);
+    property <float> k: root.box-w > root.avail && root.box-w > 0px ? root.avail / root.box-w : 1;
+    width: root.box-w * root.k;
+    height: root.box-h * root.k;
+    for p in root.pics: PicTile {
+        x: p.x * root.k;
+        y: p.y * root.k;
+        width: p.w * root.k;
+        height: p.h * root.k;
+        image: p.image;
+        video: p.video;
+        loading: p.loading;
+        label: p.dur;
+        tip: p.tip;
+        clicked => {
+            root.open(p.at);
+        }
+        menu(x, y) => {
+            root.menu(x, y);
+        }
+    }
+}
+
+// A file: its type's icon and extension (a spinner while a click downloads it), its name and "PDF · 2 pages · 65 KB",
+// Download where it has it; over that a PDF's first page, or the still of a picture or video sent as a file. A click
+// opens it: Hub's viewer for pictures and videos, the system's app for the rest.
+export component FileCard inherits Rectangle {
+    in property <FileCardData> f;
+    callback open();
+    callback download();
+    property <bool> page: f.kind == "pdf";
+    property <length> area-h: !f.area ? 0px : root.page ? 140px : 160px;
+    property <bool> hot: area.has-hover && root.f.can-open;
+    height: root.area-h + 52px;
+    border-radius: 10px;
+    clip: true;
+    border-width: 1px;
+    border-color: root.hot ? Theme.gray-600 : Theme.border;
+    background: root.hot ? Theme.fg.with-alpha(0.08) : Theme.fg.with-alpha(0.05);
+    animate background { duration: 100ms; }
+    if root.f.area: Rectangle {
+        y: 0;
+        height: root.area-h;
+        background: !root.f.has-thumb ? root.f.tint.with-alpha(Theme.dark ? 0.10 : 0.06) : root.page ? #ffffff : #181818;
+        if root.f.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.f.thumb;
+            image-fit: cover;
+            vertical-alignment: root.page ? top : center;
+        }
+        if !root.f.has-thumb && root.f.kind != "video": Glyph {
+            icon: root.f.icon;
+            size: 28px;
+            color: root.f.tint;
+        }
+        if root.f.kind == "video": PlayDisc {
+            size: 40px;
+            hover: area.has-hover;
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+    // Under the row: the Download button takes its own clicks.
+    area := TipArea {
+        enabled: root.f.can-open;
+        tip: root.f.failed ? "Try the download again" : "Open " + root.f.name;
+        clicked => {
+            root.open();
+        }
+    }
+    HorizontalLayout {
+        y: parent.height - 52px;
+        height: 52px;
+        padding: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background: root.f.tint.with-alpha(Theme.dark ? 0.22 : 0.12);
+            if !root.f.loading: VerticalLayout {
+                alignment: center;
+                spacing: 0px;
+                Glyph {
+                    icon: root.f.icon;
+                    size: 15px;
+                    color: root.f.tint;
+                }
+                if root.f.ext != "": Text {
+                    text: root.f.ext;
+                    font-size: 8.5px;
+                    font-weight: 700;
+                    color: root.f.tint;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if root.f.loading: Spinner {
+                radius: 8px;
+                color: root.f.tint;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.f.name;
+                font-size: 12.5px;
+                font-weight: 500;
+                color: Theme.fg;
+                overflow: elide;
+            }
+            Text {
+                text: root.f.loading ? "Downloading…" : root.f.meta;
+                font-size: 11px;
+                color: root.f.failed ? Theme.red-800 : Theme.subtle;
+                overflow: elide;
+            }
+        }
+        if root.f.download: VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Download";
+                icon: Icons.download;
+                size: BtnSize.sm;
+                tip: "Save it in your Downloads folder";
+                clicked => {
+                    root.download();
+                }
+            }
+        }
+    }
+}

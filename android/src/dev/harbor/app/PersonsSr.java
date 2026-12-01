@@ -13,7 +13,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -442,7 +441,7 @@ final class PersonsSr {
             iv.setBackground(Ui.round(0, 0, 6));
             iv.setClipToOutline(true);
             f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            PersonsUi.image(a, p.hub, icon, iv, Ui.dp(size), null);
+            Images.image(a, p.hub, icon, iv, Ui.dp(size), null);
         }
         return f;
     }
@@ -479,7 +478,7 @@ final class PersonsSr {
             c.addView(Ui.text(a, PersonsUi.s(f, "label"), 12, Ui.G700), Ui.margins(Ui.fill(), 0, 10, 0, 2));
             c.addView(linked(Ui.text(a, PersonsUi.s(f, "text"), 14, Ui.FG)), Ui.fill());
         }
-        View g = gallery(PersonsUi.arr(b, "files"), Ui.FG);
+        View g = gallery(PersonsUi.arr(b, "files"));
         if (g != null) c.addView(g, Ui.margins(Ui.fill(), 0, 10, 0, 0));
         return c;
     }
@@ -514,7 +513,7 @@ final class PersonsSr {
             t.setOnLongClickListener(v -> { menu(it); return true; });
             bubble.addView(t);
         }
-        View g = gallery(PersonsUi.arr(it, "files"), mine ? Ui.ON_INK : Ui.FG);
+        View g = gallery(PersonsUi.arr(it, "files"));
         if (g != null) {
             longPress(g, v -> { menu(it); return true; });
             bubble.addView(g, Ui.margins(Ui.wrap(), 0, text.isEmpty() ? 0 : 6, 0, 0));
@@ -550,42 +549,29 @@ final class PersonsSr {
         return t;
     }
 
-    /** Pictures (tap: Hub's viewer, swiping through them) and other files (tap: opened). */
-    private View gallery(JSONArray fs, int ink) {
-        if (fs.length() == 0) return null;
-        LinearLayout c = Ui.col(a);
-        LinearLayout pics = Ui.row(a);
-        List<String[]> all = new ArrayList<>();
+    /** Pictures (tap: Hub's viewer, swiping through them) and other files (tap: their page, SpokPay's links): the
+     *  shared ones. */
+    private View gallery(JSONArray fs) {
+        List<FilePreview.Item> pics = new ArrayList<>(), files = new ArrayList<>();
+        List<Images.Src> all = new ArrayList<>();
         for (int i = 0; i < fs.length(); i++) {
             JSONObject f = fs.optJSONObject(i);
             if (f == null) continue;
             String url = PersonsUi.s(f, "url"), src = PersonsUi.s(f, "src"), name = PersonsUi.s(f, "name");
-            if (f.optBoolean("image") && !src.isEmpty()) {
-                ImageView iv = new ImageView(a);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setBackground(Ui.round(Ui.G200, 0, 8));
-                iv.setClipToOutline(true);
-                iv.setContentDescription(name);
-                int at = all.size();
-                all.add(new String[]{src, name});
-                iv.setOnClickListener(v -> PersonsUi.viewer(a, p.hub, all, at));
-                pics.addView(iv, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(120), Ui.dp(96)), 0, 0, 4, 0));
-                PersonsUi.image(a, p.hub, src, iv, Ui.dp(240), null);
-            } else {
-                LinearLayout r = Ui.row(a);
-                r.setGravity(Gravity.CENTER_VERTICAL);
-                r.addView(Ui.icon(a, Ui.I_FILE, 13, ink), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
-                r.addView(Ui.text(a, name, 13, ink), Ui.margins(Ui.wrap(), 4, 0, 0, 0));
-                r.setOnClickListener(v -> Ui.openUrl(a, url));
-                c.addView(r, Ui.margins(Ui.wrap(), 0, 4, 0, 0));
-            }
+            boolean pic = f.optBoolean("image") && !src.isEmpty();
+            FilePreview.Item it = new FilePreview.Item(p.hub, pic ? src : url, name, "");
+            it.whole = true;
+            if (pic) all.add(it.src());
+            else it.open = () -> Ui.openUrl(a, url);
+            (pic ? pics : files).add(it);
         }
-        if (pics.getChildCount() > 0) {
-            HorizontalScrollView hs = new HorizontalScrollView(a);
-            hs.setHorizontalScrollBarEnabled(false);
-            hs.addView(pics);
-            c.addView(hs, 0);
-        }
+        int max = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.72f) - Ui.dp(24);
+        View grid = FilePreview.pictures(a, pics, max, at -> Images.view(a, all, at));
+        if (grid == null && files.isEmpty()) return null;
+        LinearLayout c = Ui.col(a);
+        if (grid != null) c.addView(grid);
+        for (FilePreview.Item f : files)
+            c.addView(FilePreview.card(a, f), Ui.margins(new LinearLayout.LayoutParams(Math.min(max, Ui.dp(280)), -2), 0, c.getChildCount() > 0 ? 6 : 0, 0, 0));
         return c;
     }
 

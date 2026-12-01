@@ -1,7 +1,6 @@
 package dev.harbor.app;
 
 import android.app.Activity;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -44,7 +43,7 @@ final class PersonsCard {
         if (thumb != null) {
             ImageView iv = new ImageView(a);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            PersonsUi.image(a, hub, PersonsUi.s(thumb, "src"), iv, Ui.dp(64), () -> iv.setVisibility(View.GONE));
+            Images.image(a, hub, PersonsUi.s(thumb, "src"), iv, Ui.dp(64), () -> iv.setVisibility(View.GONE));
             top.addView(iv, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)), 12, 0, 0, 0));
         }
         if (words.getChildCount() > 0 || thumb != null) body.addView(top, Ui.fill());
@@ -74,22 +73,17 @@ final class PersonsCard {
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
             if (play) {
-                TextView disc = Ui.icon(a, Ui.I_PLAY, 22, 0xffffffff);
-                disc.setGravity(Gravity.CENTER);
-                disc.setPadding(Ui.dp(3), 0, 0, 0);
-                GradientDrawable round = Ui.round(0x99000000, 0, 24);
-                disc.setBackground(round);
-                box.addView(disc, new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.CENTER));
+box.addView(FilePreview.disc(a, 48), new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.CENTER));
             }
             String src = PersonsUi.s(media, "src");
-            PersonsUi.image(a, hub, src, iv, Math.max(pw, ph), () -> box.setVisibility(View.GONE));
+            Images.image(a, hub, src, iv, Math.max(pw, ph), () -> box.setVisibility(View.GONE));
             box.setContentDescription(play ? "Play " + title + " in the browser" : title.isEmpty() ? "Picture" : title);
             box.setOnLongClickListener(menu);
             box.setOnClickListener(v -> {
                 if (play) { open(a, url); return; }
-                List<String[]> one = new ArrayList<>();
-                one.add(new String[]{src, title});
-                PersonsUi.viewer(a, hub, one, 0);
+                List<Images.Src> one = new ArrayList<>();
+                one.add(new Images.Src(hub, src, title));
+                Images.view(a, one, 0);
             });
             body.addView(box, Ui.margins(new LinearLayout.LayoutParams(pw, ph), 0, body.getChildCount() > 0 ? 8 : 0, 0, 0));
         }

@@ -228,7 +228,7 @@ final class PersonsPanel {
             iv.setBackground(Ui.round(0, 0, 8));
             iv.setClipToOutline(true);
             logo.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            PersonsUi.image(a, p.hub, icon, iv, Ui.dp(36), null);
+            Images.image(a, p.hub, icon, iv, Ui.dp(36), null);
         }
         logo.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
         LinearLayout c = Ui.card(a);
@@ -471,7 +471,7 @@ final class PersonsPanel {
         iv.setBackground(Ui.round(Ui.G200, 0, 8));
         iv.setClipToOutline(true);
         String thumb = PersonsUi.s(u, "thumb");
-        if (!thumb.isEmpty()) PersonsUi.image(a, p.hub, thumb, iv, Ui.dp(120), null);
+        if (!thumb.isEmpty()) Images.image(a, p.hub, thumb, iv, Ui.dp(120), null);
         r.addView(iv, new LinearLayout.LayoutParams(Ui.dp(112), Ui.dp(63)));
         LinearLayout t = Ui.col(a);
         String title = PersonsUi.s(u, "title");

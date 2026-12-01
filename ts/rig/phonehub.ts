@@ -7,9 +7,10 @@
 // hub itself runs on PORT+1; everything else goes through to it as it is).
 // Nothing here is anyone's real data, and it never reaches the network: no mesh, discovery,
 // account, updates or webhooks, and no agent turn starts (none is asked for).
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeCollectorFixture } from "./collector-fixture.ts";
+import { writeSampleFiles } from "./files-fixture.ts";
 import sharp from "sharp";
 
 const [dir, portArg, token] = process.argv.slice(2);
@@ -134,7 +135,29 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
     msgs.push({ id: String(500000000000000190n + BigInt(i)), channelId: "300000000000000001", authorId: ana, fromMe: false, content: i ? "" : "Fotos da vitrine nova", timestamp: new Date(Date.parse(String(msgs[17].timestamp)) + 30_000 * (i + 1)).toISOString(), attachments: [{ name, url: `https://cdn.discordapp.com/attachments/300000000000000001/${aid}/${name}`, type: "image/png", size: 40000, width: w, height: h }] });
   }
   msgs.push({ id: "500000000000000200", channelId: "300000000000000001", authorId: ana, fromMe: false, content: "Olha o unboxing que gravei 👀", timestamp: new Date(Date.parse(String(msgs[17].timestamp)) + 120_000).toISOString(), attachments: [{ name: "unboxing.mp4", url: clip, type: "video/mp4", size: 110864, width: 480, height: 270, duration: 17 }] });
-  writeFileSync(join(dir, "persons", "discord-cache.json"), JSON.stringify({ conversations: { [ana]: { channelId: "300000000000000001", messages: msgs } } }));
+  // Bruno's chat (`--tap-text Bruno`): a file of every kind, the same ones Projects' chat of files has.
+  const bruno = "100000000000000002";
+  const sample = await writeSampleFiles(join(dir, "home", "samples"));
+  const brunos = (
+    [
+      ["Segue a proposta e o banner", [[sample.pdf, "application/pdf"], [sample.webp, "image/webp"]]],
+      ["", [[sample.docx, ""], [sample.zip, "application/zip"]]],
+    ] as [string, [string, string][]][]
+  ).map(([content, list], i) => ({
+    id: String(600000000000000100n + BigInt(i)),
+    channelId: "300000000000000002",
+    authorId: bruno,
+    fromMe: false,
+    content,
+    timestamp: new Date(t + i * 60_000).toISOString(),
+    attachments: list.map(([path, type], j) => {
+      const name = path.split("/").pop() ?? "";
+      const aid = String(710000000000000000n + BigInt(i * 10 + j));
+      copyFileSync(path, join(dir, "persons", "files", `${aid}-${name}`));
+      return { name, url: `https://cdn.discordapp.com/attachments/300000000000000002/${aid}/${name}`, type, size: statSync(path).size, ...(type.startsWith("image/") ? { width: 1000, height: 700 } : {}) };
+    }),
+  }));
+  writeFileSync(join(dir, "persons", "discord-cache.json"), JSON.stringify({ conversations: { [bruno]: { channelId: "300000000000000002", messages: brunos }, [ana]: { channelId: "300000000000000001", messages: msgs } } }));
 }
 // OpenCode as its installer puts it (~/.opencode/bin), so the Account sheet lists it: a stub that only lists models.
 mkdirSync(join(dir, "home", ".opencode", "bin"), { recursive: true });
@@ -279,6 +302,21 @@ const cards = chat({ repoId: web, title: "Speed up the checkout page", updated: 
   seed.saveItems(cards.id, items);
   const kept = items.flatMap((it) => (it.kind === "text" ? [...it.text.matchAll(/\]\((\S+) "/g)].map((m) => m[1] ?? "") : [])).find((p) => p.includes("/files/"));
   if (kept) await files.fileWait(kept);
+}
+
+// A chat of files (`--screen chat:files`): those a message was sent with and those a reply attached, of every kind.
+const sample = await writeSampleFiles(join(home, "samples"));
+const FILES_REPLY = "FILES_REPLY";
+const filesChat = chat({ repoId: web, title: "Review the proposal", updated: ago(5) }, [
+  user("Can you check the proposal? The new banner and the storefront:", ago(9), [sample.png, sample.webp, sample.pdf, sample.docx]),
+  user("And the clip", ago(8), [sample.mp4, sample.bad]),
+  say(FILES_REPLY, ago(5)),
+]);
+{
+  const { files } = await import("../packages/media/src/index.ts");
+  const text = files.adoptFiles(`The dates match. Here's the signed copy with the assets:\n\n[partnership-proposal.pdf](${sample.pdf})\n\n[brand-assets.zip](${sample.zip})`, null, filesChat.id);
+  seed.saveItems(filesChat.id, seed.items(filesChat.id).map((it) => (it.kind === "text" && it.text === FILES_REPLY ? { ...it, text } : it)));
+  for (const m of text.matchAll(/\]\((\S+) "/g)) await files.fileWait(m[1] ?? "");
 }
 
 // A lead with its team (its own transcript shows the user's words and its answers).
@@ -604,7 +642,7 @@ const front = Bun.serve({
   },
 });
 console.log(`phonehub ready ${port}`);
-console.log(JSON.stringify({ cards: cards.gid, lead: lead.gid, linked: linked.gid, captcha: CAPTCHA_GID, composer: COMPOSER_GID, waiting: WAITING_GID, switch: SWITCH_GID, none: NONE_GID, taken: TAKEN_GID, syncing: SYNCING_GID }));
+console.log(JSON.stringify({ cards: cards.gid, files: filesChat.gid, lead: lead.gid, linked: linked.gid, captcha: CAPTCHA_GID, composer: COMPOSER_GID, waiting: WAITING_GID, switch: SWITCH_GID, none: NONE_GID, taken: TAKEN_GID, syncing: SYNCING_GID }));
 const stop = async () => {
   front.stop(true);
   deploy.kill();

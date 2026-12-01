@@ -232,7 +232,12 @@ export interface CardData {
   joined: boolean;
   /** A user card the next one joins: a small gap under it, its hover actions beside the bubble. */
   tight: boolean;
-  files: string[];
+  /** A message's files, or those a reply attached. */
+  files: FileCardData[];
+  /** A user card's pictures in their box (its `media`, in the same order). */
+  pics: PicData[];
+  pics_w: number;
+  pics_h: number;
   steer: boolean;
   url: string;
   actions: string[];
@@ -240,20 +245,42 @@ export interface CardData {
   media: MediaRow[];
   /** The messages a user card mentions (cards.ts `cites`). */
   cites: CiteData[];
-  /** The files a reply attached (net's attach.ts): a card each, with Download. */
-  attach: AttachData[];
 }
 
-/** chat.slint `Attach`: a file a reply attached, as its card draws it. */
-export interface AttachData {
+/** filecard.slint `FileCardData`: a message's file as its card draws it (filecards.ts). */
+export interface FileCardData {
+  key: string;
   name: string;
-  /** Size and kind: `12.4 MB · APK`. */
-  meta: string;
+  kind: string;
+  thumb: Pixels;
+  has_thumb: boolean;
+  area: boolean;
   icon: string;
-  /** The kept copy's path on the chat's PC (what Download asks for). */
+  tint: string;
+  ext: string;
+  meta: string;
+  loading: boolean;
+  failed: boolean;
+  can_open: boolean;
+  /** Projects: its path on the chat's PC (what Download asks for). */
   path: string;
-  /** Drawn after this many of the reply's blocks (where its link was). */
+  download: boolean;
+  /** A reply's: drawn after this many of its blocks (where its link was). */
   after: number;
+}
+
+/** filecard.slint `PicData`: a message's picture or video at its place in its box. */
+export interface PicData {
+  image: Pixels;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  video: boolean;
+  dur: string;
+  loading: boolean;
+  at: number;
+  tip: string;
 }
 
 /** chat.slint `Cite`: a message a user's message mentions, as its chip, and the note written about it. */
@@ -720,6 +747,7 @@ export interface AppWindow extends slint.ComponentHandle {
   mic: () => void;
   remove_file: (i: number) => void;
   open_file: (i: number) => void;
+  play_file: (i: number) => void;
   menu_pick: (i: number) => void;
   menu_hover: (i: number) => void;
   popup: (id: string, x: number, y: number) => void;

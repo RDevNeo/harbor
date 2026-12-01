@@ -109,7 +109,9 @@ final class Attach {
 
         boolean ready() { return id != null || out != null; }
 
-        boolean video() { return type != null && type.startsWith("video/"); }
+        boolean video() { return type != null && type.startsWith("video/") || FileKind.of(name, type).is(FileKind.VIDEO); }
+
+        boolean pdf() { return FileKind.of(name, type).is(FileKind.PDF); }
 
         /** A picture that isn't sent as a file. */
         boolean photo() { return !file && (type != null ? type.startsWith("image/") : isImage(name)); }
@@ -362,7 +364,7 @@ final class Attach {
     private void changed() { if (onChange != null) onChange.run(); }
 
     private void chip(Up u) {
-        if ((u.uri != null || u.url != null || u.key != null) && (isImage(u.name) || o.videos && u.video())) tile(u);
+        if ((u.uri != null || u.url != null || u.key != null) && (isImage(u.name) || u.uri != null && (u.video() || u.pdf()))) tile(u);
         else {
             u.text = Ui.text(a, "", 13, Ui.FG);
             u.text.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
@@ -391,6 +393,11 @@ final class Attach {
         ImageView iv = Images.tile(a, u.name);
         f.addView(iv, new FrameLayout.LayoutParams(Ui.dp(64), Ui.dp(64), Gravity.BOTTOM | Gravity.START));
         u.pic = iv;
+        if (u.pdf()) {
+            TextView icon = Ui.icon(a, FileKind.of(u.name, u.type).icon, 22, FileKind.of(u.name, u.type).tint);
+            f.addView(icon, 0, new FrameLayout.LayoutParams(Ui.dp(64), Ui.dp(64), Gravity.BOTTOM | Gravity.START));
+            iv.setBackground(Ui.round((FileKind.of(u.name, u.type).tint & 0xffffff) | 0x26000000, 0, 12));
+        }
         if (u.video()) f.addView(Ui.icon(a, Ui.I_PLAY, 18, 0xffffffff), new FrameLayout.LayoutParams(Ui.dp(64), Ui.dp(64), Gravity.BOTTOM | Gravity.START));
         u.state = Ui.icon(a, Ui.I_LOADER, 18, 0xffffffff);
         u.state.setBackground(Ui.round(0x73000000, 0, 12));
@@ -403,7 +410,7 @@ final class Attach {
         u.badge = Images.number(a, 0);
         f.addView(u.badge, Ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START), 4, 0, 0, 4));
         View.OnClickListener open = v -> {
-            if (u.video()) { play(u); return; }
+            if (u.video() || u.pdf()) { outside(u); return; }
             if (u.uri == null && u.url == null) return; // still coming from the PC
             List<Images.Src> all = new ArrayList<>();
             int at = 0;
@@ -418,36 +425,23 @@ final class Attach {
         f.setContentDescription("Open " + u.name);
         f.setOnClickListener(open);
         if (u.uri != null) picture(u);
-        else if (u.url != null) Images.load(a, hub, u.url, iv);
+        else if (u.url != null) Images.image(a, hub, u.url, iv, THUMB, null);
         u.chip = f;
     }
 
-    /** The tile's picture: the image itself, or the video's first frame. */
+    /** The tile's picture: the image itself, a video's first frame or a PDF's first page (else its type's icon). */
     private void picture(Up u) {
         if (u.pic == null) return;
-        if (!u.video()) { Images.local(a, u.uri, THUMB, u.pic); return; }
-        Ui.pool.execute(() -> {
-            android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
-            try {
-                r.setDataSource(a, u.uri);
-                Bitmap b = r.getFrameAtTime(0);
-                if (b == null) return;
-                float k = Math.min(1f, (float) THUMB / Math.max(b.getWidth(), b.getHeight()));
-                Bitmap small = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * k)), Math.max(1, Math.round(b.getHeight() * k)), true);
-                Ui.main.post(() -> { if (!a.isDestroyed()) u.pic.setImageBitmap(small); });
-            } catch (RuntimeException ignored) {
-            } finally {
-                try { r.release(); } catch (Exception ignored) { }
-            }
-        });
+        if (!u.video() && !u.pdf()) { Images.local(a, u.uri, THUMB, u.pic); return; }
+        FilePreview.still(a, u.uri, u.pdf(), THUMB, b -> u.pic.setImageBitmap(b));
     }
 
-    /** A video tapped: the phone's own player. */
-    private void play(Up u) {
+    /** A video or PDF tapped: the phone's own app for it. */
+    private void outside(Up u) {
         try {
-            a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u.uri, u.type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u.uri, u.type != null ? u.type : Inbox.mime(u.name, false)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (RuntimeException e) {
-            Ui.toast(a, "No app can play it");
+            Ui.toast(a, u.video() ? "No app can play it" : "No app on this phone opens " + u.name);
         }
     }
 

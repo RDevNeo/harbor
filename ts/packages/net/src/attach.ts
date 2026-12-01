@@ -3,7 +3,6 @@
 // copy, `uploads/<chat>/files/<20 hex digits>/<name>`, with its size as the link's title; this reads them back,
 // from the text alone, so every PC and phone that shows the reply finds the same cards without looking at disk.
 import MarkdownIt from "markdown-it";
-import { GLYPHS } from "./glyphs.ts";
 
 /** One attached file: the kept copy's path on the chat's PC, its own name, its size in bytes (null: not said). */
 export interface Attachment {
@@ -50,9 +49,22 @@ function linksIn(children: readonly Tok[]): { href: string; title: string | null
   return children.filter((t) => t.type === "link_open").map((t) => ({ href: decoded(String(t.attrGet("href") ?? "")), title: t.attrGet("title") === null ? null : String(t.attrGet("title")) }));
 }
 
+/** The latest replies' files, by text: the chat asks again each time it's drawn. */
+const parsed = new Map<string, Attachment[]>();
+
 /** The files a reply attaches, in order, each once (at most MAX_ATTACH). */
 export function attachments(text: string): Attachment[] {
   if (!text.includes(`${ATTACH_DIR}/`) && !text.includes(`${ATTACH_DIR}\\`)) return [];
+  let hit = parsed.get(text);
+  if (hit === undefined) {
+    if (parsed.size >= 64) parsed.clear();
+    hit = parse(text);
+    parsed.set(text, hit);
+  }
+  return hit;
+}
+
+function parse(text: string): Attachment[] {
   const out: Attachment[] = [];
   let end = 0;
   for (const t of md.parse(text, {})) {
@@ -104,61 +116,4 @@ export function stripAttachments(text: string): string {
   const lines = text.split(/(?<=\n)/);
   const kept = lines.filter((_, n) => !cut.some(([a, b]) => n >= a && n < b));
   return kept.join("").replace(/\n{3,}/g, "\n\n").trimEnd();
-}
-
-const KINDS: [RegExp, string][] = [
-  [/\.apk$/i, "APK"],
-  [/\.(zip|tar|gz|tgz|xz|bz2|7z|rar|zst)$/i, "Archive"],
-  [/\.pdf$/i, "PDF"],
-  [/\.(docx?|odt|rtf)$/i, "Document"],
-  [/\.(xlsx?|ods|csv|tsv)$/i, "Spreadsheet"],
-  [/\.(pptx?|odp|key)$/i, "Slides"],
-  [/\.(mp3|wav|ogg|flac|m4a|opus|aac)$/i, "Audio"],
-  [/\.(txt|md|log|json|ya?ml|toml|xml|html?)$/i, "Text"],
-  [/\.(deb|rpm|dmg|exe|msi|appimage|pkg)$/i, "Installer"],
-];
-
-/** What kind of file a name is, in a word for its card ("" when nothing better than its extension). */
-export function fileKind(name: string): string {
-  for (const [re, k] of KINDS) if (re.test(name)) return k;
-  const ext = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1];
-  return ext ? ext.toUpperCase() : "File";
-}
-
-/** A size in a few characters: `812 B`, `14 KB`, `3.4 MB`, `1.2 GB`. */
-export function fileSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB"];
-  let v = n / 1024;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u++;
-  }
-  return `${v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)} ${units[u]}`;
-}
-
-/** The card's second line: size and kind (`12.4 MB · APK`). */
-export function attachMeta(a: Attachment): string {
-  return a.size === null ? fileKind(a.name) : `${fileSize(a.size)} · ${fileKind(a.name)}`;
-}
-
-/** The card's icon (a Lucide glyph, the same on the desktop and the phone) for a kind of file (`fileKind`). */
-export function fileGlyph(name: string): string {
-  switch (fileKind(name)) {
-    case "APK":
-      return GLYPHS.SMARTPHONE;
-    case "Archive":
-      return GLYPHS.ARCHIVE;
-    case "Audio":
-      return GLYPHS.VOLUME;
-    case "PDF":
-    case "Document":
-    case "Text":
-      return GLYPHS.FILE_TEXT;
-    case "Installer":
-      return GLYPHS.DOWNLOAD;
-    default:
-      return GLYPHS.FILE;
-  }
 }

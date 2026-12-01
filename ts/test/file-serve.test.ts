@@ -1,6 +1,6 @@
 // A file a reply attached (`[name](path)`, media's files.ts): the phone's card for it and `GET /v1/file`, by Range.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,14 @@ import { Api, attachments, cardJson, Hub, ok, project } from "../packages/net/sr
 
 const root = mkdtempSync(join(tmpdir(), "hts-file-serve-"));
 const was = process.env.XDG_DATA_HOME;
+/** The files chat 5's messages were sent with. */
+const sent: string[] = [];
 let api: Api;
 let port = 0;
 
 beforeAll(async () => {
   process.env.XDG_DATA_HOME = join(root, "data");
-  const hub = new Hub([{ token: "tok", name: "", created: 0, group: "", fp: "", account: "", account_name: "" }], 0);
+  const hub = new Hub(["tok", "guest"].map((token) => ({ token, name: "", created: 0, group: "", fp: "", account: "", account_name: "" })), 0);
   api = new Api({
     hub,
     id: () => null,
@@ -28,7 +30,11 @@ beforeAll(async () => {
     relay: async () => {},
     hubs: () => ({ hubs: [] }),
     // What hub.ts gives it.
-    fileCheck: async (path) => (!files.servable(path) ? "not a file a reply attached" : (await files.fileWait(path)) ? null : "it's gone from this PC"),
+    owners: (call) => call.token === "tok",
+    fileCheck: async (path, chat, owner) => {
+      if (files.servable(path)) return (await files.fileWait(path)) ? null : "it's gone from this PC";
+      return files.sentWhy(path, chat === 5 && sent.includes(path), owner);
+    },
   });
   hub.enabled = true;
   hub.port = 0;
@@ -68,7 +74,7 @@ test("an attached file is served whole and in parts, then the phone's card names
   const card = cardJson(shown, 1, (t) => media.find(t, null), "g5", undefined, { strip: (md) => media.stripRefs(md), parts: (md) => media.parts(md) });
   const url = `/v1/file?path=${encodeURIComponent(path)}&chat=g5`;
   // Drawn after the one block before it ("Built:"), where its link was.
-  expect(card.files).toEqual([{ name: "app-debug.apk", kind: "APK", meta: "2.9 KB · APK", glyph: expect.any(String), url, size: 3000, after: 1 }]);
+  expect(card.files).toEqual([{ name: "app-debug.apk", kind: "APK", meta: "APK · 3 KB", glyph: expect.any(String), url, size: 3000, after: 1 }]);
   // The paragraph of the link alone is its card: the text keeps "Built:".
   expect(JSON.stringify(card.blocks)).not.toContain("app-debug");
 
@@ -93,4 +99,59 @@ test("only kept copies of attached files are served", async () => {
     const [head] = await get(`/v1/file?path=${encodeURIComponent(p)}`);
     expect(head).toStartWith("HTTP/1.1 404");
   }
+});
+
+test("a file a message was sent with: only for its chat, its owner or from Hub's uploads, never a private one", async () => {
+  const doc = join(root, "contract.pdf");
+  writeFileSync(doc, "%PDF");
+  const up = join(media.uploadsDir(), "5", "1764600000000-notes.docx");
+  mkdirSync(join(media.uploadsDir(), "5"), { recursive: true });
+  writeFileSync(up, "docx");
+  mkdirSync(join(root, ".ssh"));
+  writeFileSync(join(root, ".ssh", "id"), "key");
+  const link = join(root, "link.txt");
+  symlinkSync(join(root, ".ssh", "id"), link);
+  sent.push(doc, up, join(root, ".ssh", "id"), link, root, `${root}/x/../contract.pdf`);
+  const status = async (path: string, chat = "5", token = "tok"): Promise<string> => (await get(`/v1/file?path=${encodeURIComponent(path)}&chat=${chat}`, "", token))[0].slice(9, 12);
+  expect(await status(doc)).toBe("200");
+  expect(await status(up)).toBe("200");
+  // Another chat, none, a file no message names.
+  expect(await status(doc, "6")).toBe("404");
+  expect(await status(doc, "")).toBe("404");
+  expect(await status(join(root, "secret.txt"))).toBe("404");
+  // Someone else's phone: what's in the uploads only.
+  expect(await status(doc, "5", "guest")).toBe("404");
+  expect(await status(up, "5", "guest")).toBe("200");
+  // Private, a link to one, a folder, a path with "..".
+  for (const p of sent.slice(2)) expect(await status(p)).toBe("404");
+});
+
+test("a sent message's files come as cards, a video with its player; older apps keep their names", () => {
+  const facts = { size: (p: string) => (p.endsWith(".pdf") ? 66_560 : null), dims: (): [number, number] => [1080, 2340] };
+  const [shown] = project([{ kind: "user", text: "", files: ["/u/a.pdf", "/u/b c.mp4", "/u/d.png"], at: 1, mentions: [], sender: "", intent: "" }], false, []);
+  if (!shown) throw new Error("no card");
+  const card = cardJson(shown, 1, (t) => media.find(t, null), "g5", undefined, null, null, null, null, facts);
+  expect(card.files).toEqual(["a.pdf", "b c.mp4"]);
+  expect(card.images).toEqual([{ name: "d.png", url: "/v1/image?path=%2Fu%2Fd.png&max=512&chat=g5", w: 1080, h: 2340 }]);
+  expect(card.sent).toMatchObject([
+    { name: "a.pdf", meta: "PDF · 65 KB", size: 66_560, url: "/v1/file?path=%2Fu%2Fa.pdf&chat=g5" },
+    { name: "b c.mp4", meta: "MP4", play: "/v1/media?path=%2Fu%2Fb%20c.mp4&chat=g5", poster: "/v1/image?path=%2Fu%2Fb%20c.mp4&max=512&chat=g5" },
+  ]);
+});
+
+test("a file of another PC is fetched once, in parts, under its own name", async () => {
+  const whole = Buffer.from("0123456789");
+  let asks = 0;
+  const part = async (from: number) => {
+    asks++;
+    return { body: whole.subarray(from, from + 4), total: whole.length };
+  };
+  const to = await files.fetched("g1:/x/re port.pdf", "re port.pdf", part);
+  expect(to).toBe(files.fetchedPath("g1:/x/re port.pdf", "re port.pdf"));
+  expect(to.endsWith("/re port.pdf")).toBe(true);
+  expect(readFileSync(to, "utf8")).toBe("0123456789");
+  expect(asks).toBe(3);
+  await files.fetched("g1:/x/re port.pdf", "re port.pdf", part);
+  expect(asks).toBe(3);
+  await expect(files.fetched("g1:/y", "y", async () => null)).rejects.toThrow("didn't send it");
 });

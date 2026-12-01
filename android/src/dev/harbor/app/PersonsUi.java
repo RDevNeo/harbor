@@ -1,12 +1,7 @@
 package dev.harbor.app;
 
 import android.app.Activity;
-import android.app.Dialog;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -16,7 +11,6 @@ import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -30,19 +24,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.Calendar;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.Semaphore;
 
 /** The Persons tab's shared pieces (ts/packages/persons/API.md): JSON and time helpers, a person's
  *  round avatar with Discord's presence mark, the channel marks (Discord, Gmail, WhatsApp), a
@@ -169,18 +152,6 @@ final class PersonsUi {
         return c.get(Calendar.YEAR) != n.get(Calendar.YEAR) ? s + " " + c.get(Calendar.YEAR) : s;
     }
 
-    static String bytes(long n) {
-        if (n <= 0) return "";
-        if (n < 1024) return n + " B";
-        if (n < 1024 * 1024) return Math.round(n / 1024.0) + " KB";
-        return String.format(Locale.US, "%.1f MB", n / (1024.0 * 1024));
-    }
-
-    static String duration(double secs) {
-        long s = Math.max(0, Math.round(secs));
-        return s / 60 + ":" + String.format(Locale.US, "%02d", s % 60);
-    }
-
     // ---- colours ----
 
     /** A status line's colour: Discord's green, yellow, red, else muted. */
@@ -301,7 +272,7 @@ final class PersonsUi {
             iv.setClipToOutline(true);
             f.addView(iv, new FrameLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
             String u = url.startsWith("/") && !url.contains("size=") ? url + (url.contains("?") ? "&" : "?") + "size=" + (size <= 48 ? 64 : 256) : url;
-            image(a, hub, u, iv, Ui.dp(size), null);
+            Images.image(a, hub, u, iv, Ui.dp(size), null);
         }
         if (presence != null && !presence.isEmpty()) {
             View dot = new View(a);
@@ -372,210 +343,9 @@ final class PersonsUi {
             iv.setBackground(Ui.round(0x00000000, 0, size * 0.28f));
             iv.setClipToOutline(true);
             f.addView(iv, new FrameLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
-            image(a, hub, img, iv, Ui.dp(size), null);
+            Images.image(a, hub, img, iv, Ui.dp(size), null);
         }
         f.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
         return f;
-    }
-
-    // ---- pictures and files from the PC ----
-
-    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(20 << 20) {
-        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
-    };
-    /** URLs that had no picture lately (404): not asked again for a while. */
-    private static final Map<String, Long> none = new HashMap<>();
-    private static final long NONE_MS = 5 * 60_000;
-    /** Downloads at once: each is its own connection, and a PC takes only so many from a phone. */
-    private static final Semaphore gate = new Semaphore(4);
-    private static final int MAX_BYTES = 40 << 20;
-
-    interface Got { void ok(Bitmap b); }
-
-    /** Loads into the view (at most `px` on its longer side); `failed` on the UI thread when it
-     *  can't be had. */
-    static void image(Activity a, Hub hub, String url, ImageView into, int px, Runnable failed) {
-        if (url == null || url.isEmpty()) return;
-        String key = url + "@" + px;
-        into.setTag(key);
-        bitmap(a, hub, url, px, b -> {
-            if (!key.equals(into.getTag())) return;
-            if (b != null) into.setImageBitmap(b);
-            else if (failed != null) failed.run();
-        });
-    }
-
-    /** The picture at `url` (on the PC, or https), `done` on the UI thread (null: none). */
-    static void bitmap(Activity a, Hub hub, String url, int px, Got done) {
-        String key = url + "@" + px;
-        Bitmap b = cache.get(key);
-        if (b != null) { done.ok(b); return; }
-        synchronized (none) {
-            Long at = none.get(url);
-            if (at != null && System.currentTimeMillis() - at < NONE_MS) { done.ok(null); return; }
-        }
-        Ui.pool.execute(() -> {
-            Bitmap got = null;
-            try {
-                gate.acquire();
-                try {
-                    byte[] d = bytes(hub, url);
-                    got = decode(d, px);
-                } finally {
-                    gate.release();
-                }
-            } catch (Hub.ApiError e) {
-                if (e.code == 404) synchronized (none) { none.put(url, System.currentTimeMillis()); }
-            } catch (Exception | OutOfMemoryError ignored) { }
-            if (got != null && got.getByteCount() < cache.maxSize() / 4) cache.put(key, got);
-            Bitmap fin = got;
-            Ui.main.post(() -> { if (!a.isDestroyed()) done.ok(fin); });
-        });
-    }
-
-    static Bitmap decode(byte[] d, int px) {
-        if (d == null || d.length == 0) return null;
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(d, 0, d.length, o);
-        int s = 1;
-        while (px > 0 && Math.max(o.outWidth, o.outHeight) / (s * 2) >= px) s *= 2;
-        BitmapFactory.Options r = new BitmapFactory.Options();
-        r.inSampleSize = s;
-        return BitmapFactory.decodeByteArray(d, 0, d.length, r);
-    }
-
-    /** The bytes at `url`: a path on the PC (its answer `{type, data: base64}`, or the raw bytes),
-     *  or an https URL (socials' thumbnails). Not on the UI thread. */
-    static byte[] bytes(Hub hub, String url) throws IOException {
-        if (url.startsWith("https://")) return https(url);
-        if (!url.startsWith("/")) throw new IOException("not a picture the phone can load");
-        Net.Http c = hub.open("GET", url, 30_000);
-        try {
-            int code = c.code();
-            byte[] body = readAll(c.in());
-            if (code >= 400) throw Hub.error(c, code, new String(body, java.nio.charset.StandardCharsets.UTF_8));
-            int i = 0;
-            while (i < body.length && body[i] <= ' ') i++;
-            if (i < body.length && body[i] == '{') {
-                try {
-                    JSONObject j = new JSONObject(new String(body, java.nio.charset.StandardCharsets.UTF_8));
-                    String data = j.optString("data", "");
-                    if (data.isEmpty()) throw new Hub.ApiError(404, "Not found");
-                    return android.util.Base64.decode(data, android.util.Base64.DEFAULT);
-                } catch (JSONException e) {
-                    return body;
-                }
-            }
-            return body;
-        } finally {
-            c.close();
-        }
-    }
-
-    private static byte[] readAll(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[1 << 15];
-        try (InputStream i = in) {
-            for (int n; (n = i.read(buf)) > 0; ) {
-                if (out.size() + n > MAX_BYTES) throw new IOException("too big for the phone");
-                out.write(buf, 0, n);
-            }
-        }
-        return out.toByteArray();
-    }
-
-    private static byte[] https(String url) throws IOException {
-        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            h.setConnectTimeout(15_000);
-            h.setReadTimeout(20_000);
-            if (h.getResponseCode() != 200) throw new Hub.ApiError(h.getResponseCode() == 404 ? 404 : h.getResponseCode(), "HTTP " + h.getResponseCode());
-            byte[] d = readAll(h.getInputStream());
-            if (!"https".equals(h.getURL().getProtocol())) throw new IOException("not https");
-            return d;
-        } finally {
-            h.disconnect();
-        }
-    }
-
-    /** Files already saved to Download/Hub this run, by URL. */
-    private static final Map<String, Uri> saved = new HashMap<>();
-
-    /** An attachment: downloaded from the PC into Download/Hub, then opened in the app for its
-     *  type (else the share sheet). */
-    static void openFile(Activity a, Hub hub, String url, String name, String type) {
-        String n = Inbox.safeName(name == null || name.isEmpty() ? "file" : name);
-        String mime = type != null && !type.isEmpty() ? type : Inbox.mime(n, false);
-        Uri have;
-        synchronized (saved) { have = saved.get(url); }
-        if (have != null) { view(a, have, mime, n); return; }
-        Ui.toast(a, "Downloading " + n + "…");
-        Context c = a.getApplicationContext();
-        Ui.bg(a, () -> {
-            byte[] d = bytes(hub, url);
-            File f = new File(c.getCacheDir(), "persons-" + Integer.toHexString(url.hashCode()));
-            try (FileOutputStream o = new FileOutputStream(f)) { o.write(d); }
-            try {
-                return Inbox.save(c, f, n, mime, false);
-            } finally {
-                f.delete();
-            }
-        }, u -> {
-            synchronized (saved) { saved.put(url, u); }
-            view(a, u, mime, n);
-        });
-    }
-
-    private static void view(Activity a, Uri u, String mime, String name) {
-        try {
-            a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-            return;
-        } catch (ActivityNotFoundException ignored) { }
-        try {
-            a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), name));
-        } catch (ActivityNotFoundException e) {
-            Ui.toast(a, "No app on this phone opens " + name);
-        }
-    }
-
-    /** The full-screen viewer over a chat's pictures (url, name), starting at `at`: pinch and
-     *  double-tap zoom, swipe to the next one, a tap or Back closes it. */
-    static void viewer(Activity a, Hub hub, List<String[]> all, int at) {
-        Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar);
-        android.view.Window win = d.getWindow();
-        if (win != null) {
-            win.setStatusBarColor(0xff000000);
-            win.setNavigationBarColor(0xff000000);
-        }
-        FrameLayout f = new FrameLayout(a);
-        f.setBackgroundColor(0xff000000);
-        Images.Zoom z = new Images.Zoom(a);
-        f.addView(z, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout bar = Ui.row(a);
-        bar.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(12), Ui.dp(6));
-        bar.setBackgroundColor(0x99000000);
-        bar.addView(Ui.iconButton(a, Ui.I_X, 0xffffffff, v -> d.dismiss()));
-        TextView title = Ui.subtitle(Ui.text(a, "", 15, 0xffffffff));
-        bar.addView(title, Ui.weight());
-        f.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
-        int[] cur = {at};
-        Runnable show = () -> {
-            String[] s = all.get(cur[0]);
-            title.setText(all.size() > 1 ? (cur[0] + 1) + "/" + all.size() + "  " + s[1] : s[1]);
-            String key = s[0];
-            z.setTag(key);
-            z.show(null);
-            bitmap(a, hub, s[0], 2048, b -> { if (key.equals(z.getTag()) && b != null) z.show(b); });
-        };
-        z.onSwipe = new Images.Zoom.Swipe() {
-            @Override public boolean can(int dir) { int n = cur[0] + dir; return n >= 0 && n < all.size(); }
-            @Override public void to(int dir) { if (can(dir)) { cur[0] += dir; show.run(); } }
-        };
-        z.onTap = () -> bar.setVisibility(bar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        d.setContentView(f);
-        d.show();
-        show.run();
     }
 }

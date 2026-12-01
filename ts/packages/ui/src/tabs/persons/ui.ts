@@ -4,23 +4,23 @@ import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { clipboard, images, preview, sharpLib } from "@harbor/media";
-import { audio as osAudio, desktop as osDesktop } from "@harbor/os";
-import { GLYPHS, type GlyphName } from "@harbor/net";
+import { desktop as osDesktop } from "@harbor/os";
+import { filekind, GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
 import { basename, extname, join } from "node:path";
 import type { TabCtx, TabUi } from "../api.ts";
 import { sameRow, syncKeyed, syncRows } from "../../modelsync.ts";
 import { addFiles, type Limits, pastedImage, pickFiles } from "../../attach.ts";
-import { AttachThumbs, sameFile } from "../../attachthumbs.ts";
+import { Attached, sameFile } from "../../attachthumbs.ts";
+import { type CardFile, type FileFrom, FileCards, type FileHost, pictureGrid } from "../../filecards.ts";
+import { Pictures } from "../../pictures.ts";
 import type { FileItem } from "../../window.ts";
 import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
 import { aiSlintParts, type PPartData } from "./aiparts.ts";
-import { attachMeta, type AttachType, attachType, attachTypeOf } from "./attachkind.ts";
 import { messageLinks } from "./links.ts";
 import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
-import { type AttachInfo, AttachPreviews } from "./attachprev.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
@@ -29,7 +29,7 @@ import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" wi
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
-import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
+import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
 interface Pixels {
   width: number;
@@ -43,15 +43,10 @@ const SIGN_IN_PICTURE_MS = 10 * 60_000;
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 /** A video tile asks for its poster by itself up to this size (the engine downloads the video for it); a larger one once opened. */
 const POSTER_AUTO = 48 << 20;
-/** A file card below a bubble (a PDF, an odd picture or video sent as a file) downloads by itself for its preview up
- *  to this size (or of unknown size); a larger one gets it once opened. */
-const FILE_THUMB_AUTO = 25 << 20;
 /** The store owner's avatar colour behind their initials when the store has no icon (SrLogo's gray). */
 const SR_OWNER_COLOR = "#71717a";
 
 type Cb = (...a: never[]) => unknown;
-/** An attached audio file playing here: where it was paused (s), and since when it plays (ms). */
-type TilePlay = { path: string; handle: osAudio.Playing | null; pos: number; since: number };
 interface Bus extends Record<string, unknown> {
   [k: string]: unknown;
 }
@@ -200,40 +195,6 @@ export function personsSnapFrom(v: unknown): PersonsSnap | null {
 
 const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#8b5cf6", "#0ea5e9"];
 
-/** Decoded pictures by file (and size class), shared by every row that draws them. */
-class Pictures {
-  private done = new Map<string, { mtime: number; px: Pixels | null }>();
-  private busy = new Set<string>();
-  constructor(private readonly changed: () => void) {}
-
-  get(path: string | null | undefined, cap = 96): Pixels | null {
-    if (!path) return null;
-    const key = `${cap}:${path}`;
-    let mtime = 0;
-    try {
-      mtime = statSync(path).mtimeMs;
-    } catch {
-      return null;
-    }
-    const hit = this.done.get(key);
-    if (hit && hit.mtime === mtime) return hit.px;
-    if (!this.busy.has(key)) {
-      this.busy.add(key);
-      void images
-        .decodeBytes(new Uint8Array(readFileSync(path)), cap)
-        .then(
-          (r) => this.done.set(key, { mtime, px: r.image as Pixels }),
-          () => this.done.set(key, { mtime, px: null }),
-        )
-        .finally(() => {
-          this.busy.delete(key);
-          this.changed();
-        });
-    }
-    return hit?.px ?? null;
-  }
-}
-
 class PersonsTab {
   private bus: Bus;
   private state: StateJson | null = null;
@@ -272,15 +233,18 @@ class PersonsTab {
   private msgModel = new slint.ArrayModel<Record<string, unknown>>([]);
   /** The files going with the next message, in the composer's strip (the shared AttachStrip). */
   private fileModel = new slint.ArrayModel<FileItem>([]);
-  private readonly attachThumbs = new AttachThumbs(
-    (p, cap) => images.decode(p, null, cap).then((r) => r.image),
-    () => this.render(),
-  );
-  private previews: AttachPreviews;
-  /** The same for the chat's received and sent files (a PDF's first page, an odd picture's still), bigger. */
-  private bubblePreviews: AttachPreviews;
-  /** An attached audio file playing here (its tile's play button): where it was paused, and since when it plays. */
-  private tilePlay: TilePlay | null = null;
+  private readonly attached: Attached;
+  /** The chat's received and sent files (the shared cards under its bubbles). */
+  private readonly cards: FileCards;
+  /** How a file comes: the engine downloads it (WhatsApp, Discord, Gmail), once. */
+  private readonly fromEngine: FileFrom = {
+    here: (f) => this.attachPaths.get(f.key) ?? null,
+    fetch: async (f) => {
+      const got = await this.fetchFile(f.key);
+      if (got.path !== null) this.attachPaths.set(f.key, got.path);
+      return got;
+    },
+  };
   private renderQueued = false;
   /** The keys of msgModel's rows (syncKeyed): their ids, a message that was a row being sent keeping that row's. */
   private msgKeys: string[] = [];
@@ -313,9 +277,16 @@ class PersonsTab {
 
   constructor(private readonly ctx: TabCtx) {
     this.bus = Reflect.get(ctx.win, "PersonsBus") as Bus;
-    this.pics = new Pictures(() => this.render());
-    this.previews = new AttachPreviews(() => this.render());
-    this.bubblePreviews = new AttachPreviews(() => this.render(), { still: 480, pdf: 560 });
+    this.pics = new Pictures(() => this.render(), (b, cap) => images.decodeBytes(b, cap).then((r) => r.image));
+    const host: FileHost & ConstructorParameters<typeof Attached>[0] = {
+      changed: () => this.render(),
+      toast: (m) => this.setToast(m),
+      show: (path, group, pictures) => ctx.openImage?.(path, group, pictures),
+      openFile: (path) => osDesktop.openFile(path),
+      media: () => ({ preview, images }),
+    };
+    this.attached = new Attached(host);
+    this.cards = new FileCards(host);
     // What was typed before (the last run, a crash or an update's restart): every chat's draft and recipient.
     const kept = draftsFrom(ctx.kv?.get(DRAFTS_KEY) ?? null);
     this.drafts = kept.drafts;
@@ -431,11 +402,13 @@ class PersonsTab {
     }) as Cb);
     // a tile clicked: the lightbox browses the pictures and videos attached; the rest opens in the system's app
     on("open_attached", ((i: number) => {
-      const f = this.curFiles[i];
-      if (f === undefined) return;
-      void this.openAttached(f);
+      void this.attached.open([...this.curFiles], i);
     }) as Cb);
-    on("play_attached", ((i: number) => this.playAttached(i)) as Cb);
+    on("play_attached", ((i: number) => {
+      // one at a time: a bubble's audio pauses
+      if (!this.attached.sounds && this.audioSt?.playing) void this.audioCall("pause");
+      this.attached.play(this.curFiles[i]);
+    }) as Cb);
     on("set_to", ((to: string) => this.setTo(to === "ai")) as Cb);
     on("cancel_forward", () => {
       this.forwarded = null;
@@ -883,63 +856,13 @@ class PersonsTab {
     else this.files = v;
   }
 
-  /** The composer's attachments in the shared strip: a picture, a video's still or a PDF's first page as its tile
-   *  (decoded small, once), the rest (an audio file with its play button) as chips; the tip has its type, length or
-   *  pages, and size. No image numbers: those are for prompts. */
+  /** The composer's attachments in the shared strip. No image numbers: those are for prompts. */
   private paintAttached(b: Bus): void {
     const list = this.curFiles;
     b.attached = list.map((f) => basename(f)).join(", ");
-    const all = [...this.files, ...this.aiFiles, ...this.srFiles];
-    this.previews.keepOnly(all);
-    this.attachThumbs.keep([all.flatMap((f) => this.previews.get(f).still ?? [])]);
-    if (this.tilePlay && !list.includes(this.tilePlay.path)) this.stopTileAudio();
-    const items = this.attachThumbs.items(list, (p) => {
-      const t = attachType(p);
-      const info = this.previews.get(p);
-      return {
-        still: info.still,
-        image: t.kind === "image",
-        video: t.kind === "video",
-        meta: attachMeta(t, info),
-        audio: t.kind !== "audio" ? "" : this.tilePlay?.path === p && this.tilePlay.handle ? "pause" : "play",
-      };
-    });
+    const items = this.attached.items(list, [this.files, this.aiFiles, this.srFiles], false);
     syncRows(this.fileModel, items, sameFile);
     b.attach_tiles = items.filter((f) => f.tile).length;
-  }
-
-  /** An audio tile's play / pause: played here, from where it was paused (one at a time: a bubble's audio pauses). */
-  private playAttached(i: number): void {
-    const f = this.curFiles[i];
-    if (f === undefined) return;
-    const cur = this.tilePlay;
-    if (cur?.path === f && cur.handle) {
-      cur.handle.stop();
-      cur.handle = null;
-      cur.pos += (Date.now() - cur.since) / 1000;
-      this.render();
-      return;
-    }
-    if (this.audioSt?.playing) void this.audioCall("pause");
-    cur?.handle?.stop();
-    const st: TilePlay = { path: f, handle: null, pos: cur?.path === f ? cur.pos : 0, since: Date.now() };
-    st.handle = osAudio.play(f, st.pos, 1, (error) => {
-      if (this.tilePlay !== st) return;
-      this.tilePlay = null;
-      if (error) this.setToast(`Couldn't play it: ${error}`);
-      this.render();
-    });
-    if (!st.handle) {
-      this.setToast("No audio player on this PC (install ffmpeg, or mpv)");
-      return;
-    }
-    this.tilePlay = st;
-    this.render();
-  }
-
-  private stopTileAudio(): void {
-    this.tilePlay?.handle?.stop();
-    this.tilePlay = null;
   }
 
   private attachPaths = new Map<string, string | null>();
@@ -947,9 +870,6 @@ class PersonsTab {
   private posters = new Map<string, string | null>();
   /** Videos being downloaded for the viewer (their tiles spin), by file route. */
   private videoLoading = new Set<string>();
-  /** Files below bubbles being downloaded on a click (their cards spin), and the ones whose download failed (why). */
-  private fileLoading = new Set<string>();
-  private fileFailed = new Map<string, string>();
   /** Downloads asked of the engine and not answered yet, by file route (a click joins the preview's). */
   private fetching = new Map<string, Promise<{ path: string | null; error: string }>>();
   /** The AI answers the user folded (true) or opened (false) with their chevron, by row id: kept for the session. */
@@ -1127,15 +1047,15 @@ class PersonsTab {
       if (t.video) {
         const poster = this.posterPath(t);
         const px = poster ? this.pics.get(poster, 640) : null;
-        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.gif ? "GIF" : (t.dur ?? ""), loading: this.videoLoading.has(t.url), at: t.at ?? i };
+        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.gif ? "GIF" : (t.dur ?? ""), loading: this.videoLoading.has(t.url), at: t.at ?? i, tip: "" };
       }
       const known = t.embed ? this.embedPath(t.url) : this.localPath(t.url);
       // HEIC, BMP and the like: an ffmpeg still of it (the decoder can't read them)
-      const src = known && t.still ? this.bubblePreviews.get(known, attachType("x.heic")).still : known;
+      const src = known && t.still ? this.cards.still(known, filekind.fileType("x.heic")) : known;
       const px = src ? this.pics.get(src, 640) : null;
-      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i };
+      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i, tip: "" };
     });
-    const files = this.filesJs(r);
+    const files = r.files.map((f) => this.cards.card(this.cardFile(f), this.fromEngine));
     const em = this.emojiJs(r);
     const spans = em.jumbo.length || !r.marks.length ? [] : drawnSpans(r.text, r.marks);
     const ln = this.linksOf(r.kind === "ai" ? "" : em.text, spans);
@@ -1414,33 +1334,9 @@ class PersonsTab {
     return p;
   }
 
-  /** A bubble's file cards (PFile): a PDF's first page and page count, an odd picture's or video's still, else the
-   *  type's icon and extension; the size. Previews download by themselves up to FILE_THUMB_AUTO (only the rows drawn
-   *  ask, and once: the still is cached on disk); the rest downloads on a click (the card spins). */
-  private filesJs(r: MsgRow): Record<string, unknown>[] {
-    return r.files.map((f) => {
-      const t = attachTypeOf(f.name, f.type);
-      const failed = f.url ? this.fileFailed.get(f.url) : undefined;
-      let info: AttachInfo | null = null;
-      if (f.url && !failed && (t.kind === "pdf" || t.kind === "image" || t.kind === "video")) {
-        const path = f.size == null || f.size <= FILE_THUMB_AUTO ? this.localPath(f.url) : (this.attachPaths.get(f.url) ?? null);
-        if (path) info = this.bubblePreviews.get(path, t);
-      }
-      const px = info?.still ? this.pics.get(info.still, 560) : null;
-      return {
-        name: f.name || "file",
-        kind: t.kind,
-        thumb: px ?? NO_PX,
-        has_thumb: !!px,
-        icon: GLYPHS[t.icon],
-        tint: t.tint,
-        ext: t.ext.length > 5 ? t.ext.slice(0, 4) : t.ext,
-        meta: failed ? "Couldn't download · click to try again" : attachMeta(t, { size: f.size ?? info?.size ?? null, pages: info?.pages ?? null, duration: info?.duration ?? null }),
-        loading: !!f.url && this.fileLoading.has(f.url),
-        failed: !!failed,
-        can_open: !!f.url,
-      };
-    });
+  /** A message's file as its card takes it. */
+  private cardFile(f: { url: string; name: string; type: string | null; size: number | null }): CardFile {
+    return { key: f.url, name: f.name, type: f.type, size: f.size };
   }
 
   private drawPanel(): void {
@@ -1990,9 +1886,7 @@ class PersonsTab {
     void this.api("POST", `chat/${encodeURIComponent(open.id)}/typing`, { section: open.section, account: this.chat?.account?.id, on: true });
   }
 
-  /** A file card below the bubble (its `i`th; the menu's Open attachment: the first): downloaded first when it isn't
-   *  here yet (the card spins; a failure says why on the card and in a toast, and a click tries again), then a
-   *  picture or video in Hub's lightbox and the rest in the system's app for its type. A message with only pictures
+  /** A file card below the bubble (its `i`th; the menu's Open attachment: the first). A message with only pictures
    *  shows them in the lightbox. */
   private async openFile(id: string, i = 0): Promise<void> {
     const m = this.chat?.messages.find((x) => x.id === id);
@@ -2003,48 +1897,7 @@ class PersonsTab {
       if (m.files.some((x) => x.image || x.video)) await this.openImage(id, 0);
       return;
     }
-    if (this.fileLoading.has(f.url)) return;
-    let path = this.attachPaths.get(f.url) ?? null;
-    if (path && !existsSync(path)) path = null;
-    if (!path) {
-      this.fileLoading.add(f.url);
-      this.fileFailed.delete(f.url);
-      this.render();
-      const got = await this.fetchFile(f.url);
-      this.fileLoading.delete(f.url);
-      if (!got.path) {
-        this.fileFailed.set(f.url, got.error);
-        this.render();
-        this.setToast(`Couldn't download ${f.name}: ${got.error}`);
-        return;
-      }
-      path = got.path;
-      this.attachPaths.set(f.url, path);
-      this.render();
-    }
-    const t = attachTypeOf(f.name, f.type);
-    if ((t.kind === "image" || t.kind === "video") && this.ctx.openImage) {
-      const shown = await this.drawable(path, t);
-      this.ctx.openImage(shown, [shown], t.kind === "image" ? [shown] : []);
-      return;
-    }
-    const why = await osDesktop.openFile(path);
-    if (why) this.setToast(`Couldn't open ${f.name}: ${why}`);
-  }
-
-  /** The file the lightbox draws for a picture: itself, or ffmpeg's still of one sharp can't read (BMP, HEIC…).
-   *  Without a still, itself: the lightbox says why it can't be shown. */
-  private async drawable(path: string, t: AttachType): Promise<string> {
-    if (t.kind !== "image" || t.direct) return path;
-    return (await preview.still(path, images.FULL_PX).catch(() => null)) ?? path;
-  }
-
-  /** A composer's file was clicked. */
-  private async openAttached(f: string): Promise<void> {
-    const files = [...this.curFiles];
-    const types = files.map((x) => attachType(x));
-    const shown = await Promise.all(files.map((x, i) => this.drawable(x, types[i]!)));
-    this.ctx.openImage?.(shown[files.indexOf(f)]!, shown, shown.filter((_, i) => types[i]!.kind === "image"));
+    await this.cards.open(this.cardFile(f), this.fromEngine);
   }
 
   /** A picture or video in a bubble was clicked: Hub's lightbox (videos play there, natively), browsing every picture
@@ -2131,8 +1984,8 @@ class PersonsTab {
   private async audioToggle(id: string): Promise<void> {
     const a = this.audioOf(id);
     if (!a) return;
-    if (this.tilePlay?.handle) {
-      this.stopTileAudio();
+    if (this.attached.sounds) {
+      this.attached.stop();
       this.render();
     }
     const st = this.audioSt;
@@ -2759,8 +2612,11 @@ class PersonsTab {
     b.sr_brief_sub = p.brief.sub;
     b.sr_summary = p.brief.summary;
     b.sr_facts = p.factRows.map(([a, c]) => ({ a_label: a.label, a_text: a.text, b_label: c?.label ?? "", b_text: c?.text ?? "", two: !!c }));
-    b.sr_brief_imgs = this.srImgs(p.brief.files);
-    b.sr_brief_files = p.brief.files.filter((f) => !f.image).map((f) => f.name);
+    const brief = this.srImgs(p.brief.files);
+    b.sr_brief_imgs = brief.images;
+    b.sr_brief_img_w = brief.w;
+    b.sr_brief_img_h = brief.h;
+    b.sr_brief_files = this.srCards(p.brief.files);
     // the request's lines with its own turns with the Person AI, each where it was sent (person chats' AI card)
     const lines = srTimeline(p.items, p.ai ?? [], this.aiFold);
     const aiRows = lines.flatMap((l) => (l.kind === "ai" ? [l.row] : []));
@@ -2768,11 +2624,12 @@ class PersonsTab {
     this.keepParts(aiRows);
     const none = this.msgJs(blankRow("msg", ""));
     b.sr_items = lines.map((l) => {
-      if (l.kind === "ai") return { kind: "ai", id: l.row.id, mine: l.row.mine, head: "", text: "", avatar: false, joins_prev: false, joins_next: false, images: [], files: [], ai: this.msgJs(l.row) };
+      if (l.kind === "ai") return { kind: "ai", id: l.row.id, mine: l.row.mine, head: "", text: "", avatar: false, joins_prev: false, joins_next: false, images: [], img_w: 0, img_h: 0, files: [], ai: this.msgJs(l.row) };
       const it = l.item;
-      return it.kind === "event"
-        ? { kind: "event", id: it.id, mine: false, head: "", text: it.text, avatar: false, joins_prev: false, joins_next: false, images: [], files: [], ai: none }
-        : { kind: "msg", id: it.id, mine: it.mine, head: it.joinsPrev ? "" : it.head, text: it.text, avatar: !it.joinsNext, joins_prev: it.joinsPrev, joins_next: it.joinsNext, images: this.srImgs(it.files), files: it.files.filter((f) => !f.image).map((f) => f.name), ai: none };
+      const pics = it.kind === "msg" ? this.srImgs(it.files) : null;
+      return it.kind === "event" || !pics
+        ? { kind: "event", id: it.id, mine: false, head: "", text: it.text, avatar: false, joins_prev: false, joins_next: false, images: [], img_w: 0, img_h: 0, files: [], ai: none }
+        : { kind: "msg", id: it.id, mine: it.mine, head: it.joinsPrev ? "" : it.head, text: it.text, avatar: !it.joinsNext, joins_prev: it.joinsPrev, joins_next: it.joinsNext, images: pics.images, img_w: pics.w, img_h: pics.h, files: this.srCards(it.files), ai: none };
     });
     b.sr_more = p.hasMore;
     b.sr_finished = p.finished;
@@ -2780,16 +2637,21 @@ class PersonsTab {
     b.sr_can_move = p.statuses.length > 1;
   }
 
-  /** A list's pictures as drawn (each decoded once from the engine's copy; a placeholder until then). */
-  private srImgs(files: SrFileJson[]): Record<string, unknown>[] {
-    return files
+  /** A list's pictures in their box (each decoded once from the engine's copy; a placeholder until then). */
+  private srImgs(files: SrFileJson[]): { images: Record<string, unknown>[]; w: number; h: number } {
+    const pics = files
       .filter((f) => f.image && f.src)
       .map((f) => {
         const path = this.localPath(f.src!);
-        const px = path ? this.pics.get(path, 480) : null;
-        const size = srImageSize(px?.width ?? 0, px?.height ?? 0);
-        return { image: px ?? NO_PX, w: size.w, h: size.h };
+        return path ? this.pics.get(path, 640) : null;
       });
+    const box = pictureGrid(pics.map((px) => ({ width: px?.width ?? null, height: px?.height ?? null })));
+    return { images: box.places.map((p, i) => ({ image: pics[i] ?? NO_PX, ...p, video: false, dur: "", loading: false, at: i, tip: "" })), w: box.w, h: box.h };
+  }
+
+  /** Its other files: cards a click opens in the browser (SpokPay's links). */
+  private srCards(files: SrFileJson[]): Record<string, unknown>[] {
+    return files.filter((f) => !f.image).map((f) => ({ ...this.cards.card({ key: "", name: f.name, size: null }, this.fromEngine), key: f.url, can_open: true }));
   }
 
   private srFilesOf(owner: string): SrFileJson[] {
@@ -3592,7 +3454,7 @@ class PersonsTab {
 
   stop(): void {
     this.alive = false;
-    this.stopTileAudio();
+    this.attached.stop();
   }
 }
 

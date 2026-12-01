@@ -1671,7 +1671,7 @@ public class Chat extends Base implements Images.Gallery {
                 JSONObject m = list.optJSONObject(i);
                 if (m == null) continue;
                 String url = m.optString("url");
-                if (!url.isEmpty() && seen.add(url)) out.add(Media.src(hub, m));
+                if (!url.isEmpty() && seen.add(url)) out.add(FilePreview.Item.of(hub, m).src());
             }
         }
         return out;
@@ -1691,13 +1691,20 @@ public class Chat extends Base implements Images.Gallery {
             JSONObject m = here.optJSONObject(i);
             if (m != null) (m.has("meta") ? files : shown).put(m);
         }
-        View a = shown.length() == 0 ? null : Media.list(this, hub, shown, media, seq);
-        View b = Files.list(this, hub, files);
+        View a = shown.length() == 0 ? null : FilePreview.large(this, hub, shown, media, seq);
+        View b = FilePreview.cards(this, attached(files));
         if (a == null || b == null) return a != null ? a : b;
         LinearLayout col = Ui.col(this);
         col.addView(a, Ui.fill());
         col.addView(b, Ui.margins(Ui.fill(), 0, 8, 0, 0));
         return col;
+    }
+
+    /** The files a reply attached: each card with Download. */
+    private List<FilePreview.Item> attached(JSONArray files) {
+        List<FilePreview.Item> out = FilePreview.Item.list(hub, files);
+        for (FilePreview.Item f : out) f.download = true;
+        return out;
     }
 
     /** The items of a card's list that carry no place among its blocks (no `after`). */
@@ -1787,8 +1794,17 @@ public class Chat extends Base implements Images.Gallery {
                         for (String line : note.split("\n")) cites = Math.max(cites, n.getPaint().measureText(line) + Ui.dp(10));
                     }
                 }
-                View imgs = Images.strip(this, hub, it.optJSONArray("images"), 96, seq, namesImages(parts));
-                if (imgs != null) bubble.addView(imgs, Ui.margins(Ui.wrap(), 0, 0, 0, 6));
+                // Its pictures and files as Persons' (FilePreview), each picture with the number the text calls it by.
+                List<FilePreview.Item> pics = FilePreview.Item.list(hub, it.optJSONArray("images"));
+                List<Images.Src> srcs = new ArrayList<>();
+                boolean named = namesImages(parts);
+                for (FilePreview.Item f : pics) {
+                    srcs.add(f.src());
+                    if (named) f.number = srcs.size();
+                }
+                int room = Math.min(getResources().getDisplayMetrics().widthPixels - Ui.dp(76), maxBubble() + Ui.dp(32)) - Ui.dp(34);
+                View imgs = FilePreview.pictures(this, pics, room, at -> Images.open(this, seq, srcs, at));
+                if (imgs != null) bubble.addView(imgs, Ui.margins(new LinearLayout.LayoutParams(imgs.getLayoutParams().width, imgs.getLayoutParams().height), 0, 0, 0, 6));
                 String text = it.optString("text");
                 CharSequence shown = parts != null ? userText(parts) : text;
                 if (shown.length() > 0) {
@@ -1801,13 +1817,17 @@ public class Chat extends Base implements Images.Gallery {
                         t.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                     bubble.addView(t);
                 }
-                JSONArray files = it.optJSONArray("files");
-                if (files != null) for (int i = 0; i < files.length(); i++) {
-                    String n = files.optString(i);
-                    n = n.substring(n.lastIndexOf('/') + 1);
-                    TextView f = Ui.text(this, "📎 " + n, 13, Ui.G700);
-                    f.setMaxWidth(maxBubble());
-                    bubble.addView(f);
+                // An older PC sends their names alone (`files`): cards that don't open.
+                List<FilePreview.Item> files = FilePreview.Item.list(hub, it.optJSONArray("sent"));
+                JSONArray names = it.optJSONArray("files");
+                if (files.isEmpty()) for (int i = 0; names != null && i < names.length(); i++) {
+                    String n = names.optString(i);
+                    files.add(new FilePreview.Item(hub, "", n.substring(n.lastIndexOf('/') + 1), ""));
+                }
+                for (FilePreview.Item f : files) {
+                    View card = FilePreview.card(this, f);
+                    card.setOnLongClickListener(v -> { itemMenu(it, text); return true; });
+                    bubble.addView(card, Ui.margins(new LinearLayout.LayoutParams(Math.min(room, Ui.dp(280)), -2), 0, bubble.getChildCount() > 0 ? 6 : 0, 0, 0));
                 }
                 bubble.setOnLongClickListener(v -> { itemMenu(it, text); return true; });
                 // Hug the content like the desktop: as wide as the longest line (or the image
@@ -1817,9 +1837,8 @@ public class Chat extends Base implements Images.Gallery {
                 tp.setTypeface(Ui.sans);
                 float need = cites;
                 for (String line : shown.toString().split("\n")) need = Math.max(need, tp.measureText(line));
-                JSONArray ims = it.optJSONArray("images");
-                if (ims != null && ims.length() > 0) need = Math.max(need, Math.min(ims.length(), 3) * Ui.dp(104));
-                if (files != null && files.length() > 0) need = Math.max(need, Ui.dp(160));
+                if (imgs != null) need = Math.max(need, imgs.getLayoutParams().width);
+                if (!files.isEmpty()) need = Math.max(need, Math.min(room, Ui.dp(280)));
                 int avail = getResources().getDisplayMetrics().widthPixels - Ui.dp(76); // the row's padding
                 int w = (int) Math.min(need + Ui.dp(34), Math.min(avail, maxBubble() + Ui.dp(32)));
                 wrap.addView(bubble, new LinearLayout.LayoutParams(w, -2));
@@ -1845,12 +1864,12 @@ public class Chat extends Base implements Images.Gallery {
                 body.setOnLongClickListener(lp);
                 wrap.setOnLongClickListener(lp);
                 wrap.addView(body, Ui.fill());
-                View shown = Media.list(this, hub, rest, media, seq);
+                View shown = FilePreview.large(this, hub, rest, media, seq);
                 if (shown != null) wrap.addView(shown, Ui.margins(Ui.fill(), 0, 8, 0, 0));
                 View imgs = Images.strip(this, hub, notShown(it), 120, seq);
                 if (imgs != null) wrap.addView(imgs, Ui.margins(Ui.fill(), 0, 8, 0, 0));
                 // Files the reply attached (hubs from 0.191) not placed among its blocks: a card each, with Download.
-                View files = Files.list(this, hub, restFiles);
+                View files = FilePreview.cards(this, attached(restFiles));
                 if (files != null) wrap.addView(files, Ui.margins(Ui.fill(), 0, 8, 0, 0));
                 break;
             }
@@ -1882,7 +1901,7 @@ public class Chat extends Base implements Images.Gallery {
                     }
                     return c;
                 });
-                View vids = Media.list(this, hub, it.optJSONArray("media"), seq);
+                View vids = FilePreview.large(this, hub, it.optJSONArray("media"), it.optJSONArray("media"), seq);
                 if (vids != null) wrap.addView(vids, Ui.margins(Ui.fill(), 30, 6, 0, 0));
                 View imgs = Images.strip(this, hub, notShown(it), 96, seq);
                 if (imgs != null) wrap.addView(imgs, Ui.margins(Ui.fill(), 30, 6, 0, 0));

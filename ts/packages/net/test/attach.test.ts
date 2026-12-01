@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { attachBefore, attachMeta, attachments, fileKind, fileSize, isAttachPath, stripAttachments } from "../src/attach.ts";
+import { attachBefore, attachments, isAttachPath, stripAttachments } from "../src/attach.ts";
+import { attachJson } from "../src/phone.ts";
 
 const KEPT = "/home/u/.local/share/hub/uploads/12/files/0123456789abcdef0123/app-debug.apk";
 
@@ -34,15 +35,9 @@ test("a paragraph of attachment links alone is its cards; a link in a sentence s
   expect(isAttachPath("/d/uploads/4/a.zip")).toBe(false);
 });
 
-test("a file card's line says its size and kind", () => {
-  expect(fileKind("a.APK")).toBe("APK");
-  expect(fileKind("b.tar.gz")).toBe("Archive");
-  expect(fileKind("c.pdf")).toBe("PDF");
-  expect(fileKind("d.bin")).toBe("BIN");
-  expect(fileKind("README")).toBe("File");
-  expect(fileSize(812)).toBe("812 B");
-  expect(fileSize(14 * 1024)).toBe("14 KB");
-  expect(fileSize(3.44 * 2 ** 20)).toBe("3.4 MB");
-  expect(attachMeta({ path: KEPT, name: "x.apk", size: 13 * 2 ** 20 })).toBe("13 MB · APK");
-  expect(attachMeta({ path: KEPT, name: "x.zip", size: null })).toBe("Archive");
+test("the phone's card says a file's type and size, as the desktop's", () => {
+  const card = (name: string, size: number | null) => attachJson({ path: `/d/${name}`, name, size }, "g1");
+  expect(card("a.APK", 13 * 2 ** 20)).toMatchObject({ kind: "APK", meta: "APK · 13 MB", size: 13 * 2 ** 20 });
+  expect(card("b.zip", null)).toMatchObject({ kind: "ZIP", meta: "ZIP" });
+  expect(card("README", 812)).toMatchObject({ kind: "File", meta: "812 B", url: "/v1/file?path=%2Fd%2FREADME&chat=g1" });
 });

@@ -6,7 +6,7 @@
 // chat's PC (`GET /v1/file`, `/mesh/v1/file`).
 import { createHash } from "node:crypto";
 import { constants, type Stats, statSync } from "node:fs";
-import { copyFile, mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { home } from "@harbor/store";
@@ -14,7 +14,7 @@ import type { Link, Parent, Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import { gfmTable } from "micromark-extension-gfm-table";
-import { absolute, canon, isPrivate, kind, normalize, pctDecode, startsWithPath, uploadsDir } from "./media.ts";
+import { absolute, cacheDir, canon, isPrivate, kind, normalize, pctDecode, startsWithPath, uploadsDir } from "./media.ts";
 
 /** A file larger than this is left as the link it is (no copy, no card). */
 export const MAX_FILE = 200 * 2 ** 20;
@@ -163,6 +163,23 @@ export function servable(path: string): boolean {
   return rest.length === 4 && /^-?\d+$/.test(rest[0] ?? "") && rest[1] === "files" && /^[0-9a-f]{20}$/.test(rest[2] ?? "");
 }
 
+/** Why a file a user's message was sent with can't be served, or null: `named`: a message of that chat, which runs on
+ * this PC, really names `path`; `owner`: to this PC's owner (others get only what's in Hub's uploads, where phones' and
+ * other PCs' files land: a file picked in this window may be anywhere). Never a private one, nor a link to one. */
+export function sentWhy(path: string, named: boolean, owner: boolean): string | null {
+  if (!named || !absolute(path) || path.split(/[\\/]/).includes("..")) return "not a file of that chat";
+  const real = canon(path);
+  if (real === null) return "it's gone from this PC";
+  const up = canon(uploadsDir());
+  if (isPrivate(path) || isPrivate(real) || !(owner || (up !== null && startsWithPath(real, up)))) return "not a file of that chat";
+  try {
+    const s = statSync(real);
+    return !s.isFile() ? "not a file" : s.size > MAX_FILE ? "it's over 200 MB" : null;
+  } catch {
+    return "it's gone from this PC";
+  }
+}
+
 /** Waits for a copy of `path` still under way (at most `ms`); true when the file is there. */
 export async function fileWait(path: string, ms = 120_000): Promise<boolean> {
   const p = copying.get(path);
@@ -190,6 +207,65 @@ export async function freshFile(dir: string, name: string): Promise<{ path: stri
 /** One part of a file another PC has: its bytes and the whole file's size (null: it doesn't say). */
 export type Part = { body: Uint8Array; total: number | null };
 
+async function writeParts(fd: import("node:fs/promises").FileHandle, fetch: (from: number) => Promise<Part | null>): Promise<void> {
+  let at = 0;
+  for (;;) {
+    const p = await fetch(at);
+    if (p === null) throw new Error("the PC that has it didn't send it");
+    if (p.body.length === 0) break;
+    await fd.write(p.body, 0, p.body.length, at);
+    at += p.body.length;
+    if (p.total !== null && at >= p.total) break;
+    if (at > MAX_FILE) throw new Error("it's over 200 MB");
+  }
+}
+
+/** The files fetched from other PCs (`fetched`) take at most this much; those fetched first go first. */
+const FETCHED_MAX = 512 * 2 ** 20;
+
+/** Where `key`'s copy goes once fetched from another PC, under its own name so the app that opens it shows it. */
+export function fetchedPath(key: string, name: string): string {
+  return join(cacheDir(), "fetched", createHash("sha256").update(key).digest("hex").slice(0, 20), safeName(name));
+}
+
+/** A copy of another PC's file (`key` names it among all), fetched part by part. */
+export async function fetched(key: string, name: string, fetch: (from: number) => Promise<Part | null>): Promise<string> {
+  const to = fetchedPath(key, name);
+  if ((await stat(to).catch(() => null))?.isFile()) return to;
+  await mkdir(join(to, ".."), { recursive: true });
+  const part = `${to}.${process.pid}.part`;
+  const fd = await open(part, "w", 0o600);
+  try {
+    await writeParts(fd, fetch);
+    await fd.close();
+    await rename(part, to);
+  } catch (e) {
+    await fd.close().catch(() => {});
+    await rm(part, { force: true });
+    throw e;
+  }
+  await trimFetched(join(cacheDir(), "fetched"), join(to, ".."));
+  return to;
+}
+
+async function trimFetched(dir: string, keep: string): Promise<void> {
+  const all: { path: string; size: number; at: number }[] = [];
+  for (const d of await readdir(dir).catch(() => [])) {
+    const path = join(dir, d);
+    for (const f of await readdir(path).catch(() => [])) {
+      const s = await stat(join(path, f)).catch(() => null);
+      if (s) all.push({ path, size: s.size, at: s.mtimeMs });
+    }
+  }
+  let total = all.reduce((n, f) => n + f.size, 0);
+  for (const f of all.sort((a, b) => a.at - b.at)) {
+    if (total <= FETCHED_MAX) break;
+    if (f.path === keep) continue;
+    total -= f.size;
+    await rm(f.path, { recursive: true, force: true });
+  }
+}
+
 /**
  * Saves an attached file into `dir` (the Downloads folder) under its own name, never over another file: copied when
  * it's on this PC, else fetched part by part with `fetch` (from the chat's PC). Resolves to where it went.
@@ -199,21 +275,12 @@ export async function saveTo(dir: string, path: string, name: string, fetch: ((f
   if (!local && fetch === null) throw new Error("it's no longer on this PC");
   const { path: to, fd } = await freshFile(dir, name);
   try {
-    if (local) {
+    if (local || fetch === null) {
       await fd.close();
       await copyFile(path, to);
       return to;
     }
-    let at = 0;
-    for (;;) {
-      const p = await (fetch as (from: number) => Promise<Part | null>)(at);
-      if (p === null) throw new Error("the PC that has it didn't send it");
-      if (p.body.length === 0) break;
-      await fd.write(p.body, 0, p.body.length, at);
-      at += p.body.length;
-      if (p.total !== null && at >= p.total) break;
-      if (at > MAX_FILE) throw new Error("it's over 200 MB");
-    }
+    await writeParts(fd, fetch);
     await fd.close();
     return to;
   } catch (e) {

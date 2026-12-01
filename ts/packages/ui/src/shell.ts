@@ -7,7 +7,7 @@ import { basename, isAbsolute, join } from "node:path";
 import * as slint from "slint-ui";
 import { type Account, chatpr, git, type Kind, memory, patches, providers, recap, waiting, Work } from "@harbor/agents";
 import { ByteLru, type Chat, dataDir, githead, hot, type Item, limits, malloc, now, parseAccess, pins, repoDir, secrets, sidebartree } from "@harbor/store";
-import { accountOn, chatOwner, AUTO_DEVICE, isChatLink, isSharedId, kindLabel, RESUME_TEXT, type SharedAccount, sharedTarget, sharedTip, type ChatLinkWorld, chatLinkTarget, clearDeviceTransfers, openChatLink, deviceCanSend, deviceDownloadsDir, deviceHumanSize, deviceIsImage, type DeviceSendEnv, type DeviceSendKind, deviceSend, type DeviceTransfer, FileBrowser, isPhoneDevice, type PairedDevice, sendMenuNote, spawnLocal, transferStatus } from "@harbor/net";
+import { accountOn, attachments, type Card, chatOwner, AUTO_DEVICE, isChatLink, isSharedId, kindLabel, RESUME_TEXT, type SharedAccount, sharedTarget, sharedTip, type ChatLinkWorld, chatLinkTarget, clearDeviceTransfers, openChatLink, deviceCanSend, deviceDownloadsDir, deviceHumanSize, deviceIsImage, type DeviceSendEnv, type DeviceSendKind, deviceSend, type DeviceTransfer, FileBrowser, isPhoneDevice, type PairedDevice, sendMenuNote, spawnLocal, transferStatus } from "@harbor/net";
 import * as cardsModule from "./cards.ts";
 import { EARLIER, earlier, forget, newOpened, type Opened, PAGE, trim, userText } from "./cards.ts";
 import { WarmChats } from "./logic/warmchats.ts";
@@ -64,13 +64,14 @@ import { MediaRows } from "./mediarows.ts";
 import { paneTitle } from "./logic/splitpanes.ts";
 import { type PaneInfo, type PaneTarget, SplitPanes } from "./splitrun.ts";
 import { addFiles, pastedImage, pickFiles } from "./attach.ts";
-import { AttachThumbs, sameFile } from "./attachthumbs.ts";
+import { Attached, sameFile } from "./attachthumbs.ts";
+import { FileCards, type CardFile, type FileFrom, type FileHost } from "./filecards.ts";
 import { VideoPane } from "./videopane.ts";
 import { emptyText, Favorites, type PickerLook, type PickerState, pickerRows, railStep, railTip, type Row, workspaceLine } from "./picker.ts";
 import { runLoop } from "./loop.ts";
 import { scripted } from "./script.ts";
 import { parseMode, pinnedMode, toggledMode, token } from "./theme.ts";
-import { type AgentRow, type AskRow, type AppWindow, blankStatus, noPixels, type HookRow, type ProcItem, type ModelRow, type PinRow, type ProjectPopRow, type RailItem, type StripRow, type WakeRow, type CardData, type MdBlockData, type ComposerState, type KeyEvent, loadWindow, type MenuEntry, type SurfaceTab, type PopItem, type SideRow, type StatusData, type DeviceRow, type TransferRow, type FileRow, type ListRow, type FileItem, type WorkChip, type WorkBarData } from "./window.ts";
+import { type AgentRow, type AskRow, type AppWindow, blankStatus, noPixels, type HookRow, type ProcItem, type ModelRow, type PinRow, type ProjectPopRow, type RailItem, type StripRow, type WakeRow, type CardData, type MdBlockData, type ComposerState, type KeyEvent, loadWindow, type MenuEntry, type SurfaceTab, type PopItem, type SideRow, type StatusData, type DeviceRow, type TransferRow, type FileRow, type ListRow, type FileCardData, type FileItem, type WorkChip, type WorkBarData } from "./window.ts";
 
 /** The transcript's cards, swapped by dev hot reload (hotdev.ts). */
 const transcript = hot.unit("cards", "packages/ui/src/cards.ts", cardsModule);
@@ -242,12 +243,10 @@ export class Shell {
   /** Per draft: tokens picked from the composer's menus, which Backspace and Delete erase whole (usertext `whole`). */
   private pickedTokens = new Map<number, string[]>();
   private files = new slint.ArrayModel<FileItem>([]);
-  /** The attached images' pictures over the composer's text. */
-  private readonly attachThumbs = new AttachThumbs(
-    (p, cap) => (this.media ? this.media.images.decode(p, null, cap).then((r) => r.image) : null),
-    () => this.syncFiles(),
-    (p) => this.nativeImage(p),
-  );
+  /** The files over the composer's text (the shared strip). */
+  private readonly attachStrip = new Attached({ ...this.fileHost(), changed: () => this.syncFiles(), media: () => this.media });
+  /** The files of the messages on screen (the shared cards), this chat's and the split panes'. */
+  private readonly fileCards = new FileCards(this.fileHost());
   private menu = new slint.ArrayModel<MenuEntry>([]);
   private popItems = new slint.ArrayModel<PopItem>([]);
   private readonly popEsc = new EscHold();
@@ -945,7 +944,8 @@ export class Shell {
       if (r.text !== this.win.draft) this.composerText(r.text, r.cursor);
       this.refreshFiles();
     };
-    w.open_file = (i) => this.openAttached(i);
+    w.open_file = (i) => void this.attachStrip.open([...(this.attached.get(this.key()) ?? [])], i);
+    w.play_file = (i) => this.attachStrip.play((this.attached.get(this.key()) ?? [])[i]);
     w.menu_pick = (i) => this.pickMenu(i);
     w.menu_hover = (i) => {
       this.menus.hover(i);
@@ -1741,7 +1741,7 @@ export class Shell {
     const cwd = this.data.cwd(chat);
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle());
+    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
     const queue = transcript.now.queueCards(
@@ -1770,16 +1770,63 @@ export class Shell {
   }
 
   private fileItems(): FileItem[] {
-    this.attachThumbs.keep(this.attached.values());
-    return this.attachThumbs.items(this.attached.get(this.key()) ?? []);
+    return this.attachStrip.items(this.attached.get(this.key()) ?? [], this.attached.values(), true);
   }
 
-  /** A tile over the composer was clicked: the lightbox, browsing the message's images. */
-  private openAttached(i: number): void {
-    const list = this.attached.get(this.key()) ?? [];
-    const path = list[i];
-    if (path === undefined || !isImage(path)) return;
-    this.images?.openClicked(path, list.filter(isImage));
+  private fileHost(): FileHost {
+    return {
+      // Any chat on screen may show the file.
+      changed: () => this.changed(null),
+      toast: (m) => this.toast(m),
+      show: (path, group, pictures) => void this.openImageIn(path, group, pictures),
+      openFile: (path) => osDesktop.openFile(path),
+      media: () => this.media,
+      native: (p) => this.nativeImage(p),
+    };
+  }
+
+  /** The cards of a message's files in chat `c` (filecards.ts): those a user's message was sent with, or those a reply
+   * attached (with Download). A file of another PC's chat is fetched from that PC; only a reply's kept copy, whose path
+   * says what's in it, may already be here. */
+  private messageFiles(c: Chat): (card: Card) => FileCardData[] {
+    const foreign = this.meshChat.foreign(c);
+    const homeFile = this.hub.homeFile;
+    const from: FileFrom = {
+      here: (f) => {
+        const path = f.path ?? "";
+        if (!foreign || (f.download === true && this.media?.files.servable(path) === true && existsSync(path))) return path;
+        return this.media?.files.fetchedPath(f.key, f.name) ?? null;
+      },
+      fetch: async (f) => {
+        const files = this.media?.files;
+        const path = f.path ?? "";
+        if (!files) return { path: null, error: "Hub is still starting: try again in a moment" };
+        // Its copy may still be under way.
+        if (!foreign) return files.servable(path) && (await files.fileWait(path)) ? { path, error: "" } : { path: null, error: "it's no longer on this PC" };
+        if (!homeFile) return { path: null, error: "its PC can't be reached" };
+        return { path: await files.fetched(f.key, f.name, (at) => this.homePart([c], path, at)), error: "" };
+      },
+    };
+    const file = (path: string, name: string, size: number | null, download: boolean): FileCardData => {
+      // One of unknown size isn't downloaded from another PC by itself.
+      const f: CardFile = { key: `${c.gid || c.id}:${path}`, name, size, path, download, auto: !foreign || size !== null };
+      return this.fileCards.card(f, from);
+    };
+    return (card) => {
+      if (card.kind === "user") return card.files.map((p) => file(p, p.split(/[\\/]/).at(-1) ?? p, null, false));
+      return card.kind === "text" ? attachments(card.text).map((a) => file(a.path, a.name, a.size, true)) : [];
+    };
+  }
+
+  /** A part of a file, from `at` on, from the PC one of `chats` runs on. */
+  private async homePart(chats: readonly Chat[], path: string, at: number): Promise<{ body: Uint8Array; total: number | null } | null> {
+    for (const c of chats) {
+      const a = (await this.hub.homeFile?.(c.id, path, `bytes=${at}-`)) ?? null;
+      if (a === null || (a.status !== 200 && a.status !== 206)) continue;
+      const total = /\/(\d+)$/.exec(a.range ?? "")?.[1];
+      return { body: a.body, total: total !== undefined ? Number(total) : a.status === 200 ? at + a.body.length : null };
+    }
+    return null;
   }
 
   private refreshView(): void {
@@ -2068,7 +2115,7 @@ export class Shell {
     // Another PC's chat: an image that isn't on this PC comes from that PC.
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle());
+    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
     if (this.queueEdit?.chat === chat.id && !this.engine.queued(chat.id).some((q) => q.id === this.queueEdit?.id && !q.written)) this.queueEditEnd(false);
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
@@ -4082,15 +4129,7 @@ export class Shell {
     const foreign = [this.view === "chat" ? this.chatId : -1, ...this.split.onScreenChats()].map((id) => this.data.chat(id)).filter((c): c is Chat => this.meshChat.foreign(c));
     const fetch =
       homeFile && foreign.length > 0
-        ? async (from: number) => {
-            for (const c of foreign) {
-              const a = await homeFile(c.id, path, `bytes=${from}-`);
-              if (a === null || (a.status !== 200 && a.status !== 206)) continue;
-              const total = /\/(\d+)$/.exec(a.range ?? "")?.[1];
-              return { body: a.body, total: total !== undefined ? Number(total) : a.status === 200 ? from + a.body.length : null };
-            }
-            return null;
-          }
+        ? (from: number) => this.homePart(foreign, path, from)
         : null;
     this.toast(`Downloading ${name}…`);
     try {
@@ -5787,6 +5826,11 @@ export class Shell {
     const byId = /^harbor:chat-id\/(\d+)/.exec(url);
     if (byId?.[1]) {
       this.openChat(Number(byId[1]));
+      return;
+    }
+    // A message's file: its card was clicked.
+    if (url.startsWith("harbor:open/")) {
+      this.fileCards.openKey(url.slice("harbor:open/".length));
       return;
     }
     // A reply's attached file: its card's Download.

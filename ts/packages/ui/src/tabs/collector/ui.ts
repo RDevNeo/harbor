@@ -9,8 +9,8 @@
 // its progress and the leads just updated are read (GET v1/collector/updates), and put into the view it has.
 // Send message is a real send: it only goes out from the dialog's second step ("Send now").
 import * as slint from "slint-ui";
-import { readFileSync, statSync } from "node:fs";
 import { clipboard, images } from "@harbor/media";
+import { Pictures } from "../../pictures.ts";
 import type { TabCtx, TabUi } from "../api.ts";
 import { REACH_META, reachError } from "../../../../../tabs/collector/lib/reach.ts";
 import { CONTACT_HINT, CONTACT_LABEL } from "../../../../../tabs/collector/lib/contacts.ts";
@@ -383,37 +383,6 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
   return { rows, head: "", emptyTitle, emptyDesc };
 }
 
-class Pictures {
-  private done = new Map<string, { mtime: number; px: Pixels | null }>();
-  private busy = new Set<string>();
-  constructor(private readonly changed: () => void) {}
-  get(path: string | null): Pixels | null {
-    if (!path) return null;
-    let mtime = 0;
-    try {
-      mtime = statSync(path).mtimeMs;
-    } catch {
-      return null;
-    }
-    const hit = this.done.get(path);
-    if (hit && hit.mtime === mtime) return hit.px;
-    if (!this.busy.has(path)) {
-      this.busy.add(path);
-      void images
-        .decodeBytes(new Uint8Array(readFileSync(path)), 112)
-        .then(
-          (r) => this.done.set(path, { mtime, px: r.image as Pixels }),
-          () => this.done.set(path, { mtime, px: null }),
-        )
-        .finally(() => {
-          this.busy.delete(path);
-          this.changed();
-        });
-    }
-    return hit?.px ?? null;
-  }
-}
-
 /** Each decoded picture's number: a card is drawn again when its picture is another one. */
 const pxNumbers = new WeakMap<Pixels, number>();
 let pxCount = 0;
@@ -491,7 +460,7 @@ export function createCollectorUi(): TabUi {
   /** What the detail's lists were last drawn from (a model is only replaced when it changes). */
   const sigs: Record<string, string> = {};
   const rowModel = new slint.ArrayModel<Record<string, unknown>>([]);
-  const pics = new Pictures(() => render());
+  const pics = new Pictures(() => render(), (b, cap) => images.decodeBytes(b, cap).then((r) => r.image));
 
   const set = (k: string, v: unknown): void => {
     if (bus && bus[k] !== v) bus[k] = v;
@@ -508,7 +477,7 @@ export function createCollectorUi(): TabUi {
   };
 
   const avatarOf = (id: string, path: string | null): Pixels | null => {
-    const px = pics.get(path);
+    const px = pics.get(path, 112);
     if (px) lastPx.set(id, px);
     return px ?? (path ? (lastPx.get(id) ?? null) : null);
   };
@@ -831,7 +800,7 @@ export function createCollectorUi(): TabUi {
       sigs.d_stats = statSig;
     }
     const vids = podium(d.recent).map(({ v, featured }) => {
-      const t = v ? pics.get(v.thumbPath) : null;
+      const t = v ? pics.get(v.thumbPath, 112) : null;
       return { url: v?.url ?? "", title: v?.title ?? "", meta: v?.meta ?? "", thumb: t ?? NO_PX, has_thumb: !!t, short: !!v?.short, featured, empty: !v };
     });
     const vidSig = vids.map((x) => `${x.url}|${x.title}|${x.meta}|${x.has_thumb}`).join(",");

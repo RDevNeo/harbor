@@ -2,7 +2,7 @@
 // everyone, a person's chat (Discord, Gmail, WhatsApp) with the Person AI's bubbles, and the person panel. Driven by
 // packages/ui/src/tabs/persons/ui.ts through PersonsBus; data from the engine's v1/persons routes.
 // Built on Hub's design system (ds.slint, DESIGN.md): rows, heads, panels, dialogs and menus are the shared ones.
-import { Theme, Icons, Ds, FileItem, AttachStrip, AttachButton, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
+import { Theme, Icons, Ds, FileItem, AttachStrip, AttachButton, FileCardData, FileCard, PicData, PicGrid, PlayDisc, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
 import { MdBlock, MdBlockView, MdLink, Linked } from "markdown.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -39,21 +39,6 @@ export struct PPart {
     text: string,
     block: MdBlock,
     gap: length,
-}
-
-// A picture in a message's bubble at its place in the bubble's image box (img-w × img-h). A video's tile: its poster
-// (`image`, empty until it's here) with ▶ and its length (`dur`); `loading` while a click downloads it.
-export struct PImg {
-    image: image,
-    x: length,
-    y: length,
-    w: length,
-    h: length,
-    video: bool,
-    dur: string,
-    loading: bool,
-    // what a click opens (its place among the message's pictures and videos)
-    at: int,
 }
 
 // A word of a mention in a message's text (UTF-8 offsets; `next`: the mention's next word), `me`: the account itself.
@@ -102,11 +87,6 @@ export struct PEmojiCat { icon: string, label: string }
 export struct PEmojiCell { e: string, name: string }
 export struct PEmojiRow { cells: [PEmojiCell] }
 
-// A file below a bubble's text (MsgFile): kind image | video | audio | pdf | file; a PDF's first page (or an odd
-// picture's / video's still) once here, else its type's icon, tint and extension; `meta` "PDF · 2 pages · 65 KB";
-// `loading` while a click downloads it, `failed` when that failed (a click tries again); `can-open`: not still being sent.
-export struct PFile { name: string, kind: string, thumb: image, has-thumb: bool, icon: string, tint: color, ext: string, meta: string, loading: bool, failed: bool, can-open: bool }
-
 export struct PMsg {
     kind: string, // msg | day | unread | subject | ai | out
     id: string,
@@ -121,11 +101,11 @@ export struct PMsg {
     emojis: [PEmoji],
     jumbo: [PEmoji],
     reply-id: string, // the message it replies to ("" none): a click on the quote jumps there
-    images: [PImg],
+    images: [PicData],
     has-image: bool,
     img-w: length,
     img-h: length,
-    files: [PFile],
+    files: [FileCardData],
     has-files: bool,
     first: bool,
     failed: bool,
@@ -188,7 +168,6 @@ export struct PFwdRow { kind: string, id: string, name: string, path: string, on
 
 // A site request's pane (SpokPay's admin request page): a picture of the brief or a message at its drawn size, a fact
 // row of the brief (two half ones side by side), and one line of the timeline (an event or a message).
-export struct PSrImg { image: image, w: length, h: length }
 export struct PSrFact { a-label: string, a-text: string, b-label: string, b-text: string, two: bool }
 export struct PSrItem {
     kind: string, // event | msg | ai (a turn with the Person AI: its note or answer, drawn as person chats draw it, in `ai`)
@@ -199,8 +178,10 @@ export struct PSrItem {
     avatar: bool, // the run's last message carries the avatar
     joins-prev: bool,
     joins-next: bool,
-    images: [PSrImg],
-    files: [string],
+    images: [PicData],
+    img-w: length,
+    img-h: length,
+    files: [FileCardData],
     ai: PMsg,
 }
 
@@ -405,8 +386,10 @@ export global PersonsBus {
     in property <string> sr-brief-sub;
     in property <string> sr-summary;
     in property <[PSrFact]> sr-facts;
-    in property <[PSrImg]> sr-brief-imgs;
-    in property <[string]> sr-brief-files;
+    in property <[PicData]> sr-brief-imgs;
+    in property <length> sr-brief-img-w;
+    in property <length> sr-brief-img-h;
+    in property <[FileCardData]> sr-brief-files;
     in property <[PSrItem]> sr-items;
     in property <int> sr-rev; // another request opened: the view goes to its end
     in property <bool> sr-loading;
@@ -1588,19 +1571,8 @@ component EmbedCard {
                         source: root.c.media;
                         image-fit: cover;
                     }
-                    if root.c.play: Rectangle {
-                        width: 48px;
-                        height: 48px;
-                        border-radius: 24px;
-                        background: black.with-alpha((media-ta.has-hover ? 210 : 150) / 255);
-                        Glyph {
-                            x: 2px;
-                            width: parent.width;
-                            height: parent.height;
-                            icon: Icons.play;
-                            size: 22px;
-                            color: white;
-                        }
+                    if root.c.play: PlayDisc {
+                        hover: media-ta.has-hover;
                     }
                     media-ta := TipArea {
                         tip: root.c.play ? "Watch in the browser" : "";
@@ -1615,117 +1587,6 @@ component EmbedCard {
                 font-size: 11px;
                 color: Theme.subtle;
                 wrap: word-wrap;
-            }
-        }
-    }
-}
-
-// A file below a bubble's text (PFile): a card with its type's icon and extension (a spinner while a click downloads
-// it), its name and "PDF · 2 pages · 65 KB"; a PDF shows the top of its first page over that (a picture or video sent
-// as a file, its still). A click opens it: Hub's lightbox for pictures and videos, the system's app for the rest.
-component MsgFile {
-    in property <PFile> f;
-    in property <bool> mine;
-    callback open();
-    property <bool> page: f.has-thumb && f.kind == "pdf";
-    property <bool> wide: f.has-thumb && (f.kind == "image" || f.kind == "video");
-    property <bool> big: page || wide;
-    height: card.height;
-    card := Rectangle {
-        height: (root.big ? (root.page ? 140px : 160px) : 0px) + 52px;
-        border-radius: 10px;
-        clip: true;
-        border-width: 1px;
-        border-color: area.has-hover && root.f.can-open ? Theme.gray-600 : Theme.border;
-        background: area.has-hover && root.f.can-open ? Theme.fg.with-alpha(0.08) : Theme.fg.with-alpha(root.mine ? 0.04 : 0.05);
-        animate background { duration: 100ms; }
-        if root.big: Rectangle {
-            y: 0;
-            height: root.page ? 140px : 160px;
-            background: root.page ? #ffffff : #181818;
-            Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.f.thumb;
-                image-fit: cover;
-                vertical-alignment: root.page ? top : center;
-            }
-            if root.f.kind == "video": Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                background: black.with-alpha((area.has-hover ? 210 : 150) / 255);
-                Glyph {
-                    x: 2px;
-                    width: parent.width;
-                    height: parent.height;
-                    icon: Icons.play;
-                    size: 18px;
-                    color: white;
-                }
-            }
-            Rectangle {
-                y: parent.height - 1px;
-                height: 1px;
-                background: Theme.border;
-            }
-        }
-        HorizontalLayout {
-            y: parent.height - 52px;
-            height: 52px;
-            padding: 8px;
-            padding-right: 12px;
-            spacing: 10px;
-            Rectangle {
-                width: 36px;
-                height: 36px;
-                border-radius: 8px;
-                background: root.f.tint.with-alpha(Theme.dark ? 0.22 : 0.12);
-                if !root.f.loading: VerticalLayout {
-                    alignment: center;
-                    spacing: 0px;
-                    Glyph {
-                        icon: root.f.icon;
-                        size: 15px;
-                        color: root.f.tint;
-                    }
-                    if root.f.ext != "": Text {
-                        text: root.f.ext;
-                        font-size: 8.5px;
-                        font-weight: 700;
-                        color: root.f.tint;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
-                }
-                if root.f.loading: Spinner {
-                    radius: 8px;
-                    color: root.f.tint;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 2px;
-                Text {
-                    text: root.f.name;
-                    font-size: 12.5px;
-                    font-weight: 500;
-                    color: Theme.fg;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.f.loading ? "Downloading…" : root.f.meta;
-                    font-size: 11px;
-                    color: root.f.failed ? Theme.red-800 : Theme.subtle;
-                    overflow: elide;
-                }
-            }
-        }
-        area := TipArea {
-            enabled: root.f.can-open;
-            tip: root.f.failed ? "Try the download again" : "Open " + root.f.name;
-            clicked => {
-                root.open();
             }
         }
     }
@@ -1845,68 +1706,16 @@ component Bubble {
                         }
                     }
                 }
-                if root.m.has-image: Rectangle {
-                    width: root.m.img-w;
-                    height: root.m.img-h;
-                    for p[i] in root.m.images: Rectangle {
-                        x: p.x;
-                        y: p.y;
-                        width: p.w;
-                        height: p.h;
-                        border-radius: 8px;
-                        clip: true;
-                        background: p.video ? #181818 : Theme.fg.with-alpha(0.06);
-                        Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: p.image;
-                            image-fit: cover;
-                        }
-                        // a video: ▶ in a dark disc (a spinner while it downloads), its length in the corner
-                        if p.video: Rectangle {
-                            width: 48px;
-                            height: 48px;
-                            border-radius: 24px;
-                            background: black.with-alpha((tile-ta.has-hover ? 210 : 150) / 255);
-                            if !p.loading: Glyph {
-                                x: 2px;
-                                width: parent.width;
-                                height: parent.height;
-                                icon: Icons.play;
-                                size: 22px;
-                                color: white;
-                            }
-                            if p.loading: Spinner {
-                                radius: 9px;
-                                color: white;
-                            }
-                        }
-                        if p.video && p.dur != "": Rectangle {
-                            x: 6px;
-                            y: parent.height - 6px - self.height;
-                            width: dur-t.preferred-width + 10px;
-                            height: dur-t.preferred-height + 4px;
-                            border-radius: 4px;
-                            background: black.with-alpha(150 / 255);
-                            dur-t := Text {
-                                x: 5px;
-                                y: 2px;
-                                text: p.dur;
-                                font-size: 11.5px;
-                                color: #f0f0f0;
-                            }
-                        }
-                        tile-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                PersonsBus.open-image(root.m.id, p.at);
-                            }
-                        }
+                if root.m.has-image: PicGrid {
+                    pics: root.m.images;
+                    box-w: root.m.img-w;
+                    box-h: root.m.img-h;
+                    open(at) => {
+                        PersonsBus.open-image(root.m.id, at);
                     }
                 }
-                for f[i] in root.m.files: MsgFile {
+                for f[i] in root.m.files: FileCard {
                     f: f;
-                    mine: root.m.mine;
                     open => {
                         PersonsBus.open-file(root.m.id, i);
                     }
@@ -3244,90 +3053,6 @@ component SrSpokPayAvatar inherits Rectangle {
     }
 }
 
-// A message's or the brief's pictures, never wider than `avail`: one keeps its shape (scaled down to fit); more go
-// two by two in cropped 4:3 cells (at most 180px wide each, smaller when the bubble is narrower), rows wrapping.
-// A click opens the lightbox.
-component SrGallery inherits Rectangle {
-    in property <[PSrImg]> imgs;
-    in property <string> owner;
-    in property <length> avail: 480px;
-    property <length> gap: 4px;
-    property <bool> one: root.imgs.length == 1;
-    property <length> one-w: root.one ? min(root.imgs[0].w, max(24px, root.avail)) : 0px;
-    property <length> one-h: root.one && root.imgs[0].w > 0px ? root.imgs[0].h * (root.one-w / root.imgs[0].w) : 0px;
-    property <length> cell-w: max(24px, min(180px, (root.avail - root.gap) / 2));
-    property <length> cell-h: root.cell-w * 0.75;
-    property <int> rows: floor((root.imgs.length + 1) / 2);
-    width: root.imgs.length == 0 ? 0px : root.one ? root.one-w : 2 * root.cell-w + root.gap;
-    height: root.imgs.length == 0 ? 0px : root.one ? root.one-h : root.rows * root.cell-h + (root.rows - 1) * root.gap;
-    for p[i] in root.imgs: Rectangle {
-        x: root.one ? 0px : mod(i, 2) * (root.cell-w + root.gap);
-        y: root.one ? 0px : floor(i / 2) * (root.cell-h + root.gap);
-        width: root.one ? root.one-w : root.cell-w;
-        height: root.one ? root.one-h : root.cell-h;
-        border-radius: 6px;
-        clip: true;
-        background: Theme.gray-200;
-        Image {
-            width: parent.width;
-            height: parent.height;
-            source: p.image;
-            image-fit: cover;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                PersonsBus.sr-open-image(root.owner, i);
-            }
-            // a message's picture: its message's menu (the brief's have none)
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.owner != "brief" {
-                    PersonsBus.msg-menu(root.owner, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                }
-            }
-        }
-    }
-}
-
-// Files that aren't pictures: a chip each, opened by the system.
-component SrFiles inherits HorizontalLayout {
-    in property <[string]> names;
-    in property <string> owner;
-    in property <color> ink: Theme.fg;
-    spacing: 6px;
-    alignment: start;
-    for n[i] in root.names: Rectangle {
-        height: 24px;
-        width: fl.preferred-width + 16px;
-        border-radius: 6px;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: fa.has-hover ? Theme.gray-200 : transparent;
-        fl := HorizontalLayout {
-            x: 8px;
-            width: self.preferred-width;
-            spacing: 4px;
-            Glyph {
-                icon: Icons.file;
-                size: 12px;
-                color: root.ink;
-            }
-            Text {
-                text: n;
-                font-size: 12px;
-                color: root.ink;
-                vertical-alignment: center;
-            }
-        }
-        fa := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                PersonsBus.sr-open-file(root.owner, i);
-            }
-        }
-    }
-}
-
 // RequestBrief: a compact card: "Request brief", "Website · Opened by SpokPay · 19 Nov 2026", the summary, a divider,
 // the brief's parts (small muted label, the text under it), the pictures.
 component SrBrief inherits Rectangle {
@@ -3408,14 +3133,27 @@ component SrBrief inherits Rectangle {
                 }
             }
         }
-        if PersonsBus.sr-brief-imgs.length > 0: SrGallery {
-            imgs: PersonsBus.sr-brief-imgs;
-            owner: "brief";
-            avail: root.inner-w;
+        if PersonsBus.sr-brief-imgs.length > 0: HorizontalLayout {
+            alignment: start;
+            PicGrid {
+                pics: PersonsBus.sr-brief-imgs;
+                box-w: PersonsBus.sr-brief-img-w;
+                box-h: PersonsBus.sr-brief-img-h;
+                avail: root.inner-w;
+                open(i) => {
+                    PersonsBus.sr-open-image("brief", i);
+                }
+            }
         }
-        if PersonsBus.sr-brief-files.length > 0: SrFiles {
-            names: PersonsBus.sr-brief-files;
-            owner: "brief";
+        for f[i] in PersonsBus.sr-brief-files: HorizontalLayout {
+            alignment: start;
+            FileCard {
+                width: min(260px, root.inner-w);
+                f: f;
+                open => {
+                    PersonsBus.sr-open-file("brief", i);
+                }
+            }
         }
     }
 }
@@ -3432,7 +3170,9 @@ component SrLine {
     property <length> text-w: min(root.max-w * 0.85 - 2 * pad-x, body.preferred-width);
     // the pictures' room: the bubble's widest (85% of the column) less its 4px padding each side
     property <length> img-w: root.it.images.length == 0 ? 0px : gal.width;
-    property <length> bubble-w: min(root.max-w * 0.85, max(root.it.text == "" ? 0px : text-w + 2 * pad-x, img-w + 2 * (root.it.text == "" ? 4px : pad-x)));
+    property <length> room: root.max-w * 0.85 - 2 * (root.it.text == "" ? 4px : root.pad-x);
+    property <length> files-w: root.it.files.length == 0 ? 0px : min(260px, root.room);
+    property <length> bubble-w: min(root.max-w * 0.85, max(root.it.text == "" ? 0px : text-w + 2 * pad-x, max(img-w, files-w) + 2 * (root.it.text == "" ? 4px : pad-x)));
     property <length> r-in: 4px; // a joined corner (rounded-sm)
     property <length> r-out: 8px;
     height: root.it.kind == "event" ? 28px : root.is-ai ? card.preferred-height + 6px : lay.preferred-height;
@@ -3511,16 +3251,32 @@ component SrLine {
                             color: root.it.mine ? Theme.bg100 : Theme.fg;
                             wrap: word-wrap;
                         }
-                        gal := SrGallery {
+                        gal := PicGrid {
                             visible: root.it.images.length > 0;
-                            imgs: root.it.images;
-                            owner: root.it.id;
-                            avail: root.max-w * 0.85 - 2 * (root.it.text == "" ? 4px : root.pad-x);
+                            pics: root.it.images;
+                            box-w: root.it.img-w;
+                            box-h: root.it.img-h;
+                            avail: root.room;
+                            open(i) => {
+                                PersonsBus.sr-open-image(root.it.id, i);
+                            }
+                            menu(x, y) => {
+                                PersonsBus.msg-menu(root.it.id, x, y);
+                            }
                         }
-                        if root.it.files.length > 0: SrFiles {
-                            names: root.it.files;
-                            owner: root.it.id;
-                            ink: root.it.mine ? Theme.bg100 : Theme.fg;
+                        for f[i] in root.it.files: Rectangle {
+                            // on the bubble's own colour, which is the ink for SpokPay's
+                            width: root.files-w;
+                            height: file.height;
+                            border-radius: 10px;
+                            background: Theme.bg100;
+                            file := FileCard {
+                                width: parent.width;
+                                f: f;
+                                open => {
+                                    PersonsBus.sr-open-file(root.it.id, i);
+                                }
+                            }
                         }
                     }
                 }

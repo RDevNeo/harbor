@@ -173,7 +173,7 @@ final class PersonsAudio {
             double pos = cur ? posMs() / 1000.0 : 0;
             bars.frac = cur && dur > 0 ? (float) Math.min(1, pos / dur) : 0f;
             bars.invalidate();
-            time.setText(PersonsUi.duration(cur && (on || pos > 0) ? pos : dur));
+            time.setText(FileKind.length(cur && (on || pos > 0) ? pos : dur));
             boolean played = f.optBoolean("played", true) || playedHere.contains(key) || mine;
             dot.setVisibility(played ? View.GONE : View.VISIBLE);
             speedChip.setText(speed >= 1.75f ? "2x" : speed >= 1.25f ? "1.5x" : "1x");
@@ -198,7 +198,7 @@ final class PersonsAudio {
             String url = PersonsUi.s(f, "url"), name = PersonsUi.s(f, "name");
             Context c = a.getApplicationContext();
             Ui.bg(a, () -> {
-                byte[] d = PersonsUi.bytes(hub, url);
+                byte[] d = Images.bytes(hub, url);
                 String ext = name.contains(".") ? name.substring(name.lastIndexOf('.')) : ".ogg";
                 File out = new File(c.getCacheDir(), "persons-audio-" + Integer.toHexString(key.hashCode()) + ext.replaceAll("[^.\\w]", ""));
                 try (FileOutputStream o = new FileOutputStream(out)) { o.write(d); }

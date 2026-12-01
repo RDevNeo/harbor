@@ -1,7 +1,7 @@
 import { SecretTools } from "./secrettools.ts";
 import * as teamui from "./packages/ui/src/logic/teamui.ts";
 import { provupdate } from "./packages/agents/src/index.ts";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { phoneRoutes } from "./phoneroutes.ts";
@@ -21,7 +21,7 @@ import { WorktreeCleaner } from "./worktreeclean.ts";
 import { FolderTracker } from "./foldertrack.ts";
 import { statusBars, waitJson } from "./statusbars.ts";
 import { type Account, agent, chatpr, commits, memory, noderuntime, openchat, Engine, type EngineHost, oauth, providers, recap, worktree } from "./packages/agents/src/index.ts";
-import { clipboard, devicespeech, dictate, dictwords, favicon, files, media, parakeet, voice } from "./packages/media/src/index.ts";
+import { clipboard, devicespeech, dictate, dictwords, favicon, files, images, media, parakeet, voice } from "./packages/media/src/index.ts";
 import { apps, computer, Funnel, hookcert, machines, mcp, whatsapp } from "./packages/mcp/src/index.ts";
 import { appAct, appCards, realApi as realAppsApi, realView as realAppsView, signedView } from "./packages/ui/src/logic/apps-cards.ts";
 import {
@@ -158,6 +158,7 @@ import {
   HubPairing,
   pairAddrs,
   pairLink,
+  type FileFacts,
 } from "./packages/net/src/index.ts";
 import { WindowMesh } from "./windowmesh.ts";
 import { TAB_ENGINES } from "./tabs/index.ts";
@@ -203,6 +204,31 @@ export interface HubPreview {
 
 /** HARBOR_OFFLINE=1 (ts/run.sh, on a copy of someone's data): no mesh, relay, account, discovery or listening, and
  *  the Engine acts only on what the person sends. */
+/** The sizes of chats' files and pictures, for the phone's cards (a picture's is read from its head once). */
+function fileFacts(): FileFacts {
+  const dims = new Map<string, [number, number]>();
+  return {
+    size: (path) => {
+      try {
+        const s = statSync(path);
+        return s.isFile() ? s.size : null;
+      } catch {
+        return null;
+      }
+    },
+    dims: (path) => {
+      const hit = dims.get(path);
+      if (hit) return hit;
+      const got = images.sizeAhead(path);
+      if (got) {
+        if (dims.size >= 4096) dims.clear();
+        dims.set(path, got);
+      }
+      return got;
+    },
+  };
+}
+
 export function isOffline(env: Record<string, string | undefined> = process.env): boolean {
   return env.HARBOR_OFFLINE === "1";
 }
@@ -1243,6 +1269,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     // Relative paths start where the chat works; another PC's chat has its files there.
     find: (text, c) => media.find(text, c.home === "" && engine ? engine.chatCwd(c) : null),
     refs: { strip: (md) => media.stripRefs(md), parts: (md) => media.parts(md) },
+    facts: fileFacts(),
     // Account pins (pins.ts): chat JSON `pin` and a project's `pin`.
     pins: {
       chat: (c) => pins.pinJson(new pins.Pins(store).of(c, store.repos().find((r) => r.id === c.repoId), accounts), pinName),
@@ -1755,7 +1782,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     homeMedia: (chat, path, range) => mesh.homeMedia(chat, path, range),
     homeFile: (chat, path, range) => mesh.homeFile(chat, path, range),
     // A file a reply attached (`[name](path)`, media's files.ts): only its kept copy in the chat's uploads.
-    fileCheck: async (path) => (!files.servable(path) ? "not a file a reply attached" : (await files.fileWait(path)) ? null : "it's gone from this PC"),
+    // Or a file a user's message was sent with: only one a message of that chat, which runs here, really names.
+    fileCheck: async (path, chat, owner) => {
+      if (files.servable(path)) return (await files.fileWait(path)) ? null : "it's gone from this PC";
+      const own = chat !== null && store.chat(chat)?.home === "";
+      return files.sentWhy(path, own && (engine ? engine.itemsOf(chat) : store.items(chat)).some((it) => it.kind === "user" && it.files.includes(path)), owner);
+    },
     image: (path, max) => media.imageAnswer(path, max),
     mediaCheck: (path) => {
       const c = media.check(path);

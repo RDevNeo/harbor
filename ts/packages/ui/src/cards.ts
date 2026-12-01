@@ -1,13 +1,14 @@
 import { basename } from "node:path";
 import * as slint from "slint-ui";
-import { actions, attachBefore, attachMeta, attachments, type Card, hasChatLink, fileGlyph, stripAttachments, type Shown, chatLinks, dividerLook, FORK_DIVIDER, groups, labelChatLinks, noticeLook, project, runLook, senderLook, toolLook, type Viewer, webLinks } from "@harbor/net";
+import { actions, attachBefore, attachments, type Card, hasChatLink, stripAttachments, type Shown, chatLinks, dividerLook, FORK_DIVIDER, groups, labelChatLinks, noticeLook, project, runLook, senderLook, toolLook, type Viewer, webLinks } from "@harbor/net";
 import { clock } from "./logic/team.ts";
 import type { Item } from "@harbor/store";
 import { captchaRoles, type CaptchaRole } from "@harbor/net";
 import { chipHead, chipSnippet, chipTip, isChat, mentionFromJson } from "./logic/mentions.ts";
 import { type Part, parts } from "./logic/usertext.ts";
 import { type Block, blockScope, blocks, escape, type Link, linkWords, type MdLinkData, type Placed, place, registerBlock, releaseBlocks } from "./markdown.ts";
-import type { CardData, CiteData, MdBlockData, MediaRow } from "./window.ts";
+import { pictureGrid, sameFileCard } from "./filecards.ts";
+import type { CardData, CiteData, FileCardData, MdBlockData, MediaRow, PicData } from "./window.ts";
 
 /** Folded and opened state of one chat's cards, by seq. */
 export interface Opened {
@@ -248,17 +249,13 @@ export function citesLabel(ms: readonly unknown[]): string {
 }
 
 function blank(seq: number): CardData {
-  return { kind: "", seq, blocks: [], text: "", label: "", icon: "", tone: "", detail: "", result: "", open: false, pending: false, expandable: false, sender: "", joined: false, tight: false, files: [], steer: false, url: "", actions: [], time: "", media: [], cites: [], attach: [] };
+  return { kind: "", seq, blocks: [], text: "", label: "", icon: "", tone: "", detail: "", result: "", open: false, pending: false, expandable: false, sender: "", joined: false, tight: false, files: [], pics: [], pics_w: 0, pics_h: 0, steer: false, url: "", actions: [], time: "", media: [], cites: [] };
 }
 
 /** The row over the bubble for a message written elsewhere: a phone or PC icon and the person (net's look.ts `senderLook`). */
 function senderLine(c: Extract<Card, { kind: "user" }>): { sender: string; icon: string } {
   const l = senderLook(c);
   return { sender: l.name, icon: l.glyph };
-}
-
-function base(name: string): string {
-  return basename(name);
 }
 
 /** An image drawn under the reply leaves its markdown reference out of the text (media.rs `strip_refs`). */
@@ -269,6 +266,19 @@ export function stripDrawn(text: string, drawn: readonly string[]): string {
 
 /** The images a card shows, as the window draws them; none until they are decoded. */
 export type MediaOf = (c: Card) => MediaRow[];
+
+/** The cards of a user message's files, or of those a reply attached, as they're drawn now (filecards.ts). */
+export type FilesOf = (c: Card) => FileCardData[];
+
+/** What a card shows of files: their cards, and a user message's pictures in their box. */
+function withFiles(d: CardData, files: FileCardData[], media: MediaRow[]): CardData {
+  // Where each was among the reply's blocks stays.
+  const placed = files.map((f, i) => ({ ...f, after: d.files[i]?.after ?? 0 }));
+  if (d.kind !== "user") return { ...d, files: placed, media };
+  const box = pictureGrid(media.map((m) => ({ width: m.w, height: m.h, video: m.video })));
+  const pics: PicData[] = media.map((m, at) => ({ ...(box.places[at] ?? { x: 0, y: 0, w: 0, h: 0 }), image: m.image, video: m.video, dur: "", loading: false, at, tip: m.path }));
+  return { ...d, files: placed, media, pics, pics_w: box.w, pics_h: box.h };
+}
 
 /** The title a chat link (`harbor://chat/…`, as written) reads as: the chat's, or why it can't open (net's chatlink.ts `chatLinkTarget`). */
 export type LinkTitle = (url: string) => string;
@@ -293,7 +303,7 @@ function captchaCard(d: CardData, c: Extract<Card, { kind: "notice" }>, r: Captc
   return { ...d, kind: "notice", icon: l.glyph, text: l.text };
 }
 
-function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: MediaOf, captcha?: CaptchaRole, linkTitle: LinkTitle | null = null): CardData | null {
+function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: MediaOf, filesOf: FilesOf, captcha?: CaptchaRole, linkTitle: LinkTitle | null = null): CardData | null {
   const at = c.kind === "user" || c.kind === "text" ? c.at : 0;
   const d = { ...blank(seq), actions: c.kind === "user" || c.kind === "text" ? actions(c) : [], time: at > 0 ? clock(at, off) : "", media: mediaOf(c) };
   switch (c.kind) {
@@ -303,15 +313,16 @@ function cardData(c: Card, seq: number, open: Opened, off: number, mediaOf: Medi
       // A message of mentions alone has no text line: its bubble is the chips.
       const ps = parts(c.text, c.mentions);
       const body = ps.length === 0 ? [] : [{ kind: "p", ...userText(ps), code: "", level: 0, marker: "", depth: 0, quote: 0, table: [], gap: 0, after: 0, bar_top: 0, bar_bottom: 0, trim: 0, key: "" }];
-      return { ...d, kind: "user", blocks: body, text: c.text, ...senderLine(c), joined: c.joined, files: c.files.map(base), steer: c.intent !== "", cites: cites(c.mentions) };
+      return withFiles({ ...d, kind: "user", blocks: body, text: c.text, ...senderLine(c), joined: c.joined, steer: c.intent !== "", cites: cites(c.mentions) }, filesOf(c), d.media);
     }
     case "text": {
       // A paragraph of attached files alone is their cards (net's attach.ts), drawn under the text.
       const drawn = d.media.filter((m) => m.large).map((m) => m.path);
       const md = labelLinks(stripAttachments(stripDrawn(c.text, drawn)), linkTitle);
       // Each card after the blocks before its link (net's attach.ts `attachBefore`): where the link was.
-      const attach = attachments(c.text).map((a) => ({ name: a.name, meta: attachMeta(a), icon: fileGlyph(a.name), path: a.path, after: blocks(stripAttachments(stripDrawn(attachBefore(c.text, a), drawn))).length }));
-      return { ...d, kind: "text", blocks: mdBlocks(md, seq, blockOwner(open, seq)), text: c.text, attach };
+      const at = attachments(c.text).map((x) => blocks(stripAttachments(stripDrawn(attachBefore(c.text, x), drawn))).length);
+      const files = filesOf(c).map((f, i) => ({ ...f, after: at[i] ?? 0 }));
+      return { ...d, kind: "text", blocks: mdBlocks(md, seq, blockOwner(open, seq)), text: c.text, files };
     }
     case "thinking":
       return { ...d, kind: "thinking", text: c.text, open: open.cards.has(seq) };
@@ -357,12 +368,14 @@ function signature(it: Item, open: Opened, seq: number, media: string): string {
 /** The images a card shows, for its signature: which ones, where and how large (not their pixels). */
 const mediaSig = (media: readonly MediaRow[]): string => media.map((m) => `${m.path}|${m.large}|${m.w}x${m.h}`).join(",");
 
+const sameFiles = (a: readonly FileCardData[], b: readonly FileCardData[]): boolean => a.length === b.length && a.every((f, i) => sameFileCard(f, b[i] as FileCardData));
+
 /** The same images, the same pixels: a decode that came in is a new image. */
 function samePixels(a: readonly MediaRow[], b: readonly MediaRow[]): boolean {
   return a.length === b.length && a.every((m, i) => m.image === b[i]?.image);
 }
 
-export function transcriptCards(items: readonly Item[], lead: boolean, forks: [number, number][], open: Opened, status: string | { text: string; tone: "waiting" }, off = 0, mediaOf: MediaOf = () => [], viewer: Viewer | null = null, linkTitle: LinkTitle | null = null): CardData[] {
+export function transcriptCards(items: readonly Item[], lead: boolean, forks: [number, number][], open: Opened, status: string | { text: string; tone: "waiting" }, off = 0, mediaOf: MediaOf = () => [], viewer: Viewer | null = null, linkTitle: LinkTitle | null = null, filesOf: FilesOf = () => []): CardData[] {
   // A copy of another PC's chat: the sender rows are this PC's view of it (senders.ts Viewer).
   const all = project(items, lead, forks, viewer);
   const who = viewer ? `${viewer.dev}|${viewer.label}|${viewer.home.name}|${viewer.home.owner}` : "";
@@ -390,15 +403,17 @@ export function transcriptCards(items: readonly Item[], lead: boolean, forks: [n
     }
     const item = items[s.seq];
     const media = mediaOf(s.card);
+    const files = s.card.kind === "user" || s.card.kind === "text" ? filesOf(s.card) : [];
     const cap = captchas.get(s.seq);
     const sig = item ? signature(item, open, s.seq, mediaSig(media)) + (cap ? `:${cap.role}` : "") + (item.kind === "user" ? `:${who}` : "") + (s.card.kind === "text" ? linkSig(s.card.text, linkTitle) : "") : "";
     const hit = open.memo.get(s.seq);
     const same = hit !== undefined && hit.item === item && hit.sig === sig;
     // Built again: its old blocks' keys go first (the new ones are the same where the blocks are).
     if (!same) releaseBlocks(blockOwner(open, s.seq));
-    // Only an image's pixels came in (it kept its place meanwhile): the card is the same, its text isn't parsed again.
-    const pixels = same && hit.data !== null && !samePixels(hit.data.media, media);
-    const c = same ? (pixels && hit.data ? { ...hit.data, media } : hit.data) : cardData(s.card, s.seq, open, off, () => media, cap, linkTitle);
+    // Only an image's pixels came in (it kept its place meanwhile), or a file's card changed (its preview came, it
+    // downloads): the card is the same, its text isn't parsed again.
+    const pixels = same && hit.data !== null && !(samePixels(hit.data.media, media) && sameFiles(hit.data.files, files));
+    const c = same ? (pixels && hit.data ? withFiles(hit.data, files, media) : hit.data) : cardData(s.card, s.seq, open, off, () => media, () => files, cap, linkTitle);
     if (item) {
       open.memo.set(s.seq, same && !pixels && hit.joins ? { item, sig, data: c, joins: hit.joins } : { item, sig, data: c });
       built.add(s.seq);
@@ -451,7 +466,7 @@ export function guessHeight(c: Card): number {
     case "hidden":
       return 0;
     case "user":
-      return 32 + 22 * lines(c.text) + (c.images.length > 0 ? 104 : 0);
+      return 32 + 22 * lines(c.text) + 190 * Math.ceil(c.images.length / 2) + 64 * c.files.length;
     case "text":
       return 16 + 22 * lines(c.text) + 240 * (c.text.split("![").length - 1) + 64 * attachments(c.text).length;
     default:

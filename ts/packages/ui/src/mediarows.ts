@@ -242,12 +242,14 @@ export class MediaRows {
   }
 
   /** The keys `c`'s images are decoded under, as `rows` asks for them. */
-  private keys(c: Card, cwd: string, column: number, scale: number): { key: string; slot: string | null; path: string; cap: number; large: boolean; m: { path: string; caption: string; video: boolean } }[] {
+  private keys(c: Card, cwd: string, column: number, scale: number): { key: string; slot: string | null; path: string; cap: number; large: boolean; pic: boolean; m: { path: string; caption: string; video: boolean } }[] {
     const cap = inlineCap(column, scale, this.pkg.images.MID_PX);
     return cardMedia(c, (t) => this.pkg.images.mediaIn(t, cwd)).map((m) => {
-      if (m.video) return { key: `v${cap}:${m.path}`, slot: `v:${m.path}`, path: m.path, cap, large: true, m };
-      if (m.shown) return { key: `l${cap}:${m.path}`, slot: `l:${m.path}`, path: m.path, cap, large: true, m };
-      return { key: `t:${m.path}`, slot: null, path: m.path, cap: this.pkg.images.THUMB_PX, large: false, m };
+      if (m.video) return { key: `v${cap}:${m.path}`, slot: `v:${m.path}`, path: m.path, cap, large: true, pic: false, m };
+      // A user message's pictures are sized by their box (filecards.ts `pictureGrid`), sharp like a large one.
+      const pic = c.kind === "user";
+      if (m.shown || pic) return { key: `l${cap}:${m.path}`, slot: `l:${m.path}`, path: m.path, cap, large: !pic, pic, m };
+      return { key: `t:${m.path}`, slot: null, path: m.path, cap: this.pkg.images.THUMB_PX, large: false, pic: false, m };
     });
   }
 
@@ -267,11 +269,11 @@ export class MediaRows {
       const dims = got?.dims ?? (this.store.failed.has(k.key) ? null : this.store.sizeAhead(k.path));
       if (!dims) continue;
       if (!got) this.waiting++;
-      const [w, h] = k.large ? fitIn(dims[0], dims[1], this.pkg.images.inlineSize(column)) : THUMB;
+      const [w, h] = k.pic ? dims : k.large ? fitIn(dims[0], dims[1], this.pkg.images.inlineSize(column)) : THUMB;
       out.push({ image: got?.image ?? noPixels, caption: k.m.caption, large: k.large, w, h, path: k.path, video: false, name: "", slot: -1, thumbs: 0 });
     }
     // The thumbnails' places in their grid (chat.slint `ThumbGrid`): the large ones and videos show on their own.
-    const thumbs = out.filter((m) => !m.large);
+    const thumbs = c.kind === "user" ? [] : out.filter((m) => !m.large);
     thumbs.forEach((m, i) => {
       m.slot = i;
       m.thumbs = thumbs.length;

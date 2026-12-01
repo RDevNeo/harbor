@@ -1,12 +1,12 @@
-// Persons' files (the composer's and the messages'): each file's kind by its extension (a picture, video, audio,
+// Files as every tab shows them (a composer's, a message's): each one's kind by its extension (a picture, video, audio,
 // PDF or other file), the type's icon and colour for a card without a picture, and the line that says more
-// ("MP4 · 0:42 · 12.3 MB", "PDF · 3 pages · 812 KB").
-import type { GlyphName } from "@harbor/net";
+// ("MP4 · 0:42 · 12.3 MB", "PDF · 3 pages · 812 KB"). The phone's is FileKind.java: the same lists.
+import type { GlyphName } from "./glyphs.ts";
 
-export type AttachKind = "image" | "video" | "audio" | "pdf" | "file";
+export type FileKind = "image" | "video" | "audio" | "pdf" | "file";
 
-export interface AttachType {
-  kind: AttachKind;
+export interface FileType {
+  kind: FileKind;
   /** The extension, upper case ("PDF"); "" without one. */
   ext: string;
   icon: GlyphName;
@@ -38,10 +38,11 @@ const FILES: [string[], GlyphName, string][] = [
   [["doc", "docx", "odt", "rtf", "pages"], "FILE_TEXT", BLUE],
   [["xls", "xlsx", "ods", "csv", "tsv", "numbers"], "FILE_TEXT", GREEN],
   [["ppt", "pptx", "odp", "key"], "FILE_TEXT", ORANGE],
-  [["txt", "md", "log"], "FILE_TEXT", GRAY],
+  [["txt", "md", "log", "toml"], "FILE_TEXT", GRAY],
   [["json", "xml", "yaml", "yml", "html", "htm", "css", "js", "ts", "py", "sql", "sh"], "FILE_CODE", TEAL],
-  [["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz"], "ARCHIVE", AMBER],
+  [["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"], "ARCHIVE", AMBER],
   [["apk", "aab", "ipa"], "SMARTPHONE", GREEN],
+  [["deb", "rpm", "dmg", "exe", "msi", "appimage", "pkg"], "DOWNLOAD", GRAY],
   [["psd", "ai", "fig", "sketch", "xcf"], "FILE_IMAGE", PINK],
 ];
 
@@ -52,7 +53,7 @@ export function extOf(name: string): string {
 }
 
 /** A file's kind, icon and colour by its name. */
-export function attachType(name: string): AttachType {
+export function fileType(name: string): FileType {
   const e = extOf(name);
   const ext = e.toUpperCase();
   if (SHARP.includes(e)) return { kind: "image", ext, icon: "FILE_IMAGE", tint: PINK, direct: true };
@@ -96,10 +97,10 @@ const MIME_EXT: Record<string, string> = {
 };
 
 /** A received file's kind, icon and colour: by its name's extension, else by its MIME type. */
-export function attachTypeOf(name: string, mime?: string | null): AttachType {
-  if (extOf(name)) return attachType(name);
+export function fileTypeOf(name: string, mime?: string | null): FileType {
+  if (extOf(name)) return fileType(name);
   const e = MIME_EXT[(mime ?? "").split(";")[0]!.trim().toLowerCase()];
-  return attachType(e ? `file.${e}` : name);
+  return fileType(e ? `file.${e}` : name);
 }
 
 /** A size as people read it: "980 B", "812 KB", "12.3 MB", "1.2 GB". */
@@ -126,7 +127,7 @@ export function lengthText(secs: number): string {
 }
 
 /** The line under a tile's name: its type, length or pages, and size, each when known. */
-export function attachMeta(t: AttachType, o: { size?: number | null; duration?: number | null; pages?: number | null }): string {
+export function fileMeta(t: FileType, o: { size?: number | null; duration?: number | null; pages?: number | null }): string {
   const parts: string[] = [];
   if (t.ext) parts.push(t.ext);
   if (o.duration) parts.push(lengthText(o.duration));

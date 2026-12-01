@@ -427,6 +427,7 @@ export component Composer {
     callback mic();
     callback remove-file(int);
     callback open-file(int);
+    callback play-file(int);
     callback menu-pick(int);
     callback menu-hover(int);
     callback popup(string, length, length);
@@ -735,6 +736,9 @@ export component Composer {
                         }
                         open(i) => {
                             root.open-file(i);
+                        }
+                        play(i) => {
+                            root.play-file(i);
                         }
                     }
                     text-box := Rectangle {

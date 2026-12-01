@@ -23,7 +23,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -727,7 +726,7 @@ final class PersonsChat {
     /** The AI's cards fold by a tap (rerender): they're built anew on the next render. */
     private boolean dropAi;
     /** Every picture in the chat, in order (the viewer's gallery): the same list across renders, refilled each time. */
-    private final List<String[]> gallery = new ArrayList<>();
+    private final List<Images.Src> gallery = new ArrayList<>();
     /** The day lines drawn now, top to bottom, with their labels (the floating day pill). */
     private final List<View> dayViews = new ArrayList<>();
 
@@ -833,7 +832,7 @@ final class PersonsChat {
         unreadFrom = keptUnread;
         gallery.clear();
         for (JSONObject m : msgs) for (JSONObject f : PersonsHome.objs(PersonsUi.arr(m, "files")))
-            if (f.optBoolean("image")) gallery.add(new String[]{PersonsUi.s(f, "url"), PersonsUi.s(f, "name")});
+            if (f.optBoolean("image")) gallery.add(FilePreview.Item.person(p.hub, f).src());
         long prevDay = -1, prevAt = 0;
         JSONObject prev = null;
         String prevSubject = "";
@@ -1082,7 +1081,7 @@ final class PersonsChat {
         return v;
     }
 
-    private View bubble(JSONObject m, boolean joined, List<String[]> gallery) {
+    private View bubble(JSONObject m, boolean joined, List<Images.Src> gallery) {
         boolean me = m.optBoolean("fromMe");
         long t = at(m);
         LinearLayout wrap = Ui.col(a);
@@ -1187,17 +1186,17 @@ final class PersonsChat {
             }
             if (sb.length() > 0) b.addView(tv, emo.isEmpty() ? textWidth(tv, sb, inner) : Ui.wrap());
         }
-        for (JSONObject f : fs) {
-            boolean audio = "audio".equals(PersonsUi.s(f, "kind")) || (m.optBoolean("voice") && !f.optBoolean("image"));
-            View fv = f.optBoolean("image") ? imageView(f, inner, gallery, () -> { if (hidden[0] != null) hidden[0].setVisibility(View.VISIBLE); })
-                    : f.optBoolean("video") ? videoView(f, inner)
-                    : audio ? PersonsAudio.view(a, p.hub, f, me, fileAccount(f), inner, () -> load(false))
-                    : fileRow(f, m.optBoolean("voice"), inner);
-            // a picture's or video's tile keeps the size it was made with (its ratio, before it loads): wrap_content
-            // here made it 0 px high until the picture came, which moved everything as a chat opened
-            android.view.ViewGroup.LayoutParams own = fv.getLayoutParams();
-            LinearLayout.LayoutParams lp = own != null && own.width > 0 && own.height > 0 ? new LinearLayout.LayoutParams(own.width, own.height) : Ui.wrap();
-            b.addView(fv, Ui.margins(lp, 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
+        List<JSONObject> pics = new ArrayList<>(), rest = new ArrayList<>();
+        for (JSONObject f : fs) (f.optBoolean("image") || f.optBoolean("video") ? pics : rest).add(f);
+        View grid = pictures(pics, gallery, inner, () -> { if (hidden[0] != null) hidden[0].setVisibility(View.VISIBLE); });
+        // at the size it was made with (known before they load): wrap_content here made it 0 px high until a picture
+        // came, which moved everything as a chat opened
+        if (grid != null) b.addView(grid, Ui.margins(new LinearLayout.LayoutParams(grid.getLayoutParams().width, grid.getLayoutParams().height), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
+        for (JSONObject f : rest) {
+            boolean audio = "audio".equals(PersonsUi.s(f, "kind")) || m.optBoolean("voice");
+            View fv = audio ? PersonsAudio.view(a, p.hub, f, me, fileAccount(f), inner, () -> load(false)) : FilePreview.card(a, FilePreview.Item.person(p.hub, f));
+            fv.setOnLongClickListener(v -> { menu(m); return true; });
+            b.addView(fv, Ui.margins(audio ? Ui.wrap() : new LinearLayout.LayoutParams(Math.min(inner, Ui.dp(280)), -2), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         }
         for (JSONObject c : cards) b.addView(PersonsCard.view(a, p.hub, c, inner, v -> { menu(m); return true; }), Ui.margins(Ui.wrap(), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         String status = PersonsUi.s(m, "status");
@@ -1213,7 +1212,7 @@ final class PersonsChat {
         int size = px > Ui.dp(32) ? 96 : 48;
         for (int i = 0; i < emo.size(); i++) {
             int[] at = spots.get(i);
-            PersonsUi.bitmap(a, p.hub, PersonsEmoji.route(emo.get(i), size), px, b -> {
+            Images.bitmap(a, p.hub, PersonsEmoji.route(emo.get(i), size), px, b -> {
                 if (b == null || b.getHeight() <= 0) return;
                 BitmapDrawable d = new BitmapDrawable(a.getResources(), b);
                 d.setBounds(0, 0, Math.max(1, px * b.getWidth() / b.getHeight()), px);
@@ -1270,133 +1269,22 @@ final class PersonsChat {
         return t;
     }
 
-    private View imageView(JSONObject f, int inner, List<String[]> gallery, Runnable gone) {
-        int w = Math.min(inner, Ui.dp(240));
-        int fw = f.optInt("width"), fh = f.optInt("height");
-        int h = fw > 0 && fh > 0 ? Math.max(Ui.dp(80), Math.min(Ui.dp(320), w * fh / fw)) : Ui.dp(180);
-        ImageView iv = new ImageView(a);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackground(Ui.round(Ui.G200, 0, 12));
-        iv.setClipToOutline(true);
-        String url = PersonsUi.s(f, "url"), name = PersonsUi.s(f, "name");
-        iv.setContentDescription(name);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(w, h));
-        PersonsUi.image(a, p.hub, url, iv, Math.max(w, h), () -> {
-            iv.setImageDrawable(null);
-            // a link's picture that can't be had isn't shown (an attachment keeps its place)
-            if (f.optBoolean("embed")) {
-                iv.setVisibility(View.GONE);
-                gone.run();
-            }
-        });
-        iv.setOnClickListener(v -> {
-            int at = 0;
-            for (int i = 0; i < gallery.size(); i++) if (gallery.get(i)[0].equals(url)) at = i;
-            if (gallery.isEmpty()) gallery.add(new String[]{url, name});
-            PersonsUi.viewer(a, p.hub, gallery, at);
-        });
-        return iv;
-    }
-
-    /** Videos whose tile fetches its poster by itself (the PC downloads the video for it); a larger one shows ▶ alone. */
-    private static final long POSTER_AUTO = 48L << 20;
-
-    /** A video as WhatsApp draws it: its first frame (the PC's poster), ▶ in a dark disc and its length in the corner,
-     *  sized like a picture (its ratio, else 16:9). A tap has the PC download it (a spinner in the disc meanwhile),
-     *  then plays it in the viewer ({@link Images#view}: MediaPlayer, streamed from the PC by Range, seek, mute). */
-    private View videoView(JSONObject f, int inner) {
-        int w = Math.min(inner, Ui.dp(240));
-        int fw = f.optInt("width"), fh = f.optInt("height");
-        int h = fw > 0 && fh > 0 ? Math.max(Ui.dp(80), Math.min(Ui.dp(320), w * fh / fw)) : w * 9 / 16;
-        FrameLayout box = new FrameLayout(a);
-        box.setBackground(Ui.round(0xff181818, 0, 12));
-        box.setClipToOutline(true);
-        box.setLayoutParams(new LinearLayout.LayoutParams(w, h));
-        ImageView iv = new ImageView(a);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-        String url = PersonsUi.s(f, "url"), name = PersonsUi.s(f, "name"), poster = PersonsUi.s(f, "poster");
-        long size = f.optLong("size");
-        if (!poster.isEmpty() && (size <= 0 || size <= POSTER_AUTO)) PersonsUi.image(a, p.hub, poster, iv, Math.max(w, h), () -> iv.setImageDrawable(null));
-        FrameLayout disc = new FrameLayout(a);
-        disc.setBackground(Ui.round(0x99000000, 0, 24));
-        TextView play = Ui.icon(a, Ui.I_PLAY, 22, 0xffffffff);
-        play.setGravity(Gravity.CENTER);
-        play.setPadding(Ui.dp(3), 0, 0, 0);
-        disc.addView(play, new FrameLayout.LayoutParams(-1, -1));
-        android.widget.ProgressBar spin = new android.widget.ProgressBar(a);
-        spin.setIndeterminate(true);
-        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffffffff));
-        spin.setVisibility(View.GONE);
-        disc.addView(spin, new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
-        box.addView(disc, new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.CENTER));
-        double dur = f.optDouble("duration", 0);
-        String meta = f.optBoolean("gif") ? "GIF" : dur > 0 ? PersonsUi.duration(dur) : PersonsUi.bytes(size);
-        if (!meta.isEmpty()) {
-            TextView badge = Ui.text(a, meta, 11.5f, 0xfff0f0f0);
-            badge.setBackground(Ui.round(0x99000000, 0, 6));
-            badge.setPadding(Ui.dp(6), Ui.dp(1), Ui.dp(6), Ui.dp(2));
-            box.addView(badge, Ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START), 6, 0, 0, 6));
+    /** A message's pictures and videos (a tap on a picture: the viewer, browsing the chat's; a video plays there). */
+    private View pictures(List<JSONObject> fs, List<Images.Src> gallery, int inner, Runnable gone) {
+        List<FilePreview.Item> pics = new ArrayList<>();
+        for (JSONObject f : fs) {
+            FilePreview.Item it = FilePreview.Item.person(p.hub, f);
+            it.gone = gone;
+            pics.add(it);
         }
-        box.setContentDescription("Video " + name + (dur > 0 ? ", " + PersonsUi.duration(dur) : "") + ": play");
-        box.setOnClickListener(v -> {
-            if (spin.getVisibility() == View.VISIBLE) return;
-            spin.setVisibility(View.VISIBLE);
-            play.setVisibility(View.INVISIBLE);
-            Runnable done = () -> { spin.setVisibility(View.GONE); play.setVisibility(View.VISIBLE); };
-            Ui.pool.execute(() -> {
-                String path = null, why = null;
-                try {
-                    // the PC downloads it first (a large one from WhatsApp takes a while)
-                    JSONObject r = p.hub.call("GET", url + (url.contains("?") ? "&" : "?") + "path=1", null, 180_000);
-                    path = PersonsUi.s(r, "path");
-                } catch (Exception e) { why = Hub.why(e); }
-                String got = path, err = why;
-                Ui.main.post(() -> {
-                    if (a.isDestroyed()) return;
-                    done.run();
-                    if (got == null || got.isEmpty()) { Ui.toast(a, err != null ? err : "Couldn't download that video"); return; }
-                    // the picture's poster again, now that the video is on the PC
-                    if (iv.getDrawable() == null && !poster.isEmpty()) PersonsUi.image(a, p.hub, poster, iv, Math.max(w, h), null);
-                    String q = android.net.Uri.encode(got);
-                    List<Images.Src> one = new ArrayList<>();
-                    one.add(new Images.Src(p.hub, "/v1/media?path=" + q, name, "/v1/image?path=" + q + "&max=2048"));
-                    Images.view(a, one, 0);
-                });
-            });
+        return FilePreview.pictures(a, pics, inner, i -> {
+            Images.Src s = pics.get(i).src();
+            List<Images.Src> all = new ArrayList<>(gallery);
+            int at = -1;
+            for (int k = 0; k < all.size(); k++) if (all.get(k).same(s)) at = k;
+            if (at < 0) { all.clear(); all.add(s); at = 0; }
+            Images.view(a, all, at);
         });
-        return box;
-    }
-
-    /** A voice message or a file: its icon, name and size (or length); a tap downloads and opens it. */
-    private View fileRow(JSONObject f, boolean voice, int inner) {
-        String type = PersonsUi.s(f, "type"), name = PersonsUi.s(f, "name");
-        boolean audio = voice || type.startsWith("audio/");
-        LinearLayout r = Ui.row(a);
-        r.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(12), Ui.dp(8));
-        r.setBackground(Ui.press(Ui.BG, Ui.LINE, 12));
-        View ic;
-        if (audio) {
-            ImageView iv = new ImageView(a);
-            iv.setImageDrawable(new Ui.Draw(Ui.Draw.MIC, Ui.FG));
-            ic = iv;
-        } else ic = Ui.icon(a, Ui.I_FILE, 18, Ui.FG);
-        r.addView(ic, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)), 0, 0, 10, 0));
-        LinearLayout t = Ui.col(a);
-        double dur = f.optDouble("duration", 0);
-        String title = voice ? "Voice message" : name.isEmpty() ? "File" : name;
-        TextView tt = Ui.subtitle(Ui.text(a, title, 14, audio ? Ui.FG : Ui.BLUE));
-        tt.setMaxWidth(inner - Ui.dp(52));
-        t.addView(tt);
-        String meta = dur > 0 ? PersonsUi.duration(dur) : "";
-        String size = PersonsUi.bytes(f.optLong("size"));
-        if (!size.isEmpty()) meta = meta.isEmpty() ? size : meta + " · " + size;
-        if (!meta.isEmpty()) t.addView(Ui.text(a, meta, 12, Ui.G600));
-        r.addView(t, Ui.wrap());
-        String url = PersonsUi.s(f, "url");
-        r.setOnClickListener(v -> PersonsUi.openFile(a, p.hub, url, name.isEmpty() ? (voice ? "voice.ogg" : "file") : name, type));
-        r.setContentDescription(title + (meta.isEmpty() ? "" : ", " + meta) + ": open");
-        return r;
     }
 
     /** The Person AI's note (mine, right) or answer (left), apart from the conversation (PersonsAiCard, also the site
@@ -1846,7 +1734,7 @@ final class PersonsChat {
             keepDraft();
         }
         edit.requestFocus();
-        for (String src : srcs) attach.fetch(src, "photo.jpg", () -> CamProvider.keep(a, PersonsUi.bytes(p.hub, src)));
+        for (String src : srcs) attach.fetch(src, "photo.jpg", () -> CamProvider.keep(a, Images.bytes(p.hub, src)));
         composer();
     }
 

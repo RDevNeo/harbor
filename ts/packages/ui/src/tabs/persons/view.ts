@@ -2,7 +2,8 @@
 // rows (Sidebar.tsx, App.tsx, Chat.tsx in Person Hub). No Slint here, so it is unit tested.
 
 import { plainEmoji } from "./emoji.ts";
-import { attachTypeOf } from "./attachkind.ts";
+import { filekind } from "@harbor/net";
+import { pictureGrid, fitImage } from "../../filecards.ts";
 import type { MarkJson, MentionableJson } from "./marks.ts";
 
 export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
@@ -95,13 +96,6 @@ export interface SrPaneJson {
   statusBlocked: string | null;
   lastActivityAt: number;
   note: string | null;
-}
-
-/** A picture's drawn size in the pane: its own shape inside 240 × 180 (a placeholder's until it's decoded). */
-export function srImageSize(w: number, h: number, maxW = 240, maxH = 180): { w: number; h: number } {
-  if (!(w > 0 && h > 0)) return { w: 160, h: 120 };
-  const k = Math.min(1, maxW / w, maxH / h);
-  return { w: Math.max(24, Math.round(w * k)), h: Math.max(24, Math.round(h * k)) };
 }
 
 export interface SrListJson { waits: boolean; notices: { title: string; text: string }[]; rows: SrRowJson[] }
@@ -469,7 +463,7 @@ export interface ImgTile {
 
 /** Pictures sharp doesn't decode (iPhones' HEIC, BMP, TIFF from some scanners…): their bubble draws an ffmpeg still. */
 export function needsStill(name: string, type?: string | null): boolean {
-  const t = attachTypeOf(name, type);
+  const t = filekind.fileTypeOf(name, type);
   return t.kind === "image" && !t.direct;
 }
 
@@ -582,37 +576,14 @@ export function dayLabel(iso: string, now = Date.now()): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== n.getFullYear() ? ` ${d.getFullYear()}` : ""}`;
 }
 
-export const formatBytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(n < 10 << 20 ? 1 : 0)} MB`);
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const TICKS: Record<string, string> = { pending: "🕓", sent: "✓", delivered: "✓✓", read: "✓✓ read", error: "!" };
 
-/** The image size in the bubble: at most 280 × 320, keeping the ratio. */
-export function fitImage(w: number | null, h: number | null, maxW = 280, maxH = 320): [number, number] {
-  if (!w || !h) return [maxW, Math.round(maxW * 0.66)];
-  const k = Math.min(1, maxW / w, maxH / h);
-  return [Math.max(40, Math.round(w * k)), Math.max(40, Math.round(h * k))];
-}
-
-/** A message's pictures in its bubble: one keeps its ratio (`fitImage`); more go two by two in cropped cells (an
- * odd last one takes the whole width). Returns the tiles and the box they fill. */
-export function imageTiles(imgs: readonly { url: string; name?: string; type?: string | null; width: number | null; height: number | null; video?: boolean; poster?: string; duration?: number | null; size?: number | null; gif?: boolean; embed?: boolean }[], maxW = 280, cellH = 180, gap = 6): { tiles: ImgTile[]; w: number; h: number } {
-  if (!imgs.length) return { tiles: [], w: 0, h: 0 };
-  const extra = (f: (typeof imgs)[number]): Partial<ImgTile> => ({ ...(f.embed ? { embed: true } : {}), ...(f.gif ? { gif: true } : {}), ...kind(f) });
+/** A message's pictures and videos in its bubble (`pictureGrid`): their tiles, and the box they fill. */
+export function imageTiles(imgs: readonly { url: string; name?: string; type?: string | null; width: number | null; height: number | null; video?: boolean; poster?: string; duration?: number | null; size?: number | null; gif?: boolean; embed?: boolean }[]): { tiles: ImgTile[]; w: number; h: number } {
   const kind = (f: (typeof imgs)[number]): Partial<ImgTile> => (f.video ? { video: true, poster: f.poster ?? "", dur: f.duration ? duration(f.duration) : "", size: f.size ?? null } : needsStill(f.name ?? "", f.type) ? { still: true } : {});
-  if (imgs.length === 1) {
-    const f = imgs[0]!;
-    // a video of unknown size is drawn 16:9 (WhatsApp's and Discord's usually say theirs)
-    const [w, h] = f.video && (!f.width || !f.height) ? [maxW, Math.round((maxW * 9) / 16)] : fitImage(f.width, f.height, maxW);
-    return { tiles: [{ url: f.url, x: 0, y: 0, w, h, ...extra(f) }], w, h };
-  }
-  const half = Math.floor((maxW - gap) / 2);
-  const tiles = imgs.map((f, i) => {
-    const row = Math.floor(i / 2);
-    const alone = i === imgs.length - 1 && i % 2 === 0;
-    return { url: f.url, x: alone || i % 2 === 0 ? 0 : half + gap, y: row * (cellH + gap), w: alone ? maxW : half, h: cellH, ...extra(f) };
-  });
-  const rows = Math.ceil(imgs.length / 2);
-  return { tiles, w: maxW, h: rows * cellH + (rows - 1) * gap };
+  const box = pictureGrid(imgs);
+  return { tiles: box.places.map((p, i) => ({ url: imgs[i]!.url, ...p, ...(imgs[i]!.embed ? { embed: true } : {}), ...(imgs[i]!.gif ? { gif: true } : {}), ...kind(imgs[i]!) })), w: box.w, h: box.h };
 }
 
 /** An empty chat row of a kind (the fields every PMsg carries). */

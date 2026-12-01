@@ -77,9 +77,9 @@ final class Thumbs {
                     if (got != null) f.setLastModified(System.currentTimeMillis());
                 }
                 if (got == null) {
-                    byte[] d = PersonsUi.bytes(hub, path);
+                    byte[] d = Images.bytes(hub, path);
                     got = scaled(d, w, h);
-                    if (got != null) save(dir, f, got);
+                    if (got != null) { save(dir, f, got); trimOnce(dir); }
                 }
             } catch (Hub.ApiError e) {
                 if (e.code == 404) synchronized (none) { none.put(path, System.currentTimeMillis()); }
@@ -119,34 +119,37 @@ final class Thumbs {
         return out;
     }
 
-    private static void save(File dir, File f, Bitmap b) {
+    static void save(File dir, File f, Bitmap b) {
         try {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             File tmp = new File(dir, f.getName() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) { b.compress(Bitmap.CompressFormat.JPEG, 88, out); }
             if (!tmp.renameTo(f)) tmp.delete();
-            trim(dir);
         } catch (Exception ignored) { }
     }
 
-    /** Once a run: the disk cache back under DISK_MAX, the least recently used first. */
-    private static synchronized void trim(File dir) {
+    private static synchronized void trimOnce(File dir) {
         if (trimmed) return;
         trimmed = true;
+        trim(dir, DISK_MAX);
+    }
+
+    /** A disk cache over `max` back to three quarters of it, the least recently used first. */
+    static synchronized void trim(File dir, long max) {
         File[] fs = dir.listFiles();
         if (fs == null) return;
         long total = 0;
         for (File x : fs) total += x.length();
-        if (total <= DISK_MAX) return;
+        if (total <= max) return;
         java.util.Arrays.sort(fs, (x, y) -> Long.compare(x.lastModified(), y.lastModified()));
         for (File x : fs) {
-            if (total <= DISK_MAX * 3 / 4) break;
+            if (total <= max * 3 / 4) break;
             total -= x.length();
             x.delete();
         }
     }
 
-    private static String sha1(String s) {
+    static String sha1(String s) {
         try {
             byte[] h = MessageDigest.getInstance("SHA-1").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder b = new StringBuilder();

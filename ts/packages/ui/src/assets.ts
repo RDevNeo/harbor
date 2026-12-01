@@ -13,6 +13,7 @@ import addproject from "../slint/addproject.slint" with { type: "file" };
 import app from "../slint/app.slint" with { type: "file" };
 import chat from "../slint/chat.slint" with { type: "file" };
 import attach from "../slint/attach.slint" with { type: "file" };
+import filecard from "../slint/filecard.slint" with { type: "file" };
 import composer from "../slint/composer.slint" with { type: "file" };
 import devices from "../slint/devices.slint" with { type: "file" };
 import files from "../slint/files.slint" with { type: "file" };
@@ -66,6 +67,7 @@ export const FILES: Readonly<Record<string, string>> = {
   "collector.slint": collector,
   "chat.slint": chat,
   "attach.slint": attach,
+  "filecard.slint": filecard,
   "composer.slint": composer,
   "gallery.slint": gallery,
   "icons.slint": icons,

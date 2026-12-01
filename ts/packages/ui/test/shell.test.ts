@@ -15,7 +15,7 @@ test("a transcript's cards: spaces at the ends, tool runs folded behind a row, o
   const open = newOpened();
   let cards = transcriptCards(items, false, [], open, "");
   expect(cards.map((c) => c.kind)).toEqual(["space", "user", "group", "text", "space"]);
-  expect(cards[1]?.files).toEqual(["a.txt"]);
+  expect(cards[1]?.files).toEqual([]);
   expect(cards[2]?.label).toBe("2 tool calls");
   expect(cards[2]?.pending).toBe(true);
   expect(cards[3]?.blocks.map((b) => b.kind)).toEqual(["h", "li"]);

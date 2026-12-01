@@ -26,16 +26,21 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Images in a chat: thumbnails the hub serves (/v1/image?…&max=512, with the token) in the
- *  strip under a user message, a reply or a tool, like the desktop's; thumbnails of what the
+ *  strip under a reply or a tool, like the desktop's, and every other picture from the PC (Persons' too); thumbnails of what the
  *  composer is about to send (a local file); and the full-screen viewer a tap opens (pinch or
  *  double-tap to zoom, swipe or the side buttons to the previous or next one, Back to close).
  *  Videos browse along with the images: in the viewer they play in place ({@link Video}). */
@@ -46,7 +51,7 @@ final class Images {
     private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(24 << 20) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
-    private static final int MAX_BYTES = 12 << 20;
+    private static final int MAX_BYTES = 40 << 20;
     /** The viewer's size: the hub scales to this, local files are decoded to it. */
     private static final int BIG = 2048;
 
@@ -60,7 +65,7 @@ final class Images {
         boolean video() { return poster != null; }
         /** The image to show for it. */
         String picture() { return video() ? poster : url; }
-        String key(int px) { return hub != null ? hub.id + sized(picture(), px) : uri + "@" + px; }
+        String key(int px) { return hub != null ? Images.key(hub, sized(picture(), px), px) : uri + "@" + px; }
         boolean same(Src o) { return hub != null ? o.hub == hub && url.equals(o.url) : uri.equals(o.uri); }
     }
 
@@ -76,47 +81,19 @@ final class Images {
     }
 
     /** A sideways strip of images [{name,url}], or null when there are none. */
-    static View strip(Activity a, Hub hub, JSONArray images, float size, int seq) { return strip(a, hub, images, size, seq, false); }
-
-    /** `numbered`: each wears the number its message's text calls it by. */
-    static View strip(Activity a, Hub hub, JSONArray images, float size, int seq, boolean numbered) {
-        if (images == null || images.length() == 0) return null;
-        List<Src> all = new ArrayList<>();
-        for (int i = 0; i < images.length(); i++) {
-            JSONObject im = images.optJSONObject(i);
-            if (im != null && !im.optString("url").isEmpty()) all.add(new Src(hub, im.optString("url"), im.optString("name")));
-        }
+    static View strip(Activity a, Hub hub, JSONArray images, float size, int seq) {
+        List<FilePreview.Item> all = FilePreview.Item.list(hub, images);
         if (all.isEmpty()) return null;
+        List<Src> srcs = new ArrayList<>();
+        for (FilePreview.Item f : all) srcs.add(f.src());
         HorizontalScrollView h = new HorizontalScrollView(a);
         h.setHorizontalScrollBarEnabled(false);
         LinearLayout row = Ui.row(a);
         for (int i = 0; i < all.size(); i++) {
-            Src s = all.get(i);
-            ImageView iv = tile(a, s.name);
-            // An image that doesn't come (the PC that has it is off, a relay can't reach it):
-            // a tile that says so, and a tap asks again.
-            FrameLayout f = new FrameLayout(a);
-            f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            LinearLayout miss = Ui.col(a);
-            miss.setGravity(Gravity.CENTER);
-            miss.addView(Ui.icon(a, Ui.I_IMAGE, 20, Ui.G600));
-            miss.addView(Ui.text(a, "Tap to retry", 11, Ui.G600), Ui.margins(Ui.wrap(), 0, 4, 0, 0));
-            miss.setVisibility(View.GONE);
-            f.addView(miss, new FrameLayout.LayoutParams(-1, -1));
-            if (numbered) f.addView(number(a, i + 1), Ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START), 4, 0, 0, 4));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size));
-            if (i > 0) p.leftMargin = Ui.dp(8);
-            row.addView(f, p);
-            Runnable failed = () -> { miss.setVisibility(View.VISIBLE); iv.setContentDescription(s.name + ": didn't load, tap to retry"); };
-            load(a, hub, s.url, iv, failed);
             int at = i;
-            iv.setOnClickListener(v -> {
-                if (miss.getVisibility() == View.VISIBLE) {
-                    miss.setVisibility(View.GONE);
-                    iv.setContentDescription(s.name);
-                    load(a, hub, s.url, iv, failed);
-                } else open(a, seq, all, at);
-            });
+            View t = FilePreview.thumb(a, all.get(i), Ui.dp(size), () -> open(a, seq, srcs, at));
+            if (i > 0) ((LinearLayout.LayoutParams) t.getLayoutParams()).leftMargin = Ui.dp(8);
+            row.addView(t);
         }
         h.addView(row);
         return h;
@@ -132,23 +109,50 @@ final class Images {
         return iv;
     }
 
-    static void load(Activity a, Hub hub, String url, ImageView into) { load(a, hub, url, into, null); }
+    /** Pictures that weren't there lately (404): not asked for again for a while. */
+    private static final Map<String, Long> none = new HashMap<>();
+    private static final long NONE_MS = 5 * 60_000;
 
-    /** Loads into the view; `failed` (on the UI thread) when the image can't be had. */
-    static void load(Activity a, Hub hub, String url, ImageView into, Runnable failed) {
+    interface Got { void on(Bitmap b); }
+
+    private static String key(Hub hub, String url, int px) { return (hub == null ? "" : hub.id) + url + "@" + px; }
+
+    /** The picture at `url` (on the PC, or https) into the view, at most `px` on its longer side; `then` once it's in,
+     *  `failed` when it can't be had (both on the UI thread). */
+    static void image(Activity a, Hub hub, String url, ImageView into, int px, Got then, Runnable failed) {
         if (url == null || url.isEmpty()) return;
-        Bitmap b = cache.get(hub.id + url);
-        if (b != null) { into.setImageBitmap(b); return; }
-        into.setTag(url);
-        Ui.pool.execute(() -> {
-            Bitmap got = fetch(hub, url);
-            if (got == null) {
-                if (failed != null) Ui.main.post(() -> { if (url.equals(into.getTag()) && !a.isDestroyed()) failed.run(); });
-                return;
-            }
-            cache.put(hub.id + url, got);
-            Ui.main.post(() -> { if (url.equals(into.getTag()) && !a.isDestroyed()) into.setImageBitmap(got); });
+        String key = key(hub, url, px);
+        into.setTag(key);
+        bitmap(a, hub, url, px, b -> {
+            if (!key.equals(into.getTag())) return;
+            if (b != null) {
+                into.setImageBitmap(b);
+                if (then != null) then.on(b);
+            } else if (failed != null) failed.run();
         });
+    }
+
+    static void image(Activity a, Hub hub, String url, ImageView into, int px, Runnable failed) { image(a, hub, url, into, px, null, failed); }
+
+    /** The picture at `url`, `done` on the UI thread (null: none). */
+    static void bitmap(Activity a, Hub hub, String url, int px, Got done) {
+        String key = key(hub, url, px);
+        Bitmap b = cache.get(key);
+        if (b != null) { done.on(b); return; }
+        synchronized (none) {
+            Long at = none.get(key(hub, url, 0));
+            if (at != null && System.currentTimeMillis() - at < NONE_MS) { done.on(null); return; }
+        }
+        Ui.pool.execute(() -> {
+            Bitmap got = fetch(hub, url, px);
+            if (got != null && got.getByteCount() < cache.maxSize() / 3) cache.put(key, got);
+            Ui.main.post(() -> { if (!a.isDestroyed()) done.on(got); });
+        });
+    }
+
+    /** A picture that wasn't there may be asked for again (a tap on its tile). */
+    static void again(Hub hub, String url) {
+        synchronized (none) { none.remove(key(hub, url, 0)); }
     }
 
     /** A file on this phone, decoded to at most px on its longer side. */
@@ -170,38 +174,87 @@ final class Images {
      *  shut the rest, and the phone took it for gone and moved to another PC. */
     private static final java.util.concurrent.Semaphore fetching = new java.util.concurrent.Semaphore(4);
 
-    private static Bitmap fetch(Hub hub, String url) {
+    private static Bitmap fetch(Hub hub, String url, int px) {
         try {
             fetching.acquire();
         } catch (InterruptedException e) {
             return null;
         }
         try {
-            return fetch1(hub, url);
+            return decode(bytes(hub, url), px);
+        } catch (Hub.ApiError e) {
+            if (e.code == 404) synchronized (none) { none.put(key(hub, url, 0), System.currentTimeMillis()); }
+            return null;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;
         } finally {
             fetching.release();
         }
     }
 
-    private static Bitmap fetch1(Hub hub, String url) {
-        Net.Http c = null;
+    static Bitmap decode(byte[] d, int px) {
+        if (d == null || d.length == 0) return null;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(d, 0, d.length, o);
+        int s = 1;
+        while (px > 0 && Math.max(o.outWidth, o.outHeight) / (s * 2) >= px) s *= 2;
+        BitmapFactory.Options r = new BitmapFactory.Options();
+        r.inSampleSize = s;
+        return BitmapFactory.decodeByteArray(d, 0, d.length, r);
+    }
+
+    /** The bytes at `url`: a path on the PC (its answer `{type, data: base64}`, or the raw bytes),
+     *  or an https URL (socials' thumbnails). Not on the UI thread. */
+    static byte[] bytes(Hub hub, String url) throws IOException {
+        if (url.startsWith("https://")) return https(url);
+        if (!url.startsWith("/")) throw new IOException("not a picture the phone can load");
+        Net.Http c = hub.open("GET", url, 30_000);
         try {
-            c = hub.open("GET", url, 20_000);
-            if (c.code() != 200) return null;
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[1 << 15];
-            try (InputStream in = c.in()) {
-                for (int n; (n = in.read(buf)) > 0; ) {
-                    out.write(buf, 0, n);
-                    if (out.size() > MAX_BYTES) return null;
+            int code = c.code();
+            byte[] body = readAll(c.in());
+            if (code >= 400) throw Hub.error(c, code, new String(body, java.nio.charset.StandardCharsets.UTF_8));
+            int i = 0;
+            while (i < body.length && body[i] <= ' ') i++;
+            if (i < body.length && body[i] == '{') {
+                try {
+                    JSONObject j = new JSONObject(new String(body, java.nio.charset.StandardCharsets.UTF_8));
+                    String data = j.optString("data", "");
+                    if (data.isEmpty()) throw new Hub.ApiError(404, "Not found");
+                    return android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+                } catch (JSONException e) {
+                    return body;
                 }
             }
-            byte[] d = out.toByteArray();
-            return BitmapFactory.decodeByteArray(d, 0, d.length);
-        } catch (IOException | RuntimeException e) {
-            return null;
+            return body;
         } finally {
-            if (c != null) c.close();
+            c.close();
+        }
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1 << 15];
+        try (InputStream i = in) {
+            for (int n; (n = i.read(buf)) > 0; ) {
+                if (out.size() + n > MAX_BYTES) throw new IOException("too big for the phone");
+                out.write(buf, 0, n);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] https(String url) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            h.setConnectTimeout(15_000);
+            h.setReadTimeout(20_000);
+            if (h.getResponseCode() != 200) throw new Hub.ApiError(h.getResponseCode() == 404 ? 404 : h.getResponseCode(), "HTTP " + h.getResponseCode());
+            byte[] d = readAll(h.getInputStream());
+            if (!"https".equals(h.getURL().getProtocol())) throw new IOException("not https");
+            return d;
+        } finally {
+            h.disconnect();
         }
     }
 
@@ -383,16 +436,25 @@ final class Images {
         }
     }
 
+    /** The largest copy of a picture drawn already (its tile's). */
+    private static Bitmap drawn(Hub hub, String url) {
+        Bitmap best = null;
+        String any = key(hub, url, 0), start = any.substring(0, any.length() - 1);
+        for (Map.Entry<String, Bitmap> e : cache.snapshot().entrySet())
+            if (e.getKey().startsWith(start) && (best == null || e.getValue().getWidth() > best.getWidth())) best = e.getValue();
+        return best;
+    }
+
     /** The thumbnail at once (if cached), then the big copy. */
     private static void big(Activity a, Src s, Zoom into) {
         String key = s.key(BIG);
         Bitmap b = cache.get(key);
-        if (b == null) b = cache.get(s.hub != null ? s.hub.id + s.picture() : s.uri + "@" + Attach.THUMB);
+        if (b == null) b = s.hub != null ? drawn(s.hub, s.picture()) : cache.get(s.uri + "@" + Attach.THUMB);
         into.setTag(key);
         into.show(b);
         if (cache.get(key) != null) return;
         Ui.pool.execute(() -> {
-            Bitmap got = s.hub != null ? fetch(s.hub, sized(s.picture(), BIG)) : decode(a.getContentResolver(), s.uri, BIG);
+            Bitmap got = s.hub != null ? fetch(s.hub, sized(s.picture(), BIG), BIG) : decode(a.getContentResolver(), s.uri, BIG);
             if (got == null) return;
             // Too big for the cache: kept only by the viewer.
             if (got.getByteCount() < cache.maxSize() / 3) cache.put(key, got);

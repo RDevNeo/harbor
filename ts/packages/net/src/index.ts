@@ -38,6 +38,7 @@ export * from "./look.ts";
 export * from "./senders.ts";
 export * from "./markdown.ts";
 export * from "./attach.ts";
+export * as filekind from "./filekind.ts";
 export * from "./phone.ts";
 export * from "./resume.ts";
 export * from "./netcli.ts";

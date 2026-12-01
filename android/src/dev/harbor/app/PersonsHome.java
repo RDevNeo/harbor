@@ -506,7 +506,7 @@ final class PersonsHome {
             iv.setBackground(Ui.round(0, 0, 6));
             iv.setClipToOutline(true);
             badge.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
-            PersonsUi.image(a, p.hub, icon, iv, Ui.dp(32), null);
+            Images.image(a, p.hub, icon, iv, Ui.dp(32), null);
         }
         r.addView(badge, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)), 0, 0, 10, 0));
         LinearLayout col = Ui.col(a);

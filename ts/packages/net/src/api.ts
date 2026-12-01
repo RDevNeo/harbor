@@ -134,8 +134,10 @@ export interface ApiDeps {
   homeMedia?: (chat: number, path: string, range: string | null) => Promise<FileAnswer | null>;
   /** A file a reply of another PC's chat attached, from that PC (at most MEDIA_PART of it per ask). */
   homeFile?: (chat: number, path: string, range: string | null) => Promise<FileAnswer | null>;
-  /** `/v1/file`'s check (media's files.ts): null when `path` is an attached file's kept copy that's here, else why not. */
-  fileCheck?: (path: string) => Promise<string | null>;
+  /** `/v1/file`'s check (media's files.ts): null when `path` may be read: an attached file's kept copy that's here, or
+   * a file a message of chat `chat` was sent with (`owner`: the caller is this PC's owner; others, and other PCs, get
+   * only those in Hub's uploads). Else why not. */
+  fileCheck?: (path: string, chat: number | null, owner: boolean) => Promise<string | null>;
   /** `/v1/image`: a card's image, scaled (media package). */
   image?: (path: string, max: number | null) => Promise<FileAnswer>;
   /** `/v1/media`'s checks (media.rs `check`): null when the file may be served, else why not. */
@@ -436,7 +438,8 @@ export class Api {
     }
     if (is("mesh", "v1", "file") && req.method === "GET") {
       if (!(hub.mesh.on && this.d.meshAdmitted(peer, req))) return onlyPaired();
-      return this.serveFile(w, query(req, "path") ?? "", header(req, "range"));
+      const c = query(req, "chat") ?? "";
+      return this.serveFile(w, query(req, "path") ?? "", header(req, "range"), /^\d+$/.test(c) ? Number(c) : null, false);
     }
     if (segs[0] === "mesh") {
       const reply = await this.d.mesh(peer, req, r);
@@ -593,7 +596,7 @@ export class Api {
         const a = await this.d.homeFile(chat, path, range);
         if (a) return sendBytes(w, a.status, a.ctype, a.body, a.range ? `Accept-Ranges: bytes\r\nContent-Range: ${a.range}\r\n` : "");
       }
-      return this.serveFile(w, path, range);
+      return this.serveFile(w, path, range, chat, this.d.owners?.({ token }) ?? false);
     }
     if (m === "POST" && is("v1", "transcribe") && this.d.transcribe) {
       if (req.len > MAX_AUDIO) return sendJson(w, 413, { error: "recording too long" });
@@ -728,9 +731,9 @@ export class Api {
     this.sendRange(w, file, this.d.mime?.(path) ?? "application/octet-stream", range);
   }
 
-  /** An attached file's kept copy (`/v1/file`, `/mesh/v1/file`), whole or the part a Range asks for. */
-  private async serveFile(w: Duplex, path: string, range: string | null): Promise<void> {
-    const why = this.d.fileCheck ? await this.d.fileCheck(path) : "files aren't served by this Hub yet";
+  /** A message's file (`/v1/file`, `/mesh/v1/file`), whole or the part a Range asks for. */
+  private async serveFile(w: Duplex, path: string, range: string | null, chat: number | null, owner: boolean): Promise<void> {
+    const why = this.d.fileCheck ? await this.d.fileCheck(path, chat, owner) : "files aren't served by this Hub yet";
     if (why !== null) return sendJson(w, 404, { error: `no such file: ${why}` });
     return this.sendRange(w, path, "application/octet-stream", range);
   }

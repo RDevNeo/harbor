@@ -6,7 +6,9 @@ import type { Call } from "./api.ts";
 import { err, ok, query, urlEncode, type Reply } from "./http.ts";
 import { deviceId, draftEmpty, draftJson, resolveUpload, type Hub } from "./hub.ts";
 import { blocks, markCommits, type CommitRef } from "./markdown.ts";
-import { type Attachment, attachBefore, attachMeta, attachments, fileGlyph, fileKind, stripAttachments } from "./attach.ts";
+import { type Attachment, attachBefore, attachments, stripAttachments } from "./attach.ts";
+import { fileMeta, fileType } from "./filekind.ts";
+import { GLYPHS } from "./glyphs.ts";
 import { hasChatLink, type ChatLinkWorld, chatLinkTarget, chatLinkTargets, labelChatLinks } from "./chatlink.ts";
 import { forHome, startsTurn, type Mesh } from "./mesh.ts";
 import { Once, sendKey } from "./once.ts";
@@ -173,6 +175,7 @@ export interface PhoneDeps {
   /** The user-facing local time of a unix second, "11:40 AM" (team.rs `clock`). */
   clock?: (at: number) => string;
   refs?: MediaRefs;
+  facts?: FileFacts;
   /** Whether chats homed on PC `home` show (account.ts `scopeHas`); absent: all do. */
   scope?: (home: string) => boolean;
   /** The workspace a chat with no project that `who` starts here goes in ("": this PC's, as before); absent: none. */
@@ -323,11 +326,20 @@ function mediaJson(m: Media): Record<string, Json> {
   return v;
 }
 
-/** A reply's attached file for the phone's card (PROTOCOL.md `files`): `url` is `GET /v1/file` (Range) for it. */
-export function attachJson(a: Attachment, chat: string): Record<string, Json> {
-  const v: Record<string, Json> = { name: a.name, kind: fileKind(a.name), meta: attachMeta(a), glyph: fileGlyph(a.name), url: `/v1/file?path=${urlEncode(a.path)}&chat=${urlEncode(chat)}` };
+/** A message's file for the phone's card (PROTOCOL.md `files` and `sent`): `url` is `GET /v1/file` (Range) for it. */
+export function attachJson(a: Pick<Attachment, "path" | "name" | "size">, chat: string): Record<string, Json> {
+  const t = fileType(a.name);
+  const v: Record<string, Json> = { name: a.name, kind: t.ext || "File", meta: fileMeta(t, { size: a.size }), glyph: GLYPHS[t.icon], url: `/v1/file?path=${urlEncode(a.path)}&chat=${urlEncode(chat)}` };
   if (a.size !== null) v.size = a.size;
   return v;
+}
+
+/** What this PC knows of the files of its own chats' messages. */
+export interface FileFacts {
+  /** A file's size in bytes. */
+  size(path: string): number | null;
+  /** A picture's width and height. */
+  dims(path: string): [number, number] | null;
 }
 
 function deviceIcon(h: RemoteHost): string {
@@ -364,11 +376,16 @@ export interface CommitLookup {
 export type LinkTargets = (md: string) => Record<string, { title: string; chat: Json; missing: string }>;
 
 /** `look`: how the card draws, as the desktop decides it (look.ts `cardLook`, PROTOCOL.md `look`); null: nothing to say. */
-export function cardJson(s: Shown, rev: number, find: (t: string) => Media[], chat: string, time: (at: number) => string = clock, refs: MediaRefs | null = null, commits: CommitLookup | null = null, links: LinkTargets | null = null, look: Record<string, Json> | null = null): Record<string, Json> {
+export function cardJson(s: Shown, rev: number, find: (t: string) => Media[], chat: string, time: (at: number) => string = clock, refs: MediaRefs | null = null, commits: CommitLookup | null = null, links: LinkTargets | null = null, look: Record<string, Json> | null = null, facts: FileFacts | null = null): Record<string, Json> {
   const all = cardMedia(s.card, find);
-  const images: Json[] = all.filter((m) => !m.video).map((m) => ({ name: m.url !== null ? mediaName(m) : fileName(m.path), url: imageUrl(m.path) }));
+  // A picture's place is its own size before it comes.
+  const sized = (o: Record<string, Json>, m: Media): Record<string, Json> => {
+    const d = facts && !m.video && m.url === null ? facts.dims(m.path) : null;
+    return d ? { ...o, w: d[0], h: d[1] } : o;
+  };
+  const images: Json[] = all.filter((m) => !m.video).map((m) => sized({ name: m.url !== null ? mediaName(m) : fileName(m.path), url: imageUrl(m.path) }, m));
   const large = all.filter((m) => m.shown || m.video);
-  const media = large.map(mediaJson);
+  const media = large.map((m) => sized(mediaJson(m), m));
   const placed: [string, number][] = [];
   const c = s.card;
   let v: Record<string, Json>;
@@ -378,6 +395,14 @@ export function cardJson(s: Shown, rev: number, find: (t: string) => Media[], ch
       break;
     case "user":
       v = { text: c.text, files: c.files.map(fileName), images, mentions: c.mentions.map(mentionJson), at: c.at, sender: c.sender };
+      // Its other files as cards (hubs from December 2026; older apps show `files`, their names).
+      if (c.files.length > 0)
+        v.sent = c.files.map((p) => {
+          const j = attachJson({ path: p, name: p.split(/[\\/]/).at(-1) ?? p, size: facts?.size(p) ?? null }, chat);
+          // A video plays in the viewer, over its poster, as one a reply shows.
+          const [m] = find(`![](<${p}>)`);
+          return m?.video === true && m.path === p ? { ...j, play: `${mediaUrl(p)}&chat=${urlEncode(chat)}`, poster: `${imageUrl(p)}&chat=${urlEncode(chat)}` } : j;
+        });
       // Hubs from 0.115: the bubble's "<person> <phone or PC icon>" line (older apps show `sender`).
       if (c.via !== "") {
         v.who = c.who;
@@ -1018,7 +1043,7 @@ export class PhoneRoutes {
     const out = cards
       .filter((s) => (revs[s.seq]?.[1] ?? 0) > since)
       .map((s) => {
-        const v = cardJson(s, revs[s.seq]?.[1] ?? 0, find, c.gid === "" ? String(c.id) : c.gid, this.d.clock ?? clock, this.d.refs ?? null, look, links, looks[s.seq] ?? null);
+        const v = cardJson(s, revs[s.seq]?.[1] ?? 0, find, c.gid === "" ? String(c.id) : c.gid, this.d.clock ?? clock, this.d.refs ?? null, look, links, looks[s.seq] ?? null, c.home === "" ? (this.d.facts ?? null) : null);
         if (v.kind === "chat_link") v.chat = byId(this.chats().find((x) => x.gid === v.gid)?.id ?? null);
         // The chat a fork came from, in the caller's ids (a phone opens it by its gid).
         if (v.kind === "forked_from" && global && typeof v.chat === "number") v.chat = this.d.store.chat(v.chat)?.gid ?? v.chat;

@@ -6,6 +6,21 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **One file preview in all of Hub: Projects shows files as Persons does.** A message's files are the same cards in both
+  tabs, on the PC and on the phone: a PDF's first page and "PDF · 2 pages · 65 KB", a video's frame with ▶, else the
+  type's icon, colour and extension, with the size. Pictures (WebP, JPG, PNG, GIF…) are the same grid: one at its
+  own shape, more two by two. In Projects that replaces the paperclip and name of the files you sent, the small
+  thumbnails of your pictures, and the plain card of a file an agent attached (Download, Install and files on another
+  PC stay). A tap or click opens it: pictures and videos in Hub's viewer, the rest in the app for its type; a
+  download shows its progress, says why it failed and can be tried again. The phone draws a PDF's page itself
+  (Android's PdfRenderer), also in Persons, where files were a name and a size; a damaged or password-protected PDF
+  keeps its icon. The room for a preview is kept from the start, so chats don't move when it comes. Previews
+  download by themselves up to 25 MB (5 MB on mobile data), only near the screen. Both composers show the same
+  tiles and chips too: in Projects also videos, PDF pages, HEIC and an audio file's play button (PC). `/v1/file` also
+  serves a file a message of that chat was sent with, only when a message names it, never a private one, and
+  outside Hub's uploads only to the PC's owner. From another PC's chat, a file picked in that PC's window from
+  elsewhere than Hub's uploads shows its card but can't be opened. Windows and macOS without ffmpeg or poppler show
+  the icon. Phone: app code only (no new APK).
 - **Collector: a failed send moves the lead too.** When Send message can't send (paced, refused, not connected, the
   username not found, the daily email limit), the lead still goes to Sent, marked "not sent" (or "may not have been
   sent") with why in its detail, and the person is still added to the Persons place picked. The message waits in their

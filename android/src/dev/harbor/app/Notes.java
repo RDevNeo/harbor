@@ -404,7 +404,7 @@ final class Notes {
             }
             try {
                 String u = pic + (pic.contains("?") ? "&" : "?") + "size=256";
-                Bitmap src = PersonsUi.decode(PersonsUi.bytes(h, u), px);
+                Bitmap src = Images.decode(Images.bytes(h, u), px);
                 if (src != null) {
                     Bitmap round = round(src, px);
                     synchronized (faces) {

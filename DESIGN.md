@@ -150,19 +150,44 @@ picker, saves a pasted picture or draws a strip of its own.
 
 - **Desktop**: `slint/attach.slint` (in `ds.slint`): **AttachButton** (the clip button) and **AttachStrip** (the
   pictures as 70px tiles, × on the corner, a click opens the lightbox; the other files as 26px chips under them).
-  `src/attachthumbs.ts` fills it, `src/attach.ts` picks (`pickFiles`: one or several, pictures only), keeps a pasted
-  picture (`pastedImage`) and adds files within a message's limits (`addFiles`: what doesn't fit is said). Used by
-  Projects' composers and Persons' (person, AI note, site request); `pickFiles` also by a project's icon, sending to
-  a device and a device's files. Persons' tiles also show a video's still (▶) and a PDF's first page; its chips open
-  on a click, an audio file's plays, and their tips have the type, length and size.
+  `src/attachthumbs.ts` (`Attached`) fills it and does what its clicks do: a picture, a video's still (▶) or a PDF's
+  first page is a tile, the rest a chip (an audio file's with play / pause), the tip has the type, length or pages,
+  and size. `src/attach.ts` picks (`pickFiles`: one or several, pictures only), keeps a pasted picture
+  (`pastedImage`) and adds files within a message's limits (`addFiles`: what doesn't fit is said). Used by Projects'
+  composers and Persons' (person, AI note, site request); `pickFiles` also by a project's icon, sending to a device
+  and a device's files.
 - **Android**: `Attach.java`: `Attach.button` (the round +), its sheet (Camera / Photos / Files), the strip (64dp
   tiles, the other files as chips, a veil while a file uploads or when it failed) and `Attach.Field` (the text box
   whose pasted pictures are attached). `Attach.Opts` is what differs: how a file gets ready, the most files,
   pictures only, videos, why nothing can be attached. `Attach.one` is the same sheet for a single picture (a
   project's icon, your photo). Its answers come back through `Base`. Used by Chat, NewChat, PersonsChat, PersonsSr,
   ProjectMenu and Settings.
+- Both composers on the phone show a picture, a video's first frame and a PDF's first page as tiles too.
 - `[Image #N]` numbers are for agents' prompts only (Projects), never in a message to a person.
 - Routine and Collector have nowhere to add files; one added there uses these.
+
+## Files in messages (every tab)
+
+A message's files and pictures are one component per platform. A tab says only where a file is and how it comes
+(`FileFrom`, `Item`), and whether its card has Download (files an agent attached); it never draws a file, picture or
+video of its own, nor decides a type, an icon or a size text.
+
+- **Desktop**: `slint/filecard.slint` (in `ds.slint`): **FileCard** (a 52px row: 36px tile in the type's colour with its
+  icon and extension, name, "PDF · 2 pages · 65 KB", Download when it has it; over it 140px of a PDF's first page or
+  160px of a picture's or video's still), **PicGrid** (one picture at its shape within 280×320, more two by two) of
+  **PicTile**s (also a reply's large media and thumbnails) and **PlayDisc**. `src/filecards.ts` (`FileCards`): the
+  cards, downloads (spinner, why it failed, a click tries again; previews by themselves up to 25 MB, only for drawn
+  rows, once), opening (pictures and videos in Hub's viewer, the rest in the system's app), `pictureGrid`.
+  `src/filepreviews.ts` learns sizes, lengths, pages and stills (media's `preview.ts`: ffmpeg, poppler),
+  `src/pictures.ts` holds the decoded pictures (96 MB).
+- **Types**: `net/src/filekind.ts` (kind, icon, colour, size and length texts), the phone's `FileKind.java` (same lists).
+- **Android**: `FilePreview.java`: `card`, `cards`, `pictures` (the grid), `large` (a reply's media), `thumb` (strips),
+  `disc`. PDF pages are drawn by Android's PdfRenderer, one at a time off the main thread, once the card is near the
+  screen. Every picture from the PC loads through `Images.image`, every viewer is `Images.view`.
+- **The room for a preview depends on the file alone** (its type and size): nothing moves when it comes, and a file
+  with none (damaged, a password, no tool) has its type's icon there.
+- Used by Projects (sent messages, replies' files and media, tools' pictures), Persons (chats, site requests, link
+  cards' ▶). Voice messages keep Persons' player.
 
 ## Scrolling (every tab)
 
