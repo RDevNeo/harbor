@@ -52,6 +52,13 @@ public class Collector extends Base {
     /** The lists' bar: the filter box, Sort and "Show only — platforms". */
     private LinearLayout listBar;
     private TextView sortBtn, platBtn;
+    /** The list's Update (Stop while it goes) in the top bar, and its line under the filter. */
+    private LinearLayout updBtn, updBar, updProgress;
+    private TextView updIcon, updLabel, updLine, updDetail, updAgain, updClose;
+    private ProgressBar updSpin;
+    private boolean updReading;
+    /** The followers each updated lead had: what it's sorted by until no list is updating, so no card moves meanwhile. */
+    private final java.util.Map<String, Object> heldOrder = new java.util.HashMap<>();
     private JSONObject view;
     private boolean loading;
     private String formSig = "", note = "";
@@ -71,6 +78,9 @@ public class Collector extends Base {
     private final List<Screen> stack = new ArrayList<>();
     private final Runnable poll = new Runnable() {
         @Override public void run() { if (front && running()) load(); }
+    };
+    private final Runnable updPoll = new Runnable() {
+        @Override public void run() { if (front && updatingAny()) readUpdates(); }
     };
 
     /** A screen over the tab: its view, and what it does when it shows again. */
@@ -109,6 +119,7 @@ public class Collector extends Base {
         listBar.addView(sortBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
         listBar.addView(platBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
         col.addView(listBar, Ui.margins(Ui.fill(), 16, 8, 16, 6));
+        makeUpdate(col);
         // The leads: a recycled list (only the cards on screen exist, their pictures load as they come into view);
         // Collector's form and run line ride above them as its header.
         LinearLayout head = Ui.col(this);
@@ -248,7 +259,7 @@ public class Collector extends Base {
             try { v = h.get("/v1/collector"); } catch (Exception ignored) { }
             final JSONObject got = v;
             Ui.main.post(() -> {
-                if (got != null && got.has("settings")) { view = got; draw(); }
+                if (got != null && got.has("settings")) { take(got); draw(); }
                 next.run();
             });
         });
@@ -280,7 +291,7 @@ public class Collector extends Base {
             try {
                 JSONObject v = h.get("/v1/collector");
                 Ui.main.post(() -> {
-                    loading = false; view = v; note = ""; draw();
+                    loading = false; take(v); note = ""; draw();
                     // A run that ended while this screen is up is seen at once.
                     if (front && v != null && v.optInt("unseen", 0) > 0) Tabs.collectorSeen(h);
                 });
@@ -303,7 +314,7 @@ public class Collector extends Base {
             try {
                 JSONObject v = h.call("POST", "/v1/collector/" + path, body);
                 Ui.main.post(() -> {
-                    if (v != null && v.has("settings")) view = v;
+                    if (v != null && v.has("settings")) take(v);
                     draw();
                     if (then != null) then.run();
                 });
@@ -338,6 +349,7 @@ public class Collector extends Base {
         boolean history = "history".equals(sel);
         form.setVisibility(lists ? View.GONE : View.VISIBLE);
         listBar.setVisibility(lists && !history && view != null ? View.VISIBLE : View.GONE);
+        drawUpdate();
         if (view != null) {
             sortBtn.setText("sent".equals(sel) ? "Newest sent" : sortShort(sortLabel(settings().optString("sort", "followers-desc"))) + "  ▾");
             List<String> only = platforms();
@@ -375,6 +387,174 @@ public class Collector extends Base {
         drawList();
         Ui.main.removeCallbacks(poll);
         if (running()) Ui.main.postDelayed(poll, 1500);
+        followUpdates();
+    }
+
+    // ---------- Update ----------
+
+    private boolean listed() { return view != null && !"collector".equals(sel) && !"history".equals(sel); }
+
+    /** A list's update, going or ended (null: none). */
+    private JSONObject updateOf(String which) {
+        JSONObject u = view == null ? null : view.optJSONObject("updates");
+        return u == null ? null : u.optJSONObject(which);
+    }
+
+    private boolean updatingAny() {
+        for (String l : new String[]{"available", "approved", "sent", "restricted"}) {
+            JSONObject u = updateOf(l);
+            if (u != null && u.optBoolean("running")) return true;
+        }
+        return false;
+    }
+
+    /** A view from the PC. While a list is updating, its leads stay sorted by the followers they had. */
+    private void take(JSONObject v) {
+        view = v;
+        holdOrder();
+    }
+
+    private void holdOrder() {
+        if (!updatingAny()) heldOrder.clear();
+        JSONArray all = view == null ? null : view.optJSONArray("creators");
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("id");
+            o.remove("order");
+            try { if (heldOrder.containsKey(id)) o.put("order", heldOrder.get(id)); } catch (Exception ignored) { }
+        }
+    }
+
+    private void followUpdates() {
+        Ui.main.removeCallbacks(updPoll);
+        if (updatingAny()) Ui.main.postDelayed(updPoll, 1500);
+    }
+
+    /** The updates' progress and the leads just updated, put into the view (never the whole list again): the list, its
+     *  filter and place stay, and an open lead that was updated is read again in place. */
+    private void readUpdates() {
+        final Hub h = hub;
+        final JSONObject was = view;
+        if (h == null || was == null || updReading) return;
+        updReading = true;
+        Ui.pool.execute(() -> {
+            JSONObject got = null;
+            try { got = h.get("/v1/collector/updates?since=" + was.optLong("seq")); } catch (Exception ignored) { }
+            final JSONObject r = got;
+            Ui.main.post(() -> {
+                updReading = false;
+                if (isDestroyed()) return;
+                // (a whole view that came meanwhile is newer)
+                if (r == null || view != was || r.optJSONObject("updates") == null) { followUpdates(); return; }
+                JSONArray rows = r.optJSONArray("rows"), all = view.optJSONArray("creators");
+                java.util.Map<String, JSONObject> fresh = new java.util.HashMap<>();
+                for (int i = 0; rows != null && i < rows.length(); i++) if (rows.optJSONObject(i) != null) fresh.put(rows.optJSONObject(i).optString("id"), rows.optJSONObject(i));
+                try {
+                    for (int i = 0; all != null && i < all.length() && !fresh.isEmpty(); i++) {
+                        JSONObject o = all.optJSONObject(i);
+                        String id = o == null ? "" : o.optString("id");
+                        if (!fresh.containsKey(id)) continue;
+                        if (!heldOrder.containsKey(id)) heldOrder.put(id, o.has("subs") ? o.opt("subs") : JSONObject.NULL);
+                        all.put(i, fresh.get(id));
+                    }
+                    view.put("updates", r.optJSONObject("updates")).put("seq", r.optLong("seq"));
+                } catch (Exception ignored) { }
+                holdOrder();
+                drawUpdate();
+                drawList();
+                followUpdates();
+                if (!updatingAny()) load();
+                Screen top = stack.isEmpty() ? null : stack.get(stack.size() - 1);
+                if (top instanceof CollectorCreator.Detail && fresh.containsKey(((CollectorCreator.Detail) top).id())) ((CollectorCreator.Detail) top).renewed();
+            });
+        });
+    }
+
+    /** The screen `s` is the one on top. */
+    boolean isTop(Screen s) { return !stack.isEmpty() && stack.get(stack.size() - 1) == s; }
+
+    private void makeUpdate(LinearLayout col) {
+        updBtn = Ui.row(this);
+        updBtn.setGravity(Gravity.CENTER_VERTICAL);
+        updBtn.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+        updBtn.setBackground(Ui.press(Ui.CARD, Ui.LINE, 12));
+        updIcon = Ui.icon(this, Ui.I_REFRESH, 14, Ui.FG);
+        updLabel = Ui.bold(this, "Update", 13, Ui.FG);
+        updLabel.setSingleLine(true);
+        updBtn.addView(updIcon, Ui.wrap());
+        updBtn.addView(updLabel, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
+        updBtn.setOnClickListener(v -> {
+            JSONObject u = updateOf(sel);
+            post(u != null && u.optBoolean("running") ? "update-stop" : "update", "list", sel);
+        });
+        barActions.addView(updBtn, Ui.margins(Ui.wrap(), 0, 0, 8, 0));
+
+        updBar = Ui.col(this);
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(Ui.dp(32));
+        updSpin = new ProgressBar(this);
+        updSpin.setIndeterminate(true);
+        row.addView(updSpin, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14)), 0, 0, 8, 0));
+        updLine = Ui.text(this, "", 13, Ui.FG);
+        updLine.setMaxLines(2);
+        row.addView(updLine, Ui.weight());
+        updAgain = Ui.bold(this, "", 13, Ui.FG);
+        updAgain.setSingleLine(true);
+        updAgain.setPadding(Ui.dp(10), Ui.dp(7), Ui.dp(10), Ui.dp(7));
+        updAgain.setBackground(Ui.press(Ui.CARD, Ui.LINE, 10));
+        updAgain.setOnClickListener(v -> post("update", "list", sel, "again", true));
+        row.addView(updAgain, Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+        updClose = Ui.icon(this, Ui.I_X, 16, Ui.G700);
+        updClose.setGravity(Gravity.CENTER);
+        updClose.setContentDescription("Dismiss");
+        updClose.setBackground(Ui.press(0, 0, 18));
+        updClose.setOnClickListener(v -> post("update-dismiss", "list", sel));
+        row.addView(updClose, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        updBar.addView(row, Ui.fill());
+        updDetail = Ui.text(this, "", 12, Ui.G700);
+        updDetail.setMaxLines(3);
+        updDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        updBar.addView(updDetail, Ui.margins(Ui.fill(), 0, 0, 0, 4));
+        updProgress = Ui.row(this);
+        updProgress.setBackgroundColor(Ui.LINE);
+        View on = new View(this);
+        on.setBackgroundColor(Ui.BLUE);
+        updProgress.addView(on, new LinearLayout.LayoutParams(0, -1, 0));
+        updProgress.addView(new View(this), new LinearLayout.LayoutParams(0, -1, 1));
+        updBar.addView(updProgress, new LinearLayout.LayoutParams(-1, Ui.dp(2)));
+        col.addView(updBar, Ui.margins(Ui.fill(), 18, 0, 16, 4));
+    }
+
+    /** The button (off for an empty list) and the line: the progress, then how it ended, until dismissed. */
+    private void drawUpdate() {
+        JSONObject u = listed() ? updateOf(sel) : null;
+        boolean going = u != null && u.optBoolean("running");
+        JSONObject c = view == null ? null : view.optJSONObject("counts");
+        boolean any = going || (c != null && c.optInt(sel) > 0);
+        updBtn.setVisibility(listed() ? View.VISIBLE : View.GONE);
+        updBtn.setEnabled(any);
+        updBtn.setAlpha(any ? 1f : 0.5f);
+        updIcon.setText(going ? Ui.I_STOP : Ui.I_REFRESH);
+        updLabel.setText(going ? "Stop" : "Update");
+        updBtn.setContentDescription(going ? "Stop updating these leads" : "Update all these leads");
+        updBar.setVisibility(u == null ? View.GONE : View.VISIBLE);
+        if (u == null) return;
+        updSpin.setVisibility(going ? View.VISIBLE : View.GONE);
+        updLine.setText(u.optString("line"));
+        String d = u.optString("detail"), again = u.optString("again");
+        updDetail.setVisibility(d.isEmpty() ? View.GONE : View.VISIBLE);
+        updDetail.setText(d);
+        updDetail.setTextColor(going ? Ui.G700 : Ui.AMBER);
+        updAgain.setVisibility(again.isEmpty() ? View.GONE : View.VISIBLE);
+        updAgain.setText(again);
+        updClose.setVisibility(going ? View.GONE : View.VISIBLE);
+        updProgress.setVisibility(going ? View.VISIBLE : View.GONE);
+        float p = (float) Math.max(0, Math.min(1, u.optDouble("progress", 0)));
+        ((LinearLayout.LayoutParams) updProgress.getChildAt(0).getLayoutParams()).weight = p;
+        ((LinearLayout.LayoutParams) updProgress.getChildAt(1).getLayoutParams()).weight = 1 - p;
+        updProgress.requestLayout();
     }
 
     /** One of the four views; a tap shows it. */
@@ -900,7 +1080,11 @@ public class Collector extends Base {
         return out;
     }
 
-    private static Double count(JSONObject o) { return o.isNull("subs") || !o.has("subs") ? null : o.optDouble("subs"); }
+    /** ("order": the followers it had, while a list is updating) */
+    private static Double count(JSONObject o) {
+        String k = o.has("order") ? "order" : "subs";
+        return o.isNull(k) ? null : o.optDouble(k);
+    }
 
     private List<String> platforms() {
         List<String> out = new ArrayList<>();
@@ -1217,6 +1401,10 @@ public class Collector extends Base {
         /** Their way of contact: the best one's mark and text, the others' marks, + to type another. */
         final LinearLayout contact;
         final ImageView av;
+        /** The page's update, on the picture's corner: queued, updating (a spinner), updated, failed (a tap says why). */
+        final android.widget.FrameLayout mark;
+        final TextView markIcon;
+        final ProgressBar markSpin;
         final LinearLayout thumbs;
         final ImageView[] th = new ImageView[3];
         JSONObject cur;
@@ -1241,6 +1429,15 @@ public class Collector extends Base {
             av.setOutlineProvider(Thumbs.OVAL);
             av.setClipToOutline(true);
             avBox.addView(av, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            mark = new android.widget.FrameLayout(c);
+            mark.setBackground(Ui.round(Ui.CARD, 0, 9));
+            markIcon = Ui.icon(c, "", 12, Ui.G700);
+            markIcon.setGravity(Gravity.CENTER);
+            mark.addView(markIcon, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            markSpin = new ProgressBar(c);
+            markSpin.setIndeterminate(true);
+            mark.addView(markSpin, new android.widget.FrameLayout.LayoutParams(Ui.dp(12), Ui.dp(12), Gravity.CENTER));
+            avBox.addView(mark, new android.widget.FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.END | Gravity.BOTTOM));
             top.addView(avBox, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
             LinearLayout text = Ui.col(c);
             text.setPadding(Ui.dp(12), 0, 0, 0);
@@ -1342,6 +1539,20 @@ public class Collector extends Base {
             contact.addView(plus, new LinearLayout.LayoutParams(Ui.dp(28), Ui.dp(24)));
         }
 
+        void bindMark(String rid) {
+            JSONObject u = listed() ? updateOf(sel) : null, all = u == null ? null : u.optJSONObject("leads");
+            final String s = all == null ? "" : all.optString(rid, "");
+            final boolean failed = s.startsWith("failed: "), spin = "updating".equals(s);
+            mark.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+            markSpin.setVisibility(spin ? View.VISIBLE : View.GONE);
+            markIcon.setVisibility(spin ? View.GONE : View.VISIBLE);
+            markIcon.setText(failed ? Ui.I_ALERT : "updated".equals(s) ? Ui.I_CHECK : Ui.I_CLOCK);
+            markIcon.setTextColor(failed ? Ui.AMBER : "updated".equals(s) ? Ui.GREEN : Ui.G700);
+            mark.setContentDescription(s);
+            if (failed) mark.setOnClickListener(v -> Ui.toast(Collector.this, s.substring("failed: ".length())));
+            else { mark.setOnClickListener(null); mark.setClickable(false); }
+        }
+
         JSONObject video(int i) {
             JSONArray vids = cur == null ? null : cur.optJSONArray("videos");
             return vids == null || i >= vids.length() ? null : vids.optJSONObject(i);
@@ -1358,6 +1569,7 @@ public class Collector extends Base {
             Thumbs.load(c, hub, aid.isEmpty() || "null".equals(aid) ? null : "/v1/collector/avatar?id=" + aid, av, Ui.dp(44), Ui.dp(44));
             name.setText(nm);
             badge.setText(r.optString("platform"));
+            bindMark(rid);
             final String reach = r.optString("reach", "");
             reachBox.removeAllViews();
             if (!reach.isEmpty() && !"null".equals(reach)) {

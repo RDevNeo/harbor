@@ -22,6 +22,8 @@ export struct ClRow {
     followers: string,
     /** "Partner: Rox Store" ("found"), "Possible partner: …" ("possible"), "" none. */
     partner: string, partner-tone: string,
+    /** The page's update: "queued", "updating", "updated", "failed" (and why), "" none. */
+    update: string, update-why: string,
 }
 /** Where a partnership was found: "Rox Store · coupon X · video, 21 Nov 2026: title", the words, and the video or link page ("" none). */
 export struct ClEvidence { head: string, text: string, url: string }
@@ -101,6 +103,17 @@ export global CollectorBus {
     in property <string> hr-tone;
     in-out property <length> y-history;
     in property <string> copy-label;
+    // Update (each list's own): its line while it goes and once it ended, until dismissed
+    in property <bool> u-shown;
+    in property <bool> u-running;
+    /** "Updating 42 of 166 · 3 failed", "Updated 160 of 166 · 6 failed · 14:32". */
+    in property <string> u-line;
+    /** "YouTube 30/90 · TikTok 10/50 (waiting for the search)"; ended: the platforms left alone and why. */
+    in property <string> u-detail;
+    /** 0 to 1. */
+    in property <float> u-progress;
+    /** "Retry failed", "Continue" ("" nothing left). */
+    in property <string> u-again;
     in-out property <bool> side-hidden;
     // Add contact: the card being edited, the channel picked, the text and its hint
     in property <string> contact-for;
@@ -209,6 +222,10 @@ export global CollectorBus {
     callback start();
     callback stop();
     callback copy();
+    callback update();
+    callback update-stop();
+    callback update-again();
+    callback update-dismiss();
     callback open(string);
     callback restrict(string, bool);
     callback filter-edited(string);
@@ -785,6 +802,95 @@ component LeadCard inherits Rectangle {
                 color: Theme.gray-900;
                 horizontal-alignment: right;
             }
+        }
+    }
+    // The page's update, in the corner: over the card, so nothing in it moves.
+    if root.r.update != "": Rectangle {
+        x: parent.width - 20px;
+        y: 8px;
+        width: 12px;
+        height: 12px;
+        if root.r.update == "updating": Spinner { }
+        if root.r.update != "updating": Glyph {
+            width: 12px;
+            height: 12px;
+            icon: root.r.update == "queued" ? Icons.clock : root.r.update == "updated" ? Icons.check : Icons.alert;
+            size: 12px;
+            color: root.r.update == "queued" ? Theme.gray-600 : root.r.update == "updated" ? Theme.green-900 : Theme.amber-900;
+        }
+        if root.r.update-why != "": TipArea {
+            tip: root.r.update-why;
+            clicked => {
+                CollectorBus.detail-show(root.r.id);
+            }
+        }
+    }
+}
+
+/** A list's update, under its bar: how far it is (and each platform), then how it ended, until dismissed. */
+component UpdateBar inherits Rectangle {
+    height: 32px;
+    HorizontalLayout {
+        spacing: 8px;
+        padding-left: 2px;
+        if CollectorBus.u-running: VerticalLayout {
+            alignment: center;
+            Spinner { }
+        }
+        Text {
+            text: CollectorBus.u-line;
+            font-size: 13px;
+            color: Theme.fg;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: CollectorBus.u-detail;
+            font-size: 12.5px;
+            color: CollectorBus.u-running ? Theme.gray-900 : Theme.amber-900;
+            overflow: elide;
+            vertical-alignment: center;
+            TipArea {
+                mouse-cursor: default;
+                tip: CollectorBus.u-detail;
+            }
+        }
+        if CollectorBus.u-again != "": VerticalLayout {
+            alignment: center;
+            Btn {
+                text: CollectorBus.u-again;
+                size: xs;
+                variant: outline;
+                clicked => {
+                    CollectorBus.update-again();
+                }
+            }
+        }
+        if !CollectorBus.u-running: VerticalLayout {
+            alignment: center;
+            Btn {
+                icon: Icons.x;
+                size: icon-xs;
+                variant: ghost-muted;
+                tip: "Dismiss";
+                clicked => {
+                    CollectorBus.update-dismiss();
+                }
+            }
+        }
+    }
+    if CollectorBus.u-running: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.gray-400;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: parent.width * CollectorBus.u-progress;
+            background: Theme.blue-900;
         }
     }
 }
@@ -2839,6 +2945,27 @@ export component CollectorPage {
         show-side => {
             CollectorBus.side-hidden = false;
         }
+        if root.listed && !CollectorBus.u-running: Btn {
+            text: "Update";
+            icon: Icons.refresh;
+            size: sm;
+            variant: outline;
+            enabled: (CollectorBus.page == "available" ? CollectorBus.n-available : CollectorBus.page == "approved" ? CollectorBus.n-approved : CollectorBus.page == "sent" ? CollectorBus.n-sent : CollectorBus.n-restricted) > 0;
+            tip: "Read all these leads again: new videos, bio, picture, numbers, links and contacts. What you typed stays";
+            clicked => {
+                CollectorBus.update();
+            }
+        }
+        if root.listed && CollectorBus.u-running: Btn {
+            text: "Stop";
+            icon: Icons.stop;
+            size: sm;
+            variant: outline;
+            tip: "Stop updating these leads";
+            clicked => {
+                CollectorBus.update-stop();
+            }
+        }
         if CollectorBus.page == "available" || CollectorBus.page == "approved": Btn {
             text: CollectorBus.copy-label;
             icon: Icons.copy;
@@ -2852,8 +2979,10 @@ export component CollectorPage {
         }
     }
     property <length> top: bar.height;
-    /** The lists scroll under their bar (filter box, Sort, platforms), which stays put. */
-    property <length> list-top: root.top + Ds.sp8 + 34px - 6px;
+    /** Available, Approved, Sent or Restricted. */
+    property <bool> listed: !CollectorBus.loading && CollectorBus.page != "collector" && CollectorBus.page != "history";
+    /** The lists scroll under their bar (filter box, Sort, platforms) and their update's line, which stay put. */
+    property <length> list-top: root.top + Ds.sp8 + 34px - 6px + (root.listed && CollectorBus.u-shown ? 38px : 0px);
     if CollectorBus.loading: Text {
         x: root.main-x;
         width: root.main-w;
@@ -2931,6 +3060,11 @@ export component CollectorPage {
         col-w: root.col-w;
         col-x: root.col-x;
         HistoryScreen { }
+    }
+    if root.listed && CollectorBus.u-shown: UpdateBar {
+        x: root.main-x + root.col-x;
+        y: root.top + Ds.sp8 + 34px + 8px;
+        width: root.col-w;
     }
     if !CollectorBus.loading && CollectorBus.page != "collector" && CollectorBus.page != "history" && CollectorBus.list-menu != "": TouchArea {
         clicked => {

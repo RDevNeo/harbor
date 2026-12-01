@@ -105,7 +105,10 @@ Per tab:
   Approved, Sent (send glyph; its cards show "Email · 27 Nov 2026" in the followers' place, Sort reads "Newest sent")
   and Restricted with their counts, History; the lists' bar: the filter SearchField full width, then 34px framed Sort
   and platform menu buttons, MenuItems and PlatRows with the tick on the left, brand mark, count); page = PageBar ("Collector / Collect leads", "Collector / Available  6 leads" with
-  Copy JSONL on the right), then a column: on Collector the form Card (platform Chips, Instagram's "· needs sign-in"
+  Update (Stop while it goes; also on Approved, Sent and Restricted) and Copy JSONL on the right; an update's 32px line
+  is under the filter: Spinner, 13px progress, 12.5px platforms (amber once ended), xs Retry failed / Continue, ×, a 2px
+  blue-900 bar on gray-400; each card's 12px mark sits over its top-right corner: clock, Spinner, green check, amber
+  alert; on the phone an 18dp mark on the picture's corner), then a column: on Collector the form Card (platform Chips, Instagram's "· needs sign-in"
   and, when picked, the session Well; search Input, Leads with −/+, Collect/Stop, Last upload Chips), one line under
   it while a run goes (Spinner + "3 of 20 · Checking @x…", or how it ended), then the run's leads; on Available and
   Restricted one framed SearchField, then the leads; on History ("Collector / History  10 searches") Headquarters'

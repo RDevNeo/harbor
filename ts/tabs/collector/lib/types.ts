@@ -7,6 +7,7 @@ import { parseNames, parseNamesRun, type DiscordNamesRun } from "./discord-names
 import { refreshContacts } from "./contacts.ts";
 import { backfillRuns, parseRuns, type RunRecord } from "./history.ts";
 import { parsePartnership, type Partnership } from "./partnerships.ts";
+import { parseJobs, type UpdateJobs } from "./update.ts";
 
 export interface RecentVideo {
   video_id: string;
@@ -44,6 +45,9 @@ export interface CreatorRecord {
   handle: string | null;
   profile_url: string | null;
   avatar_url: string | null;
+  /** When Update found another picture at the same address (the phone keeps pictures by their id, which this is part
+   *  of). Hub's own: never exported. */
+  avatar_rev?: number;
   /** null when the channel hides it: never 0 for "hidden". Followers on Instagram/TikTok. */
   subscriber_count: number | null;
   /** Videos (YouTube, TikTok) or posts (Instagram). */
@@ -215,6 +219,8 @@ export interface CollectorData {
   partnershipSweep?: PartnershipSweep;
   /** The last run of POST discord-names. */
   discordNames?: DiscordNamesRun;
+  /** Each list's last update, going or ended (lib/update.ts); kept with the leads, so what's done and what's saved agree. */
+  updates?: UpdateJobs;
 }
 
 export const GAP_CHOICES: { value: number; label: string }[] = [
@@ -337,12 +343,14 @@ export function migrate(raw: unknown): CollectorData {
   }
   const names = parseNamesRun(r.discordNames);
   if (names) d.discordNames = names;
+  const updates = parseJobs(r.updates);
+  if (Object.keys(updates).length) d.updates = updates;
   return d;
 }
 
 /** The CRM's fields (and the email), as the record it imports. */
 export function exportRecord(c: CreatorRecord): Record<string, unknown> {
-  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, ...rest } = c;
+  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, avatar_rev: _ar, ...rest } = c;
   const out: Record<string, unknown> = { ...rest, links: c.links.map(({ label, url }) => ({ label, url })) };
   // The CRM's own Reach columns (creators.reach_kind / reach_value).
   if (reach) {

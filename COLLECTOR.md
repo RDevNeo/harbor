@@ -2,7 +2,7 @@
 
 Source: the Tampermonkey userscript `lead-collector.user.js` (github RDevNeo/spok-lead-collector). Target: Hub's
 **Collector** tab: Slint on the PC, Java on the phone, one engine for both (`ts/tabs/collector`, routes `v1/collector/…`).
-No browser and no WebView: everything runs in the engine against the platforms' own data, one request at a time, gently
+No browser and no WebView: everything runs in the engine against the platforms' own data, gently: one request at a time, a few leads at once only for Update
 (0.25–2.5 s apart; a platform that refuses 5 reads in a row is left alone until later).
 
 ## What the user sees
@@ -117,7 +117,10 @@ review bar approves and rejects).
 
 Older leads fill in what they miss (bio, counts, links, the newest videos' views and dates) when their detail opens, and
 their partnership is checked when that's due: one read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
-There is still no update loop.
+There is still no update loop: leads are read again only by Update (below) or by opening one.
+
+**Update** (Available, Approved, Sent, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
+lead of that page again, whatever the filter shows: see "Update".
 
 When a run ends (done, stopped, an error, or no new leads) Hub notifies, as for its other events: "Collector: done — 7
 new leads for “dress to impress”" (this PC's popup while the window isn't in front, and the phones; Settings ›
@@ -218,6 +221,50 @@ completed (nothing typed replaced, Restricted stays Restricted); one whose id or
 Every key goes into the never-twice ledger. Their newest videos (the CRM keeps those behind a sign-in) and anything else
 missing are then read one lead at a time through the usual fill (1.2 s apart; Instagram 2.5 s).
 
+## Update
+
+`POST update {list}` (`lib/update.ts` the jobs and pools, `lib/refresh.ts` what's kept, `updateLead` in engine.ts the
+read). Each of the four pages has its own job; Stop (the same button, `update-stop`) ends only that one, and drops its
+reads going on. The leads are the list's when it started: one that moves list meanwhile is still updated, a removed one
+is left out.
+
+- **Read**: the profile (name, handle, profile link, bio, links, counts, YouTube's country), the newest 3 videos, the
+  link-in-bio pages (their own site too only when no email is known), the picture (downloaded each time) and the new
+  thumbnails. The same readers as runs and fills, with `strict`: a refusal of any request throws, so it isn't hidden by
+  a fallback (Instagram's crawler page, a TikTok profile without its videos).
+- **At once**: the platforms side by side; YouTube 5 leads, TikTok 2, Instagram 1 (`READ_POOL`), shared by the four
+  pages (they take turns), opening details and the background check (`ReadGate`). Profile reads start at least 350 ms
+  (YouTube) and 1.2 s (TikTok) apart; Instagram keeps 2.5 s between any two calls. Link pages and sites: one at a time
+  per host, 0.7 s apart. A lead in two updates is read once. A search goes first: that platform's leads wait for it, and
+  it waits for the reads going on there. The background partnership check waits for updates to end.
+- **Kept**: into the lead as it is by then, so an approval, a send, an edit or a removal made during the read holds; an
+  update never changes a lead's list. Edit's fields (`edited`: recorded since Edit exists, so older leads need nothing),
+  typed contacts, emails and numbers, the Reach, the note and the partnership stay. A field that comes empty stays as it
+  was; links, contacts and (with fewer than 3 read) videos are added to, never emptied. A found email or number no longer
+  shown makes way for one that is and stays a contact, unless a message went to it. The old handle and email stay in the
+  never-twice ledger. Edit's Save sends only the fields changed in it, so one an update renewed meanwhile isn't
+  taken for a typed one.
+- **Pictures**: one that can't be had (or isn't a picture) never replaces the old one. Another picture at the same
+  address gets a new id for the phone (`avatar_rev`, after the key in `avatarId`; never exported). Files no lead uses
+  any more are deleted once state.json is saved.
+- **Partnerships** are left as they are (no reads for them): their own checks see the new videos when they're due.
+- **Failed** (the lead stays as it was, the reason on its card): Not found (gone, or a TikTok or Instagram account
+  renamed: those are only read by handle), Private, "Their handle is another account now" (another id), a read error. When
+  only the videos, or all but them, could be read, that part is kept and the card says so.
+- **A platform stops alone**, its other leads "not reached", when: YouTube or TikTok refuses a read (it then rests a
+  day, as after a check's refusal, and Update respects any rest already on: "resting until 14:20"); Instagram refuses
+  (a 429 is waited out 60 s, once); 5 reads in a row fail (no rest); or there's no Instagram session.
+- **Shown**: under the filter, "Updating 42 of 166 · 3 failed", each platform's count (and what it waits for) and a thin
+  bar; then "Updated 160 of 166 · 6 failed · 14:32" and the platforms that stopped, until dismissed
+  (`update-dismiss`) or the next update. **Retry failed** (**Continue** when some weren't reached) is `{again: true}`:
+  the same update, only the leads not updated. A mark on each card (the PC: its corner; the phone: the picture's):
+  queued, updating, updated, failed (its tip, or a tap, says why). While one goes the PC and the phone read only
+  `GET updates?since=<seq>` (the progress and the cards updated since) and keep the list, its order (the new counts
+  sort it once no list is updating), filter and place; an open detail is read again in place.
+- **Restarts**: the jobs are in state.json (`updates`) with the leads, saved together every 5 s at most. 5 s after Hub
+  starts they go on with the leads left; after 3 restarts in a row with no lead done one ends as "Stopped at 42 of 166:
+  Hub restarted" (Continue goes on).
+
 ## Partnerships
 
 Whether a creator promotes a store or a brand now, and which (`lib/partnerships.ts`: explicit rules, no AI, nothing
@@ -290,7 +337,7 @@ discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
-`whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`); `settings.approveTo` and `note` are kept from the
+`whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
 
@@ -312,7 +359,8 @@ Data: `<hub data>/collector/state.json` (settings, leads, the ledger, the last r
 
 Checks: `bun test tabs/collector packages/ui/test/collectorview.test.ts`; `bun ts/rig/collector-fixture.ts <dir>` then
 `scripts/shot --empty --view tab:collector --env HUB_COLLECTOR_DIR=<dir> --env HUB_COLLECTOR_OFFLINE=1`
-(`HUB_COLLECTOR_SHOT_PAGE=available|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
+(`collector-fixture.ts <dir> updating|updated`: with Available's update going or ended;
+`HUB_COLLECTOR_SHOT_PAGE=available|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
 run that found someone, `HUB_COLLECTOR_SHOT_SEND=1` the Send dialog,
 `HUB_COLLECTOR_SHOT_DETAIL=1` the first lead's detail); `scripts/boat/phoneshot --screen collector` (also
 `collector-available`, `collector-restricted`, `collector-history`, `collector-history-run`, `collector-send`, `collector-detail`).

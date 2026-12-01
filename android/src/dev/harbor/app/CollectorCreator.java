@@ -724,6 +724,13 @@ final class CollectorCreator {
 
         @Override public void shown() { load(false); }
 
+        /** Its lead was updated: read again in place; while something in it is being typed, after that. */
+        void renewed() {
+            if (a.isDestroyed() || !a.isTop(this)) return;
+            if (a.getCurrentFocus() instanceof EditText) { Ui.main.postDelayed(this::renewed, 2000); return; }
+            load(false);
+        }
+
         /** The previous (-1) or next (+1) lead of the list, in place of this one (the top bar's arrows, a keyboard's ← →). */
         void step(int dir) {
             String other = LeadNav.step(queue, id, dir);
@@ -1152,6 +1159,11 @@ final class CollectorCreator {
             });
         }
 
+        private static void changed(JSONObject b, String k, EditText f, String was) throws org.json.JSONException {
+            String now = f.getText().toString();
+            if (!now.equals(was)) b.put(k, now);
+        }
+
         /** Edit: name, handle, bio and links typed by hand (a link a line: Title https://…). */
         private void edit() {
             JSONObject e = d == null ? null : d.optJSONObject("edit");
@@ -1167,9 +1179,13 @@ final class CollectorCreator {
             Ui.dialog(a).setTitle("Edit " + d.optString("name")).setView(sv)
                     .setPositiveButton("Save", (x, w) -> {
                         JSONObject b = new JSONObject();
+                        // only what was changed: a field an update renewed meanwhile isn't taken for a typed one
                         try {
-                            b.put("id", id).put("name", name.getText().toString()).put("handle", handle.getText().toString())
-                                    .put("description", bio.getText().toString()).put("links", links.getText().toString());
+                            b.put("id", id);
+                            changed(b, "name", name, e.optString("name"));
+                            changed(b, "handle", handle, e.optString("handle"));
+                            changed(b, "description", bio, e.optString("bio"));
+                            changed(b, "links", links, e.optString("links"));
                         } catch (Exception ignored) { }
                         Ui.bg(a, () -> h.call("POST", "/v1/collector/edit", b), r -> { Ui.toast(a, "Saved"); take(r, false); });
                     })

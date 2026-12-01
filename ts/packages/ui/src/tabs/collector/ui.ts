@@ -5,7 +5,8 @@
 // R S A N, ↓ Skip; Approve puts them in the Approved list and Persons › Creators, Neobux in Approved and Persons ›
 // Neobux): each goes on to the next lead of the list the detail was opened from, as a send from its Send message does.
 // ← and → go to the previous / next lead in every list. Pictures and video thumbnails are files the engine cached, decoded here.
-// While a run is going it re-reads every second; otherwise on the tabs' change events.
+// While a run is going it re-reads every second; otherwise on the tabs' change events. While a list is updating only
+// its progress and the leads just updated are read (GET v1/collector/updates), and put into the view it has.
 // Send message is a real send: it only goes out from the dialog's second step ("Send now").
 import * as slint from "slint-ui";
 import { readFileSync, statSync } from "node:fs";
@@ -17,6 +18,7 @@ import { compactCount } from "../../../../../tabs/collector/lib/format.ts";
 import { REACH_KINDS, type ReachKind } from "../../../../../tabs/collector/lib/types.ts";
 import type { DetailView } from "../../../../../tabs/collector/view.ts";
 import type { HistoryDay } from "../../../../../tabs/collector/lib/history.ts";
+import type { UpdateView } from "../../../../../tabs/collector/lib/update.ts";
 
 type Pixels = { width: number; height: number; data: Uint8ClampedArray };
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
@@ -53,6 +55,8 @@ export interface Row {
   platformKey?: string;
   /** Followers (YouTube subscribers count as followers; null unknown). */
   subs?: number | null;
+  /** What Sort goes by while the list is updating: the followers it had, so no card moves meanwhile. */
+  order?: number | null;
   /** The Reach picked in the detail ("" none) and its value. */
   reach?: string;
   reachValue?: string;
@@ -80,7 +84,16 @@ export interface CollectorView {
   unseen?: number;
   /** Every search run by day, newest first. */
   history?: HistoryDay[];
+  /** Each list's update, going or ended, and how far the leads here are (GET updates?since=). */
+  updates?: Partial<Record<string, UpdateView>>;
+  seq?: number;
   creators: Row[];
+}
+/** GET v1/collector/updates?since=: the updates, and the leads updated since. */
+export interface UpdatesNow {
+  seq: number;
+  updates: Partial<Record<string, UpdateView>>;
+  rows: Row[];
 }
 export interface Compose {
   id: string;
@@ -170,13 +183,51 @@ export function sortRows(rows: Row[], mode: string): Row[] {
   const at = new Map(rows.map((r, i) => [r.id, i]));
   const dir = mode === "followers-asc" ? -1 : 1;
   return [...rows].sort((a, b) => {
-    const x = a.subs ?? null;
-    const y = b.subs ?? null;
+    const x = (a.order === undefined ? a.subs : a.order) ?? null;
+    const y = (b.order === undefined ? b.subs : b.order) ?? null;
     if (x === null && y === null) return at.get(a.id)! - at.get(b.id)!;
     if (x === null) return 1;
     if (y === null) return -1;
     return dir * (y - x) || at.get(a.id)! - at.get(b.id)!;
   });
+}
+
+/** Whether any list is updating. */
+export const updatingAny = (v: CollectorView): boolean => Object.values(v.updates ?? {}).some((u) => u?.running);
+
+/** The followers each updated lead had go on ordering it until no list is updating; then the new ones do (pure:
+ *  tested). `held` is kept from one view to the next. */
+export function holdOrder(v: CollectorView, held: Map<string, number | null>): void {
+  if (!updatingAny(v)) held.clear();
+  for (const r of v.creators) {
+    if (held.has(r.id)) r.order = held.get(r.id)!;
+    else delete r.order;
+  }
+}
+
+/** The updates' news into the view: their progress, and the updated leads' cards in their places (pure: tested). */
+export function withUpdates(v: CollectorView, got: UpdatesNow, held: Map<string, number | null>): CollectorView {
+  const rows = new Map(got.rows.map((r) => [r.id, r]));
+  const creators = v.creators.map((c) => {
+    const r = rows.get(c.id);
+    if (r && !held.has(c.id)) held.set(c.id, c.subs ?? null);
+    return r ?? c;
+  });
+  const next = { ...v, updates: got.updates, seq: got.seq, creators };
+  holdOrder(next, held);
+  return next;
+}
+
+/** A card's update mark: "queued", "updating", "updated", "failed" ("" none), and why it failed (pure: tested). */
+export function updateMark(v: CollectorView, page: Page, id: string): { update: string; update_why: string } {
+  const s = v.updates?.[page]?.leads[id] ?? "";
+  return s.startsWith("failed: ") ? { update: "failed", update_why: s.slice("failed: ".length) } : { update: s, update_why: "" };
+}
+
+/** Edit's Save: only what was changed since it opened, so a field an update renewed meanwhile isn't taken for a typed
+ *  one (pure: tested). */
+export function changedFields<T extends Record<string, string>>(was: T, now: T): Partial<T> {
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => was[k] !== v)) as Partial<T>;
 }
 
 /** The Sort button's compact label ("Followers ↓"). */
@@ -363,6 +414,15 @@ class Pictures {
   }
 }
 
+/** Each decoded picture's number: a card is drawn again when its picture is another one. */
+const pxNumbers = new WeakMap<Pixels, number>();
+let pxCount = 0;
+const pxNumber = (px: Pixels | null): number => {
+  if (!px) return 0;
+  if (!pxNumbers.has(px)) pxNumbers.set(px, ++pxCount);
+  return pxNumbers.get(px)!;
+};
+
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const PAGES: { id: Page; label: string }[] = [
   { id: "collector", label: "Collector" },
@@ -407,6 +467,14 @@ export function createCollectorUi(): TabUi {
   let reachErr = "";
   let editOpen = false;
   let editErr = "";
+  /** Edit's fields as they were when it opened. */
+  let editWas = { name: "", handle: "", description: "", links: "" };
+  // Update: the progress read every second while a list is updating
+  let updTimer: ReturnType<typeof setInterval> | null = null;
+  let updReading = false;
+  const heldOrder = new Map<string, number | null>();
+  /** Each lead's picture as last drawn: it stays until its new one is decoded. */
+  const lastPx = new Map<string, Pixels>();
   /** The partnership's popover (its evidence, and setting it by hand) is over the detail. */
   let partOpen = false;
   let partBusy = false;
@@ -439,8 +507,51 @@ export function createCollectorUi(): TabUi {
     return r.body;
   };
 
+  const avatarOf = (id: string, path: string | null): Pixels | null => {
+    const px = pics.get(path);
+    if (px) lastPx.set(id, px);
+    return px ?? (path ? (lastPx.get(id) ?? null) : null);
+  };
+
+  /** Reads the progress every second while a list is updating and the tab is on screen. */
+  const followUpdates = (): void => {
+    const on = !!view && updatingAny(view) && !!ctx?.shown();
+    if (on && !updTimer) updTimer = setInterval(() => void readUpdates(), 1000);
+    if (!on && updTimer) {
+      clearInterval(updTimer);
+      updTimer = null;
+    }
+  };
+
+  const readUpdates = async (): Promise<void> => {
+    const was = view;
+    if (!was || updReading) return;
+    updReading = true;
+    try {
+      const got = (await call("GET", `v1/collector/updates?since=${was.seq ?? 0}`)) as UpdatesNow;
+      // a whole view came meanwhile: it's newer
+      if (view !== was) return;
+      view = withUpdates(was, got, heldOrder);
+      render();
+      followUpdates();
+      if (!updatingAny(view)) void load();
+      // the open lead was updated: its detail in place (what's typed in it, or in Edit, stays)
+      const d = detail;
+      if (detailOpen && d && got.rows.some((r) => r.id === d.id)) {
+        const f = (await call("GET", `v1/collector/creator?id=${encodeURIComponent(d.id)}`)) as DetailView;
+        if (detailOpen && detail?.id === d.id) takeDetail(f, false);
+      }
+    } catch {
+      // the next one
+    } finally {
+      updReading = false;
+    }
+  };
+
   const take = (v: CollectorView): void => {
+    holdOrder(v, heldOrder);
     view = v;
+    followUpdates();
     // A run that ended while this tab is on screen is seen: no count on the tab, here or on the phone.
     if ((v.unseen ?? 0) > 0 && ctx?.shown()) {
       const tabs = Reflect.get(ctx.win, "TabsBus") as { collector_unread: number } | undefined;
@@ -609,6 +720,13 @@ export function createCollectorUi(): TabUi {
       b.contact_kinds = new slint.ArrayModel(CONTACT_KINDS.map((k) => ({ kind: k, label: CONTACT_LABEL[k], color: REACH_META[k].color, on: k === contactKind })));
       sigs.contact_kinds = contactKind;
     }
+    const u = v.updates?.[page];
+    set("u_shown", !!u);
+    set("u_running", !!u?.running);
+    set("u_line", u?.line ?? "");
+    set("u_detail", u?.detail ?? "");
+    set("u_progress", u?.progress ?? 0);
+    set("u_again", u?.again ?? "");
     renderHistory(v);
     const l = leadsOf(v, page, b.filter, historyRun);
     set("rows_head", l.head);
@@ -617,7 +735,8 @@ export function createCollectorUi(): TabUi {
     set("empty_desc", l.emptyDesc);
     sync(
       l.rows.map((x) => {
-        const px = pics.get(x.avatarPath);
+        const px = avatarOf(x.id, x.avatarPath);
+        const mark = updateMark(v, page, x.id);
         const side = page === "sent" ? (x.sentLine ?? "") : page === "approved" ? (x.approvedLine ?? "") : "";
         return {
           id: x.id,
@@ -638,7 +757,8 @@ export function createCollectorUi(): TabUi {
           ...contactLine(x.contacts ?? []),
           partner: x.partner ?? "",
           partner_tone: x.partnerTone ?? "",
-          sig: `${x.partner ?? ""}|${x.partnerTone ?? ""}|${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.approved}|${x.subs ?? ""}|${!!px}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
+          ...mark,
+          sig: `${mark.update}|${mark.update_why}|${x.short}|${x.partner ?? ""}|${x.partnerTone ?? ""}|${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.approved}|${x.subs ?? ""}|${pxNumber(px)}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
         };
       }),
     );
@@ -696,7 +816,7 @@ export function createCollectorUi(): TabUi {
     set("detail_open", detailOpen && !!d);
     set("edit_open", editOpen && !!d);
     if (!b || !d) return;
-    const px = pics.get(d.avatarPath);
+    const px = avatarOf(d.id, d.avatarPath);
     set("d_name", d.name);
     set("d_platform", d.platform.toUpperCase());
     set("d_handle", d.handle);
@@ -935,6 +1055,10 @@ export function createCollectorUi(): TabUi {
         })
         .catch((e: unknown) => ctx?.toast(errText(e)));
     });
+    on("update", () => void post("update", { list: page }));
+    on("update_again", () => void post("update", { list: page, again: true }));
+    on("update_stop", () => void post("update-stop", { list: page }));
+    on("update_dismiss", () => void post("update-dismiss", { list: page }));
     on("open", (url: string) => {
       if (url) ctx?.openExternal(url);
     });
@@ -1182,6 +1306,7 @@ export function createCollectorUi(): TabUi {
       b.e_handle = d.edit.handle;
       b.e_bio = d.edit.bio;
       b.e_links = d.edit.links;
+      editWas = { name: b.e_name, handle: b.e_handle, description: b.e_bio, links: b.e_links };
       editErr = "";
       editOpen = true;
       render();
@@ -1193,7 +1318,7 @@ export function createCollectorUi(): TabUi {
     on("edit_save", () => {
       const d = detail;
       if (!d) return;
-      void call("POST", "v1/collector/edit", { id: d.id, name: b.e_name, handle: b.e_handle, description: b.e_bio, links: b.e_links })
+      void call("POST", "v1/collector/edit", { id: d.id, ...changedFields(editWas, { name: b.e_name, handle: b.e_handle, description: b.e_bio, links: b.e_links }) })
         .then((r) => {
           editOpen = false;
           editErr = "";
@@ -1245,9 +1370,10 @@ export function createCollectorUi(): TabUi {
     },
     shown: (on) => {
       if (on) void load();
-      else if (fast) {
-        clearInterval(fast);
-        fast = null;
+      else {
+        if (fast) clearInterval(fast);
+        if (updTimer) clearInterval(updTimer);
+        fast = updTimer = null;
       }
     },
     // An update's restart (or a crash): the same view, its filter and each view's scroll, an open lead (with the

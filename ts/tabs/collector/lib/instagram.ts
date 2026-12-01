@@ -11,6 +11,7 @@
 import { decodeXmlText, ytParseCount, type Fetch } from "./youtube.ts";
 import type { RecentVideo } from "./types.ts";
 import type { DiscoverOpts, Hit, Profile } from "./tiktok.ts";
+import type { ProfileOpts } from "./social.ts";
 
 export type { DiscoverOpts, Hit, Profile } from "./tiktok.ts";
 
@@ -453,9 +454,10 @@ export class Instagram {
   }
 
   /** With a session: usernameinfo (exact counts, bio, links, email) + the newest posts from the user's feed. Else, or refused: the crawler page. */
-  async profile(username: string): Promise<Profile> {
+  async profile(username: string, o: ProfileOpts = {}): Promise<Profile> {
     const u = bare(username);
     if (!u) throw new Error("not found");
+    if (o.strict) return this.strictProfile(u);
     if (this.auth()) {
       try {
         const r = await this.api(`/api/v1/users/${encodeURIComponent(u)}/usernameinfo/`);
@@ -482,6 +484,24 @@ export class Instagram {
       }
     }
     return this.crawlerProfile(u);
+  }
+
+  /** The session's own read alone (Update's): a refusal of either call throws, no crawler page. */
+  private async strictProfile(u: string): Promise<Profile> {
+    if (!this.auth()) throw new Error("Instagram refused: no session");
+    const r = await this.api(`/api/v1/users/${encodeURIComponent(u)}/usernameinfo/`);
+    if (r.status === 404 && !r.html && isObj(r.json)) throw new Error("not found");
+    if (r.refused) throw new Error(`Instagram refused (HTTP ${r.status})`);
+    const p = igParseProfileJson(r.json);
+    if (!p) throw new Error("could not read Instagram profile data");
+    if (!p.private && p.posts !== 0 && p.platform_id) {
+      const f = await this.api(`/api/v1/feed/user/${encodeURIComponent(p.platform_id)}/?count=12`);
+      if (f.refused) throw new Error(`Instagram refused (HTTP ${f.status})`);
+      const { recent, lastPostAt } = igRecentFromFeed(f.json);
+      p.recent = recent;
+      p.last_post_at = lastPostAt;
+    }
+    return p;
   }
 
   /** Whose session this is; null without one or when Instagram won't say. */

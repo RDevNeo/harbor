@@ -55,8 +55,14 @@ export interface DiscoverOpts {
   maxQueries?: number;
 }
 
+/** `strict`: a refusal anywhere in the read throws ("HTTP 429") instead of being made up for elsewhere (the crawler page,
+ *  a profile without its videos): Update stops at it. */
+export interface ProfileOpts {
+  strict?: boolean;
+}
+
 export interface SocialClient {
-  profile(handle: string): Promise<Profile>;
+  profile(handle: string, o?: ProfileOpts): Promise<Profile>;
   discover(query: string, o: DiscoverOpts): AsyncIterable<Hit[]>;
   /** Where a found video was made (an ISO country, "BR"; null when it doesn't say). A client that has it (TikTok)
    *  keeps only Brazilian creators. */

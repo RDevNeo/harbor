@@ -7,6 +7,8 @@ import sharp from "sharp";
 import { avatarKey } from "../tabs/collector/avatar-key.ts";
 
 export interface FixtureOpts {
+  /** Available's update: going, or ended. */
+  updating?: "going" | "ended";
   /** A run going. */
   running?: boolean;
   /** This many more Available leads (each with a picture and 3 thumbnails the size real ones are: 800px pictures,
@@ -147,13 +149,21 @@ export async function writeCollectorFixture(cdir: string, o: FixtureOpts = {}): 
         : { running: false, label: "YouTube", platform: "youtube", query: "dress to impress", startedAt: now - 3 * day, endedAt: now - 3 * day + 410_000, status: "Done: 5 new leads (no more for this term) · 2 already collected, passed over", found: 5, target: 20, considered: 19, dropped: 9, known: 2, ids, line: "" },
       log: [],
       runs,
+      // (the rig is offline: an update going is shown as it was saved)
+      ...(o.updating ? { updates: { available: fixtureUpdate(creators.filter((c) => !("restricted" in c && c.restricted)).map((c) => `${c.platform}:${c.platform_id}`), o.updating === "going") } } : {}),
     }),
   );
 }
 
+/** An update with every kind of lead: updated, one that failed, and some left. */
+function fixtureUpdate(ids: string[], going: boolean): Record<string, unknown> {
+  const done = Object.fromEntries(ids.slice(0, Math.ceil(ids.length / 2)).map((id, i) => [id, i === 1 ? "Not found" : ""]));
+  return { ids, done, left: going ? {} : { tiktok: "stopped: it refused a read (HTTP 403), resting until tomorrow 14:20" }, startedAt: Date.now() - 60_000, endedAt: going ? 0 : Date.now(), end: going ? "" : "done", resumes: 0 };
+}
+
 if (import.meta.main) {
   const [dir, mode] = process.argv.slice(2);
-  if (!dir) throw new Error("usage: bun ts/rig/collector-fixture.ts <dir> [running]");
-  await writeCollectorFixture(dir, { running: mode === "running" });
+  if (!dir) throw new Error("usage: bun ts/rig/collector-fixture.ts <dir> [running|updating|updated]");
+  await writeCollectorFixture(dir, { running: mode === "running", ...(mode === "updating" ? { updating: "going" as const } : mode === "updated" ? { updating: "ended" as const } : {}) });
   console.log(`collector fixture in ${dir}`);
 }

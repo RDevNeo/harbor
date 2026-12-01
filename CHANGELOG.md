@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Collector: Update.** Available, Approved, Sent and Restricted each have an Update button (left of Copy JSONL; on the
+  phone, in the top bar): it reads all of that page's leads again (name, handle, bio, links, numbers, the 3 newest
+  videos, the picture, found contacts). The platforms go side by side, YouTube 5 leads at a time, TikTok 2, Instagram one
+  with its 2.5 s between calls, shared by the pages, opening details and the background check; a search goes first. A
+  line shows how far it is, by platform, and each card its own state; Stop, Retry failed and Continue. What was typed
+  stays, a failed or empty read wipes nothing, and no lead changes list. A platform that refuses stops alone. After a
+  restart it goes on with the leads left. PC (Linux, macOS and Windows alike) and phone (app code only, no new APK).
 - **One picker of photos and files in all of Hub, Projects' own.** On the phone, a person's chat and a site request
   have Projects' + button and its sheet (Camera, Photos, Files), pick several at once, show them as Projects' tiles
   (✕ on the corner, a veil while one uploads or if it failed, a tap opens the viewer with swipe; a video shows its

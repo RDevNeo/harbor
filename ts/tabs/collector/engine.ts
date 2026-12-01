@@ -13,6 +13,11 @@
 //   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
 //                                     views and dates) from the platform and checking its partnership when that's
 //                                     due: only on opening it, at most once a day
+//   POST v1/collector/update          {list: available|approved|sent|restricted, again?}: that list's leads read again
+//                                     (lib/update.ts; `again`: only those the last update didn't update); the view, 409
+//                                     with why not. POST update-stop {list}; POST update-dismiss {list} (the line of a
+//                                     finished one goes). GET updates?since=<seq>: the updates going and ended, and the
+//                                     leads updated since (cheap, read every second while one goes)
 //   POST v1/collector/reach           {id, kind, value}: the one way to contact them ("" clears it); never auto-found
 //   POST v1/collector/import-crm      {status?: "Has Contact"}: the SpokPay CRM's creators in that status (read-only, lib/crm.ts)
 //                                     into Available, once each (idempotent), then their missing data read one at a time
@@ -58,7 +63,7 @@
 // HUB_COLLECTOR_DIR points it at another folder; HARBOR_OFFLINE=1 / HUB_COLLECTOR_OFFLINE=1 (the screenshot rig) never
 // fetches anything and keeps a saved run's "running" as it was; HUB_COLLECTOR_SEND=fake sends nothing (records it).
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { err, ok, type Call, type Reply } from "../../packages/net/src/index.ts";
 import { sniff } from "../../packages/persons/src/avatars.ts";
@@ -67,12 +72,14 @@ import { personsService } from "../persons/engine.ts";
 import { avatarKey } from "./avatar-key.ts";
 import { bioSourceOf, contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
 import { discordIds, importedUsername, isUserId, knownUsername, shownDiscord, typedDiscord, type DiscordNamesImport, type DiscordNamesRun } from "./lib/discord-names.ts";
-import { enrich, fromText, readLinkPages } from "./lib/enrich.ts";
+import { enrich, fromText, PAGE_DELAY_MS, readLinkPages } from "./lib/enrich.ts";
 import { allKeys, linkedKeys, ownKeys, recordId } from "./lib/identity.ts";
-import { Instagram } from "./lib/instagram.ts";
-import { kindOf, mergeLinks, normalizeUrl, whatsappOf } from "./lib/links.ts";
+import { IG_BACKOFF_MS, Instagram } from "./lib/instagram.ts";
+import { hostOf, kindOf, mergeLinks, normalizeUrl, whatsappOf } from "./lib/links.ts";
 import { CHECK_STALE_DAYS, checkPartnership, keepCheck, PARTNERSHIP_RULES, setManual, type PartnershipCheck } from "./lib/partnerships.ts";
 import { crmCreators, crmRecord } from "./lib/crm.ts";
+import { keepRead } from "./lib/refresh.ts";
+import { clock, ReadGate, UPDATE_LISTS, Updater, updatesView, type ReadOutcome, type UpdateList, type UpdaterDeps } from "./lib/update.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
 import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.ts";
 import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
@@ -98,7 +105,7 @@ const TYPE_TO: Record<SendKind, string> = {
   discord: "Type their Discord username or user ID.",
   instagram: "Type their Instagram handle.",
 };
-import { buildView, creatorDetail, type SessionInfo, type SourceInfo } from "./view.ts";
+import { buildView, creatorDetail, creatorRow, type SessionInfo, type SourceInfo } from "./view.ts";
 
 const LOG_KEEP = 400;
 const DAY = 86_400_000;
@@ -108,6 +115,9 @@ const CHECK_START_MS = 60_000;
 const CHECK_PAUSE_MS = 4_000;
 const BAD_READS_MAX = 3;
 const REST_MAX = 3;
+/** An update goes on this long after Hub's start (the window first); its leads are saved this often. */
+const RESUME_MS = 5_000;
+const UPDATE_SAVE_MS = 5_000;
 
 /** Whether a lead's partnership is to be checked when its detail opens: never (fully) checked or an old check, not set
  *  by hand, and not tried in the last day. */
@@ -120,6 +130,23 @@ export function checkDue(c: CreatorRecord, now = Date.now()): boolean {
 const AVATAR_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+/** A read of a lead's profile: what it gave (null: the profile itself couldn't be read, `error` says why), the words
+ *  the partnership check reads, and, for Update, the videos when only they were read, and what the read is worth. */
+interface ProfileRead {
+  fresh: Partial<CreatorRecord> | null;
+  seen: SeenText;
+  error: string;
+  videos?: RecentVideo[];
+  /** The platform's own id of who was read ("" it didn't say). */
+  id: string;
+  private: boolean;
+  /** The page had the account in it. */
+  named: boolean;
+  /** Why the videos weren't read when the profile was (YouTube's feed). */
+  feedError?: string;
+  videosRead: boolean;
+  email: string | null;
+}
 type InstagramClient = SocialClient & { whoami(): Promise<{ username: string } | null> };
 
 interface Sessions {
@@ -141,6 +168,15 @@ export interface CollectorDeps {
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** A lead's pictures: its own and its videos'. */
+const picsOf = (c: CreatorRecord): string[] => [c.avatar_url, ...(c.recent_videos ?? []).map((v) => v.thumbnail_url)].filter((u): u is string => !!u);
+
+/** An error without the platform's name in front (the line it goes in has it). */
+const bare = (error: string): string => error.replace(/^(YouTube|TikTok|Instagram) /, "");
+
+/** Why a read failed, short (a card says it). */
+const readError = (error: string): string => (/timed? ?out|abort/i.test(error) ? "Timed out" : error.replace(/^could not /i, "Couldn't ").slice(0, 80));
 
 export class Collector {
   data: CollectorData = defaultData();
@@ -164,6 +200,17 @@ export class Collector {
   private personsKeys = new Set<string>();
   private yt: CollectorDeps["youtube"] | null = null;
   private tt: SocialClient | null = null;
+  /** Every profile read but a run's own goes through it. */
+  private readonly gate: ReadGate;
+  readonly updates: Updater;
+  /** When each lead was last updated (a count going up, also through restarts): GET updates?since= gives the newer ones. */
+  private readonly marks = new Map<string, number>();
+  private seq = Date.now();
+  /** Instagram asked to slow down: an update waits for it once, until then nothing of Collector's is asked there. */
+  private igWaitUntil = 0;
+  private igWaited = false;
+  /** Pictures a lead no longer has: deleted once that's saved. */
+  private readonly oldPics = new Set<string>();
   /** How many creators the list had when the run started (the target counts new ones). */
   private runBefore = 0;
 
@@ -171,6 +218,23 @@ export class Collector {
     readonly dir: string,
     private readonly o: CollectorDeps,
   ) {
+    this.gate = new ReadGate((ms) => (this.o.sleep ?? Bun.sleep)(ms));
+    this.updates = new Updater({
+      jobs: () => (this.data.updates ??= {}),
+      exists: (id) => !!this.find(id),
+      closed: (p) => this.closedTo(p),
+      hold: this.runFirst,
+      read: (id, wanted) => this.updateLead(id, wanted),
+      moved: (ended) => {
+        // each lead done is only saved now and then; a start or an end is told to the PC and the phones
+        this.rev++;
+        this.save(ended ? undefined : UPDATE_SAVE_MS);
+        if (ended) {
+          this.addLog(ended, "ok");
+          this.o.changed();
+        }
+      },
+    });
     this.file = join(dir, "state.json");
     this.avatars = join(dir, "avatars");
     try {
@@ -242,13 +306,20 @@ export class Collector {
     this.o.changed();
   }
 
-  private save(): void {
-    if (this.saveTimer) return;
+  private save(ms = 400): void {
+    const at = Date.now() + ms;
+    if (this.saveTimer) {
+      if (at >= this.saveAt) return;
+      clearTimeout(this.saveTimer);
+    }
+    this.saveAt = at;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       void this.flush();
-    }, 400);
+    }, ms);
   }
+  private saveAt = 0;
+  private writing: Promise<unknown> = Promise.resolve();
 
   /** Whether it's on disk. */
   async flush(): Promise<boolean> {
@@ -256,11 +327,20 @@ export class Collector {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    // one write at a time (they share the temporary file)
+    const w = this.writing.then(() => this.writeState());
+    this.writing = w;
+    return w;
+  }
+
+  private async writeState(): Promise<boolean> {
     this.data.seen = [...this.seen];
+    const old = [...this.oldPics];
     const tmp = `${this.file}.${process.pid}.tmp`;
     try {
       await writeFile(tmp, JSON.stringify(this.data), { mode: 0o600 });
       await rename(tmp, this.file);
+      await this.dropPics(old);
       return true;
     } catch (e) {
       this.o.log(`collector: couldn't save: ${errText(e)}`);
@@ -279,10 +359,14 @@ export class Collector {
     }
   }
 
-  private logLine(text: string, tone = "info"): void {
+  private addLog(text: string, tone = "info"): void {
     const l: LogLine = { at: Date.now(), text, tone };
     this.data.log.push(l);
     if (this.data.log.length > LOG_KEEP) this.data.log.splice(0, this.data.log.length - LOG_KEEP);
+  }
+
+  private logLine(text: string, tone = "info"): void {
+    this.addLog(text, tone);
     if (this.data.run?.running) this.data.run.line = text;
     this.touch();
   }
@@ -328,7 +412,17 @@ export class Collector {
 
   view(): unknown {
     const canSend = this.o.persons.channels().some((c) => c.connected);
-    return buildView(this.data, this.rev, { sources: this.sources(), sessions: this.sessionInfo(), canSend }, (url) => this.avatarPath(url));
+    return buildView(this.data, this.rev, { sources: this.sources(), sessions: this.sessionInfo(), canSend, updates: this.updatesNow(), seq: this.seq }, (url) => this.avatarPath(url));
+  }
+
+  private updatesNow(): ReturnType<typeof updatesView> {
+    return updatesView(this.data.updates ?? {}, this.updates, this.runFirst);
+  }
+
+  /** The updates, and the leads updated since `seq` (a view's, or the last answer's). */
+  updated(since: number): unknown {
+    const rows = Number.isFinite(since) ? this.data.creators.filter((c) => (this.marks.get(recordId(c)) ?? 0) > since).map((c) => creatorRow(c, (url) => this.avatarPath(url))) : [];
+    return { rev: this.rev, seq: this.seq, updates: this.updatesNow(), rows };
   }
 
   detail(id: string): unknown | null {
@@ -355,7 +449,7 @@ export class Collector {
     const c = this.find(id);
     if (!c || this.o.offline || this.filling.has(id)) return false;
     if (this.running && this.data.run?.platform === c.platform) return false;
-    if (c.platform === "instagram" && !this.sessions.instagram) return false;
+    if (c.platform === "instagram" && (!this.sessions.instagram || Date.now() < this.igWaitUntil)) return false;
     const fill = Collector.missing(c) && !(c.filled_at && Date.now() - Date.parse(c.filled_at) < DAY);
     // No check (its link pages neither) while the platform is left alone; a fill of what's missing stays as it was.
     // Instagram is only ever read to fill what's missing (the check then reads what that gave): no request for a check.
@@ -366,15 +460,18 @@ export class Collector {
   }
 
   /** One read of a lead's profile: what fill fills (null: the profile couldn't be read, `error` says why) and the words
-   *  the partnership check reads. Throws when nothing could be read, or the platform refused (nothing more is asked). */
-  private async readProfile(c: CreatorRecord): Promise<{ fresh: Partial<CreatorRecord> | null; seen: SeenText; error: string }> {
+   *  the partnership check reads. Throws when nothing could be read, or the platform refused (nothing more is asked;
+   *  `strict`: whichever of its requests was refused). */
+  private async readProfile(c: CreatorRecord, strict = false): Promise<ProfileRead> {
     if (c.platform === "youtube") {
       const yt = this.youtube();
       let f: Awaited<ReturnType<typeof yt.feed>> | null = null;
+      let feedError = "";
       try {
         f = await yt.feed(c.platform_id);
       } catch (e) {
-        if (isBlocked(errText(e))) throw e;
+        feedError = errText(e);
+        if (isBlocked(feedError)) throw e;
       }
       const texts = f?.texts ?? null;
       let d: Awaited<ReturnType<typeof yt.about>>;
@@ -382,7 +479,7 @@ export class Collector {
         d = await yt.about(c.platform_id);
       } catch (e) {
         if (!texts || isBlocked(errText(e))) throw e;
-        return { fresh: null, seen: { texts, linksRead: false }, error: errText(e) };
+        return { fresh: null, seen: { texts, linksRead: false }, error: errText(e), videos: f?.videos ?? [], id: c.platform_id, private: false, named: false, videosRead: true, email: null };
       }
       return {
         fresh: {
@@ -394,14 +491,23 @@ export class Collector {
           view_count: d.views,
           description: d.description || null,
           links: d.links,
-          ...(f?.videos.length ? { recent_videos: f.videos } : {}),
+          profile_url: d.profileUrl,
+          country: d.country,
+          ...(f?.videos.length ? { recent_videos: f.videos, last_upload_at: f.videos[0]!.published_at } : {}),
         },
         seen: { texts, linksRead: true },
         error: "",
+        feedError,
+        id: c.platform_id,
+        private: false,
+        named: !!d.name,
+        videosRead: !!f,
+        email: null,
       };
     }
     const client = c.platform === "tiktok" ? this.tiktok() : this.instagram();
-    const p = await client.profile((c.handle ?? "").replace(/^@/, "") || c.platform_id);
+    const p = await client.profile((c.handle ?? "").replace(/^@/, "") || c.platform_id, { strict });
+    const seen = seenOf(p);
     return {
       fresh: {
         name: p.name || c.name,
@@ -412,10 +518,19 @@ export class Collector {
         view_count: p.platform === "tiktok" ? p.likes : null,
         description: p.bio,
         links: p.links.map((l) => ({ label: l.label, url: l.url })),
+        profile_url: p.profile_url || null,
+        country: p.country,
+        last_upload_at: p.last_post_at ?? p.recent[0]?.published_at ?? null,
         ...(p.recent.length ? { recent_videos: p.recent } : {}),
       },
-      seen: seenOf(p),
+      seen,
       error: "",
+      id: p.platform_id,
+      private: p.private,
+      named: true,
+      // TikTok's videos come from its embed page; Instagram's strict read has them or throws
+      videosRead: p.platform === "instagram" || !!p.texts || p.recent.length > 0 || p.posts === 0,
+      email: p.email,
     };
   }
 
@@ -430,15 +545,20 @@ export class Collector {
     const stopped = (): boolean => this.disposing || (o.stopped?.() ?? false);
     this.filling.add(id);
     try {
-      let got: Awaited<ReturnType<Collector["readProfile"]>> | null = null;
+      let got: ProfileRead | null = null;
       let error = "";
+      let away = false;
       try {
-        got = await this.readProfile(c);
-        error = got.error;
+        got = await this.gate.through(c.platform as CreatorPlatform, o.fill, async () => {
+          // (a search may have begun while it waited for its turn)
+          away = stopped() || this.runFirst(c.platform as CreatorPlatform) !== null;
+          return away ? null : await this.readProfile(c);
+        });
+        error = got?.error ?? "";
       } catch (e) {
         error = errText(e);
       }
-      if (stopped()) return "stopped";
+      if (away || stopped()) return "stopped";
       if (o.fill) this.keepFill(id, got?.fresh ?? null, error);
       const blocked = !got && isBlocked(error);
       if (blocked && c.platform !== "instagram") this.restPlatform(c.platform as CreatorPlatform, error);
@@ -489,6 +609,181 @@ export class Collector {
     }
     this.avatarPath(cur.avatar_url);
     refreshContacts(cur, { keepOld: true });
+  }
+
+  // ---------- Update ----------
+
+  /** The search on this platform, which goes before an update's reads there. */
+  private readonly runFirst: UpdaterDeps["hold"] = (p) => (this.running && this.data.run?.platform === p ? { why: "waiting for the search", over: this.running } : null);
+
+  /** Why an update can't read a platform now ("" it can): the rest after a refusal is kept, as a check keeps it. */
+  private closedTo(p: CreatorPlatform): string {
+    if (p === "instagram" && !this.sessions.instagram) return "needs your session (Collector › Instagram)";
+    return this.resting(p) ? this.restText(p) : "";
+  }
+
+  private restText(p: CreatorPlatform): string {
+    const until = Date.parse(this.data.partnershipSweep?.rest?.[p]?.until ?? "");
+    const tomorrow = new Date(until).getDate() !== new Date().getDate();
+    return `resting until ${tomorrow ? "tomorrow " : ""}${clock(until)}`;
+  }
+
+  /** Reads a list's leads again (all of them, whatever the filter shows); why not, else null. */
+  startUpdate(list: UpdateList, again = false): string | null {
+    if (this.o.offline) return "Collector is offline here.";
+    if (this.disposing) return "Hub is closing.";
+    if (!this.updates.active() && Date.now() >= this.igWaitUntil) this.igWaited = false;
+    const ids = this.data.creators.filter((c) => listOf(c) === list && PLATFORMS.includes(c.platform as CreatorPlatform)).map(recordId);
+    const why = this.updates.start(list, ids.reverse(), again);
+    if (!why) this.touch();
+    return why;
+  }
+
+  /** After Hub's start: the updates it cut go on with the leads left. */
+  resumeUpdates(): void {
+    this.updates.resume();
+    if (this.updates.active()) this.touch();
+  }
+
+  /** Stops a list's update, or (`stop` false) takes a finished one's line away. */
+  endUpdate(list: UpdateList, stop: boolean): null {
+    if (stop) this.updates.stop(list);
+    else this.updates.dismiss(list);
+    this.touch();
+    return null;
+  }
+
+  /** Link pages and sites: one page of a host at a time, a breath after each, however many leads are being updated. */
+  private readonly hostTurn = new Map<string, Promise<unknown>>();
+  private readonly pageFetch: Fetch = (url, init) => {
+    const host = hostOf(url) ?? url;
+    const got = (this.hostTurn.get(host) ?? Promise.resolve()).then(() => (this.o.fetch ?? fetch)(url, { ...init, signal: AbortSignal.timeout(15_000) }));
+    const turn = got.then(() => {}, () => {}).then(() => (this.o.sleep ?? Bun.sleep)(PAGE_DELAY_MS));
+    this.hostTurn.set(host, turn);
+    void turn.then(() => {
+      if (this.hostTurn.get(host) === turn) this.hostTurn.delete(host);
+    });
+    return got;
+  };
+
+  /**
+   * One lead read again: its profile and newest videos, its link pages (its own site too while no email is known), its
+   * pictures; then kept in the lead as it is by then (lib/refresh.ts), which may have been approved, sent to, edited or
+   * removed meanwhile. A dead, private or different account changes nothing. The partnership stays as it is: its own
+   * checks see the new videos when they're due.
+   */
+  private async updateLead(id: string, wanted: () => boolean): Promise<ReadOutcome> {
+    // an opening detail or a check is reading it: after that
+    while (this.filling.has(id) && wanted()) await Bun.sleep(100);
+    const start = this.find(id);
+    if (!start || !wanted()) return { r: "dropped" };
+    const platform = start.platform as CreatorPlatform;
+    this.filling.add(id);
+    try {
+      const got = await this.gate.through(platform, false, async (): Promise<ProfileRead | ReadOutcome> => {
+        for (;;) {
+          if (platform === "instagram" && Date.now() < this.igWaitUntil) {
+            this.updates.notes.instagram = "asked to slow down: waiting up to 60 s";
+            for (let left = this.igWaitUntil - Date.now(); left > 0 && wanted(); left -= 500) await (this.o.sleep ?? Bun.sleep)(Math.min(500, left));
+            delete this.updates.notes.instagram;
+          }
+          const c = this.find(id);
+          if (!c || !wanted()) return { r: "dropped" };
+          if (this.runFirst(platform)) return { r: "held" };
+          // refused to another reader, or signed out, while it waited for its turn
+          const closed = this.closedTo(platform);
+          if (closed) return { r: "refused", why: closed };
+          try {
+            return await this.readProfile(c, true);
+          } catch (e) {
+            const error = errText(e);
+            if (/not found|HTTP 404|HTTP 410/i.test(error)) return { r: "failed", why: "Not found", answered: true };
+            if (!isBlocked(error)) return { r: "failed", why: readError(error) };
+            if (platform !== "instagram") {
+              this.restPlatform(platform, error);
+              return { r: "refused", why: `stopped: it refused a read (${bare(error)}), ${this.restText(platform)}` };
+            }
+            // Instagram's "slow down" is waited out once
+            if (!/\b429\b/.test(error) || this.igWaited) return { r: "refused", why: `stopped: ${bare(error)}` };
+            this.igWaited = true;
+            this.igWaitUntil = Date.now() + IG_BACKOFF_MS;
+          }
+        }
+      });
+      if ("r" in got) return got;
+      if (!wanted()) return { r: "dropped" };
+      if (got.private) return { r: "failed", why: "Private", answered: true };
+      if (!got.named && got.fresh) return /HTTP 404|HTTP 410/.test(got.feedError ?? "") ? { r: "failed", why: "Not found", answered: true } : { r: "failed", why: "Couldn't be read" };
+      const numeric = /^\d+$/;
+      if (numeric.test(got.id) && numeric.test(start.platform_id) && got.id !== start.platform_id) return { r: "failed", why: "Their handle is another account now", answered: true };
+      const fresh: Partial<CreatorRecord> = got.fresh ?? { recent_videos: got.videos ?? [], last_upload_at: got.videos?.[0]?.published_at ?? null };
+      let found: CreatorRecord | null = null;
+      if (got.fresh) {
+        // only what's published now: what's kept (and typed) comes in when it's kept
+        const source = bioSourceOf(platform);
+        const own: CreatorRecord = { ...start, ...got.fresh, links: got.fresh.links ?? [], email: got.email, email_source: got.email ? `${PLATFORM_LABEL[platform]} contact` : null, email_manual: false, whatsapp: null, whatsapp_manual: false, contacts: [] };
+        found = await this.enrichRec(own, source, got.seen, () => !wanted(), { fetch: this.pageFetch, refused: this.refusedHosts, sites: !start.email });
+      }
+      // The pictures first, so a picture that can't be had never takes the place of one that's here.
+      const pics = new Map<string, boolean | "same">();
+      const avatar = fresh.avatar_url ?? "";
+      if (avatar && wanted()) pics.set(avatar, await this.fetchPic(avatar, { compare: true }));
+      for (const v of fresh.recent_videos ?? []) {
+        const u = v.thumbnail_url;
+        if (u && !pics.has(u) && wanted()) pics.set(u, this.have.has(this.picFile(u)) || existsSync(this.picFile(u)) || (await this.fetchPic(u)));
+      }
+      const cur = this.find(id);
+      if (!cur || !wanted()) return { r: "dropped" };
+      this.keepUpdate(cur, fresh, found, pics);
+      if (!got.fresh) return { r: "failed", why: "Only its videos were read" };
+      return got.videosRead ? { r: "ok" } : { r: "failed", why: "Its videos couldn't be read (the rest is updated)", answered: true };
+    } finally {
+      this.filling.delete(id);
+    }
+  }
+
+  private keepUpdate(cur: CreatorRecord, fresh: Partial<CreatorRecord>, found: CreatorRecord | null, pics: Map<string, boolean | "same">): void {
+    // Who they were (an old handle, an old email) stays known: never collected again as that either.
+    for (const k of allKeys(cur)) this.seen.add(k);
+    const before = picsOf(cur);
+    const cached = (url: string | null | undefined): boolean => !!url && (this.have.has(this.picFile(url)) || existsSync(this.picFile(url)));
+    const videos = (fresh.recent_videos ?? []).map((v) => {
+      const old = cur.recent_videos?.find((x) => x.video_id === v.video_id)?.thumbnail_url ?? null;
+      return v.thumbnail_url && !pics.get(v.thumbnail_url) && cached(old) ? { ...v, thumbnail_url: old } : v;
+    });
+    keepRead(cur, { ...fresh, recent_videos: videos }, found);
+    const url = fresh.avatar_url;
+    if (url) {
+      const got = pics.get(url);
+      if (url === cur.avatar_url) {
+        if (got === true) cur.avatar_rev = Date.now();
+      } else if (got || !cached(cur.avatar_url)) {
+        cur.avatar_url = url;
+        delete cur.avatar_rev;
+      }
+    }
+    for (const k of allKeys(cur)) this.seen.add(k);
+    const at = new Date().toISOString();
+    cur.updated_at = at;
+    cur.filled_at = at;
+    for (const u of before) if (!picsOf(cur).includes(u)) this.oldPics.add(u);
+    this.marks.set(recordId(cur), ++this.seq);
+  }
+
+  private picFile(url: string): string {
+    return join(this.avatars, `${avatarKey(url)}.img`);
+  }
+
+  /** Deletes the pictures no lead has any more. */
+  private async dropPics(urls: string[]): Promise<void> {
+    if (!urls.length) return;
+    const used = new Set(this.data.creators.flatMap(picsOf));
+    for (const u of urls) {
+      this.oldPics.delete(u);
+      if (used.has(u)) continue;
+      this.have.delete(this.picFile(u));
+      await unlink(this.picFile(u)).catch(() => {});
+    }
   }
 
   // ---------- partnerships ----------
@@ -552,7 +847,7 @@ export class Collector {
 
   /** One lead at a time, a pause between each; out of a run's way (its end calls this again). */
   private async sweepLeads(): Promise<void> {
-    const away = (): boolean => this.disposing || this.running !== null;
+    const away = (): boolean => this.disposing || this.running !== null || this.updates.active();
     const pause = async (ms: number): Promise<void> => {
       for (let left = ms; left > 0 && !this.disposing; left -= 500) await (this.o.sleep ?? Bun.sleep)(Math.min(500, left));
     };
@@ -561,9 +856,9 @@ export class Collector {
     let read = 0;
     for (;;) {
       if (this.disposing) return;
-      // a run, an import's reads or an opening detail goes first
-      if (this.running || this.importing || this.filling.size) {
-        await (this.running ?? this.importing ?? pause(1000));
+      // a run, an update, an import's reads or an opening detail goes first
+      if (this.running || this.updates.active() || this.importing || this.filling.size) {
+        await (this.running ?? (this.updates.active() ? this.updates.settled() : (this.importing ?? pause(1000))));
         continue;
       }
       const c = this.nextToCheck();
@@ -632,14 +927,16 @@ export class Collector {
     return null;
   }
 
-  /** One picture into the cache; true when it was stored. */
-  private async fetchPic(url: string): Promise<boolean> {
+  /** One picture into the cache; true when it was stored (`compare`: "same" when the one there is that one). */
+  private async fetchPic(url: string, o: { compare?: boolean } = {}): Promise<boolean | "same"> {
     try {
       const r = await (this.o.fetch ?? fetch)(url, { headers: { "User-Agent": AVATAR_UA }, signal: AbortSignal.timeout(15_000) });
       if (!r.ok) return false;
       const b = new Uint8Array(await r.arrayBuffer());
-      if (b.length === 0 || b.length >= 4_000_000) return false;
+      // ('<' and '{': a page or an error in a picture's place)
+      if (b.length === 0 || b.length >= 4_000_000 || b[0] === 0x3c || b[0] === 0x7b) return false;
       const f = join(this.avatars, `${avatarKey(url)}.img`);
+      if (o.compare && existsSync(f) && Buffer.from(b).equals(readFileSync(f))) return "same";
       const tmp = `${f}.${Math.random().toString(36).slice(2)}.tmp`;
       writeFileSync(tmp, b);
       renameSync(tmp, f);
@@ -743,13 +1040,13 @@ export class Collector {
   }
 
   /** Links (bio, link-in-bio pages), the email and its source, a WhatsApp number. A typed email stays. */
-  private async enrichRec(rec: CreatorRecord, bioSource: string, seen: SeenText, stopped: () => boolean): Promise<CreatorRecord> {
+  private async enrichRec(rec: CreatorRecord, bioSource: string, seen: SeenText, stopped: () => boolean, how: Partial<Parameters<typeof enrich>[0]> = {}): Promise<CreatorRecord> {
     if (this.o.offline) return rec;
     const sleep = async (ms: number): Promise<void> => {
       for (let left = ms; left > 0 && !stopped(); left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
     };
     const platformEmail = rec.email && !rec.email_manual ? { email: rec.email, source: rec.email_source ?? `${bioSource}` } : null;
-    const e = await enrich({ fetch: this.o.fetch ?? fetch, sleep, stopped }, { links: rec.links, bio: rec.description, bioSource });
+    const e = await enrich({ fetch: this.o.fetch ?? fetch, sleep, stopped, ...how }, { links: rec.links, bio: rec.description, bioSource });
     const out: CreatorRecord = { ...rec, links: e.links, whatsapp: rec.whatsapp_manual ? (rec.whatsapp ?? null) : (whatsappOf(e.links.map((l) => l.url), rec.description ?? "") ?? rec.whatsapp ?? null) };
     if (!rec.email_manual) {
       const found = platformEmail ?? e.email;
@@ -822,6 +1119,8 @@ export class Collector {
     let failed = "";
     this.running = (async () => {
       try {
+        // what's being read there now (an update's last reads) ends first; a wait Instagram asked for, too
+        while (!this.stopFlag && (this.gate.busy(platform) || (platform === "instagram" && Date.now() < this.igWaitUntil))) await Bun.sleep(50);
         await job();
       } catch (e) {
         failed = errText(e);
@@ -1414,6 +1713,7 @@ export class Collector {
   }
 
   dispose(): void {
+    this.updates.dispose();
     this.disposing = true;
     this.stopFlag = true;
   }
@@ -1521,6 +1821,18 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       if (why) return err(400, why);
       return ok(c.view() as never);
     }
+    case "POST update":
+    case "POST update-stop":
+    case "POST update-dismiss": {
+      const b = bodyOf(call);
+      const list = UPDATE_LISTS.find((l) => l === b.list);
+      if (!list) return err(400, "Pick Available, Approved, Sent or Restricted.");
+      const why = at === "POST update" ? c.startUpdate(list, b.again === true) : c.endUpdate(list, at === "POST update-stop");
+      if (why) return err(409, why);
+      return ok(c.view() as never);
+    }
+    case "GET updates":
+      return ok(c.updated(Number(queryOf(call, "since") || NaN)) as never);
     case "POST reach": {
       const b = bodyOf(call);
       const why = c.setReach(String(b.id ?? ""), String(b.kind ?? ""), String(b.value ?? ""));
@@ -1557,9 +1869,11 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     }
     case "GET avatar": {
       const id = queryOf(call, "id");
-      if (!/^[0-9a-f]{20}$/.test(id)) return err(400, "bad id");
+      // (a picture replaced at its address has when after its key: the phone keeps pictures by id)
+      const key = id.match(/^([0-9a-f]{20})(?:-[0-9a-z]+)?$/)?.[1];
+      if (!key) return err(400, "bad id");
       try {
-        const bytes = await readFile(join(c.avatars, `${id}.img`));
+        const bytes = await readFile(join(c.avatars, `${key}.img`));
         return ok({ type: sniff(bytes), data: bytes.toString("base64") });
       } catch {
         return err(404, "no picture");
@@ -1614,7 +1928,11 @@ export const collectorEngine: TabEngine = {
     const persons = ctx.env.HUB_COLLECTOR_SEND === "fake" ? fakePersons() : livePersons(personsService);
     collector = new Collector(dir, { offline, changed: () => ctx.changed(), log: (l) => ctx.log(l), notify: (key, title, body) => ctx.notify?.(key, title, body), persons });
     const c = collector;
-    if (!offline) setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
+    if (!offline) {
+      setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
+      // an update cut by the restart goes on
+      setTimeout(() => c.resumeUpdates(), RESUME_MS);
+    }
   },
   async route(call: Call): Promise<Reply | null> {
     if (call.path[0] !== "v1" || call.path[1] !== "collector") return null;

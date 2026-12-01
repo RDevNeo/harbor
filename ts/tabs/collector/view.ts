@@ -8,6 +8,7 @@ import { compactCount, dayAgo } from "./lib/format.ts";
 import { historyView } from "./lib/history.ts";
 import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
 import { brandOf, linkTitle, linksText, REACH_META, reachDrafts, reachHref, reachStart } from "./lib/reach.ts";
+import type { UpdateList, UpdateView } from "./lib/update.ts";
 import { GAP_CHOICES, listOf, PLATFORM_LABEL, APPROVE_PLACE, type ApproveTo, type SortMode, type CollectorData, type CreatorPlatform, type CreatorRecord, type ReachKind } from "./lib/types.ts";
 
 export { compactCount as compact } from "./lib/format.ts";
@@ -103,6 +104,10 @@ export interface ContactView {
 
 const ROWS_MAX = 2000;
 
+/** The phone's id for a lead's picture: another one when Update replaced it at its address (phones keep them by id). */
+const avatarId = (c: CreatorRecord): string | null => (c.avatar_url ? `${avatarKey(c.avatar_url)}${c.avatar_rev ? `-${c.avatar_rev.toString(36)}` : ""}` : null);
+
+
 /** Sent's line: the channel a message went on. */
 const SENT_VIA: Record<string, string> = { gmail: "Email", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram" };
 
@@ -133,7 +138,7 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     url,
     short: url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
     avatarPath: pic(c.avatar_url),
-    avatarId: c.avatar_url ? avatarKey(c.avatar_url) : null,
+    avatarId: avatarId(c),
     email: c.email ?? "",
     emailSource: c.email ? (c.email_manual ? "typed" : (c.email_source ?? "")) : "",
     videos: (c.recent_videos ?? []).slice(0, 3).map((v) => ({
@@ -282,6 +287,9 @@ export interface ViewExtras {
   sessions: SessionInfo[];
   /** Persons › Creators can send (a signed-in Gmail or WhatsApp there). */
   canSend: boolean;
+  /** Each list's update, going or ended, and how far the leads here are (GET updates?since=). */
+  updates: Partial<Record<UpdateList, UpdateView>>;
+  seq: number;
 }
 
 export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (url: string | null) => string | null, now = Date.now()): unknown {
@@ -299,6 +307,8 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
     sources: x.sources,
     sessions: x.sessions,
     canSend: x.canSend,
+    updates: x.updates,
+    seq: x.seq,
     gaps: GAP_CHOICES,
     run: run
       ? {

@@ -42,6 +42,8 @@ export interface EnrichCtx {
   log?(text: string): void;
   /** Hosts that refused a page (429, 403): their pages are left alone (the partnership check keeps these). */
   refused?: Set<string>;
+  /** False: their own site isn't opened for an email (Update, when one is known). */
+  sites?: boolean;
 }
 
 /** A page's HTML (a browser's UA, English then Portuguese), or null when it doesn't answer one. */
@@ -163,7 +165,7 @@ export async function enrich(c: EnrichCtx, input: { links: CreatorLink[]; bio: s
   const read = await readLinkPages(c, links, (html, src) => addEmails(extractEmails(html), src));
   links = read.links;
 
-  if (!emails.length) {
+  if (!emails.length && c.sites !== false) {
     // Never a referral (a visit could count as a click of theirs).
     const sites = links.filter((l) => kindOf(l.url) === "website" && !NOT_THEIR_SITE.test(hostOf(l.url) ?? "") && !referralLink(l.url, l.label)).slice(0, SITES_MAX);
     for (const l of sites) {

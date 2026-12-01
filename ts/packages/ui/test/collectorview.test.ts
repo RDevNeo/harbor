@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, contactLine, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, approveTarget, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, approveTarget, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -35,6 +35,39 @@ const hist = (): NonNullable<CollectorView["history"]> => [
   },
   { key: "2026-11-26", label: "Yesterday", runs: [{ id: "run-0", time: "10:16", query: "old", platform: "TikTok", platformKey: "tiktok", line: "1 new lead", note: "", tone: "done", running: false, ids: ["gone"], found: 1 }] },
 ];
+
+describe("collector updates in the window", () => {
+  const upd = (over = {}) => ({ running: true, progress: 0.5, line: "Updating 1 of 2", detail: "YouTube 1/2", again: "", leads: { a: "updated", b: "queued" } as Record<string, string>, ...over });
+
+  it("puts the updated leads' cards in their places; none moves until the update ends", () => {
+    const held = new Map<string, number | null>();
+    const v = view({ creators: [row("a", { subs: 5 }), row("b", { subs: 9 }), row("c", { subs: null })], updates: { available: upd() }, seq: 1 });
+    const ids = (x: CollectorView): string[] => leadsOf(x, "available", "").rows.map((r) => r.id);
+    expect(ids(v)).toEqual(["b", "a", "c"]);
+    const next = withUpdates(v, { seq: 7, updates: { available: upd() }, rows: [row("a", { subs: 100, name: "New A" }), row("c", { subs: 50 }), row("gone", { subs: 1 })] }, held);
+    expect([next.seq, next.creators.map((r) => [r.id, r.name, r.subs])]).toEqual([7, [["a", "New A", 100], ["b", "b", 9], ["c", "c", 50]]]);
+    expect(ids(next)).toEqual(["b", "a", "c"]);
+    // a whole view in the middle of it (an approval) keeps the order too
+    const whole = view({ creators: [row("a", { subs: 100 }), row("b", { subs: 9 }), row("c", { subs: 50 })], updates: { sent: upd() } });
+    holdOrder(whole, held);
+    expect([updatingAny(whole), ids(whole)]).toEqual([true, ["b", "a", "c"]]);
+    const ended = withUpdates(whole, { seq: 8, updates: { sent: upd({ running: false }) }, rows: [] }, held);
+    expect([updatingAny(ended), ids(ended), held.size]).toEqual([false, ["a", "c", "b"], 0]);
+  });
+
+  it("marks a card only with its own page's update, with why it failed", () => {
+    const v = view({ updates: { approved: upd({ leads: { a: "failed: Not found", b: "updating" } }) } });
+    expect(updateMark(v, "approved", "a")).toEqual({ update: "failed", update_why: "Not found" });
+    expect(updateMark(v, "approved", "b")).toEqual({ update: "updating", update_why: "" });
+    expect([updateMark(v, "available", "a").update, updateMark(v, "approved", "z").update, updateMark(view(), "sent", "a").update]).toEqual(["", "", ""]);
+  });
+
+  it("Edit saves only what was changed", () => {
+    const was = { name: "A", handle: "@a", description: "bio", links: "" };
+    expect(changedFields(was, { ...was })).toEqual({});
+    expect(changedFields(was, { ...was, description: "" })).toEqual({ description: "" });
+  });
+});
 
 describe("collector history", () => {
   it("lays History out as the timeline: each day's head, its runs, no line under a day's last dot", () => {

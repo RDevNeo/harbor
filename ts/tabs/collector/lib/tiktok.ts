@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { normalizeUrl } from "./links.ts";
 import type { VideoText } from "./partnerships.ts";
+import { isBlocked, type ProfileOpts } from "./social.ts";
 import type { RecentVideo } from "./types.ts";
 import type { Fetch } from "./youtube.ts";
 
@@ -520,9 +521,10 @@ export class TikTok {
   }
 
   /** The newest videos (embed page); null when the embed can't be read. */
-  async embed(handle: string): Promise<TtEmbed | null> {
+  async embed(handle: string, strict = false): Promise<TtEmbed | null> {
     const h = bare(handle);
     const r = await this.get(`${TT_ORIGIN}/embed/@${encodeURIComponent(h)}`);
+    if (strict && [401, 403, 429].includes(r.status)) throw new Error(`TikTok HTTP ${r.status}`);
     if (r.status >= 400) return null;
     return ttParseEmbed(r.body, h);
   }
@@ -539,9 +541,11 @@ export class TikTok {
     return c;
   }
 
-  async profile(handle: string): Promise<Profile> {
+  async profile(handle: string, o: ProfileOpts = {}): Promise<Profile> {
     const h = bare(handle);
     if (!h) throw new Error("not found");
+    const strict = o.strict === true;
+    const refused = (e: unknown): boolean => strict && isBlocked((e as Error).message);
     const r = await this.get(`${TT_ORIGIN}/@${encodeURIComponent(h)}?lang=en`);
     if (r.status === 404) throw new Error("not found");
     if (r.status >= 400) throw new Error(`TikTok HTTP ${r.status}`);
@@ -549,7 +553,10 @@ export class TikTok {
     if (!d) {
       // The page came without the account (TikTok holds it back for a while after many reads, while its embed and
       // video pages still answer): the embed page has the rest (bio, rounded counts, the newest videos).
-      const e = await this.embed(h).catch(() => null);
+      const e = await this.embed(h, strict).catch((x: unknown) => {
+        if (refused(x)) throw x;
+        return null;
+      });
       if (e?.profile && !e.error) return e.profile;
       throw new Error("could not read TikTok profile data");
     }
@@ -558,14 +565,15 @@ export class TikTok {
     const p = d.profile!;
     if (p.private) return p;
     try {
-      const e = await this.embed(p.handle);
+      const e = await this.embed(p.handle, strict);
       if (e && !e.error) {
         p.recent = e.recent;
         // (nothing listed on an account with videos: not read)
         if (e.texts.length || p.posts === 0) p.texts = e.texts;
         p.last_post_at = e.newest ? new Date(e.newest).toISOString() : null;
       }
-    } catch {
+    } catch (e) {
+      if (refused(e)) throw e;
       // the profile stands without its videos
     }
     return p;
