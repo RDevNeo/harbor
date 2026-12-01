@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
+import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, deleteWords, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, pictureExt, placeOfRow, quoteInto, spokpayFields, type MsgMenuIn } from "../src/tabs/persons/menus.ts";
 import { chatRows, proposalCard, type ChatJson, type ProposalJson } from "../src/tabs/persons/view.ts";
 
 const base: MsgMenuIn = { fromMe: false, hasText: true, hasFiles: false, canSend: true, aiOn: true, siteRequests: false };
@@ -200,5 +200,13 @@ describe("groupMove (SpokPay › Clients / Leads)", () => {
     expect(groupMove({ listIds: ["spokpay"] })).toEqual({ to: "clients", label: "Move to Clients" });
     expect(groupMove({ listIds: ["creators", "spokpay"], spokpayGroup: "clients" })).toEqual({ to: "leads", label: "Move to Leads" });
     expect(groupMove({ listIds: ["creators"], spokpayGroup: "clients" })).toBeNull();
+  });
+});
+
+describe("spokpayFields (Add / Edit person's SpokPay store and Blox Survivors)", () => {
+  test("shows them only when the dialog is opened from the SpokPay section", () => {
+    expect(spokpayFields("spokpay")).toBe(true);
+    // Stores (even under a store group, for someone who is also in SpokPay), Creators, other lists, All people: hidden
+    for (const s of ["stores", "creators", "neobux", "personal", "", null, undefined]) expect(spokpayFields(s)).toBe(false);
   });
 });

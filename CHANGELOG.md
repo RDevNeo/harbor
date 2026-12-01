@@ -13,8 +13,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   is asked again at most every 10 minutes (opening their chat asks); until then the chat says to make them a friend of
   that account, have them message it or share a server with it, instead of asking for an ID. The phone's text needs
   its next APK.
-- **Persons: Add / Edit person shows SpokPay store and Blox Survivors only for someone in SpokPay** (they show as its
-  chip is turned on). Saving someone elsewhere keeps what those fields hold.
+- **Persons: Add / Edit person shows SpokPay store and Blox Survivors only when opened from the SpokPay section**,
+  whatever sections the person is in (from Stores, Creators or All people they're hidden). Saving there keeps what
+  those fields hold; the panel's store card and Blox Survivors card stay as they are.
 - **Integrations (the phone's Apps) and Connections are one page: Settings › Connections.** Gmail, Discord and
   WhatsApp live only there. The AI's own Gmail sign-ins and its own WhatsApp link are ordinary logins on it: one card per
   real login, so an address or number that Persons has too shows once (the AI's WhatsApp and Persons' one of the same

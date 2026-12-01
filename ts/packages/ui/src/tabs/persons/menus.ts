@@ -255,6 +255,10 @@ export function quoteInto(draft: string, text: string): string {
   return `${q}\n\n${draft.replace(/^\s+/, "")}`;
 }
 
+/** Add / Edit person shows the SpokPay store and Blox Survivors fields only when opened from the SpokPay section
+ *  (whatever sections the person is in); from Stores, Creators, All people… they're hidden and kept as they are. */
+export const spokpayFields = (section: string | null | undefined): boolean => section === "spokpay";
+
 /** SpokPay's Clients / Leads move in a person's menu and panel (the phone's PersonsUi keeps the same rule): a Lead can be
  *  moved to Clients, a Client to Leads; null outside SpokPay. */
 export function groupMove(p: { listIds: string[]; spokpayGroup?: string | null }): { to: "clients" | "leads"; label: string } | null {

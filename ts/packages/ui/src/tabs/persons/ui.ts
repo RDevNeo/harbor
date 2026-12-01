@@ -24,7 +24,7 @@ import { bloxUrl, storeField, storeFieldText } from "../../../../persons/src/sto
 import { splitBlox } from "../../../../persons/src/storecards.ts";
 import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
-import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, type MenuEntry, type MoveEntry } from "./menus.ts";
+import { aiMenu, attachOnce, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
 import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srImageSize, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
@@ -2299,7 +2299,7 @@ class PersonsTab {
   private pick(id: string): void {
     this.bus.menu_open = false;
     this.bus.sub_open = false;
-    if (id === "panel:edit" && this.ui.open) return this.personDialog(this.ui.open.id);
+    if (id === "panel:edit" && this.ui.open) return this.personDialog(this.ui.open.id, this.ui.open.section, this.ui.open.store);
     if (id === "panel:rename" && this.ui.open) return this.renameDialog(this.ui.open.id);
     if (id === "panel:delete" && this.ui.open) return void this.deletePerson(this.ui.open.id);
     if (id === "panel:add-social" && this.ui.open) return this.socialDialog(this.ui.open.id);
@@ -2528,7 +2528,7 @@ class PersonsTab {
     this.showMenu(x, y, [
       { label: "Open", run: () => void this.openPerson(id, sec, store) },
       { label: "Rename", icon: "", run: () => this.renameDialog(id) },
-      { label: "Edit…", run: () => this.personDialog(id) },
+      { label: "Edit…", run: () => this.personDialog(id, sec, store) },
       { label: "Link with…", run: () => this.linkDialog(id) },
       ...(p.linked ?? []).map((l) => ({ label: `Unlink ${l.name}…`, run: () => this.unlinkDialog(id, l.id) })),
       // in a section: Settle / Unsettle there; in All people: one for each section they're in (the panel has none)
@@ -3454,14 +3454,13 @@ class PersonsTab {
     if (!s) return;
     this.bus.f_chips = s.stores.map((st) => ({ id: `s:${st.id}`, label: st.name, on: !!this.chipState.get(`s:${st.id}`), color: st.color }));
     this.bus.f_lists = s.lists.map((l) => ({ id: `l:${l.id}`, label: l.name, on: !!this.chipState.get(`l:${l.id}`), color: "#64748b" }));
-    // Edit / Add person: the SpokPay store and Blox Survivors fields are for someone in SpokPay only
-    this.bus.f_spokpay = !!this.chipState.get("l:spokpay");
   }
 
   private renderColors(): void {
     this.bus.f_colors = COLORS.map((c) => ({ id: c, label: c, on: c === this.colorPick, color: c }));
   }
 
+  /** `section`: the one it's opened from ("" = All people); it decides whether SpokPay's own fields show (spokpayFields). */
   private personDialog(id: string | null, section?: string, store?: string): void {
     const b = this.bus;
     const s = this.state;
@@ -3489,12 +3488,14 @@ class PersonsTab {
       for (const sid of p?.storeIds ?? (store ? [store] : [])) this.chipState.set(`s:${sid}`, true);
       for (const lid of p?.listIds ?? (section && section !== "stores" ? [section] : [])) this.chipState.set(`l:${lid}`, true);
       this.renderChips();
+      // SpokPay store and Blox Survivors: only when opened from the SpokPay section
+      const spokpay = spokpayFields(section);
+      b.f_spokpay = spokpay;
       this.openDialog("person", p ? `Edit ${p.name || "person"}` : "Add person", "", p ? "Save" : "Add", async () => {
         const discord = String(b.f_discord ?? "").trim().replace(/^@/, "");
         const socials = socialsField(String(b.f_socials ?? ""), p?.socials ?? []);
         if (socials.error) throw new Error(socials.error);
-        // (not in SpokPay: its fields aren't shown, and what they hold is left as it is)
-        const spokpay = !!this.chipState.get("l:spokpay");
+        // (opened elsewhere: its fields aren't shown, and what they hold is left as it is)
         const storeText = spokpay ? String(b.f_spstore ?? "").trim() : "";
         const stores = storeField(storeText);
         if (stores.error) throw new Error(stores.error);

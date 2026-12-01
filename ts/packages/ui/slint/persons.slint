@@ -348,7 +348,7 @@ export global PersonsBus {
     in-out property <string> f-socials;
     in-out property <string> f-spstore; // Edit person: their SpokPay store(s)
     in-out property <string> f-blox; // Edit person: their Blox Survivors partnership link
-    in property <bool> f-spokpay; // Edit / Add person: they are (or go) in SpokPay, so its two fields show
+    in property <bool> f-spokpay; // Edit / Add person: opened from the SpokPay section, so its two fields show
     in-out property <string> f-store;
     in-out property <string> f-subject;
     in-out property <string> f-details;
@@ -5025,7 +5025,7 @@ component Dialog inherits DialogFrame {
                 hint: "TikTok, Instagram, YouTube links (space separated)";
                 text <=> PersonsBus.f-socials;
             }
-            // SpokPay's own fields: only for someone in SpokPay (its chip below shows or hides them)
+            // SpokPay's own fields: only when the dialog is opened from the SpokPay section
             if PersonsBus.f-spokpay: Field {
                 label: "SpokPay store";
                 hint: "spokpay.com/slug or the store's site (empty: no store card)";
