@@ -584,6 +584,25 @@ final class PersonsChat {
 
     private static long at(JSONObject m) { return PersonsUi.ms(PersonsUi.s(m, "at")); }
 
+    /** The audio that plays after `key` ends (WhatsApp's run): the next message's, when it is an audio too (AudioRun). */
+    private String nextAudio(String key) {
+        List<List<String>> run = new ArrayList<>();
+        for (JSONObject m : msgs) run.add(audioKeys(m));
+        return AudioRun.next(run, key);
+    }
+
+    /** A message's audios' keys, as its bubble draws them (PersonsAudio's: the file's `audio`, else its url). */
+    private static List<String> audioKeys(JSONObject m) {
+        List<String> out = new ArrayList<>();
+        for (JSONObject f : PersonsHome.objs(PersonsUi.arr(m, "files"))) {
+            if (f.optBoolean("image") || f.optBoolean("video")) continue;
+            if (!"audio".equals(PersonsUi.s(f, "kind")) && !m.optBoolean("voice")) continue;
+            String k = PersonsUi.s(f, "audio");
+            out.add(k.isEmpty() ? PersonsUi.s(f, "url") : k);
+        }
+        return out;
+    }
+
     private void markRead() {
         if (p.hub == null || !view.isShown()) return;
         JSONObject b = PersonsUi.put(new JSONObject(), "section", section);
@@ -1195,7 +1214,7 @@ final class PersonsChat {
         if (grid != null) b.addView(grid, Ui.margins(new LinearLayout.LayoutParams(grid.getLayoutParams().width, grid.getLayoutParams().height), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         for (JSONObject f : rest) {
             boolean audio = "audio".equals(PersonsUi.s(f, "kind")) || m.optBoolean("voice");
-            View fv = audio ? PersonsAudio.view(a, p.hub, f, me, fileAccount(f), inner, () -> load(false)) : FilePreview.card(a, FilePreview.Item.person(p.hub, f));
+            View fv = audio ? PersonsAudio.view(a, p.hub, f, me, fileAccount(f), inner, () -> load(false), this::nextAudio) : FilePreview.card(a, FilePreview.Item.person(p.hub, f));
             fv.setOnLongClickListener(v -> { menu(m); return true; });
             b.addView(fv, Ui.margins(audio ? Ui.wrap() : new LinearLayout.LayoutParams(Math.min(inner, Ui.dp(280)), -2), 0, b.getChildCount() > 0 ? 6 : 0, 0, 0));
         }

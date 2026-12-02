@@ -79,6 +79,8 @@ export interface PlayState {
   duration: number | null;
   at: number;
   error: string | null;
+  /** It played to its end (not paused, stopped or failed): the window plays the next audio of the run then. */
+  ended?: boolean;
 }
 
 export interface AudioDeps {
@@ -188,7 +190,7 @@ export class AudioService {
       if (this.playing !== handle) return;
       this.playing = null;
       // the end (or a failure): back to the start, paused
-      this.st = { ...this.st, playing: false, pos: error ? this.posNow() : 0, at: this.now(), error: error ?? null };
+      this.st = { ...this.st, playing: false, pos: error ? this.posNow() : 0, at: this.now(), error: error ?? null, ended: !error };
       if (error) this.d.log?.("audio playback failed", error);
       this.d.changed();
     });
@@ -221,7 +223,7 @@ export class AudioService {
   /** Moves a paused one (or the next play) to `pos` seconds. */
   seek(key: string, pos: number, duration: number | null): PlayState {
     if (this.st.key !== key) this.st = { key, playing: false, pos: 0, speed: this.st.speed, duration, at: this.now(), error: null };
-    this.st = { ...this.st, pos: Math.max(0, pos), at: this.now() };
+    this.st = { ...this.st, pos: Math.max(0, pos), at: this.now(), ended: false };
     return this.state();
   }
 

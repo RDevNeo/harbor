@@ -6,6 +6,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons: consecutive audios play in a row.** As in WhatsApp: when a voice message or audio file plays to its end
+  and the next message in the chat is an audio too, that one starts by itself, at the same speed, and so on to the end
+  of the run. A text, a picture or anything else in between ends it, and so does a pause (only an audio that played to
+  its end goes on). One audio plays at a time, as before. PC (Linux, macOS, Windows: the engine's player now says when
+  one ended, `ended`) and phone (app code only, no new APK).
 - **Persons (phone): swipe a message to the right to reply.** As in WhatsApp: the bubble follows the finger, a reply
   arrow fades in at its left, a light tick says letting go will reply (about 64 dp), and the bubble springs back;
   letting go short of it does nothing. It is the menu's Reply (the composer to the person, quoting the message), and

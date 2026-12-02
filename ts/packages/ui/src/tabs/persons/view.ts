@@ -39,7 +39,7 @@ export interface StoreJson { id: string; name: string; color: string; image: str
 export interface ListJson { id: string; name: string; accountId: string }
 export interface ConnJson { id: string; account?: string; kind: string; section: string; also?: string[]; status: string; gateway: string; label: string; who: string; error: string | null; host?: string | null; qr: string | null; contacts: boolean | null }
 /** The PC's audio player (the engine plays voice messages): `pos` at `at` (ms), moving `speed` s/s while playing. */
-export interface AudioStateJson { key: string | null; playing: boolean; pos: number; speed: number; duration: number | null; at: number; error: string | null }
+export interface AudioStateJson { key: string | null; playing: boolean; pos: number; speed: number; duration: number | null; at: number; error: string | null; ended?: boolean }
 /** A SpokPay site request in the SpokPay section's list (the engine's routes.ts siteRequestsJson). */
 export interface SrRowJson {
   ref: string;
@@ -767,6 +767,24 @@ export function audioRow(f: FileJson, voice: boolean, fallbackAccount: string): 
     failed: !!f.transcriptFailed,
     voice,
   };
+}
+
+/**
+ * The audio that plays after `key` ends (WhatsApp's run of voice messages): the conversation's messages in time order,
+ * each with its audio keys (none: not an audio); the next key in the same message, else the next message's first if
+ * that message is an audio. Anything else in between (text, a picture) ends the run: null. Null too when `key` isn't
+ * among them.
+ */
+export function nextAudio(msgs: readonly { at: string; keys: readonly string[] }[], key: string): string | null {
+  const order = msgs.map((m, i) => ({ m, i })).sort((a, b) => at(a.m.at) - at(b.m.at) || a.i - b.i);
+  for (let n = 0; n < order.length; n++) {
+    const keys = order[n]!.m.keys;
+    const k = keys.indexOf(key);
+    if (k < 0) continue;
+    if (k + 1 < keys.length) return keys[k + 1]!;
+    return order[n + 1]?.m.keys[0] ?? null;
+  }
+  return null;
 }
 
 /** "0:08", "1:23" (an audio's length or position). */

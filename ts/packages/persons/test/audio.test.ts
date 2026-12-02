@@ -70,7 +70,7 @@ describe('AudioService', () => {
     // its end: back to the start, paused, the window told
     const before = changes
     f.plays[1]!.end()
-    expect(a.state()).toMatchObject({ key: k2, playing: false, pos: 0 })
+    expect(a.state()).toMatchObject({ key: k2, playing: false, pos: 0, ended: true })
     expect(changes).toBeGreaterThan(before)
     // a late end of the stopped one changes nothing
     f.plays[0]!.end()
@@ -93,6 +93,8 @@ describe('AudioService', () => {
     await a.play(k, '/x/a.ogg', 2, 1.5, 30)
     now += 4000
     expect(a.pause()).toMatchObject({ playing: false, pos: 8 })
+    // a pause isn't an end: the window doesn't play the next one
+    expect(a.state().ended).toBeFalsy()
     await a.play(k, '/x/a.ogg', null, null, 30)
     expect(f.plays.at(-1)).toMatchObject({ at: 8, speed: 1.5 })
     a.pause()

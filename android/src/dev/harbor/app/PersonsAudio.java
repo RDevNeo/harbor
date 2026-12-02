@@ -28,7 +28,7 @@ import java.util.Set;
 /** A voice message or audio file in a person's chat (the PC's AudioPlayer): play / pause, the bars (played part in
  *  ink, a tap seeks there), the position or the length, the speed (1x, 1.5x, 2x, for every audio), a dot until it is
  *  played; "Transcribe" under it (the PC's speech to text), then its text. Played here with MediaPlayer, one at a
- *  time, from a copy in the app's cache (fetched once through /v1/persons/file); stopped when the chat closes. */
+ *  time (one that ends starts the next message's when that is an audio too: AudioRun), from a copy in the app's cache (fetched once through /v1/persons/file); stopped when the chat closes. */
 final class PersonsAudio {
     private PersonsAudio() { }
 
@@ -75,9 +75,13 @@ final class PersonsAudio {
         return 0;
     }
 
-    /** The bubble's view. `f` is the attachment (files[] of the chat's JSON), `reload` loads the chat again. */
-    static View view(Activity a, Hub hub, JSONObject f, boolean mine, String account, int inner, Runnable reload) {
-        return new Bubble(a, hub, f, mine, account, inner, reload).root;
+    /** The bubbles drawn now, by key (the latest one of each): the next of a run starts from its own. */
+    private static final Map<String, WeakReference<Bubble>> live = new HashMap<>();
+
+    /** The bubble's view. `f` is the attachment (files[] of the chat's JSON), `reload` loads the chat again, `next`
+     *  says which audio plays after this one ends (null: none; the chat's AudioRun). */
+    static View view(Activity a, Hub hub, JSONObject f, boolean mine, String account, int inner, Runnable reload, java.util.function.UnaryOperator<String> next) {
+        return new Bubble(a, hub, f, mine, account, inner, reload, next).root;
     }
 
     private static final class Bubble {
@@ -92,9 +96,11 @@ final class PersonsAudio {
         final View dot;
         final Bars bars;
         final Runnable reload;
+        final java.util.function.UnaryOperator<String> next;
 
-        Bubble(Activity a, Hub hub, JSONObject f, boolean mine, String account, int inner, Runnable reload) {
+        Bubble(Activity a, Hub hub, JSONObject f, boolean mine, String account, int inner, Runnable reload, java.util.function.UnaryOperator<String> next) {
             this.a = a;
+            this.next = next;
             this.hub = hub;
             this.f = f;
             this.mine = mine;
@@ -160,6 +166,8 @@ final class PersonsAudio {
                 root.addView(t, Ui.wrap());
             }
             if (key.equals(PersonsAudio.key)) shown = new WeakReference<>(this);
+            live.values().removeIf(w -> w.get() == null);
+            live.put(key, new WeakReference<>(this));
             update();
         }
 
@@ -229,6 +237,8 @@ final class PersonsAudio {
                     Ui.main.removeCallbacks(tick);
                     Bubble b = shown.get();
                     if (b != null) b.update();
+                    // played to its end (a pause never gets here): the next message's audio, at the same speed
+                    playNext(b != null ? b : this);
                 });
                 p.setOnErrorListener((x, w, e) -> {
                     if (mp == p) { Ui.toast(a, "Couldn't play it"); PersonsAudio.stop(); }
@@ -239,6 +249,14 @@ final class PersonsAudio {
                 Ui.toast(a, "Couldn't play it: " + e.getMessage());
                 PersonsAudio.stop();
             }
+        }
+
+        /** WhatsApp's run: after `done` ended, the audio its chat says is next, from its start, if it's on screen. */
+        private static void playNext(Bubble done) {
+            String nk = done.next != null ? done.next.apply(done.key) : null;
+            WeakReference<Bubble> w = nk == null ? null : live.get(nk);
+            Bubble nb = w == null ? null : w.get();
+            if (nb != null && nb.root.isAttachedToWindow() && !nb.key.equals(PersonsAudio.key)) nb.toggle();
         }
 
         private void start() {

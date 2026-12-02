@@ -29,7 +29,7 @@ import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" wi
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
-import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
+import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextAudio, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
 interface Pixels {
   width: number;
@@ -1959,6 +1959,19 @@ class PersonsTab {
     if (st?.error && st.error !== was?.error) this.setToast(`Couldn't play it: ${st.error}`);
     // the played dot goes as it starts
     if (st?.playing && st.key !== was?.key) this.render();
+    // it played to its end (not a pause): the next message, when it's an audio too, plays at the same speed
+    if (st?.ended && st.key && was?.playing && was.key === st.key) void this.playNext(st.key);
+  }
+
+  /** WhatsApp's run of audios: after `key` ends, the next message's audio (nextAudio), from its start. */
+  private async playNext(key: string): Promise<void> {
+    const c = this.chat;
+    if (!c || this.attached.sounds) return;
+    const rows = c.messages.map((m) => ({ at: m.at, a: this.audioOf(m.id) }));
+    const next = nextAudio(rows.map((r) => ({ at: r.at, keys: r.a ? [r.a.key] : [] })), key);
+    const a = next ? rows.find((r) => r.a?.key === next)?.a : null;
+    if (!a || this.chat !== c) return;
+    await this.audioCall("play", { ...this.fileBody(a), at: 0 });
   }
 
   /** The audio of a message in the open chat. */
