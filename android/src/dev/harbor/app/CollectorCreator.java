@@ -106,7 +106,7 @@ final class CollectorCreator {
             fr.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(12));
             fromLine = Ui.subtitle(Ui.text(a, "", 12.5f, Ui.G700));
             fr.addView(fromLine, Ui.weight());
-            sendBtn = Ui.button(a, "Send", true, v -> confirm());
+            sendBtn = Ui.button(a, "Send", true, v -> trySend());
             sendBtn.setCompoundDrawablePadding(Ui.dp(6));
             fr.addView(sendBtn, Ui.margins(Ui.wrap(), 12, 0, 0, 0));
             foot.addView(fr, Ui.fill());
@@ -409,8 +409,8 @@ final class CollectorCreator {
             sheet("Template", rows, picks);
         }
 
-        /** Asks before the real send: to whom, on what, the subject and the start of the message. */
-        private void confirm() {
+        /** Checks what's typed (to whom, the subject, the message) and sends right away: no confirmation, the toast after says how it went. */
+        private void trySend() {
             if (c == null || to == null || text == null || sending) return;
             final String dest = to.getText().toString().trim();
             final String subj = subject == null ? "" : subject.getText().toString().trim();
@@ -420,12 +420,7 @@ final class CollectorCreator {
             if (dest.isEmpty()) { Ui.toast(a, em ? "Type their email address." : "whatsapp".equals(sk) ? "Type their WhatsApp number." : "discord".equals(sk) ? "Type their Discord username or user ID." : "Type their Instagram handle."); return; }
             if (msg.isEmpty()) { Ui.toast(a, "The message is empty."); return; }
             if (em && subj.isEmpty()) { Ui.toast(a, "Add a subject."); return; }
-            String preview = msg.length() > 280 ? msg.substring(0, 280) + "…" : msg;
-            Ui.dialog(a).setTitle(em ? "Send this email to " + dest + "?" : "Send this " + kindLabel(sk) + " message to " + dest + "?")
-                    .setMessage((em ? "Subject: " + subj + "\n\n" : "") + preview + "\n\nThey go to Persons › " + placeLabel() + ".")
-                    .setPositiveButton("Send", (dlg, w) -> send(dest, subj, msg))
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            send(dest, subj, msg);
         }
 
         private void send(String dest, String subj, String msg) {

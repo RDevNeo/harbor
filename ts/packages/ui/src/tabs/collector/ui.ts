@@ -420,7 +420,6 @@ export function createCollectorUi(): TabUi {
   let sendId = "";
   let compose: Compose | null = null;
   let sendOpen = false;
-  let sendConfirm = false;
   let sendBusy = false;
   let sendError = "";
   let saved = "";
@@ -583,13 +582,13 @@ export function createCollectorUi(): TabUi {
         if (first) await showDetail(first.id);
         // HUB_COLLECTOR_SHOT_SENDS=S (only with the fake Persons, HUB_COLLECTOR_SEND=fake: nothing goes out): S s later
         // the detail's Send message opens, then (S s apart) the template HUB_COLLECTOR_SHOT_TEMPLATE is picked (when
-        // set), "Send it?", Send now.
+        // set), Send.
         const gap = Number(process.env.HUB_COLLECTOR_SHOT_SENDS) || 0;
         const b = bus;
         if (gap > 0 && b && process.env.HUB_COLLECTOR_SEND === "fake") {
           const fire = (name: string, ...a: string[]): void => (b[name] as (...x: string[]) => void)(...a);
           const tpl = process.env.HUB_COLLECTOR_SHOT_TEMPLATE ?? "";
-          const steps: (() => void)[] = [() => fire("detail_send"), ...(tpl ? [() => fire("pick_template", tpl)] : []), () => fire("send_ask"), () => fire("send_confirm")];
+          const steps: (() => void)[] = [() => fire("detail_send"), ...(tpl ? [() => fire("pick_template", tpl)] : []), () => fire("send_confirm")];
           steps.forEach((f, i) => setTimeout(f, (i + 1) * gap * 1000));
         }
       }
@@ -642,12 +641,7 @@ export function createCollectorUi(): TabUi {
     set("s_already", g?.already ?? "");
     set("s_error", sendError);
     set("s_busy", sendBusy);
-    set("s_confirm", sendConfirm);
     const isEmail = kind === "gmail";
-    const what = isEmail ? "email" : `${meta.app} message`;
-    // the account it goes from, always: its address or number when known, else the connection's name
-    const from = [ch?.account, ch?.conn].filter((x, i, l): x is string => !!x && l.indexOf(x) === i).join(" · ");
-    set("s_confirm_text", `A real ${what} goes to ${bus.s_to.trim()}${from ? ` from ${from}` : ""}. ${c.name} becomes a person in Persons › ${c.placeLabel ?? "Creators"}, and the message shows in that chat.`);
     set("s_can_send", !!ch?.connected && bus.s_to.trim() !== "" && bus.s_text.trim() !== "" && (!isEmail || bus.s_subject.trim() !== ""));
     set("s_saved", saved);
   }
@@ -1094,14 +1088,12 @@ export function createCollectorUi(): TabUi {
     on("session_remove", () => void post("session-clear", { platform: "instagram" }));
     on("send_show", (id: string) => {
       sendId = id;
-      sendConfirm = false;
       compose = null;
       void openCompose("", "");
     });
     on("send_close", () => {
       if (sendBusy) return;
       sendOpen = false;
-      sendConfirm = false;
       render();
     });
     // what the user picks is remembered (the next composer opens on that template and channel)
@@ -1113,15 +1105,6 @@ export function createCollectorUi(): TabUi {
       const cur = compose?.channels.find((x) => x.id === compose?.channel);
       void openCompose(compose?.template ?? "", "", cur?.kind === "gmail" ? "email" : (cur?.kind ?? ""), cur ? b.s_to : "", true, v);
     });
-    on("send_ask", () => {
-      sendError = "";
-      sendConfirm = true;
-      render();
-    });
-    on("send_back", () => {
-      sendConfirm = false;
-      render();
-    });
     on("send_confirm", () => {
       const c = compose;
       if (!c || sendBusy) return;
@@ -1131,7 +1114,6 @@ export function createCollectorUi(): TabUi {
       void call("POST", "v1/collector/send", { id: c.id, channel: c.channel, to: b.s_to.trim(), subject: b.s_subject.trim(), text: b.s_text, template: c.template, place: c.place ?? "creators", recorded: true })
         .then(async (r) => {
           sendOpen = false;
-          sendConfirm = false;
           // sent, or a failure that moved the lead to Sent all the same: the engine says which
           const { ok, notice, error } = r as { ok: boolean; notice?: string; error?: string };
           ctx?.toast(notice ?? (ok ? `Sent to ${c.name}.` : `Not sent: ${error ?? ""}`));
@@ -1147,7 +1129,6 @@ export function createCollectorUi(): TabUi {
         })
         .catch((e: unknown) => {
           sendError = errText(e);
-          sendConfirm = false;
         })
         .finally(() => {
           sendBusy = false;
@@ -1263,7 +1244,6 @@ export function createCollectorUi(): TabUi {
       const d = detail;
       if (!d) return;
       sendId = d.id;
-      sendConfirm = false;
       compose = null;
       const typed = b.d_reach_text.trim();
       // the template and channel picked last, unless a Reach icon was clicked here: then that icon's channel

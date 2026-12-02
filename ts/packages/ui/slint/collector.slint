@@ -144,8 +144,6 @@ export global CollectorBus {
     in property <string> s-already;
     in property <string> s-error;
     in property <bool> s-busy;
-    in property <bool> s-confirm;
-    in property <string> s-confirm-text;
     in property <bool> s-can-send;
     in property <string> s-saved;
     // A lead's detail (the CRM's creator profile dialog), opened by a click on its card
@@ -245,9 +243,7 @@ export global CollectorBus {
     callback pick-place(string);
     /** To, Subject or the message typed in: Send… follows. */
     callback to-edited(string);
-    callback send-ask();
     callback send-confirm();
-    callback send-back();
     callback save-template();
     callback detail-show(string);
     callback detail-close();
@@ -1402,11 +1398,10 @@ component DestRow inherits Rectangle {
 /** Send message (Persons' composer, as a dialog): the templates on the left; on the right a composer card with To on
  *  top (the destination picker: every way Persons › Creators can write to them, Email, WhatsApp, Discord, Instagram,
  *  each with who they are there; the address beside it, editable), the subject when it's an email, the message, and
- *  the account it goes from with Send… at the bottom. Send… asks first ("Send it?"), then Send now: the real send. */
+ *  the account it goes from with Send at the bottom: the real send, right away (no confirmation). */
 component SendDialog inherits DialogFrame {
-    title: CollectorBus.s-confirm ? "Send it?" : CollectorBus.s-title;
-    text: CollectorBus.s-confirm ? CollectorBus.s-confirm-text : "";
-    box-w: CollectorBus.s-confirm ? 448px : 760px;
+    title: CollectorBus.s-title;
+    box-w: 760px;
     scrim-dismisses: false;
     property <bool> menu-open;
     property <bool> place-open;
@@ -1418,7 +1413,7 @@ component SendDialog inherits DialogFrame {
         }
         CollectorBus.send-close();
     }
-    if !CollectorBus.s-confirm: HorizontalLayout {
+    HorizontalLayout {
         spacing: 16px;
         VerticalLayout {
             width: 200px;
@@ -1569,7 +1564,7 @@ component SendDialog inherits DialogFrame {
                                 CollectorBus.to-edited(t);
                             }
                         }
-                        // the account it goes from, Send…
+                        // the account it goes from, Send
                         HorizontalLayout {
                             height: 32px;
                             spacing: 8px;
@@ -1582,13 +1577,13 @@ component SendDialog inherits DialogFrame {
                                 horizontal-stretch: 1;
                             }
                             Btn {
-                                text: "Send…";
+                                text: CollectorBus.s-busy ? "Sending…" : "Send";
                                 icon: Icons.send;
                                 size: sm;
                                 variant: primary;
-                                enabled: CollectorBus.s-can-send;
+                                enabled: CollectorBus.s-can-send && !CollectorBus.s-busy;
                                 clicked => {
-                                    CollectorBus.send-ask();
+                                    CollectorBus.send-confirm();
                                 }
                             }
                         }
@@ -1709,25 +1704,6 @@ component SendDialog inherits DialogFrame {
         font-size: Ds.t-sm;
         color: Theme.red-900;
         wrap: word-wrap;
-    }
-    if CollectorBus.s-confirm: DialogActions {
-        Btn {
-            text: "Back";
-            variant: outline;
-            enabled: !CollectorBus.s-busy;
-            clicked => {
-                CollectorBus.send-back();
-            }
-        }
-        Btn {
-            text: CollectorBus.s-busy ? "Sending…" : "Send now";
-            icon: Icons.send;
-            variant: primary;
-            enabled: !CollectorBus.s-busy;
-            clicked => {
-                CollectorBus.send-confirm();
-            }
-        }
     }
 }
 
