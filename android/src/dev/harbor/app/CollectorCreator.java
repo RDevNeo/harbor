@@ -968,10 +968,11 @@ final class CollectorCreator {
         private void drawPartnership() {
             final JSONObject p = d.optJSONObject("partnership");
             if (p == null) return; // a PC on an older version
-            LinearLayout c = card(Ui.I_LINK, "Partnership", "Edit", v -> editPartnership(p));
+            // Only when one was found (or may be): "None found" / "Not checked" isn't shown; Edit › Partnership sets it.
             String state = p.optString("state");
-            boolean checking = filling && "unchecked".equals(state);
-            c.addView(Ui.text(a, checking ? "Checking…" : p.optString("line"), 14, "found".equals(state) ? Ui.BLUE : "possible".equals(state) ? Ui.G900 : Ui.G700), Ui.fill());
+            if (!"found".equals(state) && !"possible".equals(state)) return;
+            LinearLayout c = card(Ui.I_LINK, "Partnership", "Edit", v -> editPartnership(p));
+            c.addView(Ui.text(a, p.optString("line"), 14, "found".equals(state) ? Ui.BLUE : Ui.G900), Ui.fill());
             String sub = p.optString("sub");
             if (!sub.isEmpty()) c.addView(Ui.text(a, sub, 12, Ui.G600), Ui.margins(Ui.fill(), 0, 2, 0, 0));
             final JSONArray ev = p.optJSONArray("evidence");
@@ -1193,7 +1194,11 @@ final class CollectorCreator {
                         } catch (Exception ignored) { }
                         Ui.bg(a, () -> h.call("POST", "/v1/collector/edit", b), r -> { Ui.toast(a, "Saved"); take(r, false); });
                     })
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancel", null)
+                    .setNeutralButton("Partnership…", (x, w) -> {
+                        JSONObject p = d == null ? null : d.optJSONObject("partnership");
+                        if (p != null) editPartnership(p);
+                    }).show();
         }
 
         private EditText field(LinearLayout box, String label, String value, boolean multi) {

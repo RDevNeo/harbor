@@ -2385,8 +2385,9 @@ component DetailDialog inherits Rectangle {
                     }
                 }
                 // Whether they promote a store or a brand, on one line under the bio: a click shows where it was found
-                // and sets it by hand.
-                Rectangle {
+                // and sets it by hand. Only when one was found (or may be): "None found" / "Not checked" isn't shown (Edit
+                // sets it by hand then).
+                if CollectorBus.d-part-state == "found" || CollectorBus.d-part-state == "possible": Rectangle {
                     height: 20px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -2407,10 +2408,9 @@ component DetailDialog inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Text {
-                            property <bool> checking: CollectorBus.d-filling && CollectorBus.d-part-state == "unchecked";
-                            text: self.checking ? "Checking…" : CollectorBus.d-part-line;
+                            text: CollectorBus.d-part-line;
                             font-size: 12.5px;
-                            color: CollectorBus.d-part-state == "found" ? Theme.blue-900 : CollectorBus.d-part-state == "possible" ? Theme.fg.with-alpha(0.8) : Theme.fg.with-alpha(0.5);
+                            color: CollectorBus.d-part-state == "found" ? Theme.blue-900 : Theme.fg.with-alpha(0.8);
                             overflow: elide;
                             horizontal-stretch: 0;
                             max-width: min(self.preferred-width, 300px);
@@ -2842,6 +2842,15 @@ component EditDialog inherits DialogFrame {
         wrap: word-wrap;
     }
     DialogActions {
+        // The partnership set by hand (its line under the bio shows only when one was found).
+        Btn {
+            text: "Partnership…";
+            variant: outline;
+            clicked => {
+                CollectorBus.edit-close();
+                CollectorBus.part-show();
+            }
+        }
         Btn {
             text: "Cancel";
             variant: outline;
