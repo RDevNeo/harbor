@@ -87,10 +87,10 @@ the same content as a full-screen sheet:
   ends in "… more", and a click shows it all, as written, in a popover over the dialog; the phone four lines, a tap
   shows it all); Reach. The search term and the links stay in the record
   (and the export), not on screen.
-- **Partnership** (one line under the bio; the phone: a card): the result, the partner with its coupon or referral code,
-  where and when. A click opens the evidence over the dialog (a video or link page opens from there) and the edit
-  control: Automatic, Has a partner (with a name, optional) or No partner. While it's open the review keys and ← → do
-  nothing; Esc closes it. See "Partnerships".
+- **Partnership** (one line under the bio; the phone: a card, not expandable), only when one was found or may be: just
+  the partner's link as found (`bloxcreator.com/x`; with no URL, its domain or name), a click opens it in the browser.
+  The pencil (the phone: the card's Edit) opens the edit control: Automatic, Has a partner (with a name, optional) or
+  No partner. While it's open the review keys and ← → do nothing; Esc closes it. See "Partnerships".
 - **Reach**: one way to contact them (Email, Discord user ID, WhatsApp, Instagram handle; the CRM's checks), Save /
   Clear. Only ever typed: an email or WhatsApp Reach is also the address Send message uses, typed (never replaced by one
   found later). No help line under it: a value that doesn't fit says why (red) only once typed. Under it one **Send

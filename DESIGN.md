@@ -122,7 +122,7 @@ Per tab:
   Send (ghost-muted sm Btns); a lead with a partnership has a 16px mark after the handle (radius 4, 10.5px: found in blue-900 on its 12% tint, possible gray-900 in a hairline; nothing otherwise; the phone: under the contact line); a lead with a Reach shows its icon after the handle (24px, the brand's mark on its tint).
   A click elsewhere on a card opens the lead's detail: the SpokPay CRM's creator profile dialog on Hub's tokens (720
   wide, radius 12, a scrolling body, a fixed footer with Open channel / Edit; tiles and rows on `fg` at 3.5%, caps heads
-  at 35%), Edit a DialogFrame (512); on the phone a full-screen profile (CollectorCreator.Detail): the top bar (back,
+  at 35%), Edit a DialogFrame (512); on the phone a profile in the tab's page, over the tab bar with the drawer's swipes, as Persons' chats (CollectorCreator.Detail): the top bar (back,
   the name, "3 of 121", previous / next), the 88dp picture, name, platform · handle, tags, Open channel and Edit
   (outlined pills, half each), the stat tiles, then cards: Most recent, Bio, Reach (the four kinds, the field, Save /
   Clear, Send message); the review bar under it while the lead is under review (none for an Approved one, as on the PC). Under the footer's row (Quick note Input, the

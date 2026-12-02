@@ -368,7 +368,7 @@ abstract class Base extends Activity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         Swap.touch(e);
-        // No drawer on this screen, or a screen of its own over it (Collector's lead detail).
+        // No drawer on this screen, or a screen of its own over it.
         if (shell == null || !shell.isAttachedToWindow()) return super.dispatchTouchEvent(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:

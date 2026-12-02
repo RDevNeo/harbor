@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Collector: the Partnership card is just the partner's link.** The link as found (`bloxcreator.com/x`; with no URL,
+  the partner's domain or name), a tap or click opens it in the browser; no more "Possible partner: …", why, where,
+  "checked <date>" or the expandable sources. Edit (the PC: the pencil) still sets it by hand. PC (Linux, macOS,
+  Windows) and phone (app code only, no new APK).
+- **Collector (phone): a lead's profile opens in the tab's page.** As Persons' chats: the tab bar stays under it and the
+  frame's swipes work (a swipe right opens Collector's drawer; a view picked there closes the profile). Back, the
+  name and previous / next stay in its top bar; Send message opens the same way. Phone only (app code, no new APK):
+  the PC's profile is a dialog over the tab already.
 - **Persons: consecutive audios play in a row.** As in WhatsApp: when a voice message or audio file plays to its end
   and the next message in the chat is an audio too, that one starts by itself, at the same speed, and so on to the end
   of the run. A text, a picture or anything else in between ends it, and so does a pause (only an audio that played to

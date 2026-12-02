@@ -685,7 +685,28 @@ export interface PartnershipView {
   /** The card's mark ("" none): "Partner: Rox Store +1", "Possible partner: …". */
   mark: string;
   names: string[];
+  /** The partners' own links, all the card shows: "bloxcreator.com/x" opening https://bloxcreator.com/x; with no URL
+   *  found, the partner's domain (or name, with no url). */
+  links: { text: string; url: string }[];
   evidence: { head: string; text: string; url: string }[];
+}
+
+/** A partner's link as found (the store's URL in their bio, links or a video), else its domain, else its name alone. */
+export function partnerLink(p: Partner): { text: string; url: string } {
+  const key = foldKey(p.name);
+  const found = p.evidence.flatMap((e) => urlsIn(e.text).filter((u) => u !== e.url).map((u) => ({ u, video: e.where === "video" })));
+  const theirs = (u: string): boolean => {
+    const h = hostOf(u);
+    if (!h || !key) return false;
+    const core = domainCore(h);
+    return foldKey(h).includes(key) || (core.length >= 3 && key.includes(core));
+  };
+  const url = (found.find((x) => theirs(x.u)) ?? found.find((x) => !x.video) ?? found[0])?.u;
+  const show = (u: string): string => u.replace(/^https?:\/\//i, "");
+  if (url) return { text: show(url), url };
+  const dom = normalizeUrl(p.name);
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(p.name) && dom) return { text: p.name, url: dom };
+  return { text: p.name, url: "" };
 }
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -702,11 +723,14 @@ export function partnershipView(p: Partnership | undefined, now = Date.now()): P
       url: e.url ?? "",
     })),
   );
-  const base = { manual: p?.manual?.value ?? ("" as const), manualName: p?.manual?.name ?? "", evidence };
+  const base = { manual: p?.manual?.value ?? ("" as const), manualName: p?.manual?.name ?? "", evidence, links: [] as { text: string; url: string }[] };
   if (p?.manual) {
     const yes = p.manual.value === "yes";
     const name = p.manual.name ?? "";
-    return { ...base, state: yes ? "found" : "none", line: yes ? (name ? `Partner: ${name}` : "Has a partner") : "No partner", sub: `set by you, ${day(p.manual.at)}`, mark: yes ? (name ? `Partner: ${name}` : "Has a partner") : "", names: yes && name ? [name] : [] };
+    // the name typed, as a link when a check found that partner's
+    const same = name ? a?.partners.find((x) => foldKey(x.name) === foldKey(name)) : undefined;
+    const links = !yes ? [] : [same ? partnerLink(same) : { text: name || "Has a partner", url: "" }];
+    return { ...base, links, state: yes ? "found" : "none", line: yes ? (name ? `Partner: ${name}` : "Has a partner") : "No partner", sub: `set by you, ${day(p.manual.at)}`, mark: yes ? (name ? `Partner: ${name}` : "Has a partner") : "", names: yes && name ? [name] : [] };
   }
   const tried = p?.tried_at ? day(p.tried_at) : "";
   if (!a) return { ...base, state: "unchecked", line: "Not checked", sub: tried ? `couldn't be read on ${tried}` : "", mark: "", names: [] };
@@ -728,6 +752,7 @@ export function partnershipView(p: Partnership | undefined, now = Date.now()): P
   const part = a.missed.length ? `, couldn't read ${listed(a.missed)}` : "";
   return {
     ...base,
+    links: shown.slice(0, 3).map(partnerLink),
     state: a.result,
     line: `${head}: ${each.join(", ")}${shown.length > 3 ? ` +${shown.length - 3}` : ""}`,
     sub: `${why}${whereOf(first.evidence[0]!)} · ${checked}${part}${later}`,

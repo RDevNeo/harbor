@@ -443,7 +443,7 @@ export function createCollectorUi(): TabUi {
   const heldOrder = new Map<string, number | null>();
   /** Each lead's picture as last drawn: it stays until its new one is decoded. */
   const lastPx = new Map<string, Pixels>();
-  /** The partnership's popover (its evidence, and setting it by hand) is over the detail. */
+  /** The partnership's popover (setting it by hand) is over the detail. */
   let partOpen = false;
   let partBusy = false;
   // The review bar: the list the detail was opened from (its ids in its filter and order).
@@ -806,14 +806,12 @@ export function createCollectorUi(): TabUi {
     set("d_bio_line", bioLine(d.bio));
     const part = d.partnership;
     set("d_part_state", part.state);
-    set("d_part_line", part.line);
-    set("d_part_sub", part.sub);
     set("d_part_manual", part.manual);
     set("part_open", partOpen && detailOpen);
-    const evSig = JSON.stringify(part.evidence);
-    if (sigs.d_part_evidence !== evSig) {
-      b.d_part_evidence = new slint.ArrayModel(part.evidence.map((e) => ({ ...e })));
-      sigs.d_part_evidence = evSig;
+    const linkSig = JSON.stringify(part.links);
+    if (sigs.d_part_links !== linkSig) {
+      b.d_part_links = new slint.ArrayModel(part.links.map((l) => ({ ...l })));
+      sigs.d_part_links = linkSig;
     }
     const reachSig = `${reachKind}`;
     if (sigs.d_reaches !== reachSig) {

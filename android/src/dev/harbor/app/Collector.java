@@ -37,8 +37,8 @@ import java.util.Map;
  *  profile link, email (tap to type one), the 3 newest videos (tap opens), Send message (adds them to Persons ›
  *  Creators) and Restrict / Unrestrict. The runs happen on the PC (Hub's engine, ts/tabs/collector): this screen
  *  draws GET /v1/collector, as the PC's window does, and sends each change there. Send message
- *  (CollectorCreator.Compose) and a lead's detail (CollectorCreator.Detail, a tap on its card) open over the tab,
- *  without the tab bar; Back closes them. */
+ *  (CollectorCreator.Compose) and a lead's detail (CollectorCreator.Detail, a tap on its card) open in the tab's page,
+ *  as Persons' chats do: the tab bar, the drawer and the frame's swipes stay; Back closes them. */
 public class Collector extends Base {
     private LinearLayout segs, form, runRow;
     /** The leads (recycled rows), and what it shows: a caps head, an empty note, the leads of this page, "Show more". */
@@ -74,8 +74,10 @@ public class Collector extends Base {
     private int liveOff;
     private boolean keepShown;
     private int livePos = -1, livePosOff;
-    /** The screens open over the tab (Send message), the top one last. */
+    /** The screens open over the tab (a lead's detail, Send message), the top one last. */
     private final List<Screen> stack = new ArrayList<>();
+    /** The tab frame's column the page sits in, over the tab bar (Tabs.around): the top screen takes the page's place. */
+    private android.view.ViewGroup host;
     private final Runnable poll = new Runnable() {
         @Override public void run() { if (front && running()) load(); }
     };
@@ -141,6 +143,7 @@ public class Collector extends Base {
         ScrollView ds = new ScrollView(this);
         ds.addView(segs);
         installTab(Tabs.COLLECTOR, Ds.drawer(this, "Collector", ds));
+        host = (android.view.ViewGroup) page.getParent();
         // Right after a live restart (Swap) or a crash: the view, its filter, the list's place, an open lead.
         String ls = Swap.state(this, b, "sel");
         if ("collector".equals(ls) || "available".equals(ls) || "approved".equals(ls) || "sent".equals(ls) || "restricted".equals(ls) || "history".equals(ls)) sel = ls;
@@ -184,6 +187,7 @@ public class Collector extends Base {
 
     @Override
     public void onBackPressed() {
+        if (drawerOpen() || rightOpen()) { closeDrawer(); return; }
         if (!stack.isEmpty()) { pop(); return; }
         if ("history".equals(sel) && !histRun.isEmpty()) { closeRun(); return; }
         super.onBackPressed();
@@ -194,7 +198,26 @@ public class Collector extends Base {
     void push(Screen s) {
         hideKeyboard();
         stack.add(s);
-        setContentView(s.view());
+        show(s.view());
+    }
+
+    /** `v` (the page, or a screen over the tab) in the tab frame's page slot, over the tab bar. */
+    private void show(View v) {
+        if (host == null) { setContentView(v); return; }
+        View cur = host.getChildAt(0);
+        if (cur == v) return;
+        host.removeViewAt(0);
+        if (v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+        host.addView(v, 0, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    /** Every screen over the tab closed at once (a view picked in the drawer): the list shows again. */
+    private void closeScreens() {
+        if (stack.isEmpty()) return;
+        hideKeyboard();
+        stack.clear();
+        show(page);
+        load();
     }
 
     /** The top screen swapped for another (the review bar's next lead). */
@@ -202,7 +225,7 @@ public class Collector extends Base {
         hideKeyboard();
         if (stack.isEmpty()) { push(s); return; }
         stack.set(stack.size() - 1, s);
-        setContentView(s.view());
+        show(s.view());
     }
 
     /** Closes the top screen: the one under it (or the tab) shows again, up to date. */
@@ -211,11 +234,11 @@ public class Collector extends Base {
         hideKeyboard();
         stack.remove(stack.size() - 1);
         if (stack.isEmpty()) {
-            setContentView(root());
+            show(page);
             load();
         } else {
             Screen s = stack.get(stack.size() - 1);
-            setContentView(s.view());
+            show(s.view());
             s.shown();
         }
     }
@@ -567,6 +590,7 @@ public class Collector extends Base {
                 : "approved".equals(id) ? Ui.I_CIRCLE_CHECK : "sent".equals(id) ? Ui.I_SEND : "history".equals(id) ? I_HISTORY : Ui.I_CIRCLE_SLASH;
         segs.addView(Ds.navRow(this, glyph, label, count, on, v -> {
             closeDrawer();
+            closeScreens();
             if (id.equals(sel) && histRun.isEmpty()) return;
             sel = id;
             histRun = "";

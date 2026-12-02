@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkDue, Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
 import { enrich, readLinkPages } from "../lib/enrich.ts";
-import { checkPartnership, couponCode, effective, keepCheck, negated, parsePartnership, partnershipView, PARTNERSHIP_DAYS, PARTNERSHIP_RULES, refOf, referralLink, setManual, type LiveText, type Partnership, type VideoText } from "../lib/partnerships.ts";
+import { checkPartnership, couponCode, effective, keepCheck, negated, parsePartnership, partnerLink, partnershipView, PARTNERSHIP_DAYS, PARTNERSHIP_RULES, refOf, referralLink, setManual, type LiveText, type Partnership, type VideoText } from "../lib/partnerships.ts";
 import { seenOf, type Profile } from "../lib/social.ts";
 import { exportRecord, exportText, migrate, type CreatorRecord } from "../lib/types.ts";
 import { ytParseFeed } from "../lib/youtube.ts";
@@ -562,5 +562,22 @@ describe("kept and shown", () => {
     const d = creatorDetail(lead("a", { partnership: { auto: check({ videos: [video("Cupom ZECA5 na Mar Shop", 2)] }) } }), () => null, NOW);
     expect(d.partnership).toMatchObject({ line: "Partner: Mar Shop (coupon ZECA5)", sub: "in a video, 27 Nov 2026 · checked 29 Nov 2026" });
     expect(d.partnership.evidence[0]!.url).toBe("https://www.youtube.com/watch?v=v1");
+  });
+});
+
+describe("the partnership's link", () => {
+  const ev = (text: string, where: "bio" | "link" | "page" | "video" = "link", url?: string) => ({ where, source: "their links", text, ...(url ? { url } : {}) });
+  it("the URL found, its path kept; else the domain; else the name alone", () => {
+    expect(partnerLink({ name: "bloxcreator.com", sure: false, evidence: [ev("🤑 Robux https://bloxcreator.com/APELAOJOGUECOMIGOROUBEUMBRAINROT")] })).toEqual({ text: "bloxcreator.com/APELAOJOGUECOMIGOROUBEUMBRAINROT", url: "https://bloxcreator.com/APELAOJOGUECOMIGOROUBEUMBRAINROT" });
+    // the partner's own link over the video's other links, never the video itself
+    expect(partnerLink({ name: "Rox Store", sure: true, evidence: [ev("meu insta instagram.com/zeca e loja roxstore.cc/?ref=zeca", "video", "https://www.youtube.com/watch?v=v1")] }).url).toBe("https://roxstore.cc/?ref=zeca");
+    expect(partnerLink({ name: "rreze.com.br", sure: false, evidence: [ev("Cupom ZECA", "bio")] })).toEqual({ text: "rreze.com.br", url: "https://rreze.com.br" });
+    expect(partnerLink({ name: "Unknown store", sure: true, evidence: [ev("Cupom ZECA", "bio")] })).toEqual({ text: "Unknown store", url: "" });
+  });
+  it("is all the view's links hold, for each partner shown", () => {
+    const v = partnershipView({ auto: check({ videos: [video("Cupom ZECA5 na Mar Shop marshop.com.br/zeca", 2)] }) }, NOW);
+    expect(v.links).toEqual([{ text: "marshop.com.br/zeca", url: "https://marshop.com.br/zeca" }]);
+    expect(partnershipView(setManual(undefined, "yes", "Sol Store", NOW)!, NOW).links).toEqual([{ text: "Sol Store", url: "" }]);
+    expect(partnershipView(setManual(undefined, "none", "", NOW)!, NOW).links).toEqual([]);
   });
 });

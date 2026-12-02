@@ -639,7 +639,7 @@ final class CollectorCreator {
         return f;
     }
 
-    /** A lead's profile, full screen over the tab (the PC's detail dialog, the SpokPay CRM's creator profile, on the
+    /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
      *  phone's design system). The top bar: back, the name, "3 of 121" and the previous / next lead of the list it was
      *  opened from. Then the profile as the PC's dialog has it: the picture, name, platform and handle, Approved /
      *  Restricted / Has contact, Open channel and Edit, the stat tiles (followers, videos, views), then cards: Most
@@ -662,7 +662,7 @@ final class CollectorCreator {
         private boolean reachPicked;
         private final java.util.Map<String, String> drafts = new java.util.HashMap<>();
         private EditText field, noteField;
-        private boolean filling, evidence;
+        private boolean filling;
         /** The note as typed (null: as saved), kept through redraws and a live restart (Collector.liveScreen). */
         String typedNote;
 
@@ -958,8 +958,8 @@ final class CollectorCreator {
             foot.setVisibility(approved || d.optBoolean("sent") ? View.GONE : View.VISIBLE);
         }
 
-        /** Whether they promote a store or a brand (the PC's line under the bio): the result, where and when; a tap shows
-         *  where it was found (a video or a link page opens), Edit sets it by hand. */
+        /** Whether they promote a store or a brand: only the partner's link (a tap opens it in the browser), Edit sets it
+         *  by hand. Not expandable. */
         private void drawPartnership() {
             final JSONObject p = d.optJSONObject("partnership");
             if (p == null) return; // a PC on an older version
@@ -967,29 +967,25 @@ final class CollectorCreator {
             String state = p.optString("state");
             if (!"found".equals(state) && !"possible".equals(state)) return;
             LinearLayout c = card(Ui.I_LINK, "Partnership", "Edit", v -> editPartnership(p));
-            c.addView(Ui.text(a, p.optString("line"), 14, "found".equals(state) ? Ui.BLUE : Ui.G900), Ui.fill());
-            String sub = p.optString("sub");
-            if (!sub.isEmpty()) c.addView(Ui.text(a, sub, 12, Ui.G600), Ui.margins(Ui.fill(), 0, 2, 0, 0));
-            final JSONArray ev = p.optJSONArray("evidence");
-            if (ev == null || ev.length() == 0) return;
-            final LinearLayout box = Ui.col(a);
-            for (int i = 0; i < ev.length(); i++) {
-                JSONObject e = ev.optJSONObject(i);
-                if (e == null) continue;
-                final String u = e.optString("url");
-                LinearLayout r = Ui.col(a);
-                r.setPadding(0, Ui.dp(8), 0, 0);
-                r.addView(Ui.text(a, e.optString("head"), 12, Ui.G600), Ui.fill());
-                r.addView(Ui.text(a, e.optString("text"), 13, Ui.G900), Ui.fill());
-                if (!u.isEmpty()) r.setOnClickListener(v -> Ui.openUrl(a, u));
-                box.addView(r, Ui.fill());
+            JSONArray links = p.optJSONArray("links");
+            if (links == null || links.length() == 0) {
+                // a PC before links: its line, as it was
+                c.addView(Ui.text(a, p.optString("line"), 14, Ui.G900), Ui.fill());
+                return;
             }
-            box.setVisibility(evidence ? View.VISIBLE : View.GONE);
-            c.addView(box, Ui.fill());
-            c.setOnClickListener(v -> {
-                evidence = !evidence;
-                box.setVisibility(evidence ? View.VISIBLE : View.GONE);
-            });
+            for (int i = 0; i < links.length(); i++) {
+                JSONObject l = links.optJSONObject(i);
+                if (l == null) continue;
+                final String u = l.optString("url");
+                TextView t = Ui.text(a, l.optString("text"), 14, u.isEmpty() ? Ui.G900 : Ui.BLUE);
+                t.setMaxLines(2);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                if (!u.isEmpty()) {
+                    t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+                    t.setOnClickListener(v -> Ui.openUrl(a, u));
+                }
+                c.addView(t, Ui.margins(Ui.fill(), 0, i == 0 ? 0 : 6, 0, 0));
+            }
         }
 
         /** Set by hand (no check changes it), with the name when it's known, or back to automatic. */
