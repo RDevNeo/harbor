@@ -355,9 +355,14 @@ abstract class Base extends Activity {
 
     // A rightward swipe anywhere opens the drawer, a leftward one the right panel (from the
     // right edge too); the opposite swipe closes the open one. A swipe that starts on something
-    // that scrolls sideways itself (code blocks, tables, chips) keeps it, except at the edge.
+    // that scrolls sideways itself (code blocks, tables, chips) keeps it, except at the edge, and a rightward one
+    // that starts on a view that claims it (a chat message's swipe to reply: SwipeClaim) is that view's.
     private float downX, downY;
-    private boolean dragging, undecided;
+    private boolean dragging, undecided, claimed;
+
+    /** A view that takes a rightward swipe starting on it for itself (a message's swipe to reply, SwipeRow): the
+     *  drawer doesn't open from there while claimsSwipe() says so. Leftward swipes (the right panel) stay the frame's. */
+    interface SwipeClaim { boolean claimsSwipe(); }
     private int startOpen, which;
 
     @Override
@@ -373,6 +378,7 @@ abstract class Base extends Activity {
                 startOpen = open;
                 boolean edge = right != null && downX > getResources().getDisplayMetrics().widthPixels - Ui.dp(40);
                 undecided = open != NONE || edge || !hScrolls(shell, e.getRawX(), e.getRawY());
+                claimed = open == NONE && claims(shell, e.getRawX(), e.getRawY());
                 break;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
@@ -385,7 +391,7 @@ abstract class Base extends Activity {
                     else if (Math.abs(dx) > slop && Math.abs(dx) > 1.6f * Math.abs(dy)) {
                         which = startOpen == LEFT ? (dx < 0 ? LEFT : NONE)
                                 : startOpen == RIGHT ? (dx > 0 ? RIGHT : NONE)
-                                : dx > 0 ? LEFT : right != null ? RIGHT : NONE;
+                                : dx > 0 ? (claimed ? NONE : LEFT) : right != null ? RIGHT : NONE;
                         if (which == NONE) undecided = false;
                         else {
                             dragging = true;
@@ -432,6 +438,20 @@ abstract class Base extends Activity {
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = g.getChildCount() - 1; i >= 0; i--) if (hScrolls(g.getChildAt(i), x, y)) return true;
+        }
+        return false;
+    }
+
+    /** Whether a view under (x, y) takes a rightward swipe itself (SwipeClaim). */
+    private static boolean claims(View v, float x, float y) {
+        if (v.getVisibility() != View.VISIBLE) return false;
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        if (x < at[0] || y < at[1] || x >= at[0] + v.getWidth() || y >= at[1] + v.getHeight()) return false;
+        if (v instanceof SwipeClaim && ((SwipeClaim) v).claimsSwipe()) return true;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = g.getChildCount() - 1; i >= 0; i--) if (claims(g.getChildAt(i), x, y)) return true;
         }
         return false;
     }

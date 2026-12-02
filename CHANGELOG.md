@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons (phone): swipe a message to the right to reply.** As in WhatsApp: the bubble follows the finger, a reply
+  arrow fades in at its left, a light tick says letting go will reply (about 64 dp), and the bubble springs back;
+  letting go short of it does nothing. It is the menu's Reply (the composer to the person, quoting the message), and
+  only where Reply is offered. Only a clearly sideways move to the right becomes it: scrolling, a long press (the
+  message's menu) and a swipe to the left (the person's details) work as before. A rightward swipe that starts on a
+  message no longer opens the people drawer; anywhere else (beside the bubbles, the top bar, the composer) it still
+  does. Phone only (app code, no new APK): on the PC a drag across a message selects its text, so Reply stays in the
+  right-click menu there.
 - **Persons: the store's Discord server, under the store.** In a person's details a second tab hangs under the first
   store, below Blox Survivors: the server's icon, its name and its invite; a click or tap opens it. The invite is found
   on the store's own site (or in SpokPay's CRM), never SpokPay's own server; the name and icon are Discord's public

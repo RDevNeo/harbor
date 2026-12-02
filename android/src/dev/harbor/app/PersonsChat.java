@@ -40,7 +40,8 @@ import java.util.Map;
  *  their avatar, name and status and the details button; the messages with day separators, their
  *  bubbles on the left and mine on the right, reply quotes, pictures inline, voice and files as
  *  rows, email subjects, WhatsApp's ticks, "(edited)", the "N unread" line; the Person AI's notes
- *  and answers between them by time; "typing…"; and the composer. Long-press a message to Reply.
+ *  and answers between them by time; "typing…"; and the composer. Long-press a message for its menu,
+ *  or swipe it to the right to Reply (SwipeRow).
  *  Older messages load at the top. Opening it marks it read; typing tells them (every 8 s). */
 final class PersonsChat {
     private static final long GROUP_MS = 7 * 60_000;
@@ -1202,7 +1203,9 @@ final class PersonsChat {
         String status = PersonsUi.s(m, "status");
         if (me && !status.isEmpty()) b.addView(ticks(status), Ui.margins(endWrap(), 0, 2, 0, 0));
         b.setOnLongClickListener(v -> { menu(m); return true; });
-        wrap.addView(b, Ui.wrap());
+        // a swipe to the right replies (WhatsApp's), where the menu's Reply would; the bubble slides past the row
+        wrap.setClipChildren(false);
+        wrap.addView(new SwipeRow(a, b, () -> blockedNote() == null, () -> startReply(m)), Ui.wrap());
         return wrap;
     }
 
@@ -1356,13 +1359,7 @@ final class PersonsChat {
         for (JSONObject q : PersonsHome.objs(PersonsUi.arr(data, "proposing")))
             if (id.equals(PersonsUi.s(q, "messageId")) && PersonsUi.s(q, "error").isEmpty()) drafting = true;
         List<Ds.Item> items = new ArrayList<>();
-        if (blockedNote() == null) items.add(Ds.item(Ui.I_REPLY, "Reply", () -> {
-            replyTo = m;
-            setMode(false);
-            composer();
-            edit.requestFocus();
-            showKeyboard();
-        }));
+        if (blockedNote() == null) items.add(Ds.item(Ui.I_REPLY, "Reply", () -> startReply(m)));
         if (aiOn()) items.add(Ds.item(Ui.I_SPARKLES, "Forward to AI", () -> {
             forwarded = m;
             setMode(true);
@@ -1377,6 +1374,15 @@ final class PersonsChat {
         items.add(Ds.sep());
         if (!mine) items.add(Ds.item(Ui.I_MAIL_WARNING, "Mark as unread", () -> markUnread(id)));
         Ds.menu(a, items);
+    }
+
+    /** Reply (the menu's, or a swipe to the right on the message): the composer to the person, quoting it. */
+    private void startReply(JSONObject m) {
+        replyTo = m;
+        setMode(false);
+        composer();
+        edit.requestFocus();
+        showKeyboard();
     }
 
     private void markUnread(String id) {
