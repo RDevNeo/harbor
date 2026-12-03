@@ -266,7 +266,7 @@ export class RunOn {
     const target = placeOf(to, hosts, devs)?.place;
     if (!target) throw new Error("no such device");
     const source = placeOf(lead.device, hosts, devs)?.place;
-    if (!source) throw new Error("its device isn't in Settings › Workspace anymore");
+    if (!source) throw new Error("its device isn't in Settings › This PC anymore");
     const from = source.kind === "device" ? this.devOf(lead, source.host) : null;
     const toDev = target.kind === "device" ? this.devOf(lead, target.host) : null;
     const chats = [lead, ...this.subsOf(chatId)];

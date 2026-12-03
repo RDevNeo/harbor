@@ -56,7 +56,7 @@ import { ago, tilde } from "./logic/app.ts";
 import { EscHold, usageRows } from "./logic/usagepop.ts";
 import { PIN_LABEL, projectMenu, projectMoveTitle, type ProjectAct, REMOVE_PROJECT, RENAME_PROJECT, SHARE_LABEL, SHARE_NOTE } from "./logic/projectmenu.ts";
 import { chipPin, type PinAct, pinNotice, pinRows } from "./logic/pinmenu.ts";
-import { agoLabel, carriedProjects, chatIdle, dragChat, FOLDED_KEY, foldedOf, foldedStatus, foldToggled, chatWorkspace, filteredTree, inWorkspaces, projectWorkspace, type MoveItem, shareMark, sharedWith, type ShareItem, parseSnooze, parseSidebarWidth, picked, SIDEBAR_W_KEY, type Status, ownStatus, projectIdle, projectInitial, sidebarList, sidebarOrder, snoozedLabel, snoozePresets, snoozePreview, reordered, stepRow, toggled, tree, type Workspace } from "./logic/sidebar.ts";
+import { agoLabel, carriedProjects, chatIdle, dragChat, FOLDED_KEY, foldedOf, foldedStatus, foldToggled, chatWorkspace, filteredTree, inWorkspaces, projectWorkspace, type MoveItem, shareMark, sharedWith, type ShareItem, parseSnooze, parseSidebarWidth, SIDEBAR_W_KEY, type Status, ownStatus, projectIdle, projectInitial, sidebarList, sidebarOrder, snoozedLabel, snoozePresets, snoozePreview, reordered, stepRow, tree, type Workspace } from "./logic/sidebar.ts";
 import { clashingNames, draftPlaceLine, type Place, placeHint, placeLine } from "./logic/projectplace.ts";
 import { chatTitles, defuse, dropFile, erase, eraseSpans, imageCount, imagesFollow, pastedCopy, shiftImages, withPicked, writeImage } from "./logic/usertext.ts";
 import { kindOfAccount, type Pixels, providerLogo } from "./logos.ts";
@@ -750,8 +750,6 @@ export class Shell {
       this.memWatch.sample();
     };
     w.mem_default = (i) => this.memDefault(i);
-    w.ws_filter = (x, y) => (w.pop_id === "workspace" ? this.closePopup() : this.wsMenu(x, y));
-    w.ws_all = () => this.setWsFilter("");
     w.reorder = (id, target, above) => this.reorder(id, target, above);
     w.toast_act = () => {
       const a = this.toastAction;
@@ -2196,7 +2194,8 @@ export class Shell {
     const snoozed = d.snoozed();
     const ids = sidebarOrder(d.repos, d.store.get("order_by_activity") === "1", d.chats);
     const ws = this.workspaces();
-    const shown = picked(d.store.get("sidebar_workspace") ?? "", ws.all);
+    // Every chat on this PC, always: the workspace filter went (2026-12-03; kv `sidebar_workspace` is ignored).
+    const shown: string[] = [];
     const settledRepos = d.store.settledProjects();
     const whole = tree(ids, d.chats, d.mainChats(), (k) => snoozed.has(k) && (snoozed.get(k) ?? 0) > t, new Set(settledRepos.keys()));
     const placed = d.store.placement();
@@ -2361,17 +2360,12 @@ export class Shell {
     this.split.refreshHeads();
     const w = this.win;
     w.settled_count = settledRows.length;
-    const names = ws.all.filter((x) => shown.includes(x.id)).map((x) => x.name);
     const q = this.query.trim();
-    w.side_ws = ws.all.length > 0;
-    w.side_ws_on = shown.length > 0;
-    // Projects drag to reorder unless a search is typed: under a workspace filter the hidden ones keep their places,
-    // and in Last activity order a drag switches to Manual from the order on screen (`reorder`).
+    // Projects drag to reorder unless a search is typed; in Last activity order a drag switches to Manual from the order on screen (`reorder`).
     w.side_drag = q === "";
-    w.side_ws_tip = names.length === 0 ? "Workspace" : `Workspace: ${names.join(", ")}`;
-    w.side_empty = list.projects.length > 0 ? "" : q !== "" ? "search" : shown.length > 0 ? (list.loose.length === 0 && list.settled.length === 0 ? "ws" : "") : d.repos.length === 0 ? "projects" : "";
+    w.side_empty = list.projects.length > 0 ? "" : q !== "" ? "search" : d.repos.length === 0 ? "projects" : "";
     this.projectsBadge();
-    w.side_empty_desc = w.side_empty === "ws" ? `No chats of ${names.length === 1 ? names[0] : "these workspaces"} reach this PC.` : w.side_empty === "projects" ? "Add a folder or clone a repository to start." : "";
+    w.side_empty_desc = w.side_empty === "projects" ? "Add a folder or clone a repository to start." : "";
   }
 
   /** A project's git status (app.rs `refresh_git`): the last one known, read again in the background. */
@@ -4818,7 +4812,7 @@ export class Shell {
     const runRows = this.hub.runOnRows(chat, current, kind);
     const rows = runRows.map((r) => this.item(r.name, pick(r.id), { icon: r.id === "" ? ICONS.HOUSE : r.glyph, desc: r.desc, checked: r.current, enabled: r.enabled }));
     const items: (PopItem & { act?: () => void })[] = [{ ...this.label("Runs on"), kind: "caption" }, ...rows];
-    if (runRows.filter((r) => r.id !== AUTO_DEVICE).length === 1) items.push(this.label("No other PCs yet: pair one in Settings › Workspace, or add one by SSH."));
+    if (runRows.filter((r) => r.id !== AUTO_DEVICE).length === 1) items.push(this.label("No other PCs yet: add one by SSH."));
     items.push(this.separator(), this.item("Manage devices…", () => void this.pages.openSettings("account"), { icon: ICONS.SETTINGS }));
     this.popup("device", x, y, items, 300, true);
   }
@@ -5310,23 +5304,6 @@ export class Shell {
   }
 
 
-  /** sidebar.rs `ws_filter_menu`: a checklist that stays open, All then the account's workspaces. */
-  private wsMenu(x: number, y: number): void {
-    const ws = this.workspaces();
-    const stored = this.data.store.get("sidebar_workspace") ?? "";
-    const shown = picked(stored, ws.all);
-    const pick = (ids: string) => () => {
-      this.setWsFilter(ids);
-      this.wsMenu(x, y);
-    };
-    const items = [
-      { ...this.label("Workspace"), kind: "caption" as const },
-      this.item("All", pick(""), { icon: ICONS.LAYERS, desc: "Every chat on this PC", checked: shown.length === 0 }),
-      ...ws.all.map((x) => this.item(x.name, pick(toggled(stored, x.id, ws.all)), { icon: ICONS.USERS, desc: x.id === ws.mine ? "This PC's workspace" : "", checked: shown.includes(x.id) })),
-    ];
-    this.popup("workspace", x, y, items, 260);
-  }
-
   /**
    * A project dropped above or below another: every project's order saved (those a workspace filter hides keep their
    * places). In Last activity order the drag starts Manual from the order on screen, so the project lands where it
@@ -5505,12 +5482,6 @@ export class Shell {
     const dev = this.paired.find((p) => p.key === key);
     const host = dev ? this.hub.deviceHost(dev) : null;
     if (dev && host) this.surfaces.openTerminal(dev.name, homedir(), host.shell, d);
-  }
-
-  /** Shows the workspaces `ids` in the sidebar ("": all of them), on this device from now on. */
-  private setWsFilter(ids: string): void {
-    this.data.store.set("sidebar_workspace", ids);
-    this.refreshSidebar();
   }
 
   private dialog(title: string, text: string, ok: string, danger: boolean, input: string | null, act: (ok: boolean, input: string) => void): void {

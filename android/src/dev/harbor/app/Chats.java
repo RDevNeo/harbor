@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** The Projects tab's page for one hub: the workspace's projects and chats (Sidebar as a page) under the top bar
- *  ("Igor's Workspace": a tap picks the workspaces shown; Add project, Search), the same list as the tab's drawer. */
+/** The Projects tab's page for one hub: every project and chat on the PC (Sidebar as a page) under the top bar
+ *  ("Projects", a plain title; Add project, Search), the same list as the tab's drawer. */
 public class Chats extends Base {
     private boolean loading;
     /** The list on the page; `side` (Base) is the drawer's. */
@@ -33,8 +33,6 @@ public class Chats extends Base {
         frame("", menuButton(), false);
         list = new Sidebar(this, null, true);
         page.addView(list.view, new LinearLayout.LayoutParams(-1, 0, 1));
-        barTitle.setOnClickListener(v -> list.pickWorkspacesNow());
-        barTitle.setContentDescription("Pick the workspaces shown");
         TextView add = action(Ui.I_FOLDER_PLUS, v -> list.addProjectNow());
         add.setContentDescription("Add project");
         TextView find = action(Ui.I_SEARCH, v -> list.paletteNow());
@@ -47,7 +45,7 @@ public class Chats extends Base {
         if (cached != null) list.render(cached);
     }
 
-    /** Back on the tab's first page leaves the app (Hub's start screen is the drawer's Workspaces & PCs). */
+    /** Back on the tab's first page leaves the app (Hub's start screen, Hubs, only shows for a sign-in or a pairing). */
     @Override
     public void onBackPressed() {
         if (drawerOpen() || rightOpen()) { closeDrawer(); return; }

@@ -73,8 +73,13 @@ names: nobody reads them, and renaming them would only make merging Harbor's cha
 Hub's account service is a separate deploy of `worker/` ("hub-accounts": its own D1, Durable Objects, signing key and
 vault secret, `APP_REDIRECT=hub://oauth`) on Harbor's Clerk instance and OAuth client: the same Google sign-ins and
 the same workspaces (Clerk organizations, members, invitations), with a device directory, tokens, cloud and vault of
-its own. Each Hub (desktop and phone) signs in once (Settings › Account). `HUB_ACCOUNTS_URL` in the environment
-overrides `account.ts`; pairing keeps working beside it.
+its own. Each Hub (desktop and phone) signs in once (`hub account login`; the PC's Settings › This PC and the phone's
+start screen ask only when there is no sign-in or it ran out). `HUB_ACCOUNTS_URL` in the environment overrides
+`account.ts`; pairing keeps working beside it.
+
+The UI shows no workspaces (2026-12-03): no workspace filter (every chat on the PC shows), no Workspaces & PCs page, no
+members, invitations, PCs list or Sign out in Settings. The workspace stays under the hood: the backup PCs share it, the
+mesh and the phone's failover to another of its PCs use it, and the CLI (`hub account`, `hub mesh`) manages it.
 
 ## Runs as a service (Linux)
 
