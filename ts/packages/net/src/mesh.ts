@@ -290,13 +290,13 @@ export class Mesh {
   async serve(from: ConnPeer, req: Request, r: Reader): Promise<Reply> {
     const hub = this.d.hub;
     const shared = hub.mesh;
-    if (!shared.on) return err(403, "this PC doesn't share its chats (Settings › Workspace)");
+    if (!shared.on) return err(403, "this PC doesn't share its chats with other PCs");
     const segs = segments(req.path);
     const is = (m: string, ...p: string[]) => req.method === m && segs.length === p.length && p.every((x, i) => segs[i] === x);
     const peer = this.who(from, req);
     if (peer === null) {
       const me = shared.me.name;
-      return { status: 403, body: { error: `${me} doesn't share chats with this PC yet: pair them in Settings › Workspace`, harbor: true, name: me } };
+      return { status: 403, body: { error: `${me} doesn't share chats with this PC yet`, harbor: true, name: me } };
     }
     if (is("GET", "mesh", "v1", "hello")) {
       const x = this.d.app.helloExtra(peer);

@@ -78,14 +78,13 @@ final class Live {
     // ---- what comes back ----
 
     /** Screens that open again, and the extras of theirs that do (an extra that acts, like
-     *  Settings' "install", doesn't). null: not restorable (a form being filled in). Hubs, the
+     *  acts doesn't). The phone has no Settings page: an old Settings screen doesn't come back. null: not restorable (a form being filled in). Hubs, the
      *  first screen, is always there. */
     static String[] keep(String screen) {
         switch (screen) {
             case "Hubs": return new String[0];
             case "Chats": return new String[] { "hub" };
             case "Chat": return new String[] { "hub", "chat" };
-            case "Settings": return new String[] { "hub", "people" };
             case "GhList": return new String[] { "hub", "kind", "project" };
             case "GhItem": return new String[] { "hub", "kind", "row", "projects" };
             // Hub's other tabs: their pages, drafts and places are the screen's own state (liveScreen).

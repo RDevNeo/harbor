@@ -40,11 +40,11 @@ export interface PickerLook {
 
 export const plainLook: PickerLook = { label: (a) => providers.short(a), models: (a) => providers.staticModels(a.kind), ok: () => true };
 
-/** A model row's second line: whose workspace the account is ("Dana's Workspace"); null when nobody is known. The
- *  provider shows as the row's icon. */
-export function workspaceLine(s: { shown: string; person: string } | undefined): string | null {
+/** A model row's second line: whose account it is ("Dana's account"); null when nobody is known. The provider shows
+ *  as the row's icon. */
+export function ownerLine(s: { shown: string; person: string } | undefined): string | null {
   const who = s === undefined ? "" : s.shown !== "" ? s.shown : s.person;
-  return who === "" ? null : `${who}'s Workspace`;
+  return who === "" ? null : `${who}'s account`;
 }
 
 /** The rows the picker shows, and the "More models" row's label and count when there is one. */

@@ -84,10 +84,10 @@ public class LiveTest {
         check(Live.CAP_MS <= 15 * 60_000L, "the cap doesn't wait forever");
 
         // ---- what's kept ----
-        check(Live.keep("Chat") != null && Live.keep("Chats") != null && Live.keep("Settings") != null && Live.keep("Hubs") != null, "the usual screens come back");
+        check(Live.keep("Chat") != null && Live.keep("Chats") != null && Live.keep("Hubs") != null, "the usual screens come back");
+        check(Live.keep("Settings") == null, "Settings (no page since 2026-12-03) doesn't");
         check(Live.keep("NewChat") == null && Live.keep("NewProject") == null && Live.keep("Palette") == null && Live.keep("DiscordCaptcha") == null,
                 "forms being filled in don't");
-        check(!Live.kept("Settings", "install"), "Settings' install extra (it installs) isn't kept");
         check(!Live.kept("Chat", "captcha"), "nor a chat's scroll-to-captcha");
 
         Live.Saved s = new Live.Saved();
@@ -123,7 +123,7 @@ public class LiveTest {
         same(back.to, 189001, "to");
         same(back.at, s.at, "at");
         same(back.tries, 0, "tries");
-        same(back.screens.size(), 3, "screens");
+        same(back.screens.size(), 2, "screens: an old Settings screen is dropped");
         same(back.screens.get(0).cls, "Chats", "bottom first");
         Live.Screen c2 = back.screens.get(1);
         same(c2.cls, "Chat", "then the chat");
@@ -135,10 +135,6 @@ public class LiveTest {
         same(c2.getInt("off", 0), -42, "offset (negative)");
         same(c2.get("panel", "?"), "2", "the open panel");
         same(c2.getInt("missing", 7), 7, "a missing number: the default");
-        Live.Screen s2 = back.screens.get(2);
-        same(s2.extras.get("people"), true, "a boolean extra stays a boolean");
-        check(s2.extras.get("people") instanceof Boolean, "typed");
-        check(!s2.extras.containsKey("install"), "Settings comes back without installing");
 
         Live.Saved typed = new Live.Saved();
         Live.Screen gh = new Live.Screen("GhItem");

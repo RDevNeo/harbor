@@ -349,7 +349,8 @@ final class LocalApi {
         }, 800);
     }
 
-    /** Settings › Other apps: each app allowed to chat, tap to take it back. Nothing when none. */
+    /** The old Settings › Other apps: each app allowed to chat, tap to take it back. Nothing when none. Not shown
+     *  since the phone's Settings page went (2026-12-03). */
     static void settingsRows(Activity a, LinearLayout box) {
         box.removeAllViews();
         List<LocalGate.Grant> gs = gate.grants();

@@ -561,3 +561,31 @@ test("a push from this PC's checkout tells the worker at once, with this PC's to
     fm.stop();
   }
 }, 10_000);
+
+test("follow-main off (Hub): the phone's code still follows what runs, from the checkout it was installed from", async () => {
+  const r = rig();
+  const phoneChange = commit(r.repo, { "android/src/A.java": "class A {}\n" }, "phone");
+  r.kv.set("follow_main_off", "1");
+  const kv = r.kv;
+  const seen: [string, string][] = [];
+  const fm = new FollowMain({
+    cfg: configFor(r.inst, { version: `1.0.0+${phoneChange.slice(0, 7)}` }),
+    kv: { get: (k) => kv.get(k) ?? null, set: (k, v) => void kv.set(k, v) },
+    dataDir: r.data,
+    repos: () => [],
+    busy: () => false,
+    branch: "main",
+    commit: phoneChange.slice(0, 7),
+    run: defaultRunner,
+    watchRefs: () => () => undefined,
+    tipSeen: (src, tip) => void seen.push([src, tip]),
+  });
+  expect(fm.on()).toBe(false);
+  await fm.phoneOfRunning();
+  // The full commit, in follow-main's own clone (never the checkout's working tree).
+  expect(seen).toEqual([[join(fmHome(r.data), "src"), phoneChange]]);
+  // Without a tipSeen (Harbor): nothing.
+  const quiet = new FollowMain({ cfg: r.cfg, kv: { get: (k) => kv.get(k) ?? null, set: (k, v) => void kv.set(k, v) }, dataDir: r.data, repos: () => [], busy: () => false, commit: phoneChange, run: defaultRunner, watchRefs: () => () => undefined });
+  await quiet.phoneOfRunning();
+  expect(seen.length).toBe(1);
+});

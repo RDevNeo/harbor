@@ -71,7 +71,8 @@ final class Invites {
 
     /** The title the desktop's card has (invitecard.ts `inviteCard`). */
     static String title(String by, String ws) {
-        String w = ws.isEmpty() ? "a workspace" : ws;
+        if (ws.isEmpty()) return by.isEmpty() ? "You're invited to use someone's PCs" : by + " invited you to use their PCs";
+        String w = Account.wsLabel(ws);
         return by.isEmpty() ? "You're invited to " + w : by + " invited you to " + w;
     }
 

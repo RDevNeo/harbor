@@ -217,7 +217,7 @@ public class Hubs extends Base {
         if (Account.needsSignIn(this)) {
             boolean ran = Account.signedIn(this);
             String intro = ran ? "Your sign-in ran out. Sign in again to reach your PCs."
-                    : "Your Hub chats on your phone. Sign in with the Google account you use in Hub on your PC, or the one a workspace invited.";
+                    : "Your Hub chats on your phone. Sign in with the Google account you use in Hub on your PC, or the one someone invited.";
             list.addView(Ui.text(this, intro, 17, Ui.G700), Ui.margins(Ui.fill(), 4, 8, 4, 28));
             if (busy) {
                 list.addView(Ui.text(this, "Signing in…", 15, Ui.G700), Ui.margins(Ui.fill(), 4, 0, 4, 12));
@@ -228,7 +228,7 @@ public class Hubs extends Base {
                 list.addView(Ui.text(this, error, 14, Ui.RED), Ui.margins(Ui.fill(), 4, 14, 4, 0));
                 if (!busy) list.addView(Ui.button(this, "Try again", false, v -> signIn()), Ui.margins(Ui.fill(), 0, 10, 0, 0));
             }
-            TextView how = Ui.text(this, "No pairing codes: once you're signed in, the PCs of your workspaces show up here and connect directly, encrypted with each PC's own key.", 13, Ui.G700);
+            TextView how = Ui.text(this, "No pairing codes: once you're signed in, your PCs show up here and connect directly, encrypted with each PC's own key.", 13, Ui.G700);
             list.addView(how, Ui.margins(Ui.fill(), 4, 24, 4, 0));
             return;
         }
@@ -240,9 +240,9 @@ public class Hubs extends Base {
         if (error != null) list.addView(Ui.text(this, error, 14, Ui.RED), Ui.margins(Ui.fill(), 4, 12, 4, 0));
         invitations();
         List<Hub> hubs = Hub.all(this);
-        list.addView(Ui.text(this, "Your workspaces", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 20, 6, 8));
+        list.addView(Ui.text(this, "Your PCs", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 20, 6, 8));
         if (hubs.isEmpty()) {
-            list.addView(Ui.text(this, busy ? "Looking for your PCs…" : "No PCs in your workspaces yet. Open Hub 0.85 or newer on a PC and sign in there with this account, or ask whoever invited you to sign in on theirs.", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 0, 6, 16));
+            list.addView(Ui.text(this, busy ? "Looking for your PCs…" : "No PCs yet. Open Hub 0.85 or newer on a PC and sign in there with this account, or ask whoever invited you to sign in on theirs.", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 0, 6, 16));
             if (!busy) list.addView(Ui.button(this, "Check again", false, v -> recheck()), Ui.fill());
             return;
         }
@@ -266,7 +266,7 @@ public class Hubs extends Base {
             JSONObject x = inv.optJSONObject(i);
             if (x == null) continue;
             LinearLayout c = Ui.card(this);
-            String ws = x.optString("ws_name").isEmpty() ? "A workspace" : x.optString("ws_name");
+            String ws = x.optString("ws_name").isEmpty() ? "Someone's PCs" : x.optString("ws_name");
             String by = x.optString("inviter_name").isEmpty() ? "" : x.optString("inviter_name") + " invited " + x.optString("email") + ". ";
             c.addView(Ui.cardRow(this, Ui.I_USERS, "Join " + ws + "?", by + "You'd share all of its PCs and chats.", Ui.FG, null), Ui.fill());
             LinearLayout b = Ui.row(this);
@@ -516,8 +516,8 @@ public class Hubs extends Base {
         if (Account.on()) {
             if (Account.wantsSignIn(this)) {
                 boolean ran = Account.signedIn(this);
-                list.addView(Ui.text(this, ran ? "Your sign-in ran out. Sign in again to reach your workspaces' PCs."
-                        : "Sign in with the Google account you use in Hub on your PC to see your workspaces, or pair a PC below.", 15, Ui.G700), Ui.margins(Ui.fill(), 4, 8, 4, 14));
+                list.addView(Ui.text(this, ran ? "Your sign-in ran out. Sign in again to reach your PCs."
+                        : "Sign in with the Google account you use in Hub on your PC to see your PCs, or pair a PC below.", 15, Ui.G700), Ui.margins(Ui.fill(), 4, 8, 4, 14));
                 if (busy) list.addView(Ui.text(this, "Signing in…", 15, Ui.G700), Ui.margins(Ui.fill(), 4, 0, 4, 12));
                 else list.addView(Ui.button(this, "Sign in with Google", paired.isEmpty(), v -> signIn()), Ui.fill());
             } else {
@@ -527,9 +527,9 @@ public class Hubs extends Base {
                 ac.addView(acct, Ui.fill());
                 list.addView(ac, Ui.margins(Ui.fill(), 0, 8, 0, 0));
                 invitations();
-                list.addView(Ui.text(this, "Your workspaces", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 20, 6, 8));
+                list.addView(Ui.text(this, "Your PCs", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 20, 6, 8));
                 if (ws.isEmpty()) {
-                    list.addView(Ui.text(this, busy ? "Looking for your PCs…" : "No PCs in your workspaces yet. Sign in to Hub on a PC with this account, or ask whoever invited you to sign in on theirs.", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 0, 6, 12));
+                    list.addView(Ui.text(this, busy ? "Looking for your PCs…" : "No PCs yet. Sign in to Hub on a PC with this account, or ask whoever invited you to sign in on theirs.", 15, Ui.G700), Ui.margins(Ui.fill(), 6, 0, 6, 12));
                     if (!busy) list.addView(Ui.button(this, "Check again", false, v -> recheck()), Ui.fill());
                 } else list.addView(rows(ws), Ui.fill());
             }
@@ -623,10 +623,6 @@ public class Hubs extends Base {
         r.addView(dot, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(10), Ui.dp(10)), 8, 0, 8, 0));
         r.addView(Ui.chevron(this));
         TextView sub = (TextView) ((LinearLayout) r.getChildAt(1)).getChildAt(1);
-        r.setOnLongClickListener(v -> {
-            startActivity(new Intent(this, Settings.class).putExtra("hub", h.id));
-            return true;
-        });
         Ui.pool.execute(() -> {
             String s; int color;
             try {

@@ -68,12 +68,12 @@ final class Fallback {
 
     /** The picker's line under the offline card's title. */
     static String pickLine(List<Pc> offered, boolean probing) {
-        if (offered.isEmpty()) return probing ? "Looking for another PC you can use…" : "No other PC of your workspaces is on and lets you start chats.";
-        return offered.size() == 1 ? "Use this PC of another workspace meanwhile:" : "Use one of these PCs of your other workspaces meanwhile:";
+        if (offered.isEmpty()) return probing ? "Looking for another PC you can use…" : "No other PC of yours is on and lets you start chats.";
+        return offered.size() == 1 ? "Use this other PC meanwhile:" : "Use one of these other PCs meanwhile:";
     }
 
-    /** A PC's button in the picker: "Fagners-MacBook-Air · Fagner's Workspace". */
-    static String button(Pc p) { return p.ws.isEmpty() ? p.name : p.name + " · " + p.ws; }
+    /** A PC's button in the picker: "Fagners-MacBook-Air · Fagner's PCs" (Account.wsLabel). */
+    static String button(Pc p) { return p.ws.isEmpty() ? p.name : p.name + " · " + WsFilter.label(p.ws); }
 
     /** The toast when the phone moved by itself. */
     static String moved(String off, Pc to) { return off + " is off: using " + to.name + "."; }
@@ -85,7 +85,7 @@ final class Fallback {
 
     static String usingLine(String pc, String homeWs, String level, boolean back) {
         String lim = "read".equals(level) ? " Its owner lets your chats only read there." : "edit".equals(level) ? " Its owner lets your chats only edit files there." : "";
-        if (back) return "Switch back to " + homeWs + " when you like.";
+        if (back) return "Switch back to " + WsFilter.label(homeWs) + " when you like.";
         return "Chats you start now run on " + pc + "." + lim;
     }
 }

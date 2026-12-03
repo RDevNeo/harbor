@@ -52,7 +52,7 @@ export function guestJson(level: string, owner: string, me: string, accounts: re
 /** The access a chat that phone starts here runs with: what it asked for, at most what its level allows; or why not. */
 export function guestAccess(level: string, asked: string, choices: readonly string[], who: { me: string; owner: string }): { access: string } | { why: string } {
   const cap = CAP[level];
-  if (cap === undefined) return { why: `${ownerOf(who.owner, who.me)} doesn't let your PCs' chats use ${who.me} (Settings › Workspace there)` };
+  if (cap === undefined) return { why: `${ownerOf(who.owner, who.me)} doesn't let your PCs' chats use ${who.me} (its owner can change that on that PC)` };
   const want = (ACCESS_RANK[asked] ?? 2) <= (ACCESS_RANK[cap] ?? 2) ? asked : cap;
   if (choices.includes(want)) return { access: want };
   return { why: `${ownerOf(who.owner, who.me)} lets your chats only ${level === "read" ? "read" : "edit files"} on ${who.me}, and this account runs with full access only` };

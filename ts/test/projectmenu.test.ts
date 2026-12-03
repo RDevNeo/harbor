@@ -9,20 +9,13 @@ test("project_menu_matches_sidebar_rs_order", () => {
   expect(labels(null, false, false, true)).toEqual(["Open terminal", "— Rename project…", "— Refresh icon", "Choose icon…", "— Unsettle project", "Move to PC…", "Remove from Hub"]);
 });
 
-test("project_menu_offers_move_to_workspace_greyed_with_why", () => {
-  const items = (moveWhy: string | null) => projectMenu({ remote: null, main: false, customIcon: false, moveWhy });
-  expect(items(null).map((i) => (i.sep ? `— ${i.label}` : i.label))).toEqual(["Open terminal", "— Rename project…", "— Refresh icon", "Choose icon…", "— Move to workspace…", "Settle project", "Move to PC…", "Remove from Hub"]);
-  expect(items(null).find((i) => i.act === "move_workspace")?.off).toBeUndefined();
-  expect(items("Sign in first").find((i) => i.act === "move_workspace")).toMatchObject({ off: true, desc: "Sign in first" });
-});
-
-test("project_menu_offers_share_with_workspace_after_move_greyed_with_why", () => {
-  const items = (shareWhy: string | null) => projectMenu({ remote: null, main: false, customIcon: false, moveWhy: shareWhy, shareWhy, shareLine: "Owned by Team · not shared" });
-  expect(items(null).map((i) => (i.sep ? `— ${i.label}` : i.label))).toEqual(["Open terminal", "— Rename project…", "— Refresh icon", "Choose icon…", "— Move to workspace…", "Share with workspace…", "Settle project", "Move to PC…", "Remove from Hub"]);
-  // Its line says owner and shares; greyed, it says why instead.
-  expect(items(null).find((i) => i.act === "share_workspace")).toMatchObject({ desc: "Owned by Team · not shared" });
-  expect(items(null).find((i) => i.act === "share_workspace")?.off).toBeUndefined();
-  expect(items("Sign in first").find((i) => i.act === "share_workspace")).toMatchObject({ off: true, desc: "Sign in first" });
+test("project_menu_offers_no_workspace_moves_or_shares", () => {
+  // No workspaces in the UI (2026-12-03): Move to workspace… and Share with workspace… aren't offered, whatever the PC says.
+  for (const why of [null, "Sign in first"]) {
+    const items = projectMenu({ remote: null, main: false, customIcon: false, moveWhy: why, shareWhy: why, shareLine: "Owned by Team · not shared" });
+    expect(items.map((i) => (i.sep ? `— ${i.label}` : i.label))).toEqual(["Open terminal", "— Rename project…", "— Refresh icon", "Choose icon…", "— Settle project", "Move to PC…", "Remove from Hub"]);
+    expect(items.some((i) => /workspace/i.test(`${i.label} ${i.desc}`))).toBe(false);
+  }
 });
 
 test("project_menu_offers_clean_up_merged_worktrees_for_git_projects", () => {

@@ -10,12 +10,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -74,13 +76,13 @@ import dev.harbor.shell.Shell;
  *  (harbor-app.json `phone`: harbor-phone-code.zip). On Android 9+ that's how this app updates
  *  ({@link Quiet#route}): the code is downloaded, checked and staged by the shell (Shell.stage),
  *  and runs from the next process start, which {@link #round} brings about when nobody sees
- *  Harbor (Shell.restart; Settings' Update does it at once and opens Harbor again). No install,
+ *  Harbor (Shell.restart; the update sheet's Update does it at once and opens Harbor again). No install,
  *  so Play Protect has nothing to scan. The APK only installs when the newest code needs a newer
  *  shell (a new permission, screen or native library), on Android 8, or for a release that names
  *  no code. */
 public class Update extends BroadcastReceiver {
     static volatile boolean busy;
-    /** Settings while it's open: shown again when an install's result comes (a failure). */
+    /** A screen that shows the update's state: told when an install's result comes (a failure). */
     static volatile Runnable changed;
 
     interface Progress { void at(long done, long total); }
@@ -464,15 +466,18 @@ public class Update extends BroadcastReceiver {
 
     // ---- the sheet that says an update is ready ----
 
-    /** "Hub X is ready" over the chats, once per version (Quiet.prompt; Later or the X keeps
-     *  it away until a newer one): Update installs it now, in front, through Settings (the same
-     *  direct path as its row: no new check). Settings › App keeps the update for later. */
+    /** "Hub X is ready" over the chats (Quiet.prompt): its Update installs it at once, right in the sheet (the
+     *  phone has no Settings page since 2026-12-03, so the sheet is the update's only place besides the automatic
+     *  install). Later or the X keeps that version away for a day (LATER_MS), then the sheet asks again. */
     static void prompt(Base a, long offered) {
         SharedPreferences p = Ui.prefs(a);
-        if (!a.front || a.isFinishing() || busy || !Quiet.prompt(offered, Settings.myCode(a), p.getLong("prompt_code", 0))) return;
+        if (!a.front || a.isFinishing() || busy || sheetUp) return;
+        long dismissed = p.getLong("prompt_code", 0);
+        if (dismissed == offered && System.currentTimeMillis() - p.getLong("prompt_at", 0) > LATER_MS) dismissed = 0;
+        if (!Quiet.prompt(offered, Settings.myCode(a), dismissed)) return;
         // App code goes in by itself, also while Harbor is open (Swap): nothing to ask.
         if (code(a) && silent(a, offered)) return;
-        p.edit().putLong("prompt_code", offered).apply();
+        p.edit().putLong("prompt_code", offered).putLong("prompt_at", System.currentTimeMillis()).apply();
         Sheet s = new Sheet(a, "Update available");
         // Installed → new; a second line only when it says something useful (the rig's phone can't
         // allow installs, so it shows the silent phones' line).
@@ -481,20 +486,82 @@ public class Update extends BroadcastReceiver {
                 : silent(a, offered) || Rig.on() ? "Or it installs by itself once you leave Hub."
                 : "";
         LinearLayout c = s.card();
-        LinearLayout row = Ui.cardRow(a, Ui.I_DOWNLOAD, "Hub",
-                Settings.myName(a) + " → " + Settings.name(offered) + (hint.isEmpty() ? "" : "\n" + hint), Ui.FG, null);
+        String line = Settings.myName(a) + " → " + Settings.name(offered);
+        LinearLayout row = Ui.cardRow(a, Ui.I_DOWNLOAD, "Hub", line + (hint.isEmpty() ? "" : "\n" + hint), Ui.FG, null);
         Ui.wrapSub(row, 3);
+        TextView note = (TextView) ((LinearLayout) row.getChildAt(1)).getChildAt(1);
         c.addView(row, Ui.fill());
         LinearLayout btns = Ui.row(a);
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1);
         btns.addView(Ui.button(a, "Later", false, v -> s.dismiss()), half);
         btns.addView(new View(a), new LinearLayout.LayoutParams(Ui.dp(10), 1));
-        btns.addView(Ui.button(a, "Update", true, v -> {
-            s.dismiss();
-            a.startActivity(new Intent(a, Settings.class).putExtra("hub", a.hub.id).putExtra("install", offered));
-        }), new LinearLayout.LayoutParams(0, -2, 1));
+        View[] go = new View[1];
+        go[0] = Ui.button(a, "Update", true, v -> installNow(a, offered, note, go[0], line));
+        btns.addView(go[0], new LinearLayout.LayoutParams(0, -2, 1));
         s.body.addView(btns, Ui.margins(Ui.fill(), 2, 0, 2, 6));
+        sheetUp = true;
+        s.dialog.setOnDismissListener(d -> sheetUp = false);
         s.show();
+    }
+
+    /** Later keeps a version's sheet away this long. */
+    static final long LATER_MS = 24 * 3600_000L;
+    private static boolean sheetUp;
+    /** Android's "Install unknown apps" was opened for this version from the sheet: it installs once allowed (resumed). */
+    private static long installWhenAllowed;
+
+    /** The sheet's Update: the download's progress on its line, then the restart (app code) or Android's install
+     *  (an APK). An APK first needs "Install unknown apps" for Hub: Android's page opens, and back here with it on,
+     *  the install starts by itself (resumed). */
+    private static void installNow(Base a, long offered, TextView note, View btn, String line) {
+        if (busy) return;
+        // App code alone (code) needs no install, so no "Install unknown apps" either.
+        if (!code(a) && !a.getPackageManager().canRequestPackageInstalls()) {
+            installWhenAllowed = offered;
+            Ui.toast(a, "Turn on “Allow from this source” for Hub, then come back");
+            try {
+                a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
+            } catch (Exception e) {
+                installWhenAllowed = 0;
+                Ui.toast(a, "Android's settings didn't open: " + e.getMessage());
+            }
+            return;
+        }
+        if (btn != null) { btn.setEnabled(false); btn.setAlpha(0.5f); }
+        if (note != null) note.setText(line + "\nDownloading…");
+        boolean code = code(a);
+        Context app = a.getApplicationContext();
+        Ui.pool.execute(() -> {
+            String err = null;
+            try {
+                install(app, (done, total) -> {
+                    int pct = (int) (done * 100 / Math.max(1, total));
+                    if (note != null) Ui.main.post(() -> note.setText(line + "\nDownloading… " + pct + "%"));
+                }, false);
+            } catch (Exception e) {
+                err = why(e);
+            }
+            final String fe = err;
+            Ui.main.post(() -> {
+                if (btn != null) { btn.setEnabled(true); btn.setAlpha(1f); }
+                String said = fe != null ? "Update failed: " + fe
+                        : code ? "Restarting into " + Settings.name(offered) + "…"
+                        : "Installing " + Settings.name(offered) + "… Hub closes when it's done: open it again and it's back on your chat.";
+                if (note != null && note.isAttachedToWindow()) note.setText(line + "\n" + said);
+                else Ui.toast(a, said);
+            });
+        });
+    }
+
+    /** A screen came to the front (Base.onResume): back from "Install unknown apps" with it allowed, the update the
+     *  sheet opened it for installs now. */
+    static void resumed(Base a) {
+        long want = installWhenAllowed;
+        if (want == 0) return;
+        installWhenAllowed = 0;
+        if (want <= Settings.myCode(a) || !a.getPackageManager().canRequestPackageInstalls()) return;
+        Ui.toast(a, "Downloading " + Settings.name(want) + "…");
+        installNow(a, want, null, null, "");
     }
 
     // ---- updating automatically ----
@@ -694,7 +761,7 @@ public class Update extends BroadcastReceiver {
     }
 
     /** Ends the process for the staged code: the next start opens the chat the user had (resume).
-     *  reopen: from a screen (Settings' Update), Harbor opens again at once, on the same screens
+     *  reopen: from a screen (the update sheet's Update), Harbor opens again at once, on the same screens
      *  (Swap). */
     private static void restartFor(Context c, boolean reopen) {
         // From a screen: a live restart, back on that screen (Swap).

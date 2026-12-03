@@ -307,7 +307,8 @@ final class LocalGate {
     static String[] prompt(Who who, String title) {
         String name = who.name();
         String rest = " asks to send messages to this chat and read its messages, through Hub on this phone. It can't see your other chats.";
-        String back = "\n\nYou can take this back in Settings › Other apps.";
+        // No "take it back in Settings › Other apps": the phone has no Settings page since 2026-12-03.
+        String back = "";
         if (who.verified()) {
             String said = who.claimed.isEmpty() || who.claimed.equals(name) ? "" : " It calls itself “" + who.claimed + "”.";
             return new String[] { "Let " + name + " chat with “" + title + "”?", name + " (" + who.pkg + ")" + rest + said + back };

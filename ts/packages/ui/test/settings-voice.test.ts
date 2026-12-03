@@ -131,7 +131,7 @@ test("voice dictionary: a blank word is not added, and unknown keys are left alo
 
 test("Voice shows the microphone, where to transcribe, the cleanup switch and the dictionary", () => {
   const view = voiceView(facts({ inputs: [{ id: "", label: "System default" }, { id: "usb", label: "USB microphone" }], input: "usb" }));
-  expect(view.sections.map((s) => s.title)).toEqual(["On this PC", "For the whole workspace", "Dictionary"]);
+  expect(view.sections.map((s) => s.title)).toEqual(["On this PC", "On all your PCs", "Dictionary"]);
   expect(view.sections[0]?.rows.map((r) => [r.kind, r.key, r.title])).toEqual([
     ["microphone", "voice:input", "Microphone"],
     ["picker", "voice:host", "Transcribe on"],

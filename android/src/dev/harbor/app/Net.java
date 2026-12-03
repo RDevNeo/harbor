@@ -62,7 +62,7 @@ final class Net {
 
     /** The hub answered with another key than the pinned one. */
     static final class WrongKey extends IOException {
-        WrongKey() { super("This PC answered with another key than your workspace lists for it. If it was set up again, open Hub on it and sign in."); }
+        WrongKey() { super("This PC answered with another key than your account lists for it. If it was set up again, open Hub on it and sign in."); }
     }
 
     // ---- this phone's key ----

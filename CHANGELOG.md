@@ -6,6 +6,21 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **No Settings page on the phone, and no "workspace" anywhere in the UI.** The phone's drawer title is a plain
+  "Projects" again: its menu (Show one project…, Settings, Workspaces & PCs) and the Settings page are gone (a project
+  picked before keeps its "Projects" row, which still picks another or all). What lived there keeps its stored value:
+  notifications (the kinds on, quiet hours; Android asks for the permission at the first start), and the PC-side
+  settings (people and memory, voice, worktrees, connections), which the PC's own Settings still has. The "Update
+  available" sheet installs by itself now (Update: download progress on its line, then the restart; an APK asks for
+  "Install unknown apps" and installs once it's allowed), and Later brings it back after a day; automatic updates are
+  unchanged. "Move to workspace…" and "Share with workspace…" leave the chat and project menus (PC and phone), and so do
+  the small shared marks on rows; what was moved or shared stays so. Workspace names read as whose PCs they are
+  ("Igor's PCs": the phone's PC names, the failover banner, invitations, the device list), the chat's worktree picker
+  is "Works in", Settings › Voice's shared section is "On all your PCs", and messages that pointed at "Settings ›
+  Workspace" don't. Plumbing untouched (account, mesh, failover, backup PCs, the stored placements and shares). The PC's
+  Settings window stays. And a PC with follow-main off (updated with `packaging/hub-install.sh`) now builds and serves
+  the phone's code of the commit it runs (followmain.ts `phoneOfRunning`): before, phones kept the code of the last
+  build follow-main made. PC (Linux, macOS, Windows) and phone (app code only, no new APK).
 - **No more workspaces in the UI.** Projects shows every chat and project on the PC, always: the workspace filter is
   gone (the phone's "Workspace" sheet behind the Projects title, the PC sidebar's people button and its "Nothing here ·
   Show all"); a filter picked before is ignored. The phone's drawer menu loses "Workspaces & PCs" (Show one project… and

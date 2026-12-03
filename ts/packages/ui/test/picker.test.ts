@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Account } from "@harbor/agents";
 import { tipParts } from "../src/logic/tips.ts";
-import { emptyText, favoritesValue, migrateFavorites, parseFavorites, pickerRows, railStep, railTip, workspaceLine } from "../src/picker.ts";
+import { emptyText, favoritesValue, migrateFavorites, parseFavorites, pickerRows, railStep, railTip, ownerLine } from "../src/picker.ts";
 
 const acc = (id: string, kind: Account["kind"], bin: string | null): Account => ({ id, kind, name: id, email: "", badge: "", plan: "", configDir: null, bin, loggedIn: true, usage: [] });
 const claude = acc("claude", "Claude", "/usr/bin/claude");
@@ -62,10 +62,10 @@ test("Tab and Shift+Tab step the rail: the favourites, then each account, round"
 });
 
 test("a model row's second line is its owner's workspace, without the provider", () => {
-  expect(workspaceLine({ shown: "Fizz", person: "Dana Reyes" })).toBe("Fizz's Workspace");
-  expect(workspaceLine({ shown: "", person: "Dana Reyes" })).toBe("Dana Reyes's Workspace");
-  expect(workspaceLine({ shown: "", person: "" })).toBeNull();
-  expect(workspaceLine(undefined)).toBeNull();
+  expect(ownerLine({ shown: "Fizz", person: "Dana Reyes" })).toBe("Fizz's account");
+  expect(ownerLine({ shown: "", person: "Dana Reyes" })).toBe("Dana Reyes's account");
+  expect(ownerLine({ shown: "", person: "" })).toBeNull();
+  expect(ownerLine(undefined)).toBeNull();
 });
 
 test("favorites on any PC's OpenCode, by every id it had, move to the mesh's one OpenCode entry", () => {

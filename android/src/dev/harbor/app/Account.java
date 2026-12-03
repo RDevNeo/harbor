@@ -155,10 +155,11 @@ final class Account {
         return d == null ? new JSONObject() : labeled(d);
     }
 
-    /** A workspace's default name as the service made it ("Sam's workspace"), shown as "Sam's Workspace"
-     *  (account.ts wsLabel). Harbor has no way to name a workspace; any other name stays as it is. */
+    /** A workspace's name as the phone shows it: no "workspace" in the UI (2026-12-03), so the service's default
+     *  name ("Sam's workspace", or "Sam's Workspace" as earlier versions stored it) shows as "Sam's PCs", and the word
+     *  in any other name as "PCs" too. Idempotent (names are stored labeled). */
     static String wsLabel(String name) {
-        return name.endsWith("'s workspace") ? name.substring(0, name.length() - "workspace".length()) + "Workspace" : name;
+        return WsFilter.label(name);
     }
 
     /** The directory with its workspaces' names as wsLabel shows them (in place: it's idempotent). */

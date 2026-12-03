@@ -147,6 +147,11 @@ public class WsFilterTest {
         same(WsFilter.toggled("", "a", Arrays.asList("a")), "a", "an account's only workspace can be picked");
         same(WsFilter.toggled("a", "a", Arrays.asList("a")), "", "and unpicked back to All");
 
+        // No "workspace" in the UI (2026-12-03): names read as whose PCs they are.
+        check(WsFilter.label("Igor's workspace").equals("Igor's PCs"), "the service's default name");
+        check(WsFilter.label("Igor's Workspace").equals("Igor's PCs"), "a name stored by an earlier version");
+        check(WsFilter.label(WsFilter.label("Team workspace")).equals("Team PCs"), "any name, idempotent");
+        check(WsFilter.label("Workspaces lab").equals("Workspaces lab") && WsFilter.label(null).equals(""), "only the word itself");
         if (failed > 0) { System.err.println(failed + " failed"); System.exit(1); }
         System.out.println("WsFilterTest ok");
     }
