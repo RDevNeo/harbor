@@ -19,8 +19,8 @@ import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlde
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
 import { aiSlintParts, type PPartData } from "./aiparts.ts";
-import { messageLinks } from "./links.ts";
-import { drawnSpans, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
+import { messageLinks, type TextStyle } from "./links.ts";
+import { drawnSpans, drawnStyles, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, discordUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
@@ -1018,18 +1018,18 @@ class PersonsTab {
   }
 
   /** A message's text as drawn: Discord's custom emoji as pictures in it, or 1-3 emoji alone drawn big. */
-  private emojiJs(r: MsgRow): { text: string; emojis: Record<string, unknown>[]; jumbo: Record<string, unknown>[] } {
-    if ((r.kind !== "msg" && r.kind !== "out") || r.toAi || !r.text) return { text: r.text, emojis: [], jumbo: [] };
-    const big = jumboEmoji(r.text);
+  private emojiJs(r: MsgRow, text = r.text): { text: string; emojis: Record<string, unknown>[]; jumbo: Record<string, unknown>[] } {
+    if ((r.kind !== "msg" && r.kind !== "out") || r.toAi || !text) return { text, emojis: [], jumbo: [] };
+    const big = jumboEmoji(text);
     if (big) {
       const jumbo = big.map((j) => {
         if (j.kind === "unicode") return { image: NO_PX, has_image: false, custom: false, text: j.text, name: "", from: 0, to: 0 };
         const px = this.urlPic(customEmojiUrl(j, 96), 96);
         return { image: px ?? NO_PX, has_image: !!px, custom: true, text: "", name: j.name, from: 0, to: 0 };
       });
-      return { text: r.text, emojis: [], jumbo };
+      return { text, emojis: [], jumbo };
     }
-    const lay = inlineLayout(r.text);
+    const lay = inlineLayout(text);
     const emojis = lay.emojis.map((e) => {
       const px = this.urlPic(customEmojiUrl(e), 48);
       return { image: px ?? NO_PX, has_image: !!px, custom: true, text: "", name: e.name, from: e.from, to: e.to };
@@ -1056,9 +1056,14 @@ class PersonsTab {
       return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i, tip: "" };
     });
     const files = r.files.map((f) => this.cards.card(this.cardFile(f), this.fromEngine));
-    const em = this.emojiJs(r);
-    const spans = em.jumbo.length || !r.marks.length ? [] : drawnSpans(r.text, r.marks);
-    const ln = this.linksOf(r.kind === "ai" ? "" : em.text, spans);
+    // a Discord message's markdown: drawn without its marks (the engine's discordmd.ts), the styles over that
+    const md = (r.kind === "msg" || r.kind === "out") && !r.toAi ? r.md : null;
+    const shown = md?.text ?? r.text;
+    const marks = md?.marks ?? r.marks;
+    const em = this.emojiJs(r, shown);
+    const spans = em.jumbo.length || !marks.length ? [] : drawnSpans(shown, marks);
+    const styles = md && !em.jumbo.length ? drawnStyles(shown, md.styles) : [];
+    const ln = this.linksOf(r.kind === "ai" ? "" : em.text, spans, styles);
     return {
       kind: r.kind,
       id: r.id,
@@ -1106,7 +1111,7 @@ class PersonsTab {
       a_hidden: !!r.audio && !this.shownTranscripts.has(r.audio.key),
       links: ln.links,
       styled: ln.styled,
-      rich: ln.links.length > 0 || ln.pills.length > 0,
+      rich: ln.rich,
       pills: ln.pills,
       mentions_me: spans.some((x) => x.me),
       cards: this.cardsJs(r),
@@ -1247,22 +1252,22 @@ class PersonsTab {
   }
 
   /** Messages' web addresses and mentions as their bubbles draw them, by text (a redraw doesn't parse them again). */
-  private links = new Map<string, { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[] }>();
-  private static readonly NO_LINKS = { links: [], styled: slint.StyledText.fromPlainText(""), pills: [] as PillWord[] };
+  private links = new Map<string, { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[]; rich: boolean }>();
+  private static readonly NO_LINKS = { links: [], styled: slint.StyledText.fromPlainText(""), pills: [] as PillWord[], rich: false };
 
-  private linksOf(text: string, spans: ReturnType<typeof drawnSpans> = []): { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[] } {
-    if (!text || (!spans.length && !/https?:\/\//i.test(text))) return PersonsTab.NO_LINKS;
-    const key = spans.length ? `${JSON.stringify(spans)}\n${text}` : text;
+  private linksOf(text: string, spans: ReturnType<typeof drawnSpans> = [], styles: TextStyle[] = []): { links: ReturnType<typeof messageLinks>["links"]; styled: slint.StyledText; pills: PillWord[]; rich: boolean } {
+    if (!text || (!spans.length && !styles.length && !/https?:\/\//i.test(text))) return PersonsTab.NO_LINKS;
+    const key = spans.length || styles.length ? `${JSON.stringify(spans)}${JSON.stringify(styles)}\n${text}` : text;
     const had = this.links.get(key);
     if (had) return had;
-    const m = messageLinks(text, spans);
+    const m = messageLinks(text, spans, styles);
     let styled: slint.StyledText;
     try {
       styled = slint.StyledText.fromMarkdown(m.markdown);
     } catch {
       styled = slint.StyledText.fromPlainText(text);
     }
-    const out = m.markdown ? { links: m.links, styled, pills: pillWords(text, spans) } : PersonsTab.NO_LINKS;
+    const out = m.markdown ? { links: m.links, styled, pills: pillWords(text, spans), rich: true } : PersonsTab.NO_LINKS;
     if (this.links.size >= 500) this.links.clear();
     this.links.set(key, out);
     return out;

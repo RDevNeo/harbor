@@ -15,6 +15,7 @@ import { parsePlace, type Place } from "./model/move.ts";
 import { groupOf, isSpokpayGroup } from "./model/spokpay-group.ts";
 import { applyDiscordUser, awaitsDiscord, cleanUsername, dropDiscordProfile, isDiscordId, isEmail, joinScope, normalizeData, personLabel, sameUsername, searchText, validPerson } from "./model/data.ts";
 import { embedCard, embedFile } from "./model/embeds.ts";
+import { discordMarkdown } from "./model/discordmd.ts";
 import { messageText, plainText, richText, withMentions, type Mentionable } from "./model/richtext.ts";
 import { previewLink, type LinkPreviews } from "./linkpreview.ts";
 import { headerStatus } from "./model/presence.ts";
@@ -56,6 +57,11 @@ const q = (c: Call, k: string): string | null => c.query.find(([x]) => x === k)?
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const json = (v: unknown): Json => JSON.parse(JSON.stringify(v ?? null)) as Json;
+/** A Discord message's `md` (its markdown as drawn: text, mentions there, styles), only when it has some. */
+const mdJson = (text: string, marks: Parameters<typeof discordMarkdown>[1]): { md?: Json } => {
+  const md = discordMarkdown(text, marks);
+  return md ? { md: json(md) } : {};
+};
 /** The AI thread for a chat: each answer also split into its markdown (with the phone's blocks) and its ```reply drafts. */
 const aiJson = (items: readonly { role: string; text: string }[]): Json =>
   json(items.map((a) => {
@@ -794,6 +800,8 @@ export class PersonsRoutes {
       // names, not tokens (custom emoji stay: the bubble draws them); `marks`: where the mentions are in it
       text: conn.kind === "discord" || m.mentions ? shown.text : m.content,
       marks: conn.kind === "discord" || m.mentions ? json(shown.marks) : [],
+      // Discord's markdown as drawn (model/discordmd.ts); none when it has none
+      ...(conn.kind === "discord" ? mdJson(shown.text, shown.marks) : {}),
       // nothing but the link of the picture or GIF under it
       hideText: direct === 1 && embeds.length === 1 && /^https?:\/\/\S+$/.test(m.content.trim()),
       cards,
@@ -886,7 +894,10 @@ export class PersonsRoutes {
     };
     const typing = typingOf(picked) ?? choices.map(typingOf).find(Boolean);
     const status = headerStatus(conn.kind, this.s.presenceOf(picked.peer), cur.lastSeen[picked.peer], typing);
-    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => ({ key: o.key, text: ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))).text : o.text, status: o.status, error: o.error ?? null, unsure: !!o.unsure, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) })));
+    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => {
+      const rich = ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))) : null;
+      return { key: o.key, text: rich ? rich.text : o.text, ...(rich ? mdJson(rich.text, rich.marks) : {}), status: o.status, error: o.error ?? null, unsure: !!o.unsure, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) };
+    }));
     return ok({
       person: { ...personJson, status: status ? { text: status.text, tone: TONE[status.tone] ?? "muted" } : null },
       // `id` is the chat's key ("<connection>:<who>"): what `account` takes back; `conn` the connection

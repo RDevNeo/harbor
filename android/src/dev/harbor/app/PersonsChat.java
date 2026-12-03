@@ -11,6 +11,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
 import android.text.style.AbsoluteSizeSpan;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.DynamicDrawableSpan;
@@ -1154,7 +1155,10 @@ final class PersonsChat {
             q.addView(qt, Ui.margins(Ui.wrap(), 8, 0, 0, 0));
             b.addView(q, Ui.margins(Ui.wrap(), 0, 0, 0, 6));
         }
-        String text = PersonsUi.s(m, "text");
+        // Discord's markdown: the text as drawn, its mentions there and its styles (PersonsMd)
+        JSONObject md = PersonsUi.obj(m, "md");
+        String text = md != null ? PersonsUi.s(md, "text") : PersonsUi.s(m, "text");
+        List<JSONObject> shownMarks = md != null ? PersonsHome.objs(PersonsUi.arr(md, "marks")) : marks;
         List<JSONObject> fs = PersonsHome.objs(PersonsUi.arr(m, "files"));
         List<JSONObject> cards = PersonsHome.objs(PersonsUi.arr(m, "cards"));
         // the link of the picture under it says nothing more: hidden, unless the picture can't be had
@@ -1178,13 +1182,14 @@ final class PersonsChat {
                 }
                 sb.append(text.substring(last));
             }
-            for (JSONObject k : marks) {
+            for (JSONObject k : shownMarks) {
                 int s0 = PersonsMention.shifted(emo, k.optInt("from")), s1 = PersonsMention.shifted(emo, k.optInt("to"));
                 if (s0 < 0 || s1 <= s0 || s1 > sb.length()) continue;
                 int ink = k.optBoolean("me") ? Ui.AMBER : Ui.BLUE;
                 sb.setSpan(new BackgroundColorSpan((ink & 0xffffff) | 0x33000000), s0, s1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.setSpan(new ForegroundColorSpan(k.optBoolean("me") ? Ui.FG : Ui.BLUE), s0, s1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
+            boolean masked = md != null && !big && PersonsMd.apply(sb, PersonsUi.arr(md, "styles"), emo);
             if (text.isEmpty() && bare) sb.setSpan(new ForegroundColorSpan(Ui.G600), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (m.optBoolean("edited")) {
                 int s = sb.length();
@@ -1196,6 +1201,8 @@ final class PersonsChat {
             tv.setMaxWidth(inner);
             tv.setLinkTextColor(Ui.BLUE);
             Linkify.addLinks(tv, Linkify.WEB_URLS | Linkify.EMAIL_ADDRESSES);
+            // a [text](url) link is a ClickableSpan, which Linkify keeps but doesn't make clickable
+            if (masked) tv.setMovementMethod(LinkMovementMethod.getInstance());
             if (!emo.isEmpty()) emojiPictures(tv, sb, emo, spots, big ? Ui.dp(48) : Math.round(tv.getTextSize() * 1.375f));
             tv.setOnLongClickListener(v -> { menu(m); return true; });
             // plain text gets its own width (its widest line, at most the bubble's): a long message right under a

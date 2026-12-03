@@ -37,6 +37,12 @@ export function drawnSpans(text: string, marks: readonly MarkJson[]): Span[] {
   return out;
 }
 
+/** Styles (UTF-16 indexes in `text`) where `inlineLayout` put their text, in bytes. */
+export function drawnStyles<T extends { from: number; to: number }>(text: string, styles: readonly T[]): T[] {
+  const at = (i: number): number => Buffer.byteLength(inlineLayout(text.slice(0, Math.max(0, Math.min(i, text.length)))).text);
+  return styles.map((s) => ({ ...s, from: at(s.from), to: at(s.to) })).filter((s) => s.to > s.from);
+}
+
 export function pillWords(text: string, spans: readonly Span[]): PillWord[] {
   const bytes = Buffer.from(text);
   return spans.flatMap((s) => {

@@ -143,7 +143,8 @@ export struct PMsg {
     // The web addresses in `text` (links.ts): their words, clickable over it, and the text drawn with them as links.
     links: [MdLink],
     styled: styled-text,
-    // `styled` is what's drawn (it has addresses or mentions); the mentions' pills, and whether one is the account's.
+    // `styled` is what's drawn (it has addresses, mentions or Discord's markdown); the mentions' pills, and whether one is
+    // the account's.
     rich: bool,
     pills: [PPill],
     mentions-me: bool,
@@ -1749,7 +1750,8 @@ component Bubble {
                 }
                 Rectangle {
                     visible: !root.ai && root.m.text != "" && !root.jumbo;
-                    height: self.visible ? body.preferred-height : 0px;
+                    // bold, headings and code (Discord's markdown) can take more room than the plain text
+                    height: self.visible ? max(body.preferred-height, root.m.rich && !root.ai ? drawn.preferred-height : 0px) : 0px;
                     if root.m.pills.length > 0 && !root.ai: PillLayer {
                         width: parent.width;
                         height: parent.height;
@@ -1767,10 +1769,11 @@ component Bubble {
                         color: root.m.rich ? transparent : Theme.fg;
                         wrap: word-wrap;
                     }
-                    if root.m.rich && !root.ai: Linked {
+                    drawn := Linked {
+                        visible: root.m.rich && !root.ai;
                         width: parent.width;
                         height: parent.height;
-                        cell: { text: root.m.styled, plain: root.m.text, links: root.m.links, weight: 1 };
+                        cell: { text: root.m.styled, plain: root.m.text, links: self.visible ? root.m.links : [], weight: 1 };
                         size: Ds.t-body;
                         link(url) => {
                             PersonsBus.open-url(url);
