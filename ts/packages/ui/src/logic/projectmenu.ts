@@ -9,9 +9,6 @@ export type ProjectAct = "terminal" | "prs" | "issues" | "remote" | "rename_proj
 
 export const CLEAN_LABEL = "Clean up merged worktrees";
 export const PIN_LABEL = "Keep on one account…";
-export const SHARE_LABEL = "Share with workspace…";
-/** What Share with workspace…'s checklist says under its title (desktop and phone alike). */
-export const SHARE_NOTE = "It also shows under each workspace ticked here and stays owned by its own. Placement only: who can reach it and what the PCs copy don't change.";
 
 export interface ProjectMenuItem {
   act: ProjectAct;
@@ -75,8 +72,8 @@ export function projectMenu(p: ProjectMenuInput): ProjectMenuItem[] {
   add("choose_icon", "Choose icon…");
   if (p.customIcon) add("website_icon", "Use website icon");
   sep = true;
-  if (p.moveWhy !== undefined) add("move_workspace", "Move to workspace…", ICONS.USERS, p.moveWhy ?? "It and its chats show under that workspace", p.moveWhy !== null);
-  if (p.shareWhy !== undefined) add("share_workspace", SHARE_LABEL, ICONS.LINK, p.shareWhy ?? p.shareLine ?? "It and its chats show under those workspaces too", p.shareWhy !== null);
+  // No Move to workspace… or Share with workspace… (2026-12-03: no workspaces in the UI, PC or phone; `moveWhy` and
+  // `shareWhy` are ignored). A project moved or shared before stays so.
   if (p.settled === true) add("unsettle_project", "Unsettle project", ICONS.UNARCHIVE, "It and the chats settled with it come back");
   else add("settle_project", "Settle project", ICONS.ARCHIVE, "It and its chats go to Settled; a new chat or new activity in it brings it back");
   if (p.pin !== undefined) add("pin_account", PIN_LABEL, ICONS.LOCK, p.pin === null ? "Its chats and agents stay on the account you pick: Hub won't switch them" : `Pinned to ${p.pin}: Hub won't switch its chats`);

@@ -20,7 +20,7 @@ import { MeshChat, type ShellMesh } from "./logic/meshchat.ts";
 import { DraftSync } from "./logic/shareddraft.ts";
 import { type ComposerEntry, type Composers, COMPOSERS_KEY, Debounce, fresh, type HubSnap, keptJson, LATE_KEY, type PaneSnap, type PaneTab, parseKept, parseResume, parseSnapshot, RESUME_KEY, RESUME_REFRESH_MS, SAVE_MS, snapshotJson, type UiSnapshot } from "./logic/uistate.ts";
 import { updateToast } from "./logic/hubseam.ts";
-import { type Invite, inviteCard } from "./logic/invitecard.ts";
+import { type Invite, inviteCard, pcsLabel } from "./logic/invitecard.ts";
 import { initials, popRows, popStart, popStep, type PopRow as ProjRow, tint } from "./logic/projectpop.ts";
 import { type Bar, type BarChip, branchClick, renameBranchNote, renameFolderNote, workBar, type WsInfo, type WsMarker, type WsPr, wsClick } from "./logic/workbar.ts";
 import { type Item as PaletteItem, paletteItems } from "./logic/palette.ts";
@@ -54,9 +54,9 @@ import { ICONS, type IconName } from "./icons.ts";
 import { ModalOpacity } from "./modalopacity.ts";
 import { ago, tilde } from "./logic/app.ts";
 import { EscHold, usageRows } from "./logic/usagepop.ts";
-import { PIN_LABEL, projectMenu, projectMoveTitle, type ProjectAct, REMOVE_PROJECT, RENAME_PROJECT, SHARE_LABEL, SHARE_NOTE } from "./logic/projectmenu.ts";
+import { PIN_LABEL, projectMenu, projectMoveTitle, type ProjectAct, REMOVE_PROJECT, RENAME_PROJECT } from "./logic/projectmenu.ts";
 import { chipPin, type PinAct, pinNotice, pinRows } from "./logic/pinmenu.ts";
-import { agoLabel, carriedProjects, chatIdle, dragChat, FOLDED_KEY, foldedOf, foldedStatus, foldToggled, chatWorkspace, filteredTree, inWorkspaces, projectWorkspace, type MoveItem, shareMark, sharedWith, type ShareItem, parseSnooze, parseSidebarWidth, SIDEBAR_W_KEY, type Status, ownStatus, projectIdle, projectInitial, sidebarList, sidebarOrder, snoozedLabel, snoozePresets, snoozePreview, reordered, stepRow, tree, type Workspace } from "./logic/sidebar.ts";
+import { agoLabel, carriedProjects, chatIdle, dragChat, FOLDED_KEY, foldedOf, foldedStatus, foldToggled, chatWorkspace, filteredTree, inWorkspaces, projectWorkspace, type MoveItem, type ShareItem, parseSnooze, parseSidebarWidth, SIDEBAR_W_KEY, type Status, ownStatus, projectIdle, projectInitial, sidebarList, sidebarOrder, snoozedLabel, snoozePresets, snoozePreview, reordered, stepRow, tree, type Workspace } from "./logic/sidebar.ts";
 import { clashingNames, draftPlaceLine, type Place, placeHint, placeLine } from "./logic/projectplace.ts";
 import { chatTitles, defuse, dropFile, erase, eraseSpans, imageCount, imagesFollow, pastedCopy, shiftImages, withPicked, writeImage } from "./logic/usertext.ts";
 import { kindOfAccount, type Pixels, providerLogo } from "./logos.ts";
@@ -67,7 +67,7 @@ import { addFiles, pastedImage, pickFiles } from "./attach.ts";
 import { Attached, sameFile } from "./attachthumbs.ts";
 import { FileCards, type CardFile, type FileFrom, type FileHost } from "./filecards.ts";
 import { VideoPane } from "./videopane.ts";
-import { emptyText, Favorites, type PickerLook, type PickerState, pickerRows, railStep, railTip, type Row, workspaceLine } from "./picker.ts";
+import { emptyText, Favorites, ownerLine, type PickerLook, type PickerState, pickerRows, railStep, railTip, type Row } from "./picker.ts";
 import { runLoop } from "./loop.ts";
 import { scripted } from "./script.ts";
 import { parseMode, pinnedMode, toggledMode, token } from "./theme.ts";
@@ -404,7 +404,7 @@ export class Shell {
     void acc.answer(id, accept).then(() => {
       const e = acc.error();
       if (e !== "") this.toast(e);
-      else if (accept) this.toast(ws === "" ? "You joined the workspace" : `You joined ${ws}`);
+      else if (accept) this.toast(ws === "" ? "Invitation accepted" : `You joined ${pcsLabel(ws)}`);
       this.refreshInvite();
     });
     this.refreshInvite();
@@ -2203,18 +2203,10 @@ export class Shell {
     const pcOf = (id: number): string | null => this.placeOf(id)?.pc ?? null;
     const tr = filteredTree(whole, shown, ws.mine, (on) => inWorkspaces(whole, on, ws.mine, ws.pcs, d.chats, placed, pcOf));
     const list = sidebarList(tr, d.chats, d.repos, this.query);
-    // Share with workspace…'s mark: a chat's own shares (a project's chats show it on the project's row).
-    const byId = new Map(d.chats.map((c) => [c.id, c]));
-    const chatShared = (c: Chat, kind: "thread" | "loose"): Pick<SideRow, "shared" | "shared_tip"> => {
-      const s = sharedWith(c, (id) => byId.get(id), placed);
-      if (s.all.length === 0 || (kind === "thread" && s.all.every((x) => s.inherited.includes(x)))) return { shared: "", shared_tip: "" };
-      return shareMark(ws.all, chatWorkspace(c, (id) => byId.get(id), placed, ws.mine, ws.pcs), s.all, shown);
-    };
-    const carried = carriedProjects(d.chats, placed);
-    const projectShared = (id: number): Pick<SideRow, "shared" | "shared_tip"> => {
-      const s = placed.shared?.repos.get(id) ?? [];
-      return s.length === 0 ? { shared: "", shared_tip: "" } : shareMark(ws.all, projectWorkspace(id, placed, pcOf(id), ws.mine, ws.pcs, carried), s, shown);
-    };
+    // No shared mark on rows (2026-12-03: no workspaces in the UI, and its tip said "Owned by X's Workspace"): what was
+    // shared before stays shared.
+    const chatShared = (_c: Chat, _kind: "thread" | "loose"): Pick<SideRow, "shared" | "shared_tip"> => ({ shared: "", shared_tip: "" });
+    const projectShared = (_id: number): Pick<SideRow, "shared" | "shared_tip"> => ({ shared: "", shared_tip: "" });
     const clash = clashingNames(d.repos);
     // A project whose folder isn't here names its PC; one of two with a name, its folder.
     const where = (id: number, name: string): { place: string; place_pc: boolean; tip: string } => {
@@ -2988,7 +2980,7 @@ export class Shell {
       return;
     }
     if (what !== "menu") return;
-    const rows: (PopItem & { act?: () => void })[] = [{ ...this.label("Workspace"), kind: "caption" }];
+    const rows: (PopItem & { act?: () => void })[] = [{ ...this.label("Works in"), kind: "caption" }];
     if (draft) {
       rows.push(
         this.item("Current checkout", () => ((this.draftWt = { on: false, base: "" }), this.refreshWorkBar(true)), { icon: ICONS.FOLDER, desc: "Runs in the project's own folder", checked: !this.draftWt.on }),
@@ -3588,7 +3580,7 @@ export class Shell {
     if (this.view !== "chat" && isSharedId(sel.account)) {
       const t = sharedTarget(this.hub.sharedAccounts?.() ?? [], sel.account);
       if (t === null || t.why !== "") {
-        this.toast(t === null ? "That account isn't in the workspace anymore: pick another" : t.why);
+        this.toast(t === null ? "That account isn't available anymore: pick another" : t.why);
         return;
       }
       sel = { ...sel, account: t.account, device: t.pc };
@@ -3623,7 +3615,7 @@ export class Shell {
       }
       // Never on this PC's own account of that name instead.
       if (shared) {
-        this.toast("That PC isn't in the workspace anymore: pick another account");
+        this.toast("That PC isn't available anymore: pick another account");
         return;
       }
     }
@@ -4597,7 +4589,7 @@ export class Shell {
     this.railIds = accounts.map((a) => a.id);
     this.win.picker_rail_reveal = this.picker.rail === null ? -1 : this.railIds.indexOf(this.picker.rail);
     const look: PickerLook = {
-      label: (a) => workspaceLine(mesh.get(a.id)) ?? mesh.get(a.id)?.label ?? providers.short(a),
+      label: (a) => ownerLine(mesh.get(a.id)) ?? mesh.get(a.id)?.label ?? providers.short(a),
       models: (a) => {
         const m = mesh.get(a.id)?.models ?? [];
         return m.length > 0 && isSharedId(a.id) ? m.map(([id, label]) => ({ id, label, more: false })) : providers.staticModels(a.kind);
@@ -4983,12 +4975,10 @@ export class Shell {
       items.push(why === "" ? { ...native("Move to project…", () => {}, { badge: "submenu" }), sub: () => this.moveMenu(id) } : native("Move to project…", () => {}, { enabled: false, desc: why }));
       // movepc.rs `move_pc_menu`: greyed out with why when the chat can't go to any PC.
       const mv = this.hub.moveTargets(id);
-      const off = mv.targets.length === 0 ? (mv.why ?? "No other PCs: pair one in Settings › Workspace") : mv.why;
+      const off = mv.targets.length === 0 ? (mv.why ?? "No other PCs: sign in to Hub on another PC with your account") : mv.why;
       items.push(off === null ? { ...native("Move to PC…", () => {}, { badge: "submenu" }), sub: () => this.movePcMenu(id) } : native("Move to PC…", () => {}, { enabled: false, desc: off }));
-      const ws = this.hub.moves?.chatMenu(id) ?? null;
-      if (ws !== null) items.push(ws.why === null ? { ...native("Move to workspace…", () => {}, { badge: "submenu" }), sub: () => this.wsMoveMenu("chat", id) } : native("Move to workspace…", () => {}, { enabled: false, desc: ws.why }));
-      const sh = this.hub.moves?.chatShares(id) ?? null;
-      if (sh !== null) items.push(sh.why === null ? { ...native(SHARE_LABEL, () => {}, { badge: "submenu", desc: sh.line }), sub: () => this.wsShareMenu("chat", id) } : native(SHARE_LABEL, () => {}, { enabled: false, desc: sh.why }));
+      // No Move to workspace… or Share with workspace… (2026-12-03: no workspaces in the UI); what was moved or
+      // shared before stays so.
     }
     // Account pins (pins.ts): this chat's own; a copy's goes to its home PC.
     const pinned = this.engine.pinOf(id);
@@ -5027,56 +5017,6 @@ export class Shell {
       );
     const items = this.hub.moveTargets(id).targets.map((t) => this.item(t.name, go(t.id), { icon: ICONS.MONITOR, desc: t.why ?? "Goes on there", enabled: t.why === null }));
     return { items, width: 240 };
-  }
-
-  /** Move to workspace…: the account's workspaces, the one it's in ticked, then back to its PC's. */
-  private wsMoveMenu(kind: "chat" | "project", id: number): SubMenu | null {
-    const m = this.hub.moves;
-    const menu = m ? (kind === "chat" ? m.chatMenu(id) : m.projectMenu(id)) : null;
-    if (!m || menu === null || menu.why !== null) return null;
-    const go = (ws: string) => () =>
-      void ((kind === "chat" ? this.syncRefused(id) : this.projectSyncRefused(id)) ? null : kind === "chat" ? m.moveChat(id, ws) : m.moveProject(id, ws))?.then(
-        (r) => {
-          const b = (r.body ?? {}) as { notice?: unknown; error?: unknown };
-          this.toast(r.status < 300 ? String(b.notice ?? "Moved") : `Couldn't move it: ${String(b.error ?? r.status)}`);
-          this.data.reload();
-          this.refreshAll();
-        },
-        (e: unknown) => this.toast(`Couldn't move it: ${e instanceof Error ? e.message : String(e)}`),
-      );
-    const items: (PopItem & { act?: () => void })[] = [{ ...this.label("Move to workspace"), kind: "caption" }];
-    for (const it of menu.items) {
-      if (it.back) items.push(this.separator());
-      items.push(this.item(it.label, it.on ? () => {} : go(it.id), { icon: it.back ? ICONS.HOUSE : ICONS.USERS, desc: it.hint, checked: it.on }));
-    }
-    return { items, width: 260, spacing: 0 };
-  }
-
-  /**
-   * Share with workspace…: the account's workspaces as a checklist, the owner shown (not a toggle),
-   * the project's shares ticked and locked, the rest ticked when shared; a pick ticks or unticks.
-   */
-  private wsShareMenu(kind: "chat" | "project", id: number): SubMenu | null {
-    const m = this.hub.moves;
-    const menu = m ? (kind === "chat" ? m.chatShares(id) : m.projectShares(id)) : null;
-    if (!m || menu === null || menu.why !== null) return null;
-    const go = (ws: string, on: boolean) => () =>
-      void ((kind === "chat" ? this.syncRefused(id) : this.projectSyncRefused(id)) ? null : kind === "chat" ? m.shareChat(id, ws, on) : m.shareProject(id, ws, on))?.then(
-        (r) => {
-          const b = (r.body ?? {}) as { notice?: unknown; error?: unknown };
-          this.toast(r.status < 300 ? String(b.notice ?? "Shared") : `Couldn't share it: ${String(b.error ?? r.status)}`);
-          this.data.reload();
-          this.refreshAll();
-        },
-        (e: unknown) => this.toast(`Couldn't share it: ${e instanceof Error ? e.message : String(e)}`),
-      );
-    const items: PopRow[] = [{ ...this.label("Share with workspace"), kind: "caption" }, { ...this.label(menu.line), kind: "caption" }];
-    for (const it of menu.items) {
-      const fixed = it.owner || it.locked;
-      items.push(this.item(it.label, fixed ? () => {} : go(it.id, !it.on), { icon: it.owner ? ICONS.HOUSE : ICONS.USERS, desc: it.hint, checked: it.on, enabled: !fixed }));
-    }
-    items.push({ ...this.label(SHARE_NOTE), kind: "caption" });
-    return { items, width: 300 };
   }
 
   /** sidebar.rs `move_menu`: the chat and its sub-agents to another project, or none. */
@@ -5156,8 +5096,8 @@ export class Shell {
       if (it.icon !== "") extra.icon = it.icon;
       if (it.desc !== "") extra.desc = it.desc;
       if (it.off === true) extra.enabled = false;
-      if (it.act === "move_workspace" || it.act === "share_workspace" || it.act === "pin_account") extra.badge = it.off === true ? "" : "submenu";
-      const sub = it.off === true ? null : it.act === "move_workspace" ? () => this.wsMoveMenu("project", id) : it.act === "share_workspace" ? () => this.wsShareMenu("project", id) : it.act === "pin_account" ? () => this.projectPinMenu(id) : null;
+      if (it.act === "pin_account") extra.badge = it.off === true ? "" : "submenu";
+      const sub = it.off === true ? null : it.act === "pin_account" ? () => this.projectPinMenu(id) : null;
       items.push(sub !== null ? { ...native(it.label, acts[it.act], extra), sub } : native(it.label, acts[it.act], extra));
     }
     this.popup("project-row", x, y, items, 260, false, true);
@@ -5198,7 +5138,7 @@ export class Shell {
       const t = await ask({ step: "targets" });
       const targets = (Array.isArray(t.targets) ? t.targets : []) as { id: string; name: string; why: string | null }[];
       if (targets.length === 0 || (typeof t.why === "string" && t.why !== "")) {
-        fail(new Error(typeof t.why === "string" && t.why !== "" ? t.why : "No other PCs: pair one in Settings › Workspace"));
+        fail(new Error(typeof t.why === "string" && t.why !== "" ? t.why : "No other PCs: sign in to Hub on another PC with your account"));
         return;
       }
       const go = (pc: string) => () =>

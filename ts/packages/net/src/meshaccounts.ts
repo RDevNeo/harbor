@@ -506,7 +506,7 @@ export function sharedWith(level: string, choices: readonly string[]): boolean {
  *  PC's owner lets that PC's chats do here (Settings › Workspace, the `machines` levels). */
 export function sharedAccess(level: string, asked: string, choices: readonly string[], who: { me: string; kind: string }): { access: string } | { why: string } {
   const cap = LEVEL_CAP[level];
-  if (cap === undefined) return { why: `${who.me} doesn't share its accounts with this PC (its owner can change that in Settings › Workspace there)` };
+  if (cap === undefined) return { why: `${who.me} doesn't share its accounts with this PC (its owner can change that on that PC)` };
   const want = (RANK[asked] ?? 2) <= (RANK[cap] ?? 2) ? asked : cap;
   if (choices.includes(want)) return { access: want };
   return { why: `${who.me} lets this PC's chats only ${level === "read" ? "read" : "edit files"} there, and ${kindLabel(who.kind)} runs with full access only` };

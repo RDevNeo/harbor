@@ -53,12 +53,13 @@ public class FallbackTest {
         check(Fallback.auto(1, now - Fallback.STAY_MS - 1, now), "auto: stayed long ago");
 
         // What it says.
-        same(Fallback.button(mac), "Fagners-MacBook-Air · Fagner's Workspace", "button");
+        same(Fallback.button(mac), "Fagners-MacBook-Air · Fagner's PCs", "button: no \"workspace\" in the UI");
         same(Fallback.moved("Igor-Windows", mac), "Igor-Windows is off: using Fagners-MacBook-Air.", "toast");
         same(Fallback.usingTitle("Fagners-MacBook-Air", "Igor-Windows", false), "Using Fagners-MacBook-Air while Igor-Windows is off", "banner");
         same(Fallback.usingTitle("Fagners-MacBook-Air", "Igor-Windows", true), "Igor-Windows is back", "banner, back");
         same(Fallback.usingLine("Fagners-MacBook-Air", "Igor's Workspace", "read", false), "Chats you start now run on Fagners-MacBook-Air. Its owner lets your chats only read there.", "line, read only");
-        same(Fallback.usingLine("Fagners-MacBook-Air", "Igor's Workspace", "full", true), "Switch back to Igor's Workspace when you like.", "line, back");
+        same(Fallback.usingLine("Fagners-MacBook-Air", "Igor's Workspace", "full", true), "Switch back to Igor's PCs when you like.", "line, back");
+        same(Fallback.pickLine(new ArrayList<>(), false), "No other PC of yours is on and lets you start chats.", "none on");
         same(Fallback.pickLine(new ArrayList<>(), true), "Looking for another PC you can use…", "probing");
 
         if (failed > 0) { System.err.println("FallbackTest: " + failed + " failed"); System.exit(1); }

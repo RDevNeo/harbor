@@ -169,7 +169,7 @@ export function voiceView(f: VoiceFacts): VoiceView {
   return {
     sections: [
       { title: "On this PC", before: 0, rows: onPc, note: "" },
-      { title: "For the whole workspace", before: 11, rows: shared, note: "" },
+      { title: "On all your PCs", before: 11, rows: shared, note: "" },
       { title: "Dictionary", before: 11, rows: words, note: "" },
     ],
     footer: `The mic in the composer (or ${f.shortcut}) starts and stops dictation; the text goes in at the cursor, to edit before you send. The speech model loads while you speak and stays loaded for ${f.keepMin} minutes after. Phones send their recordings here the same way.`,

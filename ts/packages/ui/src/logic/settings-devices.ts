@@ -64,7 +64,7 @@ export function pcRow(h: DevicesHost, pc: AccountPc, owner = false): BlockRow {
   const status = online ? "" : seen > 0 ? (ago === "now" ? "seen just now" : `last seen ${ago} ago`) : "offline";
   // The Harbor it really runs (its update info's build, as the Devices panel shows), not the version it advertises to old peers.
   const version = (peer ? runningVersion(peer) : "") || pc.version;
-  const bits = [owner ? ownersWorkspace(pc.owner_name) : "", version !== "" ? `Hub ${version}` : "", status].filter((b) => b !== "");
+  const bits = [owner ? ownersPc(pc.owner_name) : "", version !== "" ? `Hub ${version}` : "", status].filter((b) => b !== "");
   return row(pc.name || peer?.name || "PC", {
     icon: ICONS.MONITOR,
     badges: [badge(online ? "Online" : "Offline", online ? "green" : "gray")],
@@ -85,15 +85,15 @@ export function renameForm(h: DevicesHost): Block {
     before: 8,
     frame: "header",
     title: "Rename this PC",
-    desc: "Your other PCs, your phones and your workspace show this name. Its key and id stay the same.",
+    desc: "Your other PCs and your phones show this name. Its key and id stay the same.",
     cancel: btn("rename_cancel", "Cancel"),
   });
 }
 
-/** A PC that comes from someone else's workspace, by its owner's first name: "Sam's Workspace". */
-export function ownersWorkspace(ownerName: string): string {
+/** A PC that comes from someone else's account, by its owner's first name: "Sam's PC". */
+export function ownersPc(ownerName: string): string {
   const first = ownerName.trim().split(/\s+/)[0] ?? "";
-  return first === "" ? "Shared workspace" : `${first}'s Workspace`;
+  return first === "" ? "Someone else's PC" : `${first}'s PC`;
 }
 
 /** A machine a PC added over SSH says just that; which PC it came through is the row above it. */

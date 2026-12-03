@@ -25,12 +25,11 @@ import java.util.Map;
 import java.util.Set;
 
 /** One hub's chats the way the reference's drawer shows them: a bold title and search, a few
- *  nav rows (Projects, Settings, and Update when there is one), a
+ *  project row while one is picked, a
  *  thin line, then the chats by project as the desktop's sidebar orders them (a foldable header
  *  each, thin lines between), Threads and a folded Settled: one-line rows with a chat icon and a
- *  dot while a turn runs. The black "New session" pill floats at the bottom. The head is "Projects" (Ds.drawerHead);
- *  its workspace button narrows the list to some of the account's
- *  workspaces, as the desktop sidebar's does.
+ *  dot while a turn runs. The black "New session" pill floats at the bottom. The head is "Projects" (Ds.drawerHead),
+ *  a plain title.
  *  Used full screen (Chats) and as the drawer inside a chat or a GitHub list. */
 final class Sidebar {
     final Base a;
@@ -65,23 +64,12 @@ final class Sidebar {
         return out;
     }
 
-    /** The shared mark (the desktop row's link glyph): blue when the filter shows the row only
-     *  because it's shared; a tap says owner and shares ("Owned by X · shared with Y"). */
-    private void sharedMark(LinearLayout r, int at, String owner, List<String> shared) {
-        String kind = scope.mark(owner, shared);
-        if (kind.isEmpty()) return;
-        String line = WsFilter.line(wsNames, owner, shared);
-        String say = "here".equals(kind) ? "Shown here because it's shared. " + line : line;
-        TextView m = Ui.icon(a, Ui.I_LINK, 13, "here".equals(kind) ? Ui.BLUE : Ui.G600);
-        m.setContentDescription(say);
-        m.setOnClickListener(v -> Ui.toast(a, say));
-        LinearLayout.LayoutParams lp = Ui.margins(new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)), 8, 0, 0, 0);
-        if (at < 0 || at > r.getChildCount()) r.addView(m, lp);
-        else r.addView(m, at, lp);
-    }
+    /** The shared mark (the desktop row's link glyph) is gone with the workspaces (2026-12-03): a row shared with a
+     *  workspace before still is, without a mark or a "shared with" line. */
+    private void sharedMark(LinearLayout r, int at, String owner, List<String> shared) { }
 
     /** Sidebar(a, current) as the tab's drawer; `asPage` true: the Projects tab's own page (Chats), the list
-     *  alone under the page's top bar (which carries the workspace, Add project and Search). */
+     *  alone under the page's top bar (which carries the title, Add project and Search). */
     Sidebar(Base a, String current) { this(a, current, false); }
 
     private final boolean asPage;
@@ -96,22 +84,10 @@ final class Sidebar {
         view.setClickable(true);
         LinearLayout col = Ui.col(a);
 
-        // The drawer's head (Ds.drawerHead, as every tab's): "Projects", Add project, Search.
+        // The drawer's head (Ds.drawerHead, as every tab's): "Projects", Add project, Search. A plain title: no
+        // menu under it (Show one project…, Settings and Workspaces & PCs went on 2026-12-03; the phone has no
+        // Settings page).
         Ds.DrawerHead head = Ds.drawerHead(a, "Projects");
-        // The title opens the drawer's pages (Show one project…, Settings): no rows for them over the
-        // list, which starts with the projects. A chevron after it says it opens something.
-        head.row.removeView(head.title);
-        LinearLayout titleBtn = Ui.row(a);
-        titleBtn.setGravity(Gravity.CENTER_VERTICAL);
-        titleBtn.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
-        titleBtn.setBackground(Ui.press(0, 0, 10));
-        titleBtn.addView(head.title, Ui.wrap());
-        titleBtn.addView(Ui.icon(a, Ui.I_DOWN, 16, Ui.G600), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)), 4, 1, 0, 0));
-        titleBtn.setContentDescription("Projects menu: Show one project, Settings");
-        titleBtn.setOnClickListener(v -> titleMenu());
-        head.row.setPadding(Ui.dp(12), 0, Ui.dp(6), 0);
-        head.row.addView(titleBtn, 0, Ui.wrap());
-        head.row.addView(new View(a), 1, Ui.spacer());
         // Add project (the desktop sidebar's folder-plus beside its filters).
         head.action(Ui.I_FOLDER_PLUS, "Add project", v -> addProject());
         // Search everything (the desktop's Ctrl+K palette); a long press filters this list instead.
@@ -144,7 +120,7 @@ final class Sidebar {
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{under, under, under & 0x00ffffff}));
         view.addView(fade, new FrameLayout.LayoutParams(-1, Ui.dp(84), Gravity.BOTTOM));
 
-        // Bottom: New session (Settings is a row at the top; the phone is always black: no theme switch).
+        // Bottom: New session (the phone is always black: no theme switch).
         TextView fab = Ui.bold(a, "+  New session", 15, Ui.ON_INK);
         fab.setGravity(Gravity.CENTER);
         fab.setPadding(Ui.dp(18), 0, Ui.dp(20), 0);
@@ -178,8 +154,6 @@ final class Sidebar {
         if (current != null) i.putExtra("chat", current);
         a.startActivity(i);
     }
-
-    private void settings() { a.startActivity(new Intent(a, Settings.class).putExtra("hub", a.hub.id)); }
 
     private void addProject() {
         NewProject.open(a, a.hub);
@@ -258,13 +232,10 @@ final class Sidebar {
         }
         // Their Update buttons need the PC: not while it doesn't answer.
         if (offTitle == null) banners(st);
-        // The drawer's pages (as Headquarters' drawer lists its app's): a project filter and Settings; the tab's own
-        // page (Chats) is the list alone, its top bar has the rest.
-        // No rows for Projects and Settings: the head's title opens them (titleMenu). While one
-        // project is picked, its row stays to say so (a tap picks another or all).
-        lastProjects = projects;
+        // A project picked earlier (the title menu's Show one project…, gone since 2026-12-03): its row stays to say
+        // so, and a tap picks another or all.
         if (!filter.isEmpty()) list.addView(nav(Ui.I_LAYERS, "Projects", projects.get(filter), v -> pickProject(projects)), Ui.fill());
-        // A newer app on GitHub: a sheet says so, once per version (Update.prompt); Settings › App keeps it.
+        // A newer app: a sheet says so (Update.prompt), and its Update installs it there.
         long offered = Update.known(a);
         if (offered > Settings.myCode(a)) Ui.main.post(() -> Update.prompt(a, offered));
         if (!filter.isEmpty()) {
@@ -448,8 +419,7 @@ final class Sidebar {
                         b.put("op", "confirm");
                         return a.hub.call("PATCH", "/v1/people", b);
                     }, r -> { pr.edit().putString("prof-" + a.hub.id, pk).apply(); render(this.st); }),
-                    "Review",
-                    () -> { pr.edit().putString("prof-" + a.hub.id, pk).apply(); a.startActivity(new Intent(a, Settings.class).putExtra("hub", a.hub.id).putExtra("people", true)); },
+                    null, null,
                     () -> { pr.edit().putString("prof-" + a.hub.id, pk).apply(); render(this.st); }), Ui.inset());
         }
     }
@@ -982,17 +952,6 @@ final class Sidebar {
     }
 
     private static final String ADD = "\u0000add";
-
-    /** The projects as last drawn (the title menu's Show one project…). */
-    private Map<String, String> lastProjects = new LinkedHashMap<>();
-
-    /** The drawer title's menu: the pages that had rows over the list. */
-    private void titleMenu() {
-        List<Ds.Item> items = new ArrayList<>();
-        if (!lastProjects.isEmpty()) items.add(Ds.item(Ui.I_LAYERS, filter.isEmpty() ? "Show one project…" : "Projects: " + lastProjects.get(filter), () -> pickProject(lastProjects)));
-        items.add(Ds.item(Ui.I_SETTINGS, "Settings", this::settings));
-        Ds.menu(a, items);
-    }
 
     private void pickProject(Map<String, String> projects) {
         List<Sheet.Option> o = new ArrayList<>();

@@ -257,14 +257,12 @@ test("a_phone_opens_a_projects_menu_and_removes_it", async () => {
   const [st, menu] = await json("POST", "/v1/projects/menu", { project: pid });
   expect(st).toBe(200);
   expect(menu).toMatchObject({ id: pid, name: "menued", main: { id: c.id, title: "The main one" }, remote: null, github: null });
-  expect((menu.items as { label: string }[]).map((i) => i.label)).toEqual(["Open terminal", "Rename project…", "Rename main chat", "Settle main chat", "Refresh icon", "Choose icon…", "Move to workspace…", "Share with workspace…", "Settle project", "Keep on one account…", "Move to PC…", "Remove from Hub"]);
+  expect((menu.items as { label: string }[]).map((i) => i.label)).toEqual(["Open terminal", "Rename project…", "Rename main chat", "Settle main chat", "Refresh icon", "Choose icon…", "Settle project", "Keep on one account…", "Move to PC…", "Remove from Hub"]);
   // Keep on one account… (pins.ts): not pinned yet, with the accounts to pick from.
   expect(menu.pin).toBeNull();
   expect(Array.isArray(menu.pin_choices)).toBe(true);
   // Not signed in: greyed with why, and nothing to pick.
-  expect((menu.items as { act: string }[]).find((i) => i.act === "move_workspace")).toMatchObject({ enabled: false, desc: expect.stringMatching(/Sign in/) });
   expect(menu.workspaces).toEqual({ why: expect.stringMatching(/Sign in/), items: [] });
-  expect((menu.items as { act: string }[]).find((i) => i.act === "share_workspace")).toMatchObject({ enabled: false, desc: expect.stringMatching(/Sign in/) });
   expect(menu.shares).toMatchObject({ why: expect.stringMatching(/Sign in/), items: [] });
   expect((await json("POST", "/v1/projects/do", { project: pid, act: "share", workspace: "org_x", on: true }))[0]).toBe(400);
   expect((await json("POST", "/v1/projects/do", { project: pid, act: "workspace", workspace: "org_x" }))[0]).toBe(400);

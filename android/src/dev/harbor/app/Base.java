@@ -511,6 +511,7 @@ abstract class Base extends Activity {
         Inbox.resumed(this);
         Gmail.sayPending(this);
         Invites.resumed(this);
+        Update.resumed(this);
         Alive.calm(this);
         top = this;
         resumedAt = android.os.SystemClock.elapsedRealtime();

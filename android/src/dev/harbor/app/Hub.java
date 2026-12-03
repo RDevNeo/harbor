@@ -184,7 +184,7 @@ final class Hub {
         this.id = id; this.name = name; this.host = host; this.port = port; this.token = token;
     }
 
-    String label() { return name == null || name.isEmpty() ? host : name; }
+    String label() { return name == null || name.isEmpty() ? host : Account.wsLabel(name); }
 
     /** The PC calls go to now: "" for the paired one, else its mesh id. */
     String via() {
@@ -424,7 +424,7 @@ final class Hub {
         int p = e == null ? port : e.port;
         // Only ever pinned: a PC without a key in the directory isn't reached.
         // (A screenshot build's hub is plain HTTP on loopback: Rig.)
-        if ((pin == null || pin.isEmpty()) && !Rig.on()) throw new IOException("This PC has no key in your workspace's directory.");
+        if ((pin == null || pin.isEmpty()) && !Rig.on()) throw new IOException("This PC has no key in your account's list of PCs.");
         List<String> all = candidates(v, e);
         final boolean[] noV6 = { false };
         Object[] got;

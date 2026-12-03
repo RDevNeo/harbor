@@ -994,7 +994,7 @@ describe("phone: someone else's phone (guest.ts)", () => {
     expect(store.chats().find((c) => c.gid === (own.body as { gid: string }).gid)?.access).toBe("full");
     level = "off";
     expect((await state("igor-phone")).guest).toMatchObject({ level: "off", start: false });
-    expect(await create("igor-phone")).toMatchObject({ status: 403, body: { error: "Fagner doesn't let your PCs' chats use mac (Settings › Workspace there)" } });
+    expect(await create("igor-phone")).toMatchObject({ status: 403, body: { error: "Fagner doesn't let your PCs' chats use mac (its owner can change that on that PC)" } });
     store.close();
   });
 });

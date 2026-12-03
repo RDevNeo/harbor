@@ -444,6 +444,32 @@ export class FollowMain {
     this.toggleTimer = setInterval(() => this.sync(), TOGGLE_MS);
     this.toggleTimer.unref?.();
     this.sync();
+    // Hub: the phone's app code follows what runs even with following turned off (a PC updated by hand, with
+    // packaging/hub-install.sh, would otherwise keep serving the code of the last build follow-main made).
+    if (!this.on()) void this.phoneOfRunning();
+  }
+
+  /**
+   * Hub with following off: the running build's commit to `tipSeen` (phoneota.ts builds and serves the phone's code
+   * when that commit changed it, else does nothing), taken from the checkout it was installed from into the clone.
+   * Once per start; never throws.
+   */
+  async phoneOfRunning(): Promise<void> {
+    if (this.d.tipSeen === undefined || this.commit === null || !this.possible()) return;
+    try {
+      const checkout = this.checkout();
+      if (checkout === null && this.remote === null) return;
+      await this.syncClone(checkout);
+      let tip = await this.revParse(this.src, this.commit);
+      if (tip === null && checkout !== null) {
+        // A commit the checkout's `hub` doesn't have (yet): fetched by itself.
+        await this.git(this.src, ["fetch", "--quiet", "--no-tags", checkout, this.commit], INSTALL_MS).catch(() => "");
+        tip = await this.revParse(this.src, this.commit);
+      }
+      if (tip !== null) this.d.tipSeen(this.src, tip);
+    } catch (e) {
+      this.cfg.log(`follow-main: the phone's code of what runs: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Harbor stops on purpose (a quit, a restart into an update): this run ended well. */

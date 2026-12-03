@@ -138,4 +138,11 @@ final class WsFilter {
         String n = names.get(id);
         return n != null ? n : "a workspace of another account";
     }
+
+    /** A workspace's name as the phone shows it (Account.wsLabel): no "workspace" in the UI (2026-12-03), so "Sam's
+     *  workspace" (the service's default name, or "Sam's Workspace" as earlier versions stored it) is "Sam's PCs", and
+     *  the word in any other name "PCs" too. Idempotent. Here because it needs no Android classes (unit tests). */
+    static String label(String name) {
+        return name == null ? "" : name.replaceAll("(?i)\\bworkspace\\b", "PCs");
+    }
 }

@@ -272,7 +272,7 @@ final class WorkBar {
         if (chat == null) {
             opts.add(new Sheet.Option("checkout", "Current checkout", "Runs in the project's own folder", true));
             opts.add(new Sheet.Option("worktree", "New worktree", "Its own folder and branch, so parallel agents don't collide", true));
-            Sheet.pick(a, "Workspace", null, opts, worktree ? "worktree" : "checkout", id -> {
+            Sheet.pick(a, "Works in", null, opts, worktree ? "worktree" : "checkout", id -> {
                 worktree = "worktree".equals(id);
                 if (!worktree) base = "";
                 load();
@@ -283,14 +283,14 @@ final class WorkBar {
             // As the desktop's workspace menu, where it can't be renamed: the folder.
             String to = info.isNull("folder_to") ? "" : info.optString("folder_to");
             opts.add(new Sheet.Option("wt", info.optString("name"), info.optString("path") + (to.isEmpty() ? "" : "\nBecomes " + to + " once nothing works in it."), true));
-            Sheet.pick(a, "Workspace", "This thread works in its own worktree. It's removed with the thread, unless it has uncommitted changes.", opts, "wt", id -> { });
+            Sheet.pick(a, "Works in", "This thread works in its own worktree. It's removed with the thread, unless it has uncommitted changes.", opts, "wt", id -> { });
             return;
         }
         boolean can = info.optBoolean("can_move");
         String why = info.isNull("move_why") ? "" : info.optString("move_why");
         opts.add(new Sheet.Option("checkout", "Current checkout", info.optString("path"), true));
         opts.add(new Sheet.Option("move", "Move to a new worktree", can ? "From the checkout's branch; the thread goes on there" : "Can't now: " + why, can));
-        Sheet.pick(a, "Workspace", null, opts, "checkout", id -> {
+        Sheet.pick(a, "Works in", null, opts, "checkout", id -> {
             if (!"move".equals(id)) return;
             pending(false, "Creating worktree…");
             act(() -> hub.call("POST", "/v1/chats/" + chat + "/worktree", new JSONObject()), r -> {

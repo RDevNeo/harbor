@@ -227,7 +227,7 @@ export class Failover {
     if (c.home === "" || c.retired) return "not a copy";
     if (c.role === "sub") return "a sub-agent runs where its lead does";
     if (c.device !== "") return "it runs on a device of its PC";
-    if (this.h.mine?.(c.home) !== true) return "its PC isn't in this account's workspaces";
+    if (this.h.mine?.(c.home) !== true) return "its PC isn't one of this account's PCs";
     if (this.h.busy?.(c.id) === true) return "it runs there now";
     const pick = this.picked(c);
     if (pick !== null && pick !== this.mesh.me.id) return "picked to run there";
@@ -281,7 +281,7 @@ export class Failover {
     const e = this.h.engine();
     if (!e) return err(503, "the engine isn't started");
     if (c.home !== "") return err(409, "this chat runs on another PC now");
-    if (this.h.mine?.(to) !== true) return err(403, "only a PC of this account's workspaces takes its chats");
+    if (this.h.mine?.(to) !== true) return err(403, "only a PC of this account takes its chats");
     // A key request the chat moved on from no longer counts as waiting, but is answered on this PC, where the key goes.
     const asked = () => secrets.teamAsks(secrets.loadAsks(this.h.store), e.chats, c.id).length > 0;
     const limited = () => {

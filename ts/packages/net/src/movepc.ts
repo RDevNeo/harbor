@@ -668,7 +668,7 @@ export function movePcBlocker(i: BlockerInput): string | null {
   // (`anyKind`: a switch to another PC's account, which goes on with the conversation so far whatever it ran on.)
   if (i.foreignHome !== null) return `this chat is ${i.foreignHome}'s: move it from there`;
   if (i.isSub) return "a sub-agent moves with its lead: move the lead";
-  if (!i.meshOn) return "this PC doesn't share chats with other PCs (Settings › Workspace)";
+  if (!i.meshOn) return "this PC doesn't share chats with other PCs";
   if (i.movingTo !== null) return `it's moving to ${i.movingTo}`;
   const lead = i.chats[0];
   for (const x of i.chats) {
