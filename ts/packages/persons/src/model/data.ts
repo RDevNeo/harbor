@@ -361,7 +361,14 @@ export function socialPhotoStale(p: Person, now = Date.now()): boolean {
   const key = socialPhotoKey(p)
   if (!key) return !!(p.socialPhoto || p.socialPhotoAt || p.socialPhotoOf)
   if (!p.socialPhotoAt || p.socialPhotoOf !== key) return true
+  if (signedUrlExpired(p.socialPhoto, now)) return true
   return !(now - Date.parse(p.socialPhotoAt) < 24 * 3600_000)
+}
+
+/** A signed CDN URL (TikTok's `x-expires`, seconds) past its expiry: the CDN answers 403. */
+export function signedUrlExpired(url: string | undefined, now = Date.now()): boolean {
+  const m = url ? /[?&]x-expires=(\d+)/.exec(url) : null
+  return !!m && Number(m[1]) * 1000 <= now
 }
 
 /** Stores a read (the picture, or none when no profile had one); clears it when they have no profiles left. */

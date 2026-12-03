@@ -6,7 +6,7 @@
 import type { PersonsService } from "../../packages/persons/src/index.ts";
 import type { Outgoing } from "../../packages/persons/src/service.ts";
 import { allPeers, facets, isInstagramId, normWhatsApp, phoneVariants, SECTION_LABEL, serves } from "../../packages/persons/src/model/accounts.ts";
-import { cleanUsername, DEFAULT_LISTS, joinScope, sameUsername, socialPhotoKey } from "../../packages/persons/src/model/data.ts";
+import { cleanUsername, DEFAULT_LISTS, joinScope, sameUsername } from "../../packages/persons/src/model/data.ts";
 import { LIST_SECTIONS, parsePlace, type Place } from "../../packages/persons/src/model/move.ts";
 import type { Message, Person, SectionId, SendResult } from "../../packages/persons/src/model/types.ts";
 import { resolveContact } from "../../packages/persons/src/model/personal.ts";
@@ -211,7 +211,8 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
       createdAt: now,
       updatedAt: now,
     };
-    if (rec.avatar_url?.startsWith("https://")) Object.assign(fresh, { socialPhoto: rec.avatar_url, socialPhotoAt: now, socialPhotoOf: socialPhotoKey(fresh) });
+    if (rec.avatar_url?.startsWith("https://")) // shown until the first read; not marked read, so a fresh picture is read at once (collected TikTok URLs expire)
+      fresh.socialPhoto = rec.avatar_url;
     s.update((d) => ({ ...d, people: [...d.people, fresh] }));
     return { person: fresh, created: true };
   }
