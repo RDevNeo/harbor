@@ -1,7 +1,7 @@
 // Discord's embeds: normalised, merged from partial updates, and drawn as cards or as pictures and videos.
 import { describe, expect, it } from "bun:test";
 import * as core from "../src/conn/discord-core.ts";
-import { cleanText, embedCard, embedFile, slimEmbed, slimEmbeds, webUrl } from "../src/model/embeds.ts";
+import { cleanText, embedCard, embedFile, embedGif, gifLink, gifUrl, slimEmbed, slimEmbeds, webUrl } from "../src/model/embeds.ts";
 import type { EmbedMedia, Message } from "../src/model/types.ts";
 
 const src = (m: EmbedMedia): string => m.proxy ?? m.url;
@@ -73,5 +73,49 @@ describe("how an embed is drawn", () => {
     const of = (w: number, h: number) => embedCard({ type: "link", title: "T", thumbnail: { url: "https://a.com/i.png", width: w, height: h } }, src);
     expect(of(1200, 630)).toMatchObject({ thumb: null, media: { w: 1200, play: false } });
     expect(of(512, 512)).toMatchObject({ thumb: { w: 512 }, media: null });
+  });
+});
+
+describe("GIFs (Discord's GIF picker: Tenor, Giphy)", () => {
+  it("finds the GIF file of a GIF's media", () => {
+    expect(gifUrl("https://media.tenor.com/mxUNCGs_GsgAAAPo/anime-black-butler.mp4")).toBe("https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif");
+    expect(gifUrl("https://media1.tenor.com/m/mxUNCGs_GsgAAAAC/anime-black-butler.gif")).toBe("https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif");
+    expect(gifUrl("https://media.tenor.com/5ukoibFWggYAAAAe/head-kiss.png")).toBe("https://media.tenor.com/5ukoibFWggYAAAAd/head-kiss.gif");
+    expect(gifUrl("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.mp4")).toBe("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif");
+    expect(gifUrl("https://media4.giphy.com/media/v1.Y2lkPTc5/l0MYt5jPR6QX5pnqM/200w.webp")).toBe("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif");
+    expect(gifUrl("https://i.giphy.com/l0MYt5jPR6QX5pnqM.webp")).toBe("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif");
+    expect(gifUrl("https://giphy.com/gifs/cat-funny-l0MYt5jPR6QX5pnqM")).toBe("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif");
+    expect(gifUrl("https://i.imgur.com/AbCd123.gifv")).toBe("https://i.imgur.com/AbCd123.gif");
+    expect(gifUrl("https://a.com/x/dance.gif?v=1")).toBe("https://a.com/x/dance.gif?v=1");
+    expect(gifUrl("https://a.com/x/dance.png")).toBeNull();
+    expect(gifUrl("https://tenor.com/view/anime-black-butler-sebastian-bow-gif-11174852380199951048")).toBeNull();
+    expect(gifUrl("javascript:alert(1).gif")).toBeNull();
+    expect(gifLink("https://tenor.com/view/anime-black-butler-sebastian-bow-gif-11174852380199951048")).toBe(true);
+    expect(gifLink("https://tenor.com/pt-BR/view/x-gif-123")).toBe(true);
+    expect(gifLink("https://tenor.com/")).toBe(false);
+    expect(gifLink("https://example.com/page")).toBe(false);
+  });
+  it("Discord's gifv embed is drawn as its GIF, animated, with no card", () => {
+    const e = slimEmbed({
+      type: "gifv",
+      url: "https://tenor.com/view/anime-black-butler-sebastian-bow-gif-11174852380199951048",
+      provider: { name: "Tenor", url: "https://tenor.co" },
+      thumbnail: { url: "https://media.tenor.com/mxUNCGs_GsgAAAAe/anime-black-butler.png", proxy_url: "https://images-ext-1.discordapp.net/external/x/anime-black-butler.png", width: 498, height: 257 },
+      video: { url: "https://media.tenor.com/mxUNCGs_GsgAAAPo/anime-black-butler.mp4", proxy_url: "https://images-ext-1.discordapp.net/external/y/anime-black-butler.mp4", width: 498, height: 257 },
+    })!;
+    expect(embedGif(e)).toEqual({ src: "https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif", width: 498, height: 257 });
+    expect(embedFile(e)).toEqual({ name: "anime-black-butler.gif", src: "https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif", video: false, gif: true, width: 498, height: 257, poster: null });
+    const giphy = slimEmbed({ type: "gifv", url: "https://giphy.com/gifs/l0MYt5jPR6QX5pnqM", provider: { name: "GIPHY" }, video: { url: "https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.mp4", width: 480, height: 270 } })!;
+    expect(embedFile(giphy)).toMatchObject({ src: "https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif", video: false, gif: true, width: 480, height: 270 });
+  });
+  it("Hub's own preview of a Tenor page (a cached message without Discord's embed) is the GIF too", () => {
+    const kept = { type: "link" as const, url: "https://tenor.com/view/anime-black-butler-sebastian-bow-gif-11174852380199951048", title: "Anime Black Butler GIF - Discover & Share GIFs", provider: "Tenor", description: "Click to view the GIF", thumbnail: { url: "https://media1.tenor.com/m/mxUNCGs_GsgAAAAC/anime-black-butler.gif", width: 498, height: 257 } };
+    expect(embedFile(kept)).toMatchObject({ src: "https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif", video: false, gif: true, width: 498, height: 257 });
+  });
+  it("a .gif picture link is a GIF (through Discord's proxy); other pictures stay pictures, other pages cards", () => {
+    const g = slimEmbed({ type: "image", url: "https://a.com/dance.gif", thumbnail: { url: "https://a.com/dance.gif", proxy_url: "https://images-ext-1.discordapp.net/external/z/https/a.com/dance.gif", width: 200, height: 100 } })!;
+    expect(embedFile(g)).toMatchObject({ src: "https://images-ext-1.discordapp.net/external/z/https/a.com/dance.gif", gif: true, video: false, width: 200, height: 100 });
+    const page = { type: "link" as const, url: "https://a.com/post", title: "T", thumbnail: { url: "https://a.com/anim.gif", width: 1200, height: 630 } };
+    expect(embedFile(page)).toBeNull();
   });
 });

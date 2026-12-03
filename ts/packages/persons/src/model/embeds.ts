@@ -157,8 +157,61 @@ function still(e: Embed): string | null {
   return u.href;
 }
 
+const TENOR_MEDIA = /^https:\/\/(?:media\d*|c)\.tenor\.com\/(?:m\/)?([\w-]+)AAA[\w-]{2}\/([\w%.-]+?)\.(?:gif|mp4|png|webp|webm)$/i;
+const GIPHY_MEDIA = /^https:\/\/(?:media\d*|i)\.giphy\.com\/(?:media\/(?:v1\.[\w.=-]+\/)?)?(\w+)(?:\/[\w.-]+|\.(?:gif|mp4|webp))$/i;
+const GIPHY_PAGE = /^https:\/\/(?:www\.)?giphy\.com\/(?:gifs|embed)\/(?:[\w-]*-)?(\w+)\/?$/i;
+const IMGUR_MEDIA = /^https:\/\/i\.imgur\.com\/(\w+)\.(?:gifv|mp4|gif|webm)$/i;
+const TENOR_PAGE = /^https:\/\/(?:www\.)?tenor\.com\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?view\/[\w%-]+$/;
+
+/**
+ * The GIF file of a link to a GIF's media (Tenor's, Giphy's, Imgur's mp4/png/webp, or a .gif itself), else null.
+ * Tenor's comes as its "mediumgif" (at most 498px, a third lighter than the full one), Giphy's as giphy.gif.
+ */
+export function gifUrl(link: string | undefined): string | null {
+  if (!link) return null;
+  const u = webUrl(link);
+  if (!u) return null;
+  const bare = u.split(/[?#]/)[0]!;
+  const tenor = TENOR_MEDIA.exec(bare);
+  if (tenor) return `https://media.tenor.com/${tenor[1]}AAAAd/${tenor[2]}.gif`;
+  const giphy = GIPHY_MEDIA.exec(bare) ?? GIPHY_PAGE.exec(bare);
+  if (giphy) return `https://media.giphy.com/media/${giphy[1]}/giphy.gif`;
+  const imgur = IMGUR_MEDIA.exec(bare);
+  if (imgur) return `https://i.imgur.com/${imgur[1]}.gif`;
+  return /\.gif$/i.test(pathOf(u)) ? u : null;
+}
+
+/** A GIF site's page (Tenor's /view/…, Giphy's /gifs/…): its message is the GIF, as Discord draws it. */
+export const isGifPage = (link: string | undefined): boolean => !!link && (TENOR_PAGE.test(link.split(/[?#]/)[0]!) || GIPHY_PAGE.test(link.split(/[?#]/)[0]!));
+
+/** A link that is a GIF (a GIF site's page, or the media of one). */
+export const gifLink = (link: string): boolean => isGifPage(link) || gifUrl(link) !== null;
+
+/**
+ * An embed that is a GIF, as the GIF file to draw (animated): Discord's "gifv" (Tenor, Giphy, Imgur: their mp4 has a
+ * .gif beside it), Hub's own preview of a GIF site's page (its picture is the GIF), or a direct .gif picture.
+ */
+export function embedGif(e: Embed): { src: string; width: number | null; height: number | null } | null {
+  const dims = (...ms: (EmbedMedia | undefined)[]): { width: number | null; height: number | null } => {
+    const m = ms.find((x) => x?.width && x.height);
+    return { width: m?.width ?? null, height: m?.height ?? null };
+  };
+  let src: string | null = null;
+  if (e.type === "gifv") src = gifUrl(e.video?.url) ?? gifUrl(e.thumbnail?.url) ?? gifUrl(e.image?.url) ?? gifUrl(e.url);
+  else if (isGifPage(e.url)) src = gifUrl((e.thumbnail ?? e.image)?.url) ?? gifUrl(e.url);
+  else if (e.type === "image") {
+    // a .gif link itself (through Discord's proxy when it made one); Tenor's and Giphy's as their own GIF
+    const m = e.thumbnail ?? e.image;
+    const own = gifUrl(m?.url);
+    src = own && own !== m?.url ? own : own ? (m?.proxy ?? own) : null;
+  }
+  return src ? { src, ...dims(e.video, e.thumbnail, e.image) } : null;
+}
+
 /** A direct picture, GIF or video; null for an embed drawn as a card. */
 export function embedFile(e: Embed): EmbedFile | null {
+  const gif = embedGif(e);
+  if (gif) return { name: decodeName(gif.src) || "gif.gif", src: gif.src, video: false, gif: true, width: gif.width, height: gif.height, poster: null };
   if (e.type === "image") {
     const m = e.thumbnail ?? e.image;
     if (!m) return null;

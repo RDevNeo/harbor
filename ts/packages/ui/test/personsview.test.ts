@@ -147,6 +147,21 @@ describe("Persons chat rows", () => {
     expect(chatRows({ ...c, accounts: [c.accounts[0]!] }).filter((r) => r.kind === "msg").map((r) => r.chan)).toEqual(["", ""]);
   });
 
+  test("a GIF link (Discord's GIF picker): the GIF alone, up to 300px wide, its link hidden also while it's coming", () => {
+    const link = "https://tenor.com/view/anime-black-butler-sebastian-bow-gif-11174852380199951048";
+    const gif = { name: "anime-black-butler.gif", url: "/v1/persons/embed-file?u=x", raw: "https://media.tenor.com/mxUNCGs_GsgAAAAd/anime-black-butler.gif", type: null, size: null, width: 498, height: 257, kind: "image", image: true, video: false, duration: null, embed: true, gif: true };
+    const r = chatRows(chat({ messages: [msg("g", "2026-11-24T10:00:00", false, { text: link, files: [gif], hideText: true })] })).find((x) => x.kind === "msg")!;
+    expect(r.text).toBe("");
+    expect(r.images).toEqual([{ url: gif.url, x: 0, y: 0, w: 300, h: 155, embed: true, gif: true }]);
+    expect([r.imgW, r.imgH]).toEqual([300, 155]);
+    // its preview is being made: no link for a moment first
+    const p = chatRows(chat({ messages: [msg("g", "2026-11-24T10:00:00", false, { text: link, hideText: true, preview: true })] })).find((x) => x.kind === "msg")!;
+    expect(p.text).toBe("");
+    // none could be made: the link
+    const n = chatRows(chat({ messages: [msg("g", "2026-11-24T10:00:00", false, { text: link, hideText: false })] })).find((x) => x.kind === "msg")!;
+    expect(n.text).toBe(link);
+  });
+
   test("a voice message is a player (bars, length, played, transcript), not a file row", () => {
     const voice = { name: "voice-ABC.ogg", url: "/v1/persons/file?account=wa1&url=chwa%3A%2F%2Fwa1%2FABC&name=voice-ABC.ogg", raw: "chwa://wa1/ABC", type: "audio/ogg; codecs=opus", size: 9000, width: null, height: null, kind: "audio", image: false, duration: 20, audio: "wa1:ABC:0", bars: [0.2, 1], played: false, transcript: "Oi, tudo bem?" };
     const { audio: _a, bars: _b, played: _p, transcript: _t, ...plain } = voice;

@@ -17,7 +17,7 @@ import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
 import { groupOf, isSpokpayGroup } from "./model/spokpay-group.ts";
 import { applyDiscordUser, awaitsDiscord, cleanUsername, dropDiscordProfile, isDiscordId, isEmail, joinScope, normalizeData, personLabel, sameUsername, searchText, validPerson } from "./model/data.ts";
-import { embedCard, embedFile } from "./model/embeds.ts";
+import { embedCard, embedFile, gifLink } from "./model/embeds.ts";
 import { discordMarkdown } from "./model/discordmd.ts";
 import { messageText, plainText, richText, withMentions, type Mentionable } from "./model/richtext.ts";
 import { previewLink, type LinkPreviews } from "./linkpreview.ts";
@@ -780,6 +780,8 @@ export class PersonsRoutes {
         kind,
         image: kind === "image",
         video: kind === "video",
+        // a GIF picture: drawn animated
+        ...(kind === "image" && (a.type === "image/gif" || /\.gif$/i.test(a.name)) ? { gif: true } : {}),
         // a video's first frame (GET poster), drawn as its tile with ▶ and its length
         ...(kind === "video" ? { poster: `/v1/persons/poster?account=${encodeURIComponent(conn.id)}&url=${encodeURIComponent(a.url)}&name=${encodeURIComponent(a.name)}` } : {}),
         duration: a.duration ?? meta?.duration ?? null,
@@ -834,7 +836,8 @@ export class PersonsRoutes {
       // Discord's markdown as drawn (model/discordmd.ts); none when it has none
       ...(conn.kind === "discord" ? mdJson(shown.text, shown.marks) : {}),
       // nothing but the link of the picture or GIF under it
-      hideText: direct === 1 && embeds.length === 1 && /^https?:\/\/\S+$/.test(m.content.trim()),
+      // (a GIF's link, as Discord: also while its preview is being made, so it doesn't show for a moment first)
+      hideText: /^https?:\/\/\S+$/.test(m.content.trim()) && ((direct === 1 && embeds.length === 1) || (!!link && made === undefined && gifLink(m.content.trim()))),
       cards,
       // a link without a preview yet: one is made once the message is on screen (POST …/previews)
       preview: !!link && made === undefined,

@@ -89,7 +89,8 @@ export struct PEmojiRow { cells: [PEmojiCell] }
 
 // A Discord sticker in a message: its picture (a Lottie one drawn as a still by the engine), or (`has-image` false: it
 // couldn't be had) a chip with its name.
-export struct PSticker { image: image, has-image: bool, name: string }
+// `anim`: an animated one's frame in PersonsBus.anim-frames + 1 (0: `image`).
+export struct PSticker { image: image, has-image: bool, name: string, anim: int }
 
 export struct PMsg {
     kind: string, // msg | day | unread | subject | ai | out
@@ -114,6 +115,8 @@ export struct PMsg {
     // Discord stickers (160px, drawn without the bubble when the message is nothing else: `sticker-only`)
     stickers: [PSticker],
     sticker-only: bool,
+    // It has an animated GIF (a tile's or sticker's `anim`): its row says when it's in view (PersonsBus.anim-seen).
+    anim: bool,
     first: bool,
     failed: bool,
     sending: bool,
@@ -228,6 +231,8 @@ export global PersonsBus {
     in property <bool> c-more;
     in property <bool> c-loading;
     in property <[PMsg]> msgs;
+    // The animated GIFs' frames as they play now (PicData.anim, PSticker.anim: place + 1).
+    in property <[image]> anim-frames;
     in property <int> msgs-rev; // bumps when the conversation changes: the view sticks to the bottom
     // A reply's quote clicked: the chat scrolls to `jump-id` (each jump bumps `jump-rev`) and the row `flash-id` is
     // tinted, fading out once it's cleared (WhatsApp's flash).
@@ -429,6 +434,8 @@ export global PersonsBus {
     callback send();
     callback typing();
     callback older();
+    // A message row with a GIF came into view (`on`, its id) and/or one left it (`off`); "" for none.
+    callback anim-seen(string /* off */, string /* on */);
     callback jump-reply(string); // a reply's quote clicked (the replying message's id)
     callback toggle-panel();
     callback account-menu(length, length);
@@ -1717,6 +1724,7 @@ component Bubble {
                 }
                 if root.m.has-image: PicGrid {
                     pics: root.m.images;
+                    frames: PersonsBus.anim-frames;
                     box-w: root.m.img-w;
                     box-h: root.m.img-h;
                     open(at) => {
@@ -1740,7 +1748,7 @@ component Bubble {
                         if st.has-image: Image {
                             width: 160px;
                             height: 160px;
-                            source: st.image;
+                            source: st.anim > 0 && st.anim <= PersonsBus.anim-frames.length ? PersonsBus.anim-frames[st.anim - 1] : st.image;
                             image-fit: contain;
                         }
                         if !st.has-image: HorizontalLayout {
@@ -2111,6 +2119,23 @@ component MsgRow {
     }
     // how far the tint reaches past the row on each side (the chat's padding: it spans the whole column)
     in property <length> bleed: 0px;
+    // In the chat's view (about): only then do its GIFs play. Read by rows with a GIF alone (a handler on every row
+    // costs while a chat is built).
+    in property <bool> in-view: true;
+    if root.m.anim: Rectangle {
+        width: 0px;
+        height: 0px;
+        property <string> key: root.in-view ? root.m.id : "";
+        property <string> was;
+        init => {
+            self.was = self.key;
+            PersonsBus.anim-seen("", self.key);
+        }
+        changed key => {
+            PersonsBus.anim-seen(self.was, self.key);
+            self.was = self.key;
+        }
+    }
     property <bool> flash: m.id != "" && m.id == PersonsBus.flash-id;
     height: m.kind == "day" || m.kind == "unread" ? 30px : m.kind == "subject" ? 30px : body.preferred-height;
     // WhatsApp's flash when a reply's quote jumps here: tinted at once, fading out over ~1.1 s once it's cleared
@@ -2912,6 +2937,7 @@ component ChatPane inherits Rectangle {
                         m: m;
                         max-w: sv.max-w;
                         bleed: 16px;
+                        in-view: self.y + self.height + sv.content-y > -40px && self.y + sv.content-y < sv.visible-height + 40px;
                         enter: root.live && i >= PersonsBus.msgs.length - 3 && (m.kind == "msg" || m.kind == "out" || m.kind == "ai");
                         changed called => {
                             // (1000000 itself: across the top with no move yet, which isn't a place)

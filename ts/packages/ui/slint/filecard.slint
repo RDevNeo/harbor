@@ -28,7 +28,8 @@ export struct FileCardData {
 }
 
 // A picture or video at its place in its message's box (`PicGrid`). A video's: its poster (`image`, empty until it's
-// here) with ▶ and its length (`dur`); `loading` while a click downloads it; `at`: what a click opens.
+// here) with ▶ and its length (`dur`); `loading` while a click downloads it; `at`: what a click opens. An animated
+// GIF's `anim`: its frame's place in the grid's `frames` + 1 (0: none, `image` is drawn).
 export struct PicData {
     image: image,
     x: length,
@@ -40,6 +41,7 @@ export struct PicData {
     loading: bool,
     at: int,
     tip: string,
+    anim: int,
 }
 
 // ▶ in a dark disc over a video's picture (a spinner while it downloads).
@@ -127,6 +129,8 @@ export component PicGrid inherits Rectangle {
     in property <length> box-w;
     in property <length> box-h;
     in property <length> avail: root.box-w;
+    // Animated GIFs' frames as they play now (PicData.anim).
+    in property <[image]> frames;
     callback open(int);
     callback menu(length, length);
     property <float> k: root.box-w > root.avail && root.box-w > 0px ? root.avail / root.box-w : 1;
@@ -137,7 +141,7 @@ export component PicGrid inherits Rectangle {
         y: p.y * root.k;
         width: p.w * root.k;
         height: p.h * root.k;
-        image: p.image;
+        image: p.anim > 0 && p.anim <= root.frames.length ? root.frames[p.anim - 1] : p.image;
         video: p.video;
         loading: p.loading;
         label: p.dur;

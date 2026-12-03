@@ -587,10 +587,15 @@ export function dayLabel(iso: string, now = Date.now()): string {
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const TICKS: Record<string, string> = { pending: "🕓", sent: "✓", delivered: "✓✓", read: "✓✓ read", error: "!" };
 
+const GIF_W = 300;
+const GIF_H = 400;
+
 /** A message's pictures and videos in its bubble (`pictureGrid`): their tiles, and the box they fill. */
 export function imageTiles(imgs: readonly { url: string; name?: string; type?: string | null; width: number | null; height: number | null; video?: boolean; poster?: string; duration?: number | null; size?: number | null; gif?: boolean; embed?: boolean }[]): { tiles: ImgTile[]; w: number; h: number } {
   const kind = (f: (typeof imgs)[number]): Partial<ImgTile> => (f.video ? { video: true, poster: f.poster ?? "", dur: f.duration ? duration(f.duration) : "", size: f.size ?? null } : needsStill(f.name ?? "", f.type) ? { still: true } : {});
-  const box = pictureGrid(imgs);
+  // one GIF alone: as Discord draws it, up to 300px wide (its own shape)
+  const one = imgs.length === 1 && imgs[0]!.gif && !imgs[0]!.video ? fitImage(imgs[0]!.width, imgs[0]!.height, GIF_W, GIF_H) : null;
+  const box = one ? { places: [{ x: 0, y: 0, w: one[0], h: one[1] }], w: one[0], h: one[1] } : pictureGrid(imgs);
   return { tiles: box.places.map((p, i) => ({ url: imgs[i]!.url, ...p, ...(imgs[i]!.embed ? { embed: true } : {}), ...(imgs[i]!.gif ? { gif: true } : {}), ...kind(imgs[i]!) })), w: box.w, h: box.h };
 }
 
@@ -677,7 +682,8 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
     const imgs = pics.filter((f) => !f.embed || !gone.has(f.url));
     const box = imageTiles(imgs);
     // a picture's own link says nothing more, unless the picture couldn't be had
-    const hide = !!m.hideText && imgs.some((f) => f.embed);
+    // (a GIF's link also while its preview is being made: the GIF comes in its place)
+    const hide = !!m.hideText && (imgs.some((f) => f.embed) || (!!m.preview && !imgs.length));
     // a Lottie sticker's name is its text for the phone; here it's the sticker's chip
     const bare = hide || !!m.stickerText;
     r.text = bare ? "" : m.text || (m.embed && !imgs.length && !r.cards.length ? "(embed)" : "");

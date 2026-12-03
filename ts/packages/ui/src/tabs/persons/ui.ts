@@ -14,6 +14,7 @@ import { addFiles, type Limits, pastedImage, pickFiles } from "../../attach.ts";
 import { Attached, sameFile } from "../../attachthumbs.ts";
 import { type CardFile, type FileFrom, FileCards, type FileHost, pictureGrid } from "../../filecards.ts";
 import { Pictures } from "../../pictures.ts";
+import { Gifs, sharpAnim } from "./gifs.ts";
 import type { FileItem } from "../../window.ts";
 import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
@@ -41,6 +42,8 @@ interface Pixels {
 const SIGN_IN_REFRESH_MS = 30_000;
 const SIGN_IN_PICTURE_MS = 10 * 60_000;
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
+/** A GIF's frames are read at most this many pixels a side (drawn at most 300px wide; twice that on HiDPI). */
+const GIF_PX = 600;
 /** A video tile asks for its poster by itself up to this size (the engine downloads the video for it); a larger one once opened. */
 const POSTER_AUTO = 48 << 20;
 /** The store owner's avatar colour behind their initials when the store has no icon (SrLogo's gray). */
@@ -228,6 +231,8 @@ class PersonsTab {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastAction: (() => void) | null = null;
   private pics: Pictures;
+  /** The chat's animated GIFs (gifs.ts): their frames in PersonsBus.anim-frames, playing while in view. */
+  private gifs: Gifs;
   private sideModel = new slint.ArrayModel<Record<string, unknown>>([]);
   private listModel = new slint.ArrayModel<Record<string, unknown>>([]);
   private msgModel = new slint.ArrayModel<Record<string, unknown>>([]);
@@ -278,6 +283,7 @@ class PersonsTab {
   constructor(private readonly ctx: TabCtx) {
     this.bus = Reflect.get(ctx.win, "PersonsBus") as Bus;
     this.pics = new Pictures(() => this.render(), (b, cap) => images.decodeBytes(b, cap).then((r) => r.image));
+    this.gifs = new Gifs(() => this.render(), sharpAnim(sharpLib));
     const host: FileHost & ConstructorParameters<typeof Attached>[0] = {
       changed: () => this.render(),
       toast: (m) => this.setToast(m),
@@ -297,6 +303,7 @@ class PersonsTab {
     b.attach_files = this.fileModel;
     b.list = this.listModel;
     b.msgs = this.msgModel;
+    b.anim_frames = this.gifs.frames;
     const on = (name: string, f: Cb): void => {
       b[name] = f;
     };
@@ -356,6 +363,7 @@ class PersonsTab {
     on("send", () => void (this.sr ? this.srSend() : this.send()));
     on("typing", () => this.typing());
     on("older", () => void this.older());
+    on("anim_seen", ((off: string, on: string) => this.gifs.seen(off, on)) as Cb);
     on("pane_up", () => setTimeout(() => this.comeBack(), 0));
     on("jump_reply", ((id: string) => void this.jumpReply(id)) as Cb);
     on("all_stores", () => {
@@ -767,6 +775,7 @@ class PersonsTab {
     if (!c) {
       b.c_loading = true;
       syncKeyed(this.msgModel, this.msgKeys, [], []);
+      this.gifs.keep(new Set());
       return;
     }
     const pp = c.person;
@@ -820,6 +829,7 @@ class PersonsTab {
     // pictures (`images[].image`) compare by identity: never serialised (see sameRow)
     const end = this.msgKeys.at(-1);
     syncKeyed(this.msgModel, this.msgKeys, js, rows.map((r) => this.sentAs.get(r.id) ?? r.id), sameRow);
+    this.gifs.keep(new Set(rows.map((r) => r.id)));
     this.trimSoon(end !== this.msgKeys.at(-1));
     // the row the pane holds still is gone: it picks another
     const held = String(b.c_held_id ?? "");
@@ -1047,13 +1057,15 @@ class PersonsTab {
       if (t.video) {
         const poster = this.posterPath(t);
         const px = poster ? this.pics.get(poster, 640) : null;
-        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.gif ? "GIF" : (t.dur ?? ""), loading: this.videoLoading.has(t.url), at: t.at ?? i, tip: "" };
+        return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: true, dur: t.gif ? "GIF" : (t.dur ?? ""), loading: this.videoLoading.has(t.url), at: t.at ?? i, tip: "", anim: 0 };
       }
       const known = t.embed ? this.embedPath(t.url) : this.localPath(t.url);
       // HEIC, BMP and the like: an ffmpeg still of it (the decoder can't read them)
       const src = known && t.still ? this.cards.still(known, filekind.fileType("x.heic")) : known;
       const px = src ? this.pics.get(src, 640) : null;
-      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i, tip: "" };
+      // a GIF plays (its first frame drawn until it's read)
+      const anim = t.gif && px ? this.gifs.slot(src, GIF_PX, r.id) : 0;
+      return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i, tip: "", anim };
     });
     const files = r.files.map((f) => this.cards.card(this.cardFile(f), this.fromEngine));
     // stickers: the picture (asked for once; a chip with the name when there's none or it couldn't be had)
@@ -1061,8 +1073,12 @@ class PersonsTab {
       const drawn = st.url !== "" && !this.gone.has(st.url);
       const path = drawn ? this.embedPath(st.url) : null;
       const px = path ? this.pics.get(path, 320) : null;
-      return { image: px ?? NO_PX, has_image: drawn, name: st.name };
+      // a GIF sticker plays (APNG ones stay still: the decoder reads their first frame only)
+      const anim = px && /\.gif(?:[?&%]|$)/i.test(st.url) ? this.gifs.slot(path, 320, r.id) : 0;
+      return { image: px ?? NO_PX, has_image: drawn, name: st.name, anim };
     });
+    // nothing but GIFs (Discord's GIF picker): drawn as stickers are, without a bubble
+    const gifOnly = images.length > 0 && r.images.every((t) => t.gif && !t.video);
     // a Discord message's markdown: drawn without its marks (the engine's discordmd.ts), the styles over that
     const md = (r.kind === "msg" || r.kind === "out") && !r.toAi ? r.md : null;
     const shown = md?.text ?? r.text;
@@ -1091,7 +1107,8 @@ class PersonsTab {
       has_files: files.length > 0,
       stickers,
       // only stickers: no bubble behind them
-      sticker_only: stickers.length > 0 && !em.text && !images.length && !files.length && !r.cards.length && !r.audio,
+      sticker_only: (stickers.length > 0 || gifOnly) && (!images.length || gifOnly) && !em.text && !files.length && !r.cards.length && !r.audio,
+      anim: images.some((t) => t.anim > 0) || stickers.some((t) => t.anim > 0),
       first: r.first,
       failed: r.failed,
       sending: r.sending,
@@ -3492,6 +3509,7 @@ class PersonsTab {
 
   stop(): void {
     this.alive = false;
+    this.gifs.stop();
     this.attached.stop();
   }
 }
@@ -3506,6 +3524,7 @@ export const personsUi: TabUi = {
     await tab.start();
   },
   shown: (on) => {
+    tab?.["gifs"].shown(on);
     if (on) void tab?.["refresh"]().then(() => tab?.["seenOpen"]());
     else tab?.["trim"]();
   },
