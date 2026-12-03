@@ -75,6 +75,9 @@ export function stickerUrl(s: Pick<Sticker, "id" | "format">): string | null {
 const OLD_STICKER_URL = /^https:\/\/media\.discordapp\.net\/stickers\/(\d+)\.(png|gif)/;
 const OLD_STICKER_TEXT = /^\[Sticker: (.*)\]$/;
 
+/** A copy kept before stickers had their own field whose sticker only has its name ("[Sticker: Wave]"). */
+export const hasNameOnlySticker = (m: Pick<Message, "content" | "stickers">): boolean => !m.stickers?.length && OLD_STICKER_TEXT.test(m.content.trim());
+
 /**
  * A message's stickers, also from copies kept before they had their own field (a sticker was then an image attachment
  * of media.discordapp.net/stickers, or the text "[Sticker: name]"): those come out of `attachments` / `content`.

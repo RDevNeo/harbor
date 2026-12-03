@@ -1622,8 +1622,8 @@ export class PersonsService {
     this.patch(connId, (s) => {
       const cur = s.convos[peer];
       const known = new Map((cur?.messages ?? []).map((m) => [m.id, m]));
-      // (a message kept before its embeds and mentions were gains them once)
-      const gained = (a: Message, b: Message): boolean => (!!b.embeds && !a.embeds) || (!!b.mentions && !a.mentions);
+      // (a message kept before its embeds, mentions and stickers were gains them once)
+      const gained = (a: Message, b: Message): boolean => (!!b.embeds && !a.embeds) || (!!b.mentions && !a.mentions) || (!!b.stickers?.length && !a.stickers?.length);
       const fresh = conv.messages.some((m) => !known.has(m.id) || gained(known.get(m.id)!, m)) || (!!conv.channelId && conv.channelId !== (cur?.channelId ?? null));
       return fresh ? { ...s, convos: { ...s.convos, [peer]: mergeMessages(cur, conv.messages, conv.channelId) } } : s;
     });

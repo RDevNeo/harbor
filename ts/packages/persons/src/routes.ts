@@ -9,7 +9,8 @@ import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, 
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
-import { stickersOf, stickerUrl } from "./conn/discord-core.ts";
+import { hasNameOnlySticker, stickersOf, stickerUrl } from "./conn/discord-core.ts";
+import { loadStickerPacks, standardSticker } from "./stickerpacks.ts";
 import { lottieStickerFile, lottieStickerRoute } from "./stickers.ts";
 import { deleteMode } from "./model/deleteMsg.ts";
 import { initials } from "./model/format.ts";
@@ -754,8 +755,11 @@ export class PersonsRoutes {
     const conn = ch.conn;
     // Discord's stickers: drawn as stickers (old copies kept them as a picture file or "[Sticker: name]")
     const st = conn.kind === "discord" ? stickersOf(m) : { stickers: [], attachments: m.attachments ?? [], content: m.content };
-    const stickers = st.stickers.map((x) => {
-      // Lottie ones are drawn here from their animation (stickers.ts); old copies' "[Sticker: name]" have no id: a chip
+    const stickers = st.stickers.map((said) => {
+      // old copies' "[Sticker: name]" have no id: Discord's standard sticker of that name (stickerpacks.ts), else a chip
+      const std = said.id ? null : standardSticker(this.s.dir, said.name);
+      const x = std ? { ...said, ...std } : said;
+      // Lottie ones are drawn here from their animation (stickers.ts)
       if (x.format === 3) return { name: x.name, url: x.id ? lottieStickerRoute(x.id, x.name) : "" };
       const u = stickerUrl(x);
       const name = `${x.name}.${x.format === 4 ? "gif" : "png"}`;
@@ -858,6 +862,30 @@ export class PersonsRoutes {
   /** Chats whose newest page was read this run (on first open). */
   private historyRead = new Set<string>();
 
+  /** Chats whose old name-only stickers were read again this run (once each). */
+  private stickersReread = new Set<string>();
+
+  /**
+   * Discord messages kept before stickers had their own field say only "[Sticker: Wave]". When a chat with such a one
+   * opens: its page around the newest of them is read again, once per run (one request, the same as scrolling up), so
+   * those messages are kept with their stickers' ids; meanwhile, and for any farther back, Discord's standard sticker
+   * of that name is drawn (its list loaded first, from disk after the first time).
+   */
+  private async oldStickers(choices: ChatRef<ConnView>[]): Promise<void> {
+    const stale = this.timeline(choices).filter((x) => x.chat.conn.kind === "discord" && hasNameOnlySticker(x.m));
+    if (!stale.length) return;
+    for (const ch of choices) {
+      const k = chatKey(ch);
+      const last = stale.filter((x) => chatKey(x.chat) === k).at(-1);
+      const cur = this.s.view(ch.conn.id) ?? ch.conn;
+      if (!last || !cur.connected || this.stickersReread.has(k) || !/^\d{5,25}$/.test(last.m.id)) continue;
+      this.stickersReread.add(k);
+      // not awaited: the chat reloads when the page changes it
+      void this.s.loadHistory(ch.conn.id, ch.peer, (BigInt(last.m.id) + 1n).toString()).catch(() => 0);
+    }
+    await loadStickerPacks(this.s.dir, { offline: this.s.offline });
+  }
+
   private async chat(personId: string, c: Call): Promise<Reply> {
     const p = this.s.person(decodeURIComponent(personId));
     if (!p) return err(404, "no such person");
@@ -908,6 +936,7 @@ export class PersonsRoutes {
         return 0;
       });
     }));
+    await this.oldStickers(choices);
     this.s.watch(conn.id, picked.peer);
     const cur = this.s.view(conn.id) ?? conn;
     const all = this.timeline(choices);

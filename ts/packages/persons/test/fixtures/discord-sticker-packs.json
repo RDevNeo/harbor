@@ -1,0 +1,234 @@
+{
+ "sticker_packs": [
+  {
+   "id": "847199849233514549",
+   "name": "Wumpus Beyond",
+   "sku_id": "847199849233514547",
+   "cover_sticker_id": "749053689419006003",
+   "description": "Say hello to Wumpus!",
+   "banner_asset_id": "761773777976819732",
+   "stickers": [
+    {
+     "id": "749044136589393960",
+     "name": "Smile",
+     "tags": "wumpus, smile, smiling, grin, hehe, c:, :), :>, :], :D, happy, feliz, \ud83d\ude0a, \ud83d\ude04, \ud83d\ude05, \ud83d\ude06, \ud83d\ude0c, \ud83e\udd17, \ud83d\ude01, \ud83d\ude42, \ud83d\ude00, \ud83d\ude03, \ud83d\ude3a, \ud83d\ude38, :smile",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus tilts his head back and smiles",
+     "pack_id": "847199849233514549",
+     "sort_value": 11
+    },
+    {
+     "id": "749045492352155769",
+     "name": "Love",
+     "tags": "wumpus, love, i love you, love you, in love, amor, ily, ily2, luv u, luv, heart, <3, \u2764\ufe0f, \ud83d\udc99, \ud83e\udd0d, \ud83d\udda4, \ud83d\udc95, \ud83d\udc9a, \ud83d\udc9b, \ud83d\udc9c, \ud83d\udc96, \ud83e\udde1, \ud83e\udd70, \ud83d\ude0d, \ud83d\ude19, :heart, :love",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus exuding love and affection",
+     "pack_id": "847199849233514549",
+     "sort_value": 13
+    },
+    {
+     "id": "749045743976710154",
+     "name": "Curious",
+     "tags": "wumpus, curious, hmm, interesting, think, thonk, thunk, \ud83e\udd14, \ud83d\ude15, \ud83e\uddd0, \ud83d\udd0d, \ud83d\udd0e, ?, :think, :thinking, huh, what, confused, wut, qu\u00ea?, qu\u00ea",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus peering through a magnifying glass",
+     "pack_id": "847199849233514549",
+     "sort_value": 25
+    },
+    {
+     "id": "749046077629399122",
+     "name": "Hungry",
+     "tags": "wumpus, hungry, hunger, snack, snacking, snacks, dinner, lunch, breakfast, brunch, yum, yummy, nom, \ud83e\udd24, \ud83d\ude0b, :hungry, :food, \ud83c\udf74",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus excitedly waves a fork and knife",
+     "pack_id": "847199849233514549",
+     "sort_value": 27
+    },
+    {
+     "id": "749046696482439188",
+     "name": "Thinking",
+     "tags": "wumpus, thinking, think, thonk, thunk, hmm, curious, \ud83e\udd14, \ud83d\ude15, \ud83e\uddd0, ?\thuh, what, confused, wut, wot, wat, qu\u00ea, qu\u00ea?",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus tilts his head inquisitively",
+     "pack_id": "847199849233514549",
+     "sort_value": 26
+    },
+    {
+     "id": "749047112028651530",
+     "name": "Thanks",
+     "tags": "wumpus, ty, tysm, thanks, thnx, thx, thank you, tyvm, pray, :pray, \ud83d\ude4f, \ud83d\ude4f\ud83c\udffb, \ud83d\ude4f\ud83c\udffc, \ud83d\ude4f\ud83c\udffd, \ud83d\ude4f\ud83c\udffe, \ud83d\ude4f\ud83c\udfff, :thanks, :thankyou",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus bows his head and clasps his hands",
+     "pack_id": "847199849233514549",
+     "sort_value": 5
+    },
+    {
+     "id": "749054660769218631",
+     "name": "Wave",
+     "tags": "wumpus, hello, sup, hi, oi, heyo, heya, yo, greetings, greet, welcome, wave, :wave, :hello, :hi, :hey, hey, \ud83d\udc4b, \ud83d\udc4b\ud83c\udffb, \ud83d\udc4b\ud83c\udffc, \ud83d\udc4b\ud83c\udffd, \ud83d\udc4b\ud83c\udffe, \ud83d\udc4b\ud83c\udfff, goodbye, bye, see ya, later, laterz, cya",
+     "type": 1,
+     "format_type": 3,
+     "description": "Wumpus waves hello",
+     "pack_id": "847199849233514549",
+     "sort_value": 12
+    }
+   ]
+  },
+  {
+   "id": "847201503668207738",
+   "name": "Cheerful Choco",
+   "sku_id": "847201503668207736",
+   "cover_sticker_id": "781323769960202280",
+   "description": "Choco the Lovebird shares their everyday, bird-sized feelings that anyone can relate to.",
+   "banner_asset_id": "781286400947388427",
+   "stickers": [
+    {
+     "id": "781291131828699156",
+     "name": "Wave",
+     "tags": "choco, hello, sup, hi, oi, heyo, heya, yo, greetings, greet, welcome, wave, :wave, :hello, :hi, :hey, hey, \ud83d\udc4b, \ud83d\udc4b\ud83c\udffb, \ud83d\udc4b\ud83c\udffc, \ud83d\udc4b\ud83c\udffd, \ud83d\udc4b\ud83c\udffe, \ud83d\udc4b\ud83c\udfff, goodbye, bye, see ya, later, laterz, cya",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco waves in greeting",
+     "pack_id": "847201503668207738",
+     "sort_value": 3
+    },
+    {
+     "id": "781291442961383434",
+     "name": "Sing",
+     "tags": "choco, sing, singing, song, music, \ud83c\udfa4, \ud83c\udfb6, \ud83c\udfb5, :sing, :song, :singing, whistle, whistling, hum, humming",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco chirping a song",
+     "pack_id": "847201503668207738",
+     "sort_value": 9
+    },
+    {
+     "id": "781291606493495306",
+     "name": "On My Way",
+     "tags": "choco, on my way, omw, brt, be right there, coming, :omw, \ud83c\udfc3\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffb\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffc\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffd\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffe\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udfff\u200d\u2640\ufe0f, \ud83c\udfc3\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffb\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffc\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffd\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffe\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udfff\u200d\u2642\ufe0f, hopping, hop, jump, jumping",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco cheerily hopping along",
+     "pack_id": "847201503668207738",
+     "sort_value": 24
+    },
+    {
+     "id": "781321379546398740",
+     "name": "Eating",
+     "tags": "choco, eat, eating, \ud83e\udd24, \ud83d\ude0b, dinner, lunch, breakfast, hungry, yum, yummy, delicious, starving, food, takeout, nom, noms, :drooling_face, :food, :eat",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco eating seeds from a bowl",
+     "pack_id": "847201503668207738",
+     "sort_value": 30
+    },
+    {
+     "id": "781321702805340200",
+     "name": "Lazy",
+     "tags": "choco, lazy, laze, tired, weak, I can't, exhausted, sleepy",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco dragging his body with one foot",
+     "pack_id": "847201503668207738",
+     "sort_value": 14
+    },
+    {
+     "id": "781321874650562560",
+     "name": "Roll",
+     "tags": "choco, roll, rolling, flip, flipping, :roll",
+     "type": 1,
+     "format_type": 2,
+     "description": "Choco somersaults and rolls across the floor",
+     "pack_id": "847201503668207738",
+     "sort_value": 17
+    }
+   ]
+  },
+  {
+   "id": "754103543786504244",
+   "name": "Clyde Bot",
+   "sku_id": "754103543786504242",
+   "cover_sticker_id": "754109983108497468",
+   "description": "Our best bot Clyde wants to help you say what you want to say in an easy way.",
+   "banner_asset_id": "761771858328158270",
+   "stickers": [
+    {
+     "id": "754104467573571584",
+     "name": "Shocked",
+     "tags": "clyde, shocked, shock, gasp, whoa, yikes, eek, uh oh, :shocked",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde looking shocked",
+     "pack_id": "754103543786504244",
+     "sort_value": 100
+    },
+    {
+     "id": "754106820079124480",
+     "name": "Unamused",
+     "tags": "clyde, unamused, not amused, rolling eyes, eye roll, eyeroll, \ud83d\ude12, \ud83d\ude11, \ud83d\ude44",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde glances side to side in annoyance",
+     "pack_id": "754103543786504244",
+     "sort_value": 100
+    },
+    {
+     "id": "754107009720385556",
+     "name": "Nervous",
+     "tags": "clyde, nervous, nervously, \ud83d\ude30, \ud83d\ude13, :nervous, anxious, anxiety, sweat, sweats, sweating, :sweat, \ud83d\ude05",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde trembling in fear",
+     "pack_id": "754103543786504244",
+     "sort_value": 100
+    },
+    {
+     "id": "754107496884338698",
+     "name": "Evil",
+     "tags": "clyde, evil, heh heh, muahaha, muhaha, plotting, \ud83d\ude08, :evil, mischief, villain",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde grinning evilly",
+     "pack_id": "754103543786504244",
+     "sort_value": 4
+    },
+    {
+     "id": "754107539200671765",
+     "name": "Dance",
+     "tags": "clyde, dance, \ud83d\udc83, \ud83d\udd7a, \ud83e\udd73, :dance, dancing, party, dan\u00e7a, music, \ud83c\udfb6, \ud83c\udfb5",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde dancing next to two speakers",
+     "pack_id": "754103543786504244",
+     "sort_value": 100
+    },
+    {
+     "id": "754107634172297306",
+     "name": "On My Way",
+     "tags": "clyde, on my way, omw, brt, be right there, coming, :omw, \ud83c\udfc3\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffb\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffc\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffd\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udffe\u200d\u2640\ufe0f, \ud83c\udfc3\ud83c\udfff\u200d\u2640\ufe0f, \ud83c\udfc3\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffb\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffc\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffd\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udffe\u200d\u2642\ufe0f, \ud83c\udfc3\ud83c\udfff\u200d\u2642\ufe0f",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde flying through the air",
+     "pack_id": "754103543786504244",
+     "sort_value": 100
+    },
+    {
+     "id": "754108890559283200",
+     "name": "Wave",
+     "tags": "clyde, hello, sup, hi, oi, heyo, heya, yo, greetings, greet, welcome, wave, :wave, hey, \ud83d\udc4b, \ud83d\udc4b\ud83c\udffb, \ud83d\udc4b\ud83c\udffc, \ud83d\udc4b\ud83c\udffd, \ud83d\udc4b\ud83c\udffe, \ud83d\udc4b\ud83c\udfff",
+     "type": 1,
+     "format_type": 3,
+     "description": "Clyde cheerfully waving",
+     "pack_id": "754103543786504244",
+     "sort_value": 3
+    }
+   ]
+  }
+ ]
+}
