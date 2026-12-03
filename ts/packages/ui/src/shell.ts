@@ -2,7 +2,7 @@ import * as switchTrace from "./switchtrace.ts";
 import { deviceWorkspace } from "./logic/devices.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { desktop as osDesktop } from "@harbor/os";
+import { desktop as osDesktop, wmControls } from "@harbor/os";
 import { basename, isAbsolute, join } from "node:path";
 import * as slint from "slint-ui";
 import { type Account, chatpr, git, type Kind, memory, patches, providers, recap, waiting, Work } from "@harbor/agents";
@@ -652,6 +652,7 @@ export class Shell {
         },
         level: (l) => (win.zoom_level = l),
         changed: () => {
+          this.applyWmControls();
           // Images were decoded for the old scale: decode them again once the keys stop.
           if (this.zoomCards !== null) clearTimeout(this.zoomCards);
           this.zoomCards = setTimeout(() => {
@@ -4309,6 +4310,7 @@ export class Shell {
 
   shutdown(): void {
     void this.modalOpacity.update(false);
+    this.wmWatch?.stop();
     if (this.spinTimer !== null) clearInterval(this.spinTimer);
     if (this.zoomCards !== null) clearTimeout(this.zoomCards);
     this.surfaces.dispose();
@@ -5780,7 +5782,17 @@ export class Shell {
   /** Hub's top-level tabs (tabs.slint): TabsBus.select switches; a tab's TabUi mounts the first time it's opened. */
   private readonly tabChanged = new Set<() => void>();
   /** The tab bar's bus, once mounted (which tab is on screen, the Projects tab's count). */
-  private tabsBus: { current: string; projects_unread: number } | null = null;
+  private tabsBus: { current: string; projects_unread: number; wm_controls: number } | null = null;
+  /** The window manager's controls drawn inside the window's top-left corner (Hyprland's hyprbars overlay dots), as
+   *  @harbor/os reports them; the tab row's switcher starts after them (TabsBus.wm-controls). */
+  private wmNow: wmControls.Controls = wmControls.NONE;
+  private wmWatch: { stop(): void } | null = null;
+  private applyWmControls(): void {
+    const tabs = this.tabsBus;
+    if (!tabs) return;
+    const px = wmControls.slintPx(this.wmNow, this.win.scale_factor);
+    if (tabs.wm_controls !== px) tabs.wm_controls = px;
+  }
 
   /** The Projects tab's count on the tab row (TabsBus.projects-unread): the sidebar's chats whose turn ended unseen and
    *  that weren't opened since (their dots), as the phone's tab bar reads it (GET v1/projects/unread). */
@@ -5873,7 +5885,7 @@ export class Shell {
   }
 
   private mountTabs(): void {
-    type Bus = { current: string; select: (id: string) => void; persons_unread: number; collector_unread: number; projects_unread: number; routine_unread: number };
+    type Bus = { current: string; select: (id: string) => void; persons_unread: number; collector_unread: number; projects_unread: number; routine_unread: number; wm_controls: number };
     let found: Bus;
     try {
       found = busOf<Bus>(this.win, "TabsBus");
@@ -5882,6 +5894,10 @@ export class Shell {
     }
     const tabs: Bus = found;
     this.tabsBus = tabs;
+    this.wmWatch ??= wmControls.watch((c) => {
+      this.wmNow = c;
+      this.applyWmControls();
+    });
     const mounted = this.tabsMounted;
     const ctx = (id: string): TabCtx => ({
       win: this.win,

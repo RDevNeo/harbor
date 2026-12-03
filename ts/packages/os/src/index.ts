@@ -26,3 +26,4 @@ export * as screen from "./screen/index.ts";
 export * as nodedist from "./nodedist.ts";
 export * as browsers from "./browsers.ts";
 export * as service from "./service.ts";
+export * as wmControls from "./wmcontrols.ts";

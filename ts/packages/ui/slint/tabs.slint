@@ -21,6 +21,12 @@ export global TabsBus {
     in-out property <int> projects-unread;
     /** Today's Routine goals still to do (scheduled today, not reached; GET v1/routine/pending): its count, 0 for none. */
     in-out property <int> routine-unread;
+    /** Where the window manager's own window controls end, from the window's left, 0px for none: Hyprland's hyprbars
+     *  dots drawn inside the window's top-left corner ("overlay" mode; src: @harbor/os wmControls). The switcher starts
+     *  16px after them, so they sit on the tab row's left end, vertically centered on it (the row keeps its height). */
+    in-out property <length> wm-controls: 0px;
+    /** The switcher's x on the tab row. */
+    out property <length> lead: wm-controls > 0px ? round((wm-controls + 16px) / 1px) * 1px : 12px;
 }
 
 struct TabDef {
@@ -98,11 +104,11 @@ export component TabFrame inherits Rectangle {
         y: 0;
         height: round(46px / 1phx) * 1phx;
         AppTabs {
-            x: 12px;
+            x: TabsBus.lead;
             y: (parent.height - self.height) / 2;
         }
         Text {
-            x: 330px;
+            x: 330px + TabsBus.lead - 12px;
             width: parent.width - self.x - 12px;
             text: root.title;
             font-size: 14px;

@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **The tab row makes room for window controls drawn inside the window (Linux, Hyprland).** When Hyprland's hyprbars
+  plugin draws macOS-style dots over the window's own top-left corner ("overlay" mode, no title strip), the tab switcher
+  (Projects' tab row and every tab's header) starts 16px after them, so the dots sit on the row's left end like a Mac
+  app's. Read from the session's `hyprbars-overlay.json` and Hyprland's event socket (`@harbor/os` wmControls), so it
+  follows bar config reloads and drops the room while the window is in real full screen. Linux only: macOS, Windows and
+  other Linux desktops draw their window controls outside the window, and nothing changes there; the phone has none.
 - **No Settings page on the phone, and no "workspace" anywhere in the UI.** The phone's drawer title is a plain
   "Projects" again: its menu (Show one project…, Settings, Workspaces & PCs) and the Settings page are gone (a project
   picked before keeps its "Projects" row, which still picks another or all). What lived there keeps its stored value:

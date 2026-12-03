@@ -1863,7 +1863,7 @@ export component AppWindow inherits Window {
             height: root.tabs-h;
             background: Theme.bg100;
             AppTabs {
-                x: 12px;
+                x: TabsBus.lead;
                 y: (parent.height - self.height) / 2;
             }
             // The one divider under the tab row (widgets.slint HLine: repainted with whatever changes under it).
