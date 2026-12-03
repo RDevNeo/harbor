@@ -642,7 +642,7 @@ final class CollectorCreator {
     /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
      *  phone's design system). The top bar: back, the name, "3 of 121" and the previous / next lead of the list it was
      *  opened from. Then the profile as the PC's dialog has it: the picture, name, platform and handle, Approved /
-     *  Restricted / Has contact, Open channel and Edit, the stat tiles (followers, videos, views), then cards: Most
+     *  Restricted / Has contact / No contact, Open channel and Edit, the stat tiles (followers, videos, views), then cards: Most
      *  recent (3, a tap opens one), Bio, Reach (Email, Discord, WhatsApp, Instagram, one value, Save / Clear, Send
      *  message). At the bottom, while the lead is under review (not Approved), the review bar: Reject / Skip /
      *  Approve, each going on to the next lead. GET /v1/collector/creator, then POST fill (an older lead's missing data,
@@ -838,7 +838,7 @@ final class CollectorCreator {
             return c;
         }
 
-        /** A small pill under the name (Approved, Restricted, Has contact). */
+        /** A small pill under the name (Approved, Restricted, Has contact / No contact). */
         private TextView tag(String s, int tone) {
             TextView t = Ui.bold(a, s, 11.5f, tone);
             t.setIncludeFontPadding(false);
@@ -886,6 +886,7 @@ final class CollectorCreator {
             if (approved) tags.addView(tag("Approved", Ui.GREEN), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (restricted) tags.addView(tag("Restricted", Ui.RED), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (d.optBoolean("hasContact")) tags.addView(tag("Has contact", Ui.G900), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
+            else tags.addView(tag("No contact", (Ui.RED & 0x00ffffff) | 0xb3000000), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (tags.getChildCount() > 0) head.addView(tags, Ui.margins(Ui.wrap(), 0, 10, 0, 0));
             body.addView(head, Ui.fill());
             // Open channel and Edit (the PC dialog's header actions); Send message is Reach's.

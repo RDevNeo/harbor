@@ -1990,7 +1990,7 @@ component ReviewCell inherits Rectangle {
 }
 
 /** A lead's detail: the SpokPay CRM's creator profile dialog (creator-profile-dialog.tsx), trimmed to one screen that
- *  never scrolls. Header (picture, name, PLATFORM @handle, Has Contact; Open channel, Edit, "3 of 12" and × on the
+ *  never scrolls. Header (picture, name, PLATFORM @handle, Has Contact / No Contact; Open channel, Edit, "3 of 12" and × on the
  *  right), the stat tiles, MOST RECENT, Bio (3 lines at most), Reach; then the review queue's bar (Reject / Skip /
  *  Approve, R S A or ← ↓ →). The keys act only while no text field has the focus. */
 component DetailDialog inherits Rectangle {
@@ -2113,7 +2113,7 @@ component DetailDialog inherits Rectangle {
                 padding-bottom: 16px;
                 spacing: 12px;
                 alignment: start;
-                // Header: picture, name, PLATFORM @handle, Has Contact; Open channel, Edit, "3 of 12", × on the right.
+                // Header: picture, name, PLATFORM @handle, Has Contact / No Contact; Open channel, Edit, "3 of 12", × on the right.
                 HorizontalLayout {
                     spacing: 12px;
                     Rectangle {
@@ -2172,6 +2172,18 @@ component DetailDialog inherits Rectangle {
                                     text: "Has Contact";
                                     font-size: 10.5px;
                                     color: Theme.fg.with-alpha(0.55);
+                                }
+                            }
+                            // No Contact: the counterpart, a muted red (not Restricted's stronger one).
+                            if !CollectorBus.d-has-contact: Rectangle {
+                                width: nc.preferred-width + 14px;
+                                height: 19px;
+                                border-radius: 9.5px;
+                                background: Theme.red-900.with-alpha(0.08);
+                                nc := Text {
+                                    text: "No Contact";
+                                    font-size: 10.5px;
+                                    color: Theme.red-900.with-alpha(0.7);
                                 }
                             }
                             if CollectorBus.d-approved || CollectorBus.d-restricted: Rectangle {

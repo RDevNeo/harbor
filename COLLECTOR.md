@@ -73,7 +73,7 @@ creator profile dialog (`src/components/creators/creator-profile-dialog.tsx`, `c
 the same content as a full-screen sheet:
 
 - Header: the picture (rounded square), the name, PLATFORM @handle, "Has Contact" when there's an email, a WhatsApp or a
-  Reach; on the right Open channel (Open profile), Edit (name, handle, bio, links typed by hand; a later read never
+  Reach, "No Contact" (muted red) when there's none; on the right Open channel (Open profile), Edit (name, handle, bio, links typed by hand; a later read never
   replaces them), "← 3 of 12 →" and × (the phone: Open channel, Edit and "3 of 12" under its bar, previous / next on
   it). **← and →** (the arrow caps beside "3 of 12", too) go to the previous and next lead of the list the detail was
   opened from, in every list (Collector's run, Available, Approved, Sent, Restricted, a History run), under review or

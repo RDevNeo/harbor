@@ -279,3 +279,13 @@ describe("collector card's contact line", () => {
     expect(contactLine([]).has_contact).toBe(false);
   });
 });
+
+describe("collector detail header pills", () => {
+  it("shows Has Contact with a contact and No Contact without one (PC and phone)", async () => {
+    const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
+    expect(slint).toMatch(/if CollectorBus\.d-has-contact: Rectangle \{[\s\S]*?text: "Has Contact";/);
+    expect(slint).toMatch(/if !CollectorBus\.d-has-contact: Rectangle \{[\s\S]*?text: "No Contact";/);
+    const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
+    expect(java).toMatch(/if \(d\.optBoolean\("hasContact"\)\) tags\.addView\(tag\("Has contact"[^\n]*\n\s*else tags\.addView\(tag\("No contact"/);
+  });
+});
