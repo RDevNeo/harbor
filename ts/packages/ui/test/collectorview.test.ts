@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, approveTarget, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -249,9 +249,8 @@ describe("review bar", () => {
     expect([underReview({}, "available"), underReview({}, "collector"), underReview({}, "restricted")]).toEqual([true, true, true]);
     expect([underReview({ approved: true }, "history"), underReview({}, "approved"), underReview({}, "sent")]).toEqual([false, false, false]);
   });
-  it("has Approve (Persons › Creators) and Neobux (Persons › Neobux)", () => {
-    expect([...REVIEW_MOVES]).toEqual(["reject", "skip", "approve", "neobux"]);
-    expect([approveTarget("approve"), approveTarget("neobux")]).toEqual(["persons", "neobux"]);
+  it("has Reject, Skip and Approve (no Neobux); No Contact is the header's", () => {
+    expect([...REVIEW_MOVES]).toEqual(["reject", "skip", "approve", "nocontact"]);
   });
 });
 
@@ -281,11 +280,22 @@ describe("collector card's contact line", () => {
 });
 
 describe("collector detail header pills", () => {
-  it("shows Has Contact with a contact and No Contact without one (PC and phone)", async () => {
+  it("shows Has Contact, No contact info (lighter, not on a No Contact lead) and the No Contact list's pill (PC and phone)", async () => {
     const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
     expect(slint).toMatch(/if CollectorBus\.d-has-contact: Rectangle \{[\s\S]*?text: "Has Contact";/);
-    expect(slint).toMatch(/if !CollectorBus\.d-has-contact: Rectangle \{[\s\S]*?text: "No Contact";/);
+    expect(slint).toMatch(/if !CollectorBus\.d-has-contact && !CollectorBus\.d-nocontact: Rectangle \{[\s\S]*?text: "No contact info";/);
+    expect(slint).toMatch(/CollectorBus\.d-restricted \? "Restricted" : "No Contact"/);
     const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
-    expect(java).toMatch(/if \(d\.optBoolean\("hasContact"\)\) tags\.addView\(tag\("Has contact"[^\n]*\n\s*else tags\.addView\(tag\("No contact"/);
+    expect(java).toMatch(/if \(nocontact\) tags\.addView\(tag\("No Contact"/);
+    expect(java).toMatch(/if \(d\.optBoolean\("hasContact"\)\) tags\.addView\(tag\("Has contact"[^\n]*\n\s*else if \(!nocontact\) tags\.addView\(tag\("No contact info"/);
+  });
+  it("has no Neobux or No Contact in the review bar; No Contact is a header action (PC and phone)", async () => {
+    const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
+    expect(slint).not.toMatch(/review\("neobux"\)/);
+    expect(slint.match(/ReviewCell \{/g)?.length).toBe(3);
+    expect(slint).toMatch(/text: CollectorBus\.d-nocontact \? "To Available" : "No Contact";/);
+    const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
+    expect(java).not.toMatch(/"neobux"/);
+    expect(java).toMatch(/nocontact \? "To Available" : "No Contact"/);
   });
 });

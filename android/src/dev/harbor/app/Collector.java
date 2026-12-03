@@ -28,9 +28,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Hub's Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Five views, the drawer's rows:
- *  Collector (the search form, one line while a run goes, the leads it found), Available (every lead not Restricted
- *  or Approved, with the filter bar over the list), Approved, Restricted and History (every search run by day, as
+/** Hub's Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Seven views, the drawer's rows:
+ *  Collector (the search form, one line while a run goes, the leads it found), Available (every lead not Restricted,
+ *  No Contact, Sent or Approved, with the filter bar over the list), Approved, Sent, No Contact, Restricted and History (every search run by day, as
  *  Headquarters' Timeline; a tap shows the leads it found, Back returns to the timeline). The leads are a recycled ListView, PAGE
  *  at a time; their pictures load only for the rows on screen, at the size drawn, cached in memory and on disk
  *  (Thumbs). A lead is a card: picture, name, platform, handle and
@@ -62,7 +62,7 @@ public class Collector extends Base {
     private JSONObject view;
     private boolean loading;
     private String formSig = "", note = "";
-    /** The view on screen: "collector", "available", "approved", "restricted" or "history". */
+    /** The view on screen: "collector", "available", "approved", "sent", "nocontact", "restricted" or "history". */
     private String sel = "collector";
     /** History: the run open ("" the timeline). */
     private String histRun = "";
@@ -96,10 +96,10 @@ public class Collector extends Base {
         super.onCreate(b);
         hub = Tabs.hub(this);
         String p = getIntent().getStringExtra("page");
-        if ("available".equals(p) || "approved".equals(p) || "sent".equals(p) || "restricted".equals(p) || "history".equals(p)) sel = p;
+        if ("available".equals(p) || "approved".equals(p) || "sent".equals(p) || "nocontact".equals(p) || "restricted".equals(p) || "history".equals(p)) sel = p;
         firstRun = "history".equals(p) && "first".equals(getIntent().getStringExtra("run"));
         // The shared frame: the top bar (the side-panel button, the view's name), the page, the tab bar; the six
-        // views (Collector, Available, Approved, Sent, Restricted with their counts, History) are the drawer's rows.
+        // views (Collector, Available, Approved, Sent, No Contact, Restricted with their counts, History) are the drawer's rows.
         LinearLayout col = frame("Collector", menuButton(), false);
         segs = Ui.col(this);
         segs.setPadding(0, Ui.dp(4), 0, Ui.dp(12));
@@ -116,7 +116,7 @@ public class Collector extends Base {
         listBar = Ui.row(this);
         listBar.setGravity(Gravity.CENTER_VERTICAL);
         listBar.addView(filter, Ui.weight());
-        sortBtn = listButton(v -> { if (!"sent".equals(sel)) pickSort(); });
+        sortBtn = listButton(v -> { if (!"sent".equals(sel) && !"nocontact".equals(sel)) pickSort(); });
         platBtn = listButton(v -> pickPlatforms());
         listBar.addView(sortBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
         listBar.addView(platBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
@@ -146,7 +146,7 @@ public class Collector extends Base {
         host = (android.view.ViewGroup) page.getParent();
         // Right after a live restart (Swap) or a crash: the view, its filter, the list's place, an open lead.
         String ls = Swap.state(this, b, "sel");
-        if ("collector".equals(ls) || "available".equals(ls) || "approved".equals(ls) || "sent".equals(ls) || "restricted".equals(ls) || "history".equals(ls)) sel = ls;
+        if ("collector".equals(ls) || "available".equals(ls) || "approved".equals(ls) || "sent".equals(ls) || "nocontact".equals(ls) || "restricted".equals(ls) || "history".equals(ls)) sel = ls;
         String lr = Swap.state(this, b, "hrun");
         if (lr != null) histRun = lr;
         String lf = Swap.state(this, b, "filter");
@@ -374,7 +374,7 @@ public class Collector extends Base {
         listBar.setVisibility(lists && !history && view != null ? View.VISIBLE : View.GONE);
         drawUpdate();
         if (view != null) {
-            sortBtn.setText("sent".equals(sel) ? "Newest sent" : sortShort(sortLabel(settings().optString("sort", "followers-desc"))) + "  ▾");
+            sortBtn.setText("sent".equals(sel) ? "Newest sent" : "nocontact".equals(sel) ? "Newest first" : sortShort(sortLabel(settings().optString("sort", "followers-desc"))) + "  ▾");
             List<String> only = platforms();
             platBtn.setText((only.isEmpty() ? "All" : only.size() == 1 ? platformLabel(only.get(0)) : only.size() + " platforms") + "  ▾");
             platBtn.setTextColor(only.isEmpty() ? Ui.G700 : Ui.FG);
@@ -389,11 +389,12 @@ public class Collector extends Base {
             return;
         }
         JSONObject c = view.optJSONObject("counts");
-        int avail = c == null ? 0 : c.optInt("available"), appr = c == null ? 0 : c.optInt("approved"), restr = c == null ? 0 : c.optInt("restricted"), sentN = c == null ? 0 : c.optInt("sent");
+        int avail = c == null ? 0 : c.optInt("available"), appr = c == null ? 0 : c.optInt("approved"), restr = c == null ? 0 : c.optInt("restricted"), sentN = c == null ? 0 : c.optInt("sent"), noc = c == null ? 0 : c.optInt("nocontact");
         seg("collector", "Collector", running() ? "running" : "");
         seg("available", "Available", avail > 0 ? String.valueOf(avail) : "");
         seg("approved", "Approved", appr > 0 ? String.valueOf(appr) : "");
         seg("sent", "Sent", sentN > 0 ? String.valueOf(sentN) : "");
+        seg("nocontact", "No Contact", noc > 0 ? String.valueOf(noc) : "");
         seg("restricted", "Restricted", restr > 0 ? String.valueOf(restr) : "");
         seg("history", "History", "");
         if (firstRun) {
@@ -424,7 +425,7 @@ public class Collector extends Base {
     }
 
     private boolean updatingAny() {
-        for (String l : new String[]{"available", "approved", "sent", "restricted"}) {
+        for (String l : new String[]{"available", "approved", "sent", "nocontact", "restricted"}) {
             JSONObject u = updateOf(l);
             if (u != null && u.optBoolean("running")) return true;
         }
@@ -587,7 +588,7 @@ public class Collector extends Base {
         boolean on = id.equals(sel);
         if (on) barTitle.setText(label);
         String glyph = "collector".equals(id) ? Ui.I_SEARCH : "available".equals(id) ? Ui.I_USERS
-                : "approved".equals(id) ? Ui.I_CIRCLE_CHECK : "sent".equals(id) ? Ui.I_SEND : "history".equals(id) ? I_HISTORY : Ui.I_CIRCLE_SLASH;
+                : "approved".equals(id) ? Ui.I_CIRCLE_CHECK : "sent".equals(id) ? Ui.I_SEND : "nocontact".equals(id) ? I_PHONE_OFF : "history".equals(id) ? I_HISTORY : Ui.I_CIRCLE_SLASH;
         segs.addView(Ds.navRow(this, glyph, label, count, on, v -> {
             closeDrawer();
             closeScreens();
@@ -799,9 +800,9 @@ public class Collector extends Base {
         runRow.addView(t, Ui.weight());
     }
 
-    /** Which list a lead is in: Restricted, Sent (a message reached them), Approved, else Available. */
+    /** Which list a lead is in: Restricted, Sent (a message reached them), No Contact, Approved, else Available. */
     static String listOf(JSONObject o) {
-        return o.optBoolean("restricted") ? "restricted" : o.optBoolean("sent") ? "sent" : o.optBoolean("approved") ? "approved" : "available";
+        return o.optBoolean("restricted") ? "restricted" : o.optBoolean("sent") ? "sent" : o.optBoolean("nocontact") ? "nocontact" : o.optBoolean("approved") ? "approved" : "available";
     }
 
     /** The leads a view shows, in its order: the run's (still pending) on Collector, the others' list filtered by `f`. */
@@ -857,6 +858,11 @@ public class Collector extends Base {
             rows.sort((x, y) -> y.optString("sentAt").compareTo(x.optString("sentAt")));
             return rows;
         }
+        // No Contact: the newest moved there first
+        if ("nocontact".equals(which)) {
+            rows.sort((x, y) -> y.optString("nocontactAt").compareTo(x.optString("nocontactAt")));
+            return rows;
+        }
         return sortRows(rows, settings().optString("sort", "followers-desc"));
     }
 
@@ -864,6 +870,8 @@ public class Collector extends Base {
 
     /** Lucide's history glyph, as Routine's History. */
     static final String I_HISTORY = "";
+    /** Lucide's phone-off: No Contact. */
+    static final String I_PHONE_OFF = "\ue138";
 
     /** A run of History by its id (null when it isn't there). */
     JSONObject findRun(String id) {
@@ -1215,7 +1223,7 @@ public class Collector extends Base {
 
 
     /** The review bar: "reject" (to Restricted), "skip" (as it is), "approve" (to the Approved list and Persons ›
-     *  Creators), "neobux" (to the Approved list and Persons › Neobux); then the next
+     *  Creators); the header's "nocontact" (to No Contact) and "nocontact-off" (back to Available); then the next
      *  lead of the list the detail was opened from, or back to the list at its end. No toast: the move is the feedback
      *  (a failed call still toasts its reason, in post). */
     void review(String id, String name, String what, List<String> queue) {
@@ -1226,7 +1234,7 @@ public class Collector extends Base {
         };
         if ("reject".equals(what)) post("restrict", next, "id", id, "restricted", true);
         else if ("approve".equals(what)) post("approve", next, "id", id, "approved", true, "to", "persons");
-        else if ("neobux".equals(what)) post("approve", next, "id", id, "approved", true, "to", "neobux");
+        else if ("nocontact".equals(what) || "nocontact-off".equals(what)) post("nocontact", next, "id", id, "nocontact", "nocontact".equals(what));
         else next.run();
     }
 
@@ -1332,7 +1340,8 @@ public class Collector extends Base {
             int total = 0;
             JSONArray every = view.optJSONArray("creators");
             for (int i = 0; every != null && i < every.length(); i++) if (every.optJSONObject(i) != null && sel.equals(listOf(every.optJSONObject(i)))) total++;
-            String none = "restricted".equals(sel) ? "Nobody restricted. Restrict a lead (or Reject it in its detail) to keep it out of Available; it stays remembered, so no run collects it again."
+            String none = "nocontact".equals(sel) ? "Nobody here. Open a lead and tap No Contact when there's no way to reach them: they leave Available and stay remembered, so no run collects them again."
+                    : "restricted".equals(sel) ? "Nobody restricted. Restrict a lead (or Reject it in its detail) to keep it out of Available; it stays remembered, so no run collects it again."
                     : "approved".equals(sel) ? "Nobody approved. Open a lead and tap Approve: approved leads leave Available and stay remembered, so no run collects them again."
                     : "sent".equals(sel) ? "Nobody written to yet. Send a lead a message (Send message, or from Persons) by email, WhatsApp, Discord or Instagram, and it moves here. One that fails moves it too, marked not sent."
                     : "No leads yet. Collect some from the Collector view.";

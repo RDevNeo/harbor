@@ -7,12 +7,12 @@ No browser and no WebView: everything runs in the engine against the platforms' 
 
 ## What the user sees
 
-Six views, picked in the sidebar (the phone: the drawer's rows):
+Seven views, picked in the sidebar (the phone: the drawer's rows), in this order:
 
 - **Collector**: the form (platform, search term, how many leads, Last upload window, Collect / Stop; Instagram's
   session when Instagram is picked), one line while a run goes ("3 of 20 · Checking @x…", then how it ended), and the
   leads that run found.
-- **Available**: every lead not Approved, Sent or Restricted, newest first, with one filter box (name, handle, email,
+- **Available**: every lead not Approved, Sent, No Contact or Restricted, newest first, with one filter box (name, handle, email,
   platform, link).
 - **Approved**: leads approved in the review bar (below), the same filter box and its own Copy JSONL. Each card says
   which Persons list Approve put them in and the day, as Sent shows its channel ("Neobux · 27 Nov 2026", "Creators ·
@@ -24,9 +24,15 @@ Six views, picked in the sidebar (the phone: the drawer's rows):
   first (Sort doesn't apply there), each card with the channel and the day ("Email · 27 Nov 2026"; the phone: "Sent ·
   Email · …"). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
   every lead is never collected again; the people in Persons places Collector sent to are skipped by runs too.
-  `listOf` in `lib/types.ts`: Restricted, else Sent (`contacted`), else Approved, else Available.
+  `listOf` in `lib/types.ts`: Restricted, else Sent (`contacted`), else No Contact, else Approved, else Available.
+- **No Contact** (icon: Lucide's phone-off): leads the user decided have no way to be contacted (the detail header's
+  **No Contact**, `POST nocontact {id, nocontact}`; `nocontact` in the record is when). Like Restricted: kept with all
+  their data, never in Available, never collected again. Moving a lead there takes it out of Approved and Restricted,
+  and Approve or Restrict takes it out of No Contact (one list at a time); a Sent lead stays Sent (it has no No Contact
+  button). Newest moved first (Sort doesn't apply), its own filter box and platforms, Update; no Copy JSONL. In their
+  detail the header's button is **To Available** (back to Available).
 - **Restricted**: leads the user keeps out of Available (Reject in the review bar). They stay remembered, so no run
-  collects them again. In their detail the review bar's Reject is **Move to Available**.
+  collects them again. In their detail the review bar's Reject is **To Available**.
 - **History**: every search run, newest first, grouped by day ("Today", "Yesterday", "Wed, Nov 25", the PC's time
   zone), drawn as Headquarters' Timeline (`app/src/spaces/blox-survivors/TimelineView.tsx`): the start time (13px
   mono, right-aligned in a 52px column; a run going shows how long, "5m", in blue), a dot on the day's vertical line
@@ -67,16 +73,19 @@ email or number is also what Send message writes to. Send message opens on the l
 when the last one picked can't reach them. The CRM's Import has no contact columns beyond the Reach the JSONL already
 carries, so the contacts stay out of it.
 
-A click anywhere else on a card (Collector, Available or Restricted) opens the lead's **detail**, the SpokPay CRM's
+A click anywhere else on a card (in any list) opens the lead's **detail**, the SpokPay CRM's
 creator profile dialog (`src/components/creators/creator-profile-dialog.tsx`, `creator-recent-videos.tsx`,
 `creator-reach.tsx`), trimmed to one screen that never scrolls (the podium gets smaller in a short window); on the phone
 the same content as a full-screen sheet:
 
 - Header: the picture (rounded square), the name, PLATFORM @handle, "Has Contact" when there's an email, a WhatsApp or a
-  Reach, "No Contact" (muted red) when there's none; on the right Open channel (Open profile), Edit (name, handle, bio, links typed by hand; a later read never
+  Reach, "No contact info" (light, muted red) when there's none (not on a No Contact lead), and the list's pill:
+  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **No Contact**
+  (To Available on a No Contact lead; none on a Sent one: it moves the lead and goes on to the next one, as the review
+  bar does), Edit (name, handle, bio, links typed by hand; a later read never
   replaces them), "← 3 of 12 →" and × (the phone: Open channel, Edit and "3 of 12" under its bar, previous / next on
   it). **← and →** (the arrow caps beside "3 of 12", too) go to the previous and next lead of the list the detail was
-  opened from, in every list (Collector's run, Available, Approved, Sent, Restricted, a History run), under review or
+  opened from, in every list (Collector's run, Available, Approved, Sent, No Contact, Restricted, a History run), under review or
   not, through the list as it was when opened (a lead that left it since can be opened again); never while a text
   field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same.
 - Stat tiles, only those with data: YouTube Subscribers / Videos / Views, TikTok Followers / Videos / Likes, Instagram
@@ -97,21 +106,23 @@ the same content as a full-screen sheet:
   message** button, the same whichever icon is picked: it opens the composer with that icon's channel picked in To and
   To filled with the field's value (when it's valid). No per-channel "Send email" / "Open in Discord" buttons and no
   "Approved on" line. Exported as the CRM's `reach_kind` / `reach_value`.
-- The **review bar** at the bottom, only for leads still under review (a run's, Available's, Restricted's: not an
-  Approved lead's, wherever it's opened, nor one opened from Approved or Sent; `underReview` in the PC's ui.ts), always under the content (the podium gives way in a short window; nothing reaches
-  the bar) (a review queue's: four equal cells, the keys' caps after each label):
+- The **review bar** at the bottom, only for leads still under review (a run's, Available's, No Contact's, Restricted's:
+  not an Approved lead's, wherever it's opened, nor one opened from Approved or Sent; `underReview` in the PC's ui.ts), always under the content (the podium gives way in a short window; nothing reaches
+  the bar) (a review queue's: three equal cells, the keys' caps after each label; no Neobux and no No Contact there,
+  the user's choice: No Contact is the header's):
   **Reject** (R) moves the lead to Restricted; **Skip** (S or ↓) leaves it as it is; **Approve** (A) marks
-  it approved (out of Available, into Approved) and adds them to **Persons › Creators**; **Neobux** (N) does the same
-  into **Persons › Neobux** instead (`POST approve {to: "persons" | "neobux"}`). Both make (or join) the person the way
-  Send message does (email and WhatsApp number when known, their profiles; their notes are left alone, empty
+  it approved (out of Available, into Approved) and adds them to **Persons › Creators** (`POST approve {to:
+  "persons"}`; the route still takes `"neobux"` for Persons › Neobux, and Approved cards still say which). It makes (or
+  joins) the person the way Send message does (email and WhatsApp number when known, their profiles; their notes are left alone, empty
   for a new person; the list made when missing), with no message sent; Unapprove leaves them in Persons. Each then shows the next lead
   of the list the detail was opened from (its filter and order at that moment; a lead that left that list meanwhile
-  is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
-  has the focus. Approved and rejected leads stay in the ledger: never collected again. Phone: the same bar at the
-  bottom of the sheet (no caps, four cells), hidden for an Approved lead.
+  is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, No Contact, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
+  has the focus. Approved, rejected and No Contact leads stay in the ledger: never collected again. Phone: the same bar
+  at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; No Contact / To Available is
+  the third button beside Open channel and Edit.
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
-tags, Open channel and Edit, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
+tags, Open channel, Edit and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 
@@ -119,7 +130,7 @@ Older leads fill in what they miss (bio, counts, links, the newest videos' views
 their partnership is checked when that's due: one read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
 There is still no update loop: leads are read again only by Update (below) or by opening one.
 
-**Update** (Available, Approved, Sent, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
+**Update** (Available, Approved, Sent, No Contact, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
 lead of that page again, whatever the filter shows: see "Update".
 
 When a run ends (done, stopped, an error, or no new leads) Hub notifies, as for its other events: "Collector: done — 7
@@ -239,7 +250,7 @@ missing are then read one lead at a time through the usual fill (1.2 s apart; In
 ## Update
 
 `POST update {list}` (`lib/update.ts` the jobs and pools, `lib/refresh.ts` what's kept, `updateLead` in engine.ts the
-read). Each of the four pages has its own job; Stop (the same button, `update-stop`) ends only that one, and drops its
+read). Each of the five pages has its own job; Stop (the same button, `update-stop`) ends only that one, and drops its
 reads going on. The leads are the list's when it started: one that moves list meanwhile is still updated, a removed one
 is left out.
 
@@ -249,7 +260,7 @@ is left out.
   so it isn't hidden by a fallback (Instagram's crawler page). TikTok exactly as a run reads a new creator (not strict:
   the profile page, its embed page for the videos, or for everything when the page comes without the account; a
   refused embed leaves the profile without its videos).
-- **At once**: the platforms side by side; YouTube 5 leads, TikTok 2, Instagram 1 (`READ_POOL`), shared by the four
+- **At once**: the platforms side by side; YouTube 5 leads, TikTok 2, Instagram 1 (`READ_POOL`), shared by the five
   pages (they take turns), opening details and the background check (`ReadGate`). Profile reads: YouTube 5 at once,
   starting at least 350 ms apart; TikTok one at a time with a run's 1.2 s pause after each (`READ_AT_ONCE`,
   `READ_REST_MS`; its two leads take turns, one's link pages and pictures while the other reads: two TikTok reads at
@@ -323,7 +334,7 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
   and both would cost a page per video.
 - **When**: a run's new leads (nothing more is read); a lead whose detail opens, when unchecked, not fully checked or
   older than 14 days (at most one try a day); and once, in the background from a minute after Hub starts, the
-  Available, Sent and Approved **YouTube** leads (never Restricted), one lead at a time, 4 s apart, waiting for a run,
+  Available, Sent and Approved **YouTube** leads (never Restricted or No Contact), one lead at a time, 4 s apart, waiting for a run,
   an import or an opening detail. Never TikTok's (the user's choice) or Instagram's: an older TikTok lead stays Not
   checked until its detail opens, and TikTok's rest neither keeps the background check open nor starts it again. A
   restart goes on where it was (`tried_rules` on each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
@@ -358,7 +369,7 @@ one). 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GE
 discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
-`email_manual`, `found_video`, `restricted`, `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
+`email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
@@ -382,7 +393,7 @@ Data: `<hub data>/collector/state.json` (settings, leads, the ledger, the last r
 Checks: `bun test tabs/collector packages/ui/test/collectorview.test.ts`; `bun ts/rig/collector-fixture.ts <dir>` then
 `scripts/shot --empty --view tab:collector --env HUB_COLLECTOR_DIR=<dir> --env HUB_COLLECTOR_OFFLINE=1`
 (`collector-fixture.ts <dir> updating|updated`: with Available's update going or ended;
-`HUB_COLLECTOR_SHOT_PAGE=available|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
+`HUB_COLLECTOR_SHOT_PAGE=available|nocontact|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
 run that found someone, `HUB_COLLECTOR_SHOT_SEND=1` the Send dialog,
 `HUB_COLLECTOR_SHOT_DETAIL=1` the first lead's detail); `scripts/boat/phoneshot --screen collector` (also
 `collector-available`, `collector-restricted`, `collector-history`, `collector-history-run`, `collector-send`, `collector-detail`).

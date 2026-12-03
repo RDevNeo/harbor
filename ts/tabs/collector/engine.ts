@@ -3,7 +3,8 @@
 // active ones (an upload inside the window), and stores each lead once: picture, profile link, handle, an email when
 // one can be found (bio, link-in-bio pages, their site; a typed one is never replaced), the 3 newest videos. YouTube:
 // lib/sweep.ts; TikTok and Instagram: lib/social.ts. Never collected twice (any platform, nor anyone already in Persons ›
-// Creators or Neobux). The user can Restrict a lead (kept out of Available, still never collected again). Send message
+// Creators or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
+// collected again). Send message
 // (persons-bridge.ts) writes to one through the Persons place picked (Creators by default) and adds them there.
 // Data in <data dir>/collector/: state.json, templates.json, sessions.json (0600: the Instagram session, never shown or
 // logged), avatars/<key>.img (pictures and video thumbnails). The PC window (packages/ui/src/tabs/collector) and Hub for
@@ -13,7 +14,7 @@
 //   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
 //                                     views and dates) from the platform and checking its partnership when that's
 //                                     due: only on opening it, at most once a day
-//   POST v1/collector/update          {list: available|approved|sent|restricted, again?}: that list's leads read again
+//   POST v1/collector/update          {list: available|approved|sent|nocontact|restricted, again?}: that list's leads read again
 //                                     (lib/update.ts; `again`: only those the last update didn't update); the view, 409
 //                                     with why not. POST update-stop {list}; POST update-dismiss {list} (the line of a
 //                                     finished one goes). GET updates?since=<seq>: the updates going and ended, and the
@@ -25,6 +26,8 @@
 //   POST v1/collector/settings        {platform?, query?, gapDays?, target?, approveTo?, sort?, platforms?}
 //   POST v1/collector/start | stop    a run with the settings (start answers 409 with the reason it can't)
 //   POST v1/collector/restrict        {id, restricted}: out of Available (or back)
+//   POST v1/collector/nocontact       {id, nocontact}: to No Contact (no way to reach them; out of Available, Approved and
+//                                     Restricted), or back to Available
 //   POST v1/collector/approve         {id, approved, to?: "list" | "persons" | "neobux"}: the review bar's Approve
 //                                     (out of Available into Approved; "persons" also adds them to Persons › Creators,
 //                                     "neobux" to Persons › Neobux, no message sent; the last "to" is remembered as
@@ -836,7 +839,7 @@ export class Collector {
   }
 
   /** The next lead the background check reads: YouTube's only (the user's choice: TikTok's stay Not checked until
-   *  their detail opens), Available, then Sent, then Approved; never Restricted, nor one set by hand, nor while YouTube
+   *  their detail opens), Available, then Sent, then Approved; never Restricted or No Contact, nor one set by hand, nor while YouTube
    *  rests after a refusal (`evenResting`: those too; three refusals: not any more). */
   private nextToCheck(evenResting = false): CreatorRecord | null {
     const order = ["available", "sent", "approved"];
@@ -1212,7 +1215,22 @@ export class Collector {
     if (on) {
       c.restricted = true;
       delete c.approved;
+      delete c.nocontact;
     } else delete c.restricted;
+    this.touch();
+    return null;
+  }
+
+  /** To No Contact (they have no way to be reached), or back to Available. Like Restricted: kept and never collected
+   *  again, never in Available; moving there takes it out of Approved and Restricted. A Sent lead stays in Sent. */
+  setNoContact(id: string, on: boolean): string | null {
+    const c = this.find(id);
+    if (!c) return "No such lead.";
+    if (on) {
+      c.nocontact = new Date().toISOString();
+      delete c.approved;
+      delete c.restricted;
+    } else delete c.nocontact;
     this.touch();
     return null;
   }
@@ -1239,6 +1257,7 @@ export class Collector {
     const cur = this.find(id);
     if (!cur) return { error: "No such lead." };
     delete cur.restricted;
+    delete cur.nocontact;
     cur.approved = { at: new Date().toISOString(), to: where, person };
     this.data.settings.approveTo = where;
     this.logLine(`APPROVED ${cur.name}${dest ? `; they're in Persons › ${dest.label}` : ""}.`, "ok");
@@ -1847,6 +1866,12 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       if (why) return err(404, why);
       return ok(c.view() as never);
     }
+    case "POST nocontact": {
+      const b = bodyOf(call);
+      const why = c.setNoContact(String(b.id ?? ""), b.nocontact !== false);
+      if (why) return err(404, why);
+      return ok(c.view() as never);
+    }
     case "POST approve": {
       const b = bodyOf(call);
       const r = c.approve(String(b.id ?? ""), b.approved !== false, typeof b.to === "string" ? b.to : undefined);
@@ -1897,7 +1922,7 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     case "POST update-dismiss": {
       const b = bodyOf(call);
       const list = UPDATE_LISTS.find((l) => l === b.list);
-      if (!list) return err(400, "Pick Available, Approved, Sent or Restricted.");
+      if (!list) return err(400, "Pick Available, Approved, Sent, No Contact or Restricted.");
       const why = at === "POST update" ? c.startUpdate(list, b.again === true) : c.endUpdate(list, at === "POST update-stop");
       if (why) return err(409, why);
       return ok(c.view() as never);

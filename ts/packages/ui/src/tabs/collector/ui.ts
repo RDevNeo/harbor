@@ -1,9 +1,9 @@
 // Collector tab, window side: drives CollectorBus (slint/collector.slint) from the engine's view (GET v1/collector, the
-// same routes Hub for Android calls) and sends every change back. Five views (Collector, Available, Approved, Restricted,
-// History), picked in the sidebar; one filter box on the lists. History is every search run by day (Headquarters'
-// Timeline); a click on one shows the leads it found. A lead's detail has the review bar (Reject / Skip / Approve / Neobux,
-// R S A N, ↓ Skip; Approve puts them in the Approved list and Persons › Creators, Neobux in Approved and Persons ›
-// Neobux): each goes on to the next lead of the list the detail was opened from, as a send from its Send message does.
+// same routes Hub for Android calls) and sends every change back. Seven views (Collector, Available, Approved, Sent, No
+// Contact, Restricted, History), picked in the sidebar; one filter box on the lists. History is every search run by day
+// (Headquarters' Timeline); a click on one shows the leads it found. A lead's detail has the review bar (Reject / Skip /
+// Approve, R S A, ↓ Skip; Approve puts them in the Approved list and Persons › Creators) and, in its header, No Contact
+// (or To Available): each goes on to the next lead of the list the detail was opened from, as a send from its Send message does.
 // ← and → go to the previous / next lead in every list. Pictures and video thumbnails are files the engine cached, decoded here.
 // While a run is going it re-reads every second; otherwise on the tabs' change events. While a list is updating only
 // its progress and the leads just updated are read (GET v1/collector/updates), and put into the view it has.
@@ -43,6 +43,9 @@ export interface Row {
   emailSource: string;
   videos: { url: string; title: string; thumbPath: string | null }[];
   restricted: boolean;
+  /** In No Contact (no way to reach them, set by the user), and when it was moved there (ISO). */
+  nocontact?: boolean;
+  nocontactAt?: string;
   /** In Approved (not Available). */
   approved?: boolean;
   /** In Sent (a message reached them), when (ISO) and "Email · 27 Nov 2026". */
@@ -75,7 +78,7 @@ export interface CollectorView {
   canSend: boolean;
   gaps: { value: number; label: string }[];
   run: { running: boolean; label: string; platform: string; query: string; found: number; target: number; known: number; line: string; status: string; ids: string[]; elapsed: number } | null;
-  counts: { available: number; approved?: number; restricted: number; sent?: number };
+  counts: { available: number; approved?: number; restricted: number; sent?: number; nocontact?: number };
   /** The review bar's "Approve to" choices. */
   approveTo?: { value: string; label: string; tip: string }[];
   /** The lists' Sort menu. */
@@ -113,7 +116,7 @@ export interface Compose {
   guard: { already: string | null; justSent: boolean } | null;
 }
 
-export type Page = "collector" | "available" | "approved" | "sent" | "restricted" | "history";
+export type Page = "collector" | "available" | "approved" | "sent" | "nocontact" | "restricted" | "history";
 type Bus = Record<string, unknown> & { query: string; target: string; filter: string; contact_text: string; session_cookie: string; s_to: string; s_subject: string; s_text: string; d_reach_text: string; d_part_name: string; e_name: string; e_handle: string; e_bio: string; e_links: string };
 
 /** Add contact's channels, in the order the composer has them. */
@@ -129,17 +132,12 @@ export function contactLine(list: NonNullable<Row["contacts"]>): { contact: { ki
   return { contact: all[0] ?? { kind: "", color: "#9aa4b2", text: "", tip: "", i: 0 }, has_contact: all.length > 0, more: all.slice(1, 4), more_n: Math.max(0, all.length - 4) };
 }
 
-/** The review bar's moves. */
-export const REVIEW_MOVES = ["reject", "skip", "approve", "neobux"] as const;
+/** The detail's moves: the review bar's (Reject, Skip, Approve) and the header's No Contact (or To Available). */
+export const REVIEW_MOVES = ["reject", "skip", "approve", "nocontact"] as const;
 export type ReviewMove = (typeof REVIEW_MOVES)[number];
 
-/** The engine's `to` for an approving move: Approve → Persons › Creators ("persons"), Neobux → Persons › Neobux. */
-export function approveTarget(what: "approve" | "neobux"): "persons" | "neobux" {
-  return what === "neobux" ? "neobux" : "persons";
-}
-
-/** The review bar (Reject / Skip / Approve / Neobux) is for leads still under review: a run's, Available's, Restricted's (its
- *  Move to Available); not an Approved lead's, nor one opened from Sent (pure: tested). */
+/** The review bar (Reject / Skip / Approve) is for leads still under review: a run's, Available's,
+ *  Restricted's and No Contact's (their To Available); not an Approved lead's, nor one opened from Sent (pure: tested). */
 export function underReview(d: { approved?: boolean; sent?: boolean }, page: string): boolean {
   return !d.approved && !d.sent && page !== "approved" && page !== "sent";
 }
@@ -240,7 +238,7 @@ export function platformCounts(v: CollectorView, page: Page): Record<string, num
   return n;
 }
 
-const listOfRow = (c: Row): Page => (c.restricted ? "restricted" : c.sent ? "sent" : c.approved ? "approved" : "available");
+const listOfRow = (c: Row): Page => (c.restricted ? "restricted" : c.sent ? "sent" : c.nocontact ? "nocontact" : c.approved ? "approved" : "available");
 
 /** The podium's render order (the CRM's 2-1-3): the newest in the middle, featured; a missing one leaves its place
  *  empty (pure: tested). */
@@ -364,7 +362,7 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
     const byId = new Map(v.creators.map((c) => [c.id, c]));
     const rows = (r?.ids ?? [])
       .map((id) => byId.get(id))
-      .filter((c): c is Row => !!c && !c.restricted && !c.approved && !c.sent)
+      .filter((c): c is Row => !!c && !c.restricted && !c.approved && !c.sent && !c.nocontact)
       .reverse();
     if (!r) return { rows, head: "", emptyTitle: "No search yet", emptyDesc: "Type a term and press Collect. Collector searches it for videos, as the platform shows them, and keeps each active creator once: picture, link, email when there is one, and their 3 newest videos." };
     return { rows, head: rows.length ? `FOUND FOR “${r.query.toUpperCase()}”` : "", emptyTitle: r.running ? "" : "Nothing new this time", emptyDesc: r.running ? "" : "Everyone it found was collected before, or hasn't posted inside Last upload. Try another term." };
@@ -374,9 +372,14 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
   const only = v.settings.platforms ?? [];
   const shown = only.length ? all.filter((c) => only.includes(c.platformKey ?? "")) : all;
   const matched = q ? shown.filter((c) => [c.name, c.handle, c.email, c.platform, c.short, ...(c.contacts ?? []).map((x) => x.value), ...(c.partners ?? [])].some((x) => x.toLowerCase().includes(q))) : shown;
-  // Sent: the newest sent first (Sort doesn't apply there)
-  const rows = page === "sent" ? [...matched].sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? "")) : sortRows(matched, v.settings.sort ?? "followers-desc");
-  const none: [string, string] = ({ restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): by email, WhatsApp, Discord or Instagram, and the lead moves here. One that fails moves it too, marked not sent."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "sent" | "restricted", [string, string]>)[page];
+  // Sent: the newest sent first; No Contact: the newest moved there first (Sort doesn't apply there)
+  const rows =
+    page === "sent"
+      ? [...matched].sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? ""))
+      : page === "nocontact"
+        ? [...matched].sort((a, b) => (b.nocontactAt ?? "").localeCompare(a.nocontactAt ?? ""))
+        : sortRows(matched, v.settings.sort ?? "followers-desc");
+  const none: [string, string] = ({ nocontact: ["Nobody here", "Open a lead and press No Contact (C) when there's no way to reach them. They leave Available and stay remembered, so no run collects them again."], restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): by email, WhatsApp, Discord or Instagram, and the lead moves here. One that fails moves it too, marked not sent."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "sent" | "nocontact" | "restricted", [string, string]>)[page];
   const emptyTitle = all.length === 0 ? none[0] : "No match";
   const which = LIST_PLATFORMS.filter((p) => only.includes(p.key)).map((p) => p.label).join(" or ");
   const emptyDesc = all.length === 0 ? none[1] : q ? `Nobody matches “${filter.trim()}”${only.length ? ` on ${which}` : ""}.` : `Nobody here on ${which}.`;
@@ -398,6 +401,7 @@ const PAGES: { id: Page; label: string }[] = [
   { id: "available", label: "Available" },
   { id: "approved", label: "Approved" },
   { id: "sent", label: "Sent" },
+  { id: "nocontact", label: "No Contact" },
   { id: "restricted", label: "Restricted" },
   { id: "history", label: "History" },
 ];
@@ -409,7 +413,7 @@ export function createCollectorUi(): TabUi {
   let copied = 0;
   let fast: ReturnType<typeof setInterval> | null = null;
   let editing = 0;
-  let page: Page = (["collector", "available", "approved", "sent", "restricted", "history"] as const).find((p) => p === process.env.HUB_COLLECTOR_SHOT_PAGE) ?? "collector";
+  let page: Page = (["collector", "available", "approved", "sent", "nocontact", "restricted", "history"] as const).find((p) => p === process.env.HUB_COLLECTOR_SHOT_PAGE) ?? "collector";
   /** History: the run open ("" the timeline). */
   let historyRun = "";
   /** Add contact: the card being edited and the channel picked. */
@@ -650,10 +654,11 @@ export function createCollectorUi(): TabUi {
     if (!b || !v) return;
     const s = v.settings;
     set("page", page);
-    set("nav", new slint.ArrayModel(PAGES.map((p) => ({ id: p.id, label: p.label, on: p.id === page, count: p.id === "available" ? v.counts.available : p.id === "approved" ? (v.counts.approved ?? 0) : p.id === "sent" ? (v.counts.sent ?? 0) : p.id === "restricted" ? v.counts.restricted : 0 }))));
+    set("nav", new slint.ArrayModel(PAGES.map((p) => ({ id: p.id, label: p.label, on: p.id === page, count: p.id === "available" ? v.counts.available : p.id === "approved" ? (v.counts.approved ?? 0) : p.id === "sent" ? (v.counts.sent ?? 0) : p.id === "nocontact" ? (v.counts.nocontact ?? 0) : p.id === "restricted" ? v.counts.restricted : 0 }))));
     set("n_available", v.counts.available);
     set("n_approved", v.counts.approved ?? 0);
     set("n_sent", v.counts.sent ?? 0);
+    set("n_nocontact", v.counts.nocontact ?? 0);
     set("n_restricted", v.counts.restricted);
     set("sources", new slint.ArrayModel(v.sources.map((x) => ({ value: x.value, label: x.label, on: x.value === s.platform, available: x.available, tip: x.available ? x.note : x.why }))));
     set("gaps", new slint.ArrayModel(v.gaps.map((g) => ({ value: String(g.value), label: g.label, on: g.value === s.gapDays, available: true, tip: g.value ? `Only creators who posted in the last ${g.value} days` : "Keep creators whenever they last posted" }))));
@@ -719,7 +724,7 @@ export function createCollectorUi(): TabUi {
           partner: x.partner ?? "",
           partner_tone: x.partnerTone ?? "",
           ...mark,
-          sig: `${mark.update}|${mark.update_why}|${x.short}|${x.partner ?? ""}|${x.partnerTone ?? ""}|${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.approved}|${x.subs ?? ""}|${pxNumber(px)}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
+          sig: `${mark.update}|${mark.update_why}|${x.short}|${x.partner ?? ""}|${x.partnerTone ?? ""}|${x.id}|${x.name}|${x.handle}|${x.email}|${x.restricted}|${!!x.nocontact}|${!!x.approved}|${x.subs ?? ""}|${pxNumber(px)}|${side}|${(x.contacts ?? []).map((c) => `${c.kind}:${c.value}:${c.source}`).join(",")}`,
         };
       }),
     );
@@ -829,6 +834,8 @@ export function createCollectorUi(): TabUi {
     set("e_error", editErr);
     set("d_approved_note", d.approvedNote ?? "");
     set("d_restricted", d.restricted);
+    set("d_nocontact", !!d.nocontact);
+    set("d_sent", !!d.sent);
     set("d_approved", !!d.approved);
     set("d_review", underReview(d, page));
     const pos = queue.indexOf(d.id);
@@ -871,7 +878,7 @@ export function createCollectorUi(): TabUi {
   };
 
   /** The review bar: Reject (to Restricted), Skip (as it is), Approve (to the Approved list and Persons › Creators),
-   *  Neobux (to the Approved list and Persons › Neobux); then the next lead of the list the detail was opened from, or
+   *  and the header's No Contact (to No Contact, or back to Available); then the next lead of the list the detail was opened from, or
    *  back to the list at its end (no toast: the move is the feedback, errors still toast). */
   const review = async (what: ReviewMove): Promise<void> => {
     const d = detail;
@@ -879,13 +886,15 @@ export function createCollectorUi(): TabUi {
     reviewBusy = true;
     render();
     try {
-      // On a Restricted lead Reject is "Move to Available", on an Approved one Approve is.
-      if (what === "reject" && d.restricted) {
+      // On a Restricted lead Reject is "To Available", on an Approved one Approve is; on a No Contact one the header's is.
+      if (what === "nocontact") {
+        take((await call("POST", "v1/collector/nocontact", { id: d.id, nocontact: !d.nocontact })) as CollectorView);
+      } else if (what === "reject" && d.restricted) {
         take((await call("POST", "v1/collector/restrict", { id: d.id, restricted: false })) as CollectorView);
       } else if (what === "approve" && d.approved) {
         take((await call("POST", "v1/collector/approve", { id: d.id, approved: false })) as CollectorView);
       } else if (what === "reject") take((await call("POST", "v1/collector/restrict", { id: d.id, restricted: true })) as CollectorView);
-      else if (what === "approve" || what === "neobux") take((await call("POST", "v1/collector/approve", { id: d.id, approved: true, to: approveTarget(what) })) as CollectorView);
+      else if (what === "approve") take((await call("POST", "v1/collector/approve", { id: d.id, approved: true, to: "persons" })) as CollectorView);
       const v = view;
       const next = v ? nextLead(queue, d.id, leadsOf(v, page, bus?.filter ?? "", historyRun).rows.map((r) => r.id)) : null;
       if (next) await showDetail(next, false);
@@ -1334,7 +1343,7 @@ export function createCollectorUi(): TabUi {
         page,
         run: historyRun,
         filter: String(b.filter ?? ""),
-        y: { collector: y("y_collector"), available: y("y_available"), approved: y("y_approved"), sent: y("y_sent"), restricted: y("y_restricted"), history: y("y_history") },
+        y: { collector: y("y_collector"), available: y("y_available"), approved: y("y_approved"), sent: y("y_sent"), nocontact: y("y_nocontact"), restricted: y("y_restricted"), history: y("y_history") },
         sideHidden: b.side_hidden === true,
         detail: detailOpen && detail ? detail.id : null,
         queue: detailOpen ? queue.slice(0, 2000) : [],
@@ -1350,7 +1359,7 @@ export function createCollectorUi(): TabUi {
       if (typeof o.run === "string") historyRun = o.run;
       if (typeof o.filter === "string") b.filter = o.filter;
       const y = (o.y && typeof o.y === "object" ? o.y : {}) as Record<string, unknown>;
-      for (const k of ["collector", "available", "approved", "sent", "restricted", "history"]) if (typeof y[k] === "number" && Number.isFinite(y[k])) b[`y_${k}`] = y[k];
+      for (const k of ["collector", "available", "approved", "sent", "nocontact", "restricted", "history"]) if (typeof y[k] === "number" && Number.isFinite(y[k])) b[`y_${k}`] = y[k];
       if (typeof o.sideHidden === "boolean") b.side_hidden = o.sideHidden;
       render();
       if (typeof o.detail !== "string" || o.detail === "") return;

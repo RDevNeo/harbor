@@ -637,7 +637,8 @@ final class CollectorCreator {
     /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
      *  phone's design system). The top bar: back, the name, "3 of 121" and the previous / next lead of the list it was
      *  opened from. Then the profile as the PC's dialog has it: the picture, name, platform and handle, Approved /
-     *  Restricted / Has contact / No contact, Open channel and Edit, the stat tiles (followers, videos, views), then cards: Most
+     *  Restricted / No Contact / Has contact / No contact info, Open channel, Edit and No Contact (To Available on a No
+     *  Contact lead; none on a Sent one), the stat tiles (followers, videos, views), then cards: Most
      *  recent (3, a tap opens one), Bio, Reach (Email, Discord, WhatsApp, Instagram, one value, Save / Clear, Send
      *  message). At the bottom, while the lead is under review (not Approved), the review bar: Reject / Skip /
      *  Approve, each going on to the next lead. GET /v1/collector/creator, then POST fill (an older lead's missing data,
@@ -697,15 +698,13 @@ final class CollectorCreator {
             View top = new View(a);
             top.setBackgroundColor(Ui.LINE);
             foot.addView(top, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(0.5f))));
-            // The review bar: four equal cells, hairlines between (Approve → Persons › Creators, Neobux → Persons › Neobux).
+            // The review bar: three equal cells, hairlines between (Approve → the Approved list and Persons › Creators).
             LinearLayout rb = Ui.row(a);
             rb.addView(cell(Ui.I_X, false, "Reject", Ui.RED, "reject"), new LinearLayout.LayoutParams(0, Ui.dp(56), 1));
             rb.addView(rule(), new LinearLayout.LayoutParams(Math.max(1, Ui.dp(0.5f)), -1));
             rb.addView(cell(null, true, "Skip", Ui.G700, "skip"), new LinearLayout.LayoutParams(0, Ui.dp(56), 1));
             rb.addView(rule(), new LinearLayout.LayoutParams(Math.max(1, Ui.dp(0.5f)), -1));
             rb.addView(cell(Ui.I_CHECK, false, "Approve", Ui.GREEN, "approve"), new LinearLayout.LayoutParams(0, Ui.dp(56), 1));
-            rb.addView(rule(), new LinearLayout.LayoutParams(Math.max(1, Ui.dp(0.5f)), -1));
-            rb.addView(cell(Ui.I_CHECK, false, "Neobux", Ui.BLUE, "neobux"), new LinearLayout.LayoutParams(0, Ui.dp(56), 1));
             foot.addView(rb, Ui.fill());
             root.addView(foot, Ui.fill());
             body.addView(Ds.empty(a, "Loading…"), Ui.fill());
@@ -747,7 +746,7 @@ final class CollectorCreator {
                 iv.setImageDrawable(new ArrowDown(color));
                 c.addView(iv, new LinearLayout.LayoutParams(Ui.dp(17), Ui.dp(17)));
             }
-            // four cells across a phone: 14sp on one line ("Approve" fits a 360dp screen's quarter)
+            // three cells across a phone: 14sp on one line ("Approve" fits a 360dp screen's quarter)
             TextView t = Ui.bold(a, label, 14, color);
             t.setSingleLine(true);
             t.setPadding(Ui.dp(6), 0, 0, 0);
@@ -833,7 +832,7 @@ final class CollectorCreator {
             return c;
         }
 
-        /** A small pill under the name (Approved, Restricted, Has contact / No contact). */
+        /** A small pill under the name (Approved, Restricted, No Contact, Has contact / No contact info). */
         private TextView tag(String s, int tone) {
             TextView t = Ui.bold(a, s, 11.5f, tone);
             t.setIncludeFontPadding(false);
@@ -877,17 +876,21 @@ final class CollectorCreator {
             TextView who = Ui.subtitle(Ui.text(a, join(" · ", d.optString("platform"), handle), 14, Ui.G700));
             head.addView(who, Ui.margins(Ui.wrap(), 0, 3, 0, 0));
             LinearLayout tags = Ui.row(a);
-            boolean restricted = d.optBoolean("restricted"), approved = !restricted && d.optBoolean("approved");
+            boolean restricted = d.optBoolean("restricted"), approved = !restricted && d.optBoolean("approved"), nocontact = d.optBoolean("nocontact"), sent = d.optBoolean("sent");
             if (approved) tags.addView(tag("Approved", Ui.GREEN), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (restricted) tags.addView(tag("Restricted", Ui.RED), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
+            // The No Contact list's pill; the automatic one (no contact found) is lighter, "No contact info".
+            if (nocontact) tags.addView(tag("No Contact", Ui.AMBER), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (d.optBoolean("hasContact")) tags.addView(tag("Has contact", Ui.G900), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            else tags.addView(tag("No contact", (Ui.RED & 0x00ffffff) | 0xb3000000), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
+            else if (!nocontact) tags.addView(tag("No contact info", (Ui.RED & 0x00ffffff) | 0x8c000000), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (tags.getChildCount() > 0) head.addView(tags, Ui.margins(Ui.wrap(), 0, 10, 0, 0));
             body.addView(head, Ui.fill());
             // Open channel and Edit (the PC dialog's header actions); Send message is Reach's.
             LinearLayout acts = Ui.row(a);
             if (!url.isEmpty()) acts.addView(Ui.button(a, d.optString("openLabel", "Open profile"), false, v -> Ui.openUrl(a, url)), new LinearLayout.LayoutParams(0, -2, 1));
             acts.addView(Ui.button(a, "Edit", false, v -> edit()), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), url.isEmpty() ? 0 : 8, 0, 0, 0));
+            // To No Contact (no way to reach them), or back to Available; then the next lead. Not for a Sent lead.
+            if (!sent) acts.addView(Ui.button(a, nocontact ? "To Available" : "No Contact", false, v -> review(nocontact ? "nocontact-off" : "nocontact")), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 0, 0));
             body.addView(acts, Ui.margins(Ui.fill(), 0, 16, 0, 0));
             // The stat tiles (only those with data): followers, videos, views.
             JSONArray st = d.optJSONArray("stats");

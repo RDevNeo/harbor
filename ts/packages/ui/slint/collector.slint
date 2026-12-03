@@ -1,9 +1,9 @@
-// Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Five views, picked in the sidebar:
+// Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Seven views, picked in the sidebar:
 // Collector (the search form, one line while a run goes, and the leads it found), Available (every lead not
-// Approved or Restricted), Approved (approved in a lead's review bar), Restricted (leads the user keeps out of
-// Available) and History (every search run by day, as Headquarters' Timeline; a click shows the leads it found). A lead is a card: picture, name and handle, platform, profile link, their way of contact (email, WhatsApp, Discord or Instagram: found, or typed by hand)
-// and followers; a click opens its detail, with the 3 newest videos, the review bar (Reject / Skip / Approve / Neobux, or Move to
-// Available) and Send message (which adds them to Persons › Creators). The runs happen in the engine (ts/tabs/collector); CollectorBus is
+// Approved, Sent, No Contact or Restricted), Approved (approved in a lead's review bar), Sent (written to), No Contact
+// (leads with no way to reach them, by the user's hand), Restricted (leads the user keeps out of Available) and History (every search run by day, as Headquarters' Timeline; a click shows the leads it found). A lead is a card: picture, name and handle, platform, profile link, their way of contact (email, WhatsApp, Discord or Instagram: found, or typed by hand)
+// and followers; a click opens its detail, with the 3 newest videos, the review bar (Reject / Skip / Approve, or To Available),
+// No Contact in its header and Send message (which adds them to Persons › Creators). The runs happen in the engine (ts/tabs/collector); CollectorBus is
 // driven by src/tabs/collector/ui.ts, the same data Hub for Android shows. Built on Hub's design system (ds.slint,
 // DESIGN.md): sidebar, page bar, cards, chips, inputs, a dialog.
 import { Scroll, PageBar, Theme, Icons, Ds, Btn, Variant, BtnSize, Input, TipArea, Card, Well, Glyph, Empty, ListRow, SideSurface, SideHead, FieldLabel, Chip, Muted, Hint, Avatar, BrandMark, Spinner, ScrollThumb, CapsLabel, DialogFrame, DialogActions, TextBox, SearchField, PopoverFrame, MenuItem, MenuLabel, MenuSeparator } from "ds.slint";
@@ -52,7 +52,7 @@ export struct ClHist {
 export global CollectorBus {
     in property <bool> loading: true;
     in property <string> error;
-    /** "collector", "available", "approved", "sent", "restricted" or "history". */
+    /** "collector", "available", "approved", "sent", "nocontact", "restricted" or "history". */
     in property <string> page: "collector";
     in property <[ClNav]> nav;
     // The form
@@ -85,11 +85,13 @@ export global CollectorBus {
     in-out property <length> y-available;
     in-out property <length> y-approved;
     in-out property <length> y-sent;
+    in-out property <length> y-nocontact;
     in-out property <length> y-restricted;
     in property <int> n-available;
     in property <int> n-restricted;
     in property <int> n-approved;
     in property <int> n-sent;
+    in property <int> n-nocontact;
     // History: every search run by day, newest first; a run opened shows its leads (rows)
     in property <[ClHist]> history;
     in property <int> n-runs;
@@ -181,8 +183,12 @@ export global CollectorBus {
     // The review bar (Reject / Skip / Approve)
     in property <string> d-approved-note;
     in property <bool> d-restricted;
+    /** In No Contact (moved there by the user: no way to reach them). */
+    in property <bool> d-nocontact;
+    /** In Sent: no No Contact button (a sent lead stays Sent). */
+    in property <bool> d-sent;
     in property <bool> d-approved;
-    /** The lead is still under review (a run's leads, Available, Restricted): the review bar shows. Not for Approved
+    /** The lead is still under review (a run's leads, Available, No Contact, Restricted): the review bar shows. Not for Approved
      *  (nor Sent) leads. */
     in property <bool> d-review: true;
     /** "3 of 12": where this lead is in the list the detail was opened from ("" alone). */
@@ -257,8 +263,8 @@ export global CollectorBus {
     callback edit-show();
     callback edit-save();
     callback edit-close();
-    /** "reject", "skip", "approve" (Approved and Persons › Creators) or "neobux" (Approved and Persons › Neobux): then
-     *  the next lead of the list. */
+    /** The review bar's "reject", "skip", "approve" (Approved and Persons › Creators), or the header's "nocontact" (to No
+     *  Contact, or back to Available): then the next lead of the list. */
     callback review(string);
     /** The previous (-1) or next (+1) lead of the list the detail was opened from (← and →, in every list). */
     callback detail-step(int);
@@ -273,7 +279,7 @@ export global CollectorBus {
     callback history-back();
 }
 
-/** Collector, Available, Approved, Restricted, History: the five views. A click shows that view. */
+/** Collector, Available, Approved, Sent, No Contact, Restricted, History: the seven views. A click shows that view. */
 component Sidebar inherits SideSurface {
     VerticalLayout {
         padding-top: Ds.side-pad-top;
@@ -293,7 +299,7 @@ component Sidebar inherits SideSurface {
             vertical-stretch: 1;
             for n in CollectorBus.nav: ListRow {
                 lead: "glyph";
-                glyph: n.id == "collector" ? Icons.search : n.id == "available" ? Icons.users : n.id == "approved" ? Icons.circle-check : n.id == "sent" ? Icons.send : n.id == "history" ? "\u{e063}" : Icons.circle-slash;
+                glyph: n.id == "collector" ? Icons.search : n.id == "available" ? Icons.users : n.id == "approved" ? Icons.circle-check : n.id == "sent" ? Icons.send : n.id == "nocontact" ? Icons.phone-off : n.id == "history" ? "\u{e063}" : Icons.circle-slash;
                 title: n.label;
                 active: n.on;
                 meta: n.id == "collector" ? (CollectorBus.running ? "running" : "") : n.count > 0 ? n.count : "";
@@ -901,7 +907,7 @@ component Leads inherits VerticalLayout {
         r: r;
     }
     if CollectorBus.rows.length == 0 && CollectorBus.empty-title != "": Empty {
-        icon: CollectorBus.page == "restricted" ? Icons.circle-slash : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "history" ? "\u{e063}" : Icons.users;
+        icon: CollectorBus.page == "restricted" ? Icons.circle-slash : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "history" ? "\u{e063}" : Icons.users;
         title: CollectorBus.empty-title;
         desc: CollectorBus.empty-desc;
     }
@@ -1985,9 +1991,9 @@ component ReviewCell inherits Rectangle {
 }
 
 /** A lead's detail: the SpokPay CRM's creator profile dialog (creator-profile-dialog.tsx), trimmed to one screen that
- *  never scrolls. Header (picture, name, PLATFORM @handle, Has Contact / No Contact; Open channel, Edit, "3 of 12" and × on the
+ *  never scrolls. Header (picture, name, PLATFORM @handle, Has Contact / No contact info, the list pill; Open channel, Edit, "3 of 12" and × on the
  *  right), the stat tiles, MOST RECENT, Bio (3 lines at most), Reach; then the review queue's bar (Reject / Skip /
- *  Approve, R S A or ← ↓ →). The keys act only while no text field has the focus. */
+ *  Approve, R S A or ↓; ← → step). No Contact (or To Available) is the header's, beside Open channel. The keys act only while no text field has the focus. */
 component DetailDialog inherits Rectangle {
     background: Theme.scrim;
     TouchArea {
@@ -2069,10 +2075,6 @@ component DetailDialog inherits Rectangle {
                 CollectorBus.review("approve");
                 return accept;
             }
-            if (e.text == "n" || e.text == "N") && !CollectorBus.d-approved {
-                CollectorBus.review("neobux");
-                return accept;
-            }
             reject
         }
     }
@@ -2108,7 +2110,7 @@ component DetailDialog inherits Rectangle {
                 padding-bottom: 16px;
                 spacing: 12px;
                 alignment: start;
-                // Header: picture, name, PLATFORM @handle, Has Contact / No Contact; Open channel, Edit, "3 of 12", × on the right.
+                // Header: picture, name, PLATFORM @handle, Has Contact / No contact info, the list's pill; Open channel, Edit, "3 of 12", × on the right.
                 HorizontalLayout {
                     spacing: 12px;
                     Rectangle {
@@ -2169,27 +2171,28 @@ component DetailDialog inherits Rectangle {
                                     color: Theme.fg.with-alpha(0.55);
                                 }
                             }
-                            // No Contact: the counterpart, a muted red (not Restricted's stronger one).
-                            if !CollectorBus.d-has-contact: Rectangle {
+                            // No contact info found: the counterpart, lighter (the No Contact list's pill says the rest).
+                            if !CollectorBus.d-has-contact && !CollectorBus.d-nocontact: Rectangle {
                                 width: nc.preferred-width + 14px;
                                 height: 19px;
                                 border-radius: 9.5px;
-                                background: Theme.red-900.with-alpha(0.08);
+                                background: Theme.fg.with-alpha(0.05);
                                 nc := Text {
-                                    text: "No Contact";
+                                    text: "No contact info";
                                     font-size: 10.5px;
-                                    color: Theme.red-900.with-alpha(0.7);
+                                    color: Theme.red-900.with-alpha(0.55);
                                 }
                             }
-                            if CollectorBus.d-approved || CollectorBus.d-restricted: Rectangle {
+                            // The list it's in: Approved, Restricted, No Contact (amber).
+                            if CollectorBus.d-approved || CollectorBus.d-restricted || CollectorBus.d-nocontact: Rectangle {
                                 width: st.preferred-width + 14px;
                                 height: 19px;
                                 border-radius: 9.5px;
-                                background: (CollectorBus.d-approved ? Theme.green-900 : Theme.red-900).with-alpha(0.12);
+                                background: (CollectorBus.d-approved ? Theme.green-900 : CollectorBus.d-restricted ? Theme.red-900 : Theme.amber-900).with-alpha(0.12);
                                 st := Text {
-                                    text: CollectorBus.d-approved ? "Approved" : "Restricted";
+                                    text: CollectorBus.d-approved ? "Approved" : CollectorBus.d-restricted ? "Restricted" : "No Contact";
                                     font-size: 10.5px;
-                                    color: CollectorBus.d-approved ? Theme.green-900 : Theme.red-900;
+                                    color: CollectorBus.d-approved ? Theme.green-900 : CollectorBus.d-restricted ? Theme.red-900 : Theme.amber-900;
                                 }
                             }
                         }
@@ -2206,6 +2209,21 @@ component DetailDialog inherits Rectangle {
                                 variant: outline;
                                 clicked => {
                                     CollectorBus.open(CollectorBus.d-url);
+                                }
+                            }
+                        }
+                        // To No Contact (no way to reach them), or back to Available: any lead but a Sent one.
+                        if !CollectorBus.d-sent: VerticalLayout {
+                            alignment: center;
+                            Btn {
+                                text: CollectorBus.d-nocontact ? "To Available" : "No Contact";
+                                icon: CollectorBus.d-nocontact ? Icons.rotate-cw : Icons.phone-off;
+                                size: sm;
+                                variant: outline;
+                                enabled: !CollectorBus.review-busy;
+                                tip: CollectorBus.d-nocontact ? "Back to Available, then the next lead" : "To No Contact: no way to reach them (out of Available, Approved and Restricted; never collected again), then the next lead";
+                                clicked => {
+                                    CollectorBus.review("nocontact");
                                 }
                             }
                         }
@@ -2521,9 +2539,9 @@ component DetailDialog inherits Rectangle {
                 y: 1px;
                 height: root.bar-h;
                 ReviewCell {
-                    width: (root.box-w - 3px) / 4;
-                    // A Restricted lead's Reject is Move to Available (an Approved one's is Approve's cell).
-                    label: CollectorBus.d-restricted ? "Move to Available" : "Reject";
+                    width: (root.box-w - 2px) / 3;
+                    // A Restricted lead's Reject is To Available (an Approved one's is Approve's cell, a No Contact one's No Contact's).
+                    label: CollectorBus.d-restricted ? "To Available" : "Reject";
                     icon: CollectorBus.d-restricted ? Icons.rotate-cw : Icons.x;
                     ink: CollectorBus.d-restricted ? Theme.fg.with-alpha(0.8) : Theme.red-900;
                     cap: "R";
@@ -2538,7 +2556,7 @@ component DetailDialog inherits Rectangle {
                     background: Theme.border;
                 }
                 ReviewCell {
-                    width: (root.box-w - 3px) / 4;
+                    width: (root.box-w - 2px) / 3;
                     label: "Skip";
                     down: true;
                     ink: Theme.fg.with-alpha(0.6);
@@ -2555,8 +2573,8 @@ component DetailDialog inherits Rectangle {
                     background: Theme.border;
                 }
                 ReviewCell {
-                    width: (root.box-w - 3px) / 4;
-                    label: CollectorBus.d-approved ? "Move to Available" : "Approve";
+                    width: (root.box-w - 2px) / 3;
+                    label: CollectorBus.d-approved ? "To Available" : "Approve";
                     icon: CollectorBus.d-approved ? Icons.rotate-cw : Icons.check;
                     ink: CollectorBus.d-approved ? Theme.fg.with-alpha(0.8) : Theme.green-900;
                     cap: "A";
@@ -2564,23 +2582,6 @@ component DetailDialog inherits Rectangle {
                     enabled: !CollectorBus.review-busy;
                     clicked => {
                         CollectorBus.review("approve");
-                    }
-                }
-                Rectangle {
-                    width: 1px;
-                    background: Theme.border;
-                }
-                // Approve into Persons › Neobux instead of Creators.
-                ReviewCell {
-                    width: (root.box-w - 3px) / 4;
-                    label: "Neobux";
-                    icon: Icons.check;
-                    ink: Theme.blue-900;
-                    cap: "N";
-                    tip: "To Approved and Persons › Neobux (nothing sent), then the next lead";
-                    enabled: !CollectorBus.review-busy && !CollectorBus.d-approved;
-                    clicked => {
-                        CollectorBus.review("neobux");
                     }
                 }
             }
@@ -2827,9 +2828,9 @@ component EditDialog inherits DialogFrame {
 component Column inherits Rectangle {
     in property <length> col-w;
     in property <length> col-x;
-    /** "collector", "available", "approved", "sent", "restricted", "history" (the timeline) or "history-run" (a run's leads). */
+    /** "collector", "available", "approved", "sent", "nocontact", "restricted", "history" (the timeline) or "history-run" (a run's leads). */
     in property <string> key;
-    property <length> kept: root.key == "available" ? CollectorBus.y-available : root.key == "approved" ? CollectorBus.y-approved : root.key == "sent" ? CollectorBus.y-sent : root.key == "restricted" ? CollectorBus.y-restricted : root.key == "history" ? CollectorBus.y-history : root.key == "history-run" ? 0 : CollectorBus.y-collector;
+    property <length> kept: root.key == "available" ? CollectorBus.y-available : root.key == "approved" ? CollectorBus.y-approved : root.key == "sent" ? CollectorBus.y-sent : root.key == "nocontact" ? CollectorBus.y-nocontact : root.key == "restricted" ? CollectorBus.y-restricted : root.key == "history" ? CollectorBus.y-history : root.key == "history-run" ? 0 : CollectorBus.y-collector;
     // Not `content-y <=> a global` (Slint 1.18 kept such a viewport at 0, settings.slint): set once, followed after.
     init => {
         f.content-y = root.kept;
@@ -2849,6 +2850,8 @@ component Column inherits Rectangle {
                 CollectorBus.y-approved = self.content-y;
             } else if root.key == "sent" {
                 CollectorBus.y-sent = self.content-y;
+            } else if root.key == "nocontact" {
+                CollectorBus.y-nocontact = self.content-y;
             } else if root.key == "restricted" {
                 CollectorBus.y-restricted = self.content-y;
             } else if root.key == "history" {
@@ -2901,10 +2904,10 @@ export component CollectorPage {
         y: 0;
         width: root.main-w;
         side-hidden: CollectorBus.side-hidden;
-        icon: CollectorBus.page == "collector" ? Icons.search : CollectorBus.page == "available" ? Icons.users : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "history" ? "\u{e063}" : Icons.circle-slash;
+        icon: CollectorBus.page == "collector" ? Icons.search : CollectorBus.page == "available" ? Icons.users : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "history" ? "\u{e063}" : Icons.circle-slash;
         section: "Collector";
-        title: CollectorBus.page == "collector" ? "Collect leads" : CollectorBus.page == "available" ? "Available" : CollectorBus.page == "approved" ? "Approved" : CollectorBus.page == "sent" ? "Sent" : CollectorBus.page == "history" ? "History" : "Restricted";
-        sub: CollectorBus.page == "history" ? (CollectorBus.history-run != "" ? CollectorBus.rows.length + (CollectorBus.rows.length == 1 ? " lead" : " leads") : CollectorBus.n-runs + (CollectorBus.n-runs == 1 ? " search" : " searches")) : CollectorBus.page == "available" ? CollectorBus.n-available + (CollectorBus.n-available == 1 ? " lead" : " leads") : CollectorBus.page == "approved" ? CollectorBus.n-approved + (CollectorBus.n-approved == 1 ? " lead" : " leads") : CollectorBus.page == "sent" ? CollectorBus.n-sent + (CollectorBus.n-sent == 1 ? " lead" : " leads") : CollectorBus.page == "restricted" ? CollectorBus.n-restricted + (CollectorBus.n-restricted == 1 ? " lead" : " leads") : "";
+        title: CollectorBus.page == "collector" ? "Collect leads" : CollectorBus.page == "available" ? "Available" : CollectorBus.page == "approved" ? "Approved" : CollectorBus.page == "sent" ? "Sent" : CollectorBus.page == "nocontact" ? "No Contact" : CollectorBus.page == "history" ? "History" : "Restricted";
+        sub: CollectorBus.page == "history" ? (CollectorBus.history-run != "" ? CollectorBus.rows.length + (CollectorBus.rows.length == 1 ? " lead" : " leads") : CollectorBus.n-runs + (CollectorBus.n-runs == 1 ? " search" : " searches")) : CollectorBus.page == "available" ? CollectorBus.n-available + (CollectorBus.n-available == 1 ? " lead" : " leads") : CollectorBus.page == "approved" ? CollectorBus.n-approved + (CollectorBus.n-approved == 1 ? " lead" : " leads") : CollectorBus.page == "sent" ? CollectorBus.n-sent + (CollectorBus.n-sent == 1 ? " lead" : " leads") : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact + (CollectorBus.n-nocontact == 1 ? " lead" : " leads") : CollectorBus.page == "restricted" ? CollectorBus.n-restricted + (CollectorBus.n-restricted == 1 ? " lead" : " leads") : "";
         show-side => {
             CollectorBus.side-hidden = false;
         }
@@ -2913,7 +2916,7 @@ export component CollectorPage {
             icon: Icons.refresh;
             size: sm;
             variant: outline;
-            enabled: (CollectorBus.page == "available" ? CollectorBus.n-available : CollectorBus.page == "approved" ? CollectorBus.n-approved : CollectorBus.page == "sent" ? CollectorBus.n-sent : CollectorBus.n-restricted) > 0;
+            enabled: (CollectorBus.page == "available" ? CollectorBus.n-available : CollectorBus.page == "approved" ? CollectorBus.n-approved : CollectorBus.page == "sent" ? CollectorBus.n-sent : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact : CollectorBus.n-restricted) > 0;
             tip: "Read all these leads again: new videos, bio, picture, numbers, links and contacts. What you typed stays";
             clicked => {
                 CollectorBus.update();
@@ -2942,7 +2945,7 @@ export component CollectorPage {
         }
     }
     property <length> top: bar.height;
-    /** Available, Approved, Sent or Restricted. */
+    /** Available, Approved, Sent, No Contact or Restricted. */
     property <bool> listed: !CollectorBus.loading && CollectorBus.page != "collector" && CollectorBus.page != "history";
     /** The lists scroll under their bar (filter box, Sort, platforms) and their update's line, which stay put. */
     property <length> list-top: root.top + Ds.sp8 + 34px - 6px + (root.listed && CollectorBus.u-shown ? 38px : 0px);
@@ -2986,6 +2989,16 @@ export component CollectorPage {
     }
     if !CollectorBus.loading && CollectorBus.page == "sent": Column {
         key: "sent";
+        x: root.main-x;
+        y: root.list-top;
+        width: root.main-w;
+        height: root.height - root.list-top;
+        col-w: root.col-w;
+        col-x: root.col-x;
+        ListScreen { }
+    }
+    if !CollectorBus.loading && CollectorBus.page == "nocontact": Column {
+        key: "nocontact";
         x: root.main-x;
         y: root.list-top;
         width: root.main-w;

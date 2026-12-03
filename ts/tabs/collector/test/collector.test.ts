@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { YouTube, handleOf, ytParseCount, ytSearchParam, ytParseFeed, ytUnwrapRedirect, ytUploadersFromSearch, ytParseAbout } from "../lib/youtube.ts";
 import { discoveryAppetite, sweepYouTube, type SweepCtx } from "../lib/sweep.ts";
-import { exportText, listOf, migrate, defaultData, type CreatorRecord } from "../lib/types.ts";
+import { exportRecord, exportText, listOf, migrate, defaultData, type CreatorRecord } from "../lib/types.ts";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
 import { compact } from "../view.ts";
 import { extractUrls, normalizeUrl, profileKeyOf, kindOf, whatsappOf } from "../lib/links.ts";
@@ -756,11 +756,54 @@ describe("collector", () => {
     const call = caller(c);
     expect((await call("POST", "restrict", { id: "nope", restricted: true }))!.status).toBe(404);
     const v = (await call("POST", "restrict", { id: "youtube:UC1", restricted: true }))!.body as { counts: { available: number; restricted: number }; creators: { id: string; restricted: boolean }[] };
-    expect(v.counts).toEqual({ available: 1, approved: 0, restricted: 1, sent: 0 });
+    expect(v.counts).toEqual({ available: 1, approved: 0, restricted: 1, sent: 0, nocontact: 0 });
     expect(v.creators.find((x) => x.id === "youtube:UC1")?.restricted).toBe(true);
     expect(((await call("GET", "export"))!.body as { count: number }).count).toBe(1);
     await call("POST", "restrict", { id: "youtube:UC1", restricted: false });
     expect(c.data.creators.every((x) => !x.restricted)).toBe(true);
+  });
+  it("No Contact: out of Available, never collected again, exclusive with Approved and Restricted, Sent stays Sent; its own count and page order", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-"));
+    const yt = fakeYt({ UCa: 1, UCb: 1 });
+    const c = new Collector(dir, deps({ youtube: yt as never }));
+    const call = caller(c);
+    await call("POST", "start", { platform: "youtube", query: "q", target: 0, gapDays: 0 });
+    await c.settled();
+    type V = { counts: Record<string, number>; creators: { id: string; nocontact: boolean; nocontactAt: string; approved: boolean; restricted: boolean; sent: boolean }[] };
+    expect((await call("POST", "nocontact", { id: "nope", nocontact: true }))!.status).toBe(404);
+    let v = (await call("POST", "nocontact", { id: "youtube:UCa", nocontact: true }))!.body as V;
+    expect(v.counts).toEqual({ available: 1, approved: 0, restricted: 0, sent: 0, nocontact: 1 });
+    const row = v.creators.find((x) => x.id === "youtube:UCa")!;
+    expect([row.nocontact, row.nocontactAt > "2026", row.approved, row.restricted]).toEqual([true, true, false, false]);
+    expect(listOf(c.data.creators.find((x) => x.platform_id === "UCa")!)).toBe("nocontact");
+    // not in Available's export, not collected again by a second run (it keeps its data)
+    expect(((await call("GET", "export"))!.body as { count: number }).count).toBe(1);
+    await call("POST", "start", { platform: "youtube", query: "q", target: 0, gapDays: 0 });
+    await c.settled();
+    expect(c.data.run?.ids).toEqual([]);
+    expect(c.data.creators.map((x) => x.platform_id).toSorted()).toEqual(["UCa", "UCb"]);
+    // Approve takes it out of No Contact; No Contact takes it out of Approved; Restrict out of No Contact, and back.
+    v = (await call("POST", "approve", { id: "youtube:UCa", approved: true, to: "list" }))!.body as V;
+    expect([v.counts.nocontact, v.counts.approved]).toEqual([0, 1]);
+    v = (await call("POST", "nocontact", { id: "youtube:UCa", nocontact: true }))!.body as V;
+    expect([v.counts.nocontact, v.counts.approved]).toEqual([1, 0]);
+    v = (await call("POST", "restrict", { id: "youtube:UCa", restricted: true }))!.body as V;
+    expect([v.counts.nocontact, v.counts.restricted]).toEqual([0, 1]);
+    v = (await call("POST", "nocontact", { id: "youtube:UCa", nocontact: true }))!.body as V;
+    expect([v.counts.nocontact, v.counts.restricted, v.counts.available]).toEqual([1, 0, 1]);
+    // back to Available
+    v = (await call("POST", "nocontact", { id: "youtube:UCa", nocontact: false }))!.body as V;
+    expect(v.counts).toEqual({ available: 2, approved: 0, restricted: 0, sent: 0, nocontact: 0 });
+    // a Sent lead stays Sent
+    c.data.creators.find((x) => x.platform_id === "UCb")!.contacted = { at: "2026-12-01T00:00:00.000Z", via: "gmail", to: "b@x.com", person: null };
+    v = (await call("POST", "nocontact", { id: "youtube:UCb", nocontact: true }))!.body as V;
+    expect([v.counts.sent, v.counts.nocontact]).toEqual([1, 0]);
+    // it survives a restart, and isn't exported
+    await call("POST", "nocontact", { id: "youtube:UCa", nocontact: true });
+    await c.flush();
+    const again = new Collector(dir, deps({}));
+    expect(listOf(again.data.creators.find((x) => x.platform_id === "UCa")!)).toBe("nocontact");
+    expect(exportRecord(again.data.creators.find((x) => x.platform_id === "UCa")!)).not.toHaveProperty("nocontact");
   });
   it("Approve takes a lead out of Available into Approved (its own export); Unapprove brings it back; Reject after Approve restricts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
@@ -773,7 +816,7 @@ describe("collector", () => {
     expect((await call("POST", "approve", { id: "nope", approved: true }))!.status).toBe(404);
     // Default: the Approved list only; nothing goes to Persons.
     let v = (await call("POST", "approve", { id: "youtube:UC1", approved: true }))!.body as V;
-    expect(v.counts).toEqual({ available: 2, approved: 1, restricted: 0, sent: 0 });
+    expect(v.counts).toEqual({ available: 2, approved: 1, restricted: 0, sent: 0, nocontact: 0 });
     expect(v.creators.find((x) => x.id === "youtube:UC1")?.approved).toBe(true);
     expect(c.data.creators[0]!.approved).toMatchObject({ to: "list", person: null });
     expect(added).toEqual([]);
@@ -789,14 +832,14 @@ describe("collector", () => {
     expect(v.settings.approveTo).toBe("persons");
     // Reject (Restrict) an approved lead: out of Approved, into Restricted.
     v = (await call("POST", "restrict", { id: "tiktok:7", restricted: true }))!.body as V;
-    expect(v.counts).toEqual({ available: 1, approved: 1, restricted: 1, sent: 0 });
+    expect(v.counts).toEqual({ available: 1, approved: 1, restricted: 1, sent: 0, nocontact: 0 });
     expect(c.data.creators[1]!.approved).toBeUndefined();
     // Approve a restricted lead: it leaves Restricted.
     v = (await call("POST", "approve", { id: "tiktok:7", approved: true, to: "list" }))!.body as V;
-    expect(v.counts).toEqual({ available: 1, approved: 2, restricted: 0, sent: 0 });
+    expect(v.counts).toEqual({ available: 1, approved: 2, restricted: 0, sent: 0, nocontact: 0 });
     // Unapprove: back in Available.
     v = (await call("POST", "approve", { id: "youtube:UC1", approved: false }))!.body as V;
-    expect(v.counts).toEqual({ available: 2, approved: 1, restricted: 0, sent: 0 });
+    expect(v.counts).toEqual({ available: 2, approved: 1, restricted: 0, sent: 0, nocontact: 0 });
     // The last choice, the approval and a note survive a restart; a note is never exported.
     expect((await call("POST", "note", { id: "instagram:9", note: "  talked on IG  " }))!.status).toBe(200);
     expect((await call("POST", "note", { id: "nope", note: "x" }))!.status).toBe(404);
