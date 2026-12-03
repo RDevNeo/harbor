@@ -549,6 +549,40 @@ describe("collector", () => {
     // picked by hand: that one
     expect((await open([["channel", "creators-gmail"]])).channel).toBe("creators-gmail");
   });
+  it("the Persons place's default of a kind (Neobux's Gmail) comes before the channel picked last; Collector's own default before it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-"));
+    let collectorDefault = "";
+    // Neobux uses two Gmails, its default the second; the other places mark none
+    const persons = {
+      ...fakePersons(),
+      channels: (_section?: string, place?: string) => [
+        { id: "gmail-spokpay", kind: "gmail" as const, label: "Email", account: "igor@spokpay.com", connected: true, ...(collectorDefault === "gmail-spokpay" ? { default: true } : {}) },
+        { id: "gmail-igor", kind: "gmail" as const, label: "Email", account: "igor@gmail.com", connected: true, ...(place === "neobux" ? { placeDefault: true } : {}), ...(collectorDefault === "gmail-igor" ? { default: true } : {}) },
+        { id: "creators-whatsapp", kind: "whatsapp" as const, label: "WhatsApp", account: null, connected: true },
+      ],
+    };
+    const c = new Collector(dir, deps({ persons }));
+    c.data.creators.push(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "ana@x.com", whatsapp: "5521975709440" }));
+    c.data.settings.lastChannel = "gmail-spokpay";
+    const call = caller(c);
+    const open = async (q: [string, string][] = []) => ((await call("GET", "compose", null, [["id", "youtube:UC1"], ...q]))!.body as { channel: string; to: string });
+    // Neobux: its default, not the one picked last
+    expect(await open([["place", "neobux"], ["kind", "email"]])).toMatchObject({ channel: "gmail-igor", to: "ana@x.com" });
+    expect((await open([["place", "neobux"]])).channel).toBe("gmail-igor");
+    // a place with no default of its own: the one picked last, as before
+    expect((await open([["place", "creators"]])).channel).toBe("gmail-spokpay");
+    expect((await open([["place", "creators"], ["kind", "email"]])).channel).toBe("gmail-spokpay");
+    // the last channel another kind (WhatsApp), the lead opened by email: the place's default of email
+    c.data.settings.lastChannel = "creators-whatsapp";
+    expect((await open([["place", "neobux"], ["kind", "email"]])).channel).toBe("gmail-igor");
+    c.data.settings.lastChannel = "gmail-spokpay";
+    // Collector's own default wins over the place's
+    collectorDefault = "gmail-spokpay";
+    expect((await open([["place", "neobux"], ["kind", "email"]])).channel).toBe("gmail-spokpay");
+    expect((await open([["place", "neobux"]])).channel).toBe("gmail-spokpay");
+    // picked by hand: that one, over both
+    expect((await open([["place", "neobux"], ["channel", "gmail-igor"]])).channel).toBe("gmail-igor");
+  });
   it("Collector sends only on the accounts it was given, when it was given some", () => {
     expect(collectorAllows([], "x")).toBe(true);
     expect(collectorAllows([{ runtime: "a" }], "a")).toBe(true);

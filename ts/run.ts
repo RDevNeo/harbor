@@ -206,7 +206,12 @@ export async function runApp(o: RunOptions): Promise<number> {
     // The new Harbor of a restart asks the running one to show itself when it can't start: that isn't the user.
     raise: () => (reloader?.handingOver ? true : single.raise()),
     previewReceived: (v) => preview.received(cfg, v as Partial<preview.PushRequest>),
-    api: (method, path, body, wav) => (wav !== null ? run.transcribe(wav) : run.call(method, path.replace(/^\/+/, ""), undefined, body)),
+    // `harbor api GET "v1/collector/compose?id=…&kind=email"`: the query is the route's, not part of its path
+    api: (method, path, body, wav) => {
+      if (wav !== null) return run.transcribe(wav);
+      const [p = "", q] = path.replace(/^\/+/, "").split(/\?(.*)/s);
+      return run.call(method, p, q ? Object.fromEntries(new URLSearchParams(q)) : undefined, body);
+    },
     send: (i) => {
       if (i.kind === "tool") {
         connect.answerTool(engine, i.call);

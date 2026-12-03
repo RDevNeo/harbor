@@ -188,8 +188,12 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   account too) picked last, in state.json's settings (`lastTemplate`, `lastChannel`: the PC and the phone share them;
   `compose?…&remember=1` when the user picked, and every send): it opens on that template (while it exists) and that
   channel when the lead has a valid address there (another place's connection: the same kind there), and the Persons
-  place picked last (`lastPlace`; Creators when it's gone or never picked). A Reach icon clicked in the detail (or the card's Reach icon) wins:
-  its channel, To filled with its value. Otherwise the saved Reach's channel, else the first that can send to someone. Sends go through Persons (`persons-bridge.ts`): the lead becomes
+  place picked last (`lastPlace`; Creators when it's gone or never picked). A **default** account of a kind wins over the
+  channel picked last and over the first signed in: Collector's own (Settings › Connections), else the picked place's
+  (Persons › Neobux's default Gmail; a store's own, else the Stores section's: the registry's `resolve`, marked
+  `placeDefault` by `persons-bridge.ts` `channels(section, place)`), signed in or not (it says why). A channel picked in
+  the composer wins over both. A Reach icon clicked in the detail (or the card's Reach icon) wins:
+  its channel (that kind's default), To filled with its value. Otherwise the saved Reach's channel, else the first that can send to someone. Sends go through Persons (`persons-bridge.ts`): the lead becomes
   (or joins) a person in the place picked (a store's people, or the Creators / SpokPay / Neobux / Personal list, made when
   missing) with that identifier (email, WhatsApp number, Discord ID, Instagram id: an
   Instagram lead's own id, else the handle looked up through Persons' Instagram) and the message is in that chat; a

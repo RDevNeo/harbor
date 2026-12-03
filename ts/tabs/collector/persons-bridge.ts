@@ -36,6 +36,9 @@ export interface Channel {
   conn?: string;
   /** Collector's default of its kind (Settings › Connections). */
   default?: boolean;
+  /** The Persons place's default of its kind (the place given to `channels`): its section's, or a store's own (else
+   *  the Stores section's), as the registry resolves it. */
+  placeDefault?: boolean;
 }
 
 /** Collector, as a place of the registry (Settings › Connections). */
@@ -44,6 +47,22 @@ const COLLECTOR = { type: "collector", id: "main" } as const;
 /** Collector's accounts of a kind, as their connections; none when it chose none (or there's no registry: a test's Persons). */
 function chosenBy(s: PersonsService, kind: string): { runtime: string; default: boolean }[] {
   return (s as { registry?: PersonsService["registry"] }).registry?.usesIn(COLLECTOR, kind as SendKind) ?? [];
+}
+
+/** The connection a Persons place sends a kind on by default ("neobux" → Persons › Neobux's default Gmail; "store:x" →
+ *  that store's own, else the Stores section's), as the registry resolves it (its only one too); null when it has none
+ *  or can't tell (or there's no registry: a test's Persons). */
+function placeDefaultOf(s: PersonsService, placeWord: string, kind: string): string[] | null {
+  const reg = (s as { registry?: PersonsService["registry"] }).registry;
+  const p = parsePlace(placeWord);
+  if (!reg || !p) return null;
+  try {
+    const r = reg.resolve(p.section === "stores" ? { type: "store", id: p.store } : { type: "persons", id: p.section }, kind as SendKind).runtime;
+    // its id and the ids merged into it (a connection keeps its old id)
+    return [r.id, ...r.aliases];
+  } catch {
+    return null;
+  }
 }
 
 /** Whether Collector sends on that connection: when it chose accounts of the kind (Settings › Connections), only on
@@ -109,8 +128,9 @@ export interface PersonsBridge {
   creatorKeys(places?: string[]): string[];
   /** Persons' places, as its sidebar has them: each store, then Creators, SpokPay, Neobux, Personal. */
   places(): PersonsPlace[];
-  /** The connections that send for a section (its own, and those shared with it); none given: every one. */
-  channels(section?: string): Channel[];
+  /** The connections that send for a section (its own, and those shared with it); none given: every one. `place`
+   *  (a Persons place word of that section) marks its default of each kind (`placeDefault`). */
+  channels(section?: string, place?: string): Channel[];
   /** A connection that sends for the section but Collector wasn't given (Settings › Connections): never sent on. */
   refused?(channel: string, section: SectionId): Channel | null;
   guard(channel: string, to: string, now?: number): Guard;
@@ -304,14 +324,15 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
           links: p.socials ?? [],
         }),
       ),
-    channels: (section) => {
+    channels: (section, place) => {
       const s = svc();
       if (!s) return [];
       const chosen = (k: string) => chosenBy(s, k);
+      const placeDefault = (k: string) => (place ? placeDefaultOf(s, place, k) : null);
       return s
         .views()
         .filter((v) => (!section || serves(v, section as PersonsPlace["section"])) && (SEND_KINDS as readonly string[]).includes(v.kind) && collectorAllows(chosen(v.kind), v.id))
-        .map((v) => ({ ...(chosen(v.kind).some((u) => u.runtime === v.id && u.default) ? { default: true } : {}), id: v.id, kind: v.kind as SendKind, label: SEND_LABEL[v.kind as SendKind], account: v.state.me?.username || v.state.me?.globalName || null, connected: v.connected, conn: v.label, own: v.section === section }))
+        .map((v) => ({ ...(chosen(v.kind).some((u) => u.runtime === v.id && u.default) ? { default: true } : {}), ...(placeDefault(v.kind)?.includes(v.id) ? { placeDefault: true } : {}), id: v.id, kind: v.kind as SendKind, label: SEND_LABEL[v.kind as SendKind], account: v.state.me?.username || v.state.me?.globalName || null, connected: v.connected, conn: v.label, own: v.section === section }))
         .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind) || Number(b.own) - Number(a.own))
         .map(({ own: _, ...c }) => c);
     },

@@ -1598,12 +1598,18 @@ export class Collector {
     // connection for is still listed, with why it can't send.
     // who they are on each kind: their email, number, Discord user ID or username, Instagram handle (as the card shows)
     const toOf = (k: SendKind): string => (k === "gmail" ? (c.email ?? "") : k === "whatsapp" ? (c.whatsapp ?? "") : sendToOf(c, k));
-    const live = this.o.persons.channels(place.section);
+    const live = this.o.persons.channels(place.section, place.value);
+    // Collector's default of a kind (Settings › Connections), else the place's own (Persons › Neobux's Gmail; a store's,
+    // else the Stores section's): what opens on that kind, before the channel picked last or the first signed in
+    const collectorDefaults = new Set(this.o.persons.channels().filter((y) => y.default === true).map((y) => y.id));
+    const isDefault = (id: string): boolean => collectorDefaults.has(id);
+    const isPlaceDefault = (id: string): boolean => live.some((y) => y.id === id && y.placeDefault === true);
+    const rank = (id: string): number => (isDefault(id) ? 0 : isPlaceDefault(id) ? 1 : 2);
     const chans = [
       ...live,
       ...SEND_KINDS.filter((k) => !live.some((x) => x.kind === k)).map((k) => ({ id: `none-${k}`, kind: k, label: SEND_LABEL[k], account: null, connected: false, missing: true })),
     ]
-      .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind))
+      .sort((a, b) => SEND_KINDS.indexOf(a.kind) - SEND_KINDS.indexOf(b.kind) || rank(a.id) - rank(b.id))
       .map((ch) => {
         const to = un && ch.kind === un.via ? un.to : toOf(ch.kind);
         const why =
@@ -1618,13 +1624,14 @@ export class Collector {
       });
     const want: SendKind | "" = kind === "email" || kind === "gmail" ? "gmail" : (SEND_KINDS as readonly string[]).includes(kind) ? (kind as SendKind) : "";
     const reachKind: SendKind | "" = c.reach ? (c.reach.kind === "email" ? "gmail" : c.reach.kind) : "";
-    // Collector's default of the kind first, signed in or not (it says why): never another one in its place
-    const isDefault = (id: string): boolean => this.o.persons.channels().some((y) => y.id === id && y.default === true);
-    const byKind = (k: SendKind | ""): (typeof chans)[number] | undefined => (k ? (chans.find((x) => x.kind === k && isDefault(x.id)) ?? chans.find((x) => x.kind === k && x.connected) ?? chans.find((x) => x.kind === k)) : undefined);
+    // Collector's default of the kind first, signed in or not (it says why): never another one in its place; else the
+    // place's default of it (signed in or not, the same), else the first signed in
+    const defaultOf = (k: SendKind): (typeof chans)[number] | undefined => chans.find((x) => x.kind === k && isDefault(x.id)) ?? chans.find((x) => x.kind === k && isPlaceDefault(x.id));
+    const byKind = (k: SendKind | ""): (typeof chans)[number] | undefined => (k ? (defaultOf(k) ?? chans.find((x) => x.kind === k && x.connected) ?? chans.find((x) => x.kind === k)) : undefined);
     const lastId = this.data.settings.lastChannel ?? "";
     const lastKindNow = lastId ? this.o.persons.channels().find((y) => y.id === lastId)?.kind : undefined;
-    // the channel picked last, unless Collector has a default of that kind now
-    const lastDefault = lastKindNow ? chans.find((x) => x.kind === lastKindNow && isDefault(x.id)) : undefined;
+    // the channel picked last, unless Collector or the place has a default of that kind now
+    const lastDefault = lastKindNow ? defaultOf(lastKindNow) : undefined;
     const valid = (x: (typeof chans)[number]): boolean => x.connected && !!x.to && !sendToError(x.kind === "gmail" ? "email" : x.kind, x.to);
     const pick = chans.find((x) => x.id === (un?.channel || channelId)) ?? byKind(un ? (un.via as SendKind) : want) ?? composeChannel(chans, valid, {
       // the lead's ways of contact in the card's order (the Reach first): the To it opens on
