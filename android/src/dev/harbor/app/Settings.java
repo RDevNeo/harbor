@@ -15,9 +15,10 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
-/** Settings in titled sections, like the desktop's pages: the workspace (switch with ▾), the
- *  account, the workspace's members (owners invite by email) and PCs (each with the machines it
- *  added over SSH), the PCs' apps, voice, notifications, this app and its updates, sign out.
+/** Settings in titled sections, like the desktop's pages: People and memory, the PC's apps, voice,
+ *  worktrees, notifications, this app and its updates. No workspace switcher, account, members, PCs or
+ *  Sign out (2026-12-03): the sign-in and the workspace stay under the hood (the backup PCs, the failover
+ *  to another of the workspace's PCs, the mesh), Hubs asks for a sign-in again when it runs out.
  *  The phone is always black (no light theme). Settings that were dropped keep a
  *  fixed value in code: rows are the comfortable ones (no Density), updates install by
  *  themselves (Update), sending while
@@ -61,13 +62,7 @@ public class Settings extends Base {
         sv.addView(col);
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // The workspace these settings are for; tap to switch.
-        LinearLayout top = card(col);
-        LinearLayout pc = Ui.cardRow(this, Ui.I_USERS, hub.label(), null, Ui.FG, v -> pcs());
-        pc.addView(Ui.icon(this, Ui.I_DOWN, 20, Ui.FG), new LinearLayout.LayoutParams(Ui.dp(28), Ui.dp(28)));
-        top.addView(pc, Ui.fill());
-
-        // The account, invitations to other workspaces, this workspace's members and PCs.
+        // People and memory (and, on a paired PC, this phone and that PC).
         wsBox = Ui.col(this);
         col.addView(wsBox, Ui.fill());
         workspaceRows();
@@ -87,14 +82,6 @@ public class Settings extends Base {
                 hub.get("/v1/people");
                 runOnUiThread(() -> { hasPeople = true; workspaceRows(); });
             } catch (Exception e) { /* an older hub: no such call */ }
-        });
-        // The machines each PC added over SSH (GET /v1/hubs `devices`, hubs from 0.150), under it in PCs.
-        Ui.pool.execute(() -> {
-            try {
-                org.json.JSONArray hs = hub.get("/v1/hubs").optJSONArray("hubs");
-                if (hs == null) return;
-                runOnUiThread(() -> { sshHubs = hs; workspaceRows(); });
-            } catch (Exception e) { /* offline: the PCs alone */ }
         });
 
         // Apps agents on this PC use (Gmail, 0.95: GET /v1/apps/gmail; hidden on older hubs).
@@ -194,9 +181,8 @@ public class Settings extends Base {
         app.addView(updateRow, Ui.fill());
         showUpdate(Math.max(Update.known(this), available)); // the version already known to be on offer: no wait for a check
 
-        LinearLayout bye = card(col);
-        if (hub.id.startsWith(Pair.ID)) bye.addView(Ui.cardRow(this, Ui.I_PLUG, "Forget this PC", hub.label(), Ui.RED, v -> forgetPc()), Ui.fill());
-        else bye.addView(Ui.cardRow(this, Ui.I_PLUG, "Sign out", Account.email(this), Ui.RED, v -> signOut()), Ui.fill());
+        // The account's sign-in stays under the hood (the backup PCs' workspace, failover): no Sign out here.
+        if (hub.id.startsWith(Pair.ID)) card(col).addView(Ui.cardRow(this, Ui.I_PLUG, "Forget this PC", hub.label(), Ui.RED, v -> forgetPc()), Ui.fill());
     }
 
     /** A section's title over its cards. */
@@ -236,253 +222,20 @@ public class Settings extends Base {
         });
     }
 
-    /** Someone's round photo (`image`, a URL) the size of a card row's icon disc, their initials
-     *  until it's here or when they have none. */
-    private View avatar(String name, String image) {
-        return avatar(name, image, 36);
-    }
-
-    private View avatar(String name, String image, int dp) {
-        String[] w = name.trim().split("[\\s@._-]+");
-        String ini = w.length == 0 || w[0].isEmpty() ? "?" : (w[0].substring(0, 1) + (w.length > 1 && !w[1].isEmpty() ? w[1].substring(0, 1) : "")).toUpperCase();
-        FrameLayout f = new FrameLayout(this);
-        f.setBackground(Ui.round(Ui.G200, 0, dp / 2));
-        TextView t = Ui.bold(this, ini, dp * 13 / 36, Ui.FG);
-        t.setGravity(android.view.Gravity.CENTER);
-        f.addView(t, new FrameLayout.LayoutParams(-1, -1));
-        f.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(dp), Ui.dp(dp)));
-        Avatars.into(f, t, image);
-        return f;
-    }
-
-    private String myPhoto() {
-        return Account.photo(this);
-    }
-
-    /** Your photo: everyone in your workspaces sees it beside your name. Pick one from the
-     *  phone's photos (cropped square), or remove it for your initials. */
-    private void photoSheet() {
-        Sheet s = new Sheet(this, "Your photo");
-        LinearLayout top = Ui.col(this);
-        top.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        top.setPadding(0, Ui.dp(4), 0, Ui.dp(14));
-        top.addView(avatar(Account.name(this), myPhoto(), 96));
-        TextView note = Ui.text(this, "Everyone in your workspaces sees it beside your name.", 14, Ui.G700);
-        note.setGravity(android.view.Gravity.CENTER);
-        note.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), 0);
-        top.addView(note, Ui.fill());
-        s.body.addView(top, Ui.fill());
-        LinearLayout c = s.card();
-        c.addView(Ui.cardRow(this, Ui.I_IMAGE, myPhoto().isEmpty() ? "Choose a photo" : "Choose another photo", null, Ui.FG, v -> {
-            s.dismiss();
-            Attach.one(this, "Your photo", uri -> act(() -> Account.putPhoto(this, Avatars.forUpload(this, uri)), "Photo saved"));
-        }), Ui.fill());
-        if (!myPhoto().isEmpty()) {
-            c.addView(Ui.gap(this));
-            c.addView(Ui.cardRow(this, Ui.I_TRASH, "Remove photo", "Your initials instead", Ui.RED, v -> {
-                s.dismiss();
-                act(() -> Account.deletePhoto(this), "Photo removed");
-            }), Ui.fill());
-        }
-        s.show();
-    }
-
-    /** A trailing tag on a row ("Owner"). */
-    private TextView tag(String s) {
-        return Prims.tag(this, s);
-    }
-
     private LinearLayout wsBox;
     private boolean hasPeople;
-    /** GET /v1/hubs's list, for the SSH devices each PC added (null until it's here). */
-    private org.json.JSONArray sshHubs;
 
-    /** The SSH devices the PC `p` (a directory entry) added, as GET /v1/hubs says: by its key, else
-     *  its id. Ones named like one of the workspace's PCs are that PC, listed already. */
-    private java.util.List<String> sshDevices(JSONObject p, org.json.JSONArray pcs) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        if (sshHubs == null) return out;
-        String fp = Addr.fp(p.optString("fp")), id = p.optString("id");
-        for (int i = 0; i < sshHubs.length(); i++) {
-            JSONObject h = sshHubs.optJSONObject(i);
-            if (h == null) continue;
-            String hfp = Addr.fp(h.optString("fp"));
-            boolean same = fp != null && hfp != null ? fp.equals(hfp) : !id.isEmpty() && id.equals(h.optString("id"));
-            if (!same) continue;
-            org.json.JSONArray ds = h.optJSONArray("devices");
-            for (int j = 0; ds != null && j < ds.length(); j++) {
-                JSONObject d = ds.optJSONObject(j);
-                String n = d == null ? "" : d.optString("name");
-                if (n.isEmpty() || out.contains(n)) continue;
-                boolean isPc = false;
-                for (int k = 0; k < pcs.length(); k++) { JSONObject q = pcs.optJSONObject(k); if (q != null && n.equals(q.optString("name"))) isPc = true; }
-                if (!isPc) out.add(n);
-            }
-            break;
-        }
-        return out;
-    }
-
-    /** Account: signed in as…, People and memory, invitations to other workspaces. Members:
-     *  this workspace's people (owners invite and remove; anyone leaves a workspace that isn't
-     *  their own), its pending invitations. PCs: the workspace's PCs, then your other workspaces' ones, each
-     *  as "Your Workspace" or its owner's ("Sam's Workspace"), with its SSH machines ("SSH") under it. */
+    /** People and memory, its own section now that the account, members and PCs are off this page (the sign-in and the
+     *  workspace stay under the hood: the backup PCs and the failover use them). A paired PC: this phone and that PC. */
     private void workspaceRows() {
         wsBox.removeAllViews();
         if (hub.id.startsWith(Pair.ID)) { pairedRows(); return; }
-        section(wsBox, "Account");
+        if (!hasPeople) return;
+        section(wsBox, "People");
         LinearLayout acct = card(wsBox);
-        acct.addView(Ui.cardRow(this, avatar(Account.name(this), myPhoto()), Account.name(this), Account.email(this) + " · Google", Ui.FG, v -> photoSheet()), Ui.fill());
-        if (hasPeople) {
-            acct.addView(Ui.gap(this));
-            LinearLayout pr = Ui.cardRow(this, Ui.I_BRAIN, "People and memory", "Who is who, and your instructions on other PCs", Ui.FG, v -> people());
-            pr.addView(Ui.chevron(this));
-            acct.addView(pr, Ui.fill());
-        }
-        // Invitations to other workspaces: tap to accept or decline.
-        org.json.JSONArray pend = Account.invites(this);
-        for (int i = 0; i < pend.length(); i++) {
-            JSONObject x = pend.optJSONObject(i);
-            if (x == null) continue;
-            String wsn = x.optString("ws_name").isEmpty() ? "a workspace" : x.optString("ws_name");
-            String iid = x.optString("id");
-            acct.addView(Ui.gap(this));
-            LinearLayout r = Ui.cardRow(this, Ui.I_USERS, "Invitation to " + wsn, (x.optString("inviter_name").isEmpty() ? "" : "From " + x.optString("inviter_name") + " · ") + "tap to accept or decline", Ui.BLUE,
-                    v -> Ui.dialog(this).setTitle("Join " + wsn + "?").setMessage("You'd share all of its PCs and chats, on every device. Nothing on this phone or your PCs changes.")
-                            .setNegativeButton("Decline", (d, w) -> act(() -> Account.answer(this, iid, false), null))
-                            .setPositiveButton("Accept", (d, w) -> act(() -> Account.answer(this, iid, true), "Joined " + wsn)).show());
-            r.addView(Ui.chevron(this));
-            acct.addView(r, Ui.fill());
-        }
-        String ws = Account.wsOf(hub);
-        JSONObject w = ws == null ? null : Account.workspace(this, ws);
-        if (w == null) return;
-        boolean owner = "owner".equals(w.optString("role"));
-        boolean personal = w.optBoolean("personal");
-        String me = Account.id(this), wsName = w.optString("name");
-
-        section(wsBox, "Members");
-        LinearLayout people = card(wsBox);
-        // Owners first, then the others, each as the directory lists them.
-        java.util.List<JSONObject> ms = new java.util.ArrayList<>();
-        org.json.JSONArray ma = w.optJSONArray("members");
-        for (int pass = 0; pass < 2; pass++)
-            for (int i = 0; ma != null && i < ma.length(); i++) {
-                JSONObject m = ma.optJSONObject(i);
-                if (m != null && "owner".equals(m.optString("role")) == (pass == 0)) ms.add(m);
-            }
-        for (JSONObject m : ms) {
-            String uid = m.optString("id"), nm = m.optString("name").isEmpty() ? m.optString("email") : m.optString("name");
-            boolean self = uid.equals(me);
-            View.OnClickListener tap = self ? v -> photoSheet() : owner ? v -> confirmRemove(ws, uid, false, nm) : null;
-            if (people.getChildCount() > 0) people.addView(Ui.gap(this));
-            LinearLayout r = Ui.cardRow(this, avatar(nm, self ? myPhoto() : m.optString("image")), nm + (self ? " (you)" : ""), m.optString("email"), Ui.FG, tap);
-            if ("owner".equals(m.optString("role"))) r.addView(tag("Owner"));
-            people.addView(r, Ui.fill());
-        }
-        org.json.JSONArray inv = w.optJSONArray("invites");
-        if (inv != null) for (int i = 0; i < inv.length(); i++) {
-            JSONObject x = inv.optJSONObject(i);
-            if (x == null) continue;
-            if (people.getChildCount() > 0) people.addView(Ui.gap(this));
-            // Same note as the desktop (account.ts inviteNote): nobody can accept it as it is.
-            String note = !x.optBoolean("no_account") ? "" : x.optString("near").isEmpty()
-                    ? " · no Hub account uses this address yet"
-                    : " · no Hub account uses this address: did you mean " + x.optString("near") + "?";
-            LinearLayout r = Ui.cardRow(this, Ui.disc(this, Ui.I_CLOCK, 36), x.optString("email"), "Invited" + note, Ui.G700,
-                    owner ? v -> cancelInvite(ws, x.optString("id"), x.optString("email")) : null);
-            Ui.wrapSub(r, 2);
-            people.addView(r, Ui.fill());
-        }
-        if (owner) {
-            if (people.getChildCount() > 0) people.addView(Ui.gap(this));
-            people.addView(Ui.cardRow(this, Ui.disc(this, Ui.I_PLUS, 36), "Invite someone", null, Ui.FG, v -> invite(ws)), Ui.fill());
-        }
-        if (!personal && !owner) {
-            people.addView(Ui.gap(this));
-            people.addView(Ui.cardRow(this, Ui.disc(this, Ui.I_X, 36), "Leave " + wsName, null, Ui.RED, v -> confirmRemove(ws, me, true, wsName)), Ui.fill());
-        }
-
-        // This workspace's PCs, then those of your other workspaces (each once).
-        org.json.JSONArray pcs = new org.json.JSONArray();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        org.json.JSONArray all = Account.directory(this).optJSONArray("workspaces");
-        for (int pass = 0; pass < 2; pass++)
-            for (int k = 0; all != null && k < all.length(); k++) {
-                JSONObject o = all.optJSONObject(k);
-                if (o == null || ws.equals(o.optString("id")) != (pass == 0)) continue;
-                org.json.JSONArray op = o.optJSONArray("pcs");
-                for (int i = 0; op != null && i < op.length(); i++) {
-                    JSONObject p = op.optJSONObject(i);
-                    String key = p == null ? "" : p.optString("fp").isEmpty() ? p.optString("id") : p.optString("fp");
-                    if (p != null && seen.add(key)) pcs.put(p);
-                }
-            }
-        if (pcs.length() == 0) return;
-        section(wsBox, "PCs");
-        LinearLayout pcCard = card(wsBox);
-        for (int i = 0; i < pcs.length(); i++) {
-            JSONObject p = pcs.optJSONObject(i);
-            if (pcCard.getChildCount() > 0) pcCard.addView(Ui.gap(this));
-            boolean mine = p.optString("owner").equals(me);
-            pcCard.addView(Ui.cardRow(this, Ui.disc(this, Ui.I_MONITOR, 36), p.optString("name"), mine ? "Your Workspace" : ownersWorkspace(p.optString("owner_name")), Ui.FG, null), Ui.fill());
-            // The machines it added over SSH (a Mac it dictates on, a build box): right under it.
-            for (String d : sshDevices(p, pcs)) {
-                pcCard.addView(Ui.gap(this));
-                pcCard.addView(Ui.cardRow(this, Ui.disc(this, Ui.I_LAPTOP, 36), d, "SSH", Ui.FG, null), Ui.fill());
-            }
-        }
-    }
-
-    /** A PC someone else added, by their first name (settings-devices.ts ownersWorkspace): "Sam's Workspace". */
-    static String ownersWorkspace(String ownerName) {
-        String first = ownerName.trim().split("\\s+")[0];
-        return first.isEmpty() ? "Shared workspace" : first + "'s Workspace";
-    }
-
-    private void invite(String ws) {
-        EditText e = Ui.input(this, "name@example.com", false);
-        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        FrameLayout f = new FrameLayout(this);
-        f.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), 0);
-        f.addView(e);
-        Ui.dialog(this).setTitle("Invite to this workspace").setMessage("They'll see the invitation in Hub when they sign in with that Google account (no email is sent). Once they accept, they control all of this workspace's PCs and chats.")
-                .setView(f).setNegativeButton("Cancel", null)
-                .setPositiveButton("Invite", (d, x) -> {
-                    String m = e.getText().toString().trim();
-                    if (!m.contains("@")) { Ui.toast(this, "Type an email address"); return; }
-                    act(() -> Account.invite(this, ws, m), "Invited " + m + ": they'll see it in Hub when they sign in with that Google account.");
-                }).show();
-    }
-
-    private void cancelInvite(String ws, String id, String email) {
-        Ui.dialog(this).setTitle("Cancel the invitation?").setMessage(email)
-                .setNegativeButton("Keep", null)
-                .setPositiveButton("Cancel it", (d, x) -> act(() -> Account.cancelInvite(this, ws, id), null)).show();
-    }
-
-    private void confirmRemove(String ws, String user, boolean self, String name) {
-        Ui.dialog(this).setTitle(self ? "Leave " + name + "?" : "Remove " + name + "?")
-                .setMessage(self ? "You lose its PCs and chats until someone invites you again." : "They lose this workspace's PCs and chats on every device, within a few minutes.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(self ? "Leave" : "Remove", (d, x) -> act(() -> Account.removeMember(this, ws, user), null)).show();
-    }
-
-    interface Act { void run() throws Exception; }
-
-    /** A workspace action off the UI thread, then the rows again. */
-    private void act(Act a, String done) {
-        Ui.pool.execute(() -> {
-            String err = null;
-            try { a.run(); } catch (Exception e) { err = Hub.why(e); }
-            final String fe = err;
-            runOnUiThread(() -> {
-                if (isFinishing()) return;
-                if (fe != null) Ui.toast(this, fe); else if (done != null) Ui.toast(this, done);
-                if (Hub.get(this, hub.id) == null) { startActivity(new Intent(this, Hubs.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish(); return; }
-                workspaceRows();
-            });
-        });
+        LinearLayout pr = Ui.cardRow(this, Ui.I_BRAIN, "People and memory", "Who is who, and your instructions on other PCs", Ui.FG, v -> people());
+        pr.addView(Ui.chevron(this));
+        acct.addView(pr, Ui.fill());
     }
 
     /** Android's "Install unknown apps" for Harbor, straight away: asked once, for every update
@@ -849,26 +602,6 @@ public class Settings extends Base {
         d.show();
     }
 
-    private void pcs() {
-        java.util.List<Sheet.Option> o = new java.util.ArrayList<>();
-        for (Hub h : Hub.all(this)) o.add(new Sheet.Option(h.id, h.label(), pcCount(h), true));
-        Sheet.pick(this, Account.on() ? "Workspaces and PCs" : "PCs", null, o, hub.id, id -> {
-            if (id.equals(hub.id)) return;
-            Hub.setLast(this, id);
-            startActivity(new Intent(this, Hubs.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            startActivity(new Intent(this, Chats.class).putExtra("hub", id));
-            finish();
-        });
-    }
-
-    /** "2 PCs": a workspace's PCs, from the directory ("" when it isn't known). */
-    private String pcCount(Hub h) {
-        String ws = Account.wsOf(h);
-        JSONObject w = ws == null ? null : Account.workspace(this, ws);
-        int n = w == null || w.optJSONArray("pcs") == null ? 0 : w.optJSONArray("pcs").length();
-        return n == 0 ? "" : n + (n == 1 ? " PC" : " PCs");
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
@@ -1059,14 +792,4 @@ public class Settings extends Base {
                 }).show();
     }
 
-    private void signOut() {
-        Ui.dialog(this).setTitle("Sign out?")
-                .setMessage("This phone forgets your PCs, and they stop taking it. Chats stay on the PCs.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Sign out", (d, w) -> {
-                    Account.signOut(this);
-                    startActivity(new Intent(this, Hubs.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-                    finish();
-                }).show();
-    }
 }

@@ -6,6 +6,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **No more workspaces in the UI.** Projects shows every chat and project on the PC, always: the workspace filter is
+  gone (the phone's "Workspace" sheet behind the Projects title, the PC sidebar's people button and its "Nothing here ·
+  Show all"); a filter picked before is ignored. The phone's drawer menu loses "Workspaces & PCs" (Show one project… and
+  Settings stay; the Projects page title is a plain title), and its Settings lose the workspace switcher, Account,
+  Members (Invite someone, Remove, Leave), the PCs list, invitations and Sign out: People and memory (now its own People
+  section), Apps, Voice › Dictionary, Worktrees › Delete merged worktrees, Notifications (Notify me when, Quiet hours)
+  and App (version, Update) stay where they were. The PC's Settings › Workspace becomes **This PC**: this PC's name
+  (Rename), key and the machines it added over SSH; no people, invitations, PCs list, other workspaces or Sign out. It
+  asks for a Google sign-in only when there is none or it ran out. Under the hood nothing changed: the account sign-in,
+  the workspace the backup PCs share, the mesh, the phone's failover to another PC of the workspace, the backup PCs'
+  updates (`hub-mesh-update`), `hub account` and `hub mesh` work as before; nobody was removed from the cloud
+  workspace. PC (Linux, macOS, Windows) and phone (app code only, no new APK). "Move to workspace…" and "Share with
+  workspace…" in the chat and project menus stay for now.
 - **Phone: a message that wasn't sent no longer stays stuck.** Its red bubble now says why and has a **✕ Discard**
   beside Tap to retry (long press still offers Try again, Edit, Discard). A send that got no answer (Hub restarting, the
   way dropped, the chat's PC off or syncing) waits up to 20 s instead of failing after a second, and goes again by itself

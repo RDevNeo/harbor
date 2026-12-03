@@ -35,7 +35,8 @@ public class Hubs extends Base {
     private String error;
     /** A chat link is being looked up (openPending). */
     private boolean resolving;
-    /** Shown on purpose (the drawer's "Workspaces & PCs"): it stays. Otherwise this page never shows while a
+    /** Shown on purpose (a pairing link; the drawer's "Workspaces & PCs" that also opened it went on 2026-12-03):
+     *  it stays. Otherwise this page never shows while a
      *  workspace or PC is known: the Projects tab opens straight in it (openLast), in every state (signed in
      *  with no paired PC, paired only, after a live update, a notification's tap, a workspace gone). */
     private boolean browse;
@@ -46,9 +47,9 @@ public class Hubs extends Base {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         browse = getIntent().getBooleanExtra("browse", false);
-        // The Projects tab opens straight in the workspace (Chats); this page is the drawer's "Workspaces & PCs":
-        // the same top bar as every page, Back to the workspace.
-        frame("Workspaces & PCs", Ds.backButton(this, v -> back()), false);
+        // The Projects tab opens straight in the workspace (Chats); this page only shows when something here needs the
+        // user (a sign-in, a pairing, a chat link): the same top bar as every page, Back to the workspace.
+        frame("Hub", Ds.backButton(this, v -> back()), false);
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         list = Ui.col(this);
@@ -80,7 +81,7 @@ public class Hubs extends Base {
         open(last);
     }
 
-    /** This page came up without being asked for (not the drawer's Workspaces & PCs): on to the workspace, unless
+    /** This page came up without being asked for (not a pairing): on to the workspace, unless
      *  something here needs the user (a sign-in under way, a chat link, invitations to answer) or it just did. */
     private void leaveIfNotAsked() {
         if (browse || restoring || busy || resolving || isFinishing() || pending(this)) return;

@@ -37,7 +37,6 @@ final class Sidebar {
     final FrameLayout view;
     private final LinearLayout list;
     private final EditText search;
-    private final TextView wsBtn;
     private final String current; // the open chat (highlighted), or null
     private JSONObject st;
     private boolean showSettled;
@@ -97,9 +96,9 @@ final class Sidebar {
         view.setClickable(true);
         LinearLayout col = Ui.col(a);
 
-        // The drawer's head (Ds.drawerHead, as every tab's): "Projects", the workspaces shown, Add project, Search.
+        // The drawer's head (Ds.drawerHead, as every tab's): "Projects", Add project, Search.
         Ds.DrawerHead head = Ds.drawerHead(a, "Projects");
-        // The title opens the drawer's pages (Show one project…, Settings, Workspaces & PCs): no rows for them over the
+        // The title opens the drawer's pages (Show one project…, Settings): no rows for them over the
         // list, which starts with the projects. A chevron after it says it opens something.
         head.row.removeView(head.title);
         LinearLayout titleBtn = Ui.row(a);
@@ -108,14 +107,11 @@ final class Sidebar {
         titleBtn.setBackground(Ui.press(0, 0, 10));
         titleBtn.addView(head.title, Ui.wrap());
         titleBtn.addView(Ui.icon(a, Ui.I_DOWN, 16, Ui.G600), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)), 4, 1, 0, 0));
-        titleBtn.setContentDescription("Projects menu: Settings, Workspaces & PCs");
+        titleBtn.setContentDescription("Projects menu: Show one project, Settings");
         titleBtn.setOnClickListener(v -> titleMenu());
         head.row.setPadding(Ui.dp(12), 0, Ui.dp(6), 0);
         head.row.addView(titleBtn, 0, Ui.wrap());
         head.row.addView(new View(a), 1, Ui.spacer());
-        // Which workspace's chats show; hidden until `render` knows there are any.
-        wsBtn = head.action(Ui.I_USERS, "Pick the workspaces shown", v -> pickWorkspaces());
-        wsBtn.setVisibility(View.GONE);
         // Add project (the desktop sidebar's folder-plus beside its filters).
         head.action(Ui.I_FOLDER_PLUS, "Add project", v -> addProject());
         // Search everything (the desktop's Ctrl+K palette); a long press filters this list instead.
@@ -163,15 +159,7 @@ final class Sidebar {
     /** The name the Projects tab goes by, on the page's top bar and the drawer's head. */
     static final String TITLE = "Projects";
 
-    /** Hub's start screen: the account, its workspaces and the paired PCs (another workspace or PC). */
-    void workspaces() {
-        a.startActivity(new Intent(a, Hubs.class).putExtra("browse", true)
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-        a.closeDrawer();
-    }
-
-    /** The page's top bar runs these (Chats): the workspace picker, Add project, Search everything. */
-    void pickWorkspacesNow() { pickWorkspaces(); }
+    /** The page's top bar runs these (Chats): Add project, Search everything. */
     void addProjectNow() { addProject(); }
     void paletteNow() { palette(); }
     void toggleSearchNow() { toggleSearch(); }
@@ -250,8 +238,8 @@ final class Sidebar {
         if (!filter.isEmpty() && !projects.containsKey(filter)) filter = "";
         Map<String, String> workspaces = Account.workspaces(a);
         wsNames = workspaces;
-        List<String> shown = WsFilter.picked(wsChoice(), workspaces.keySet());
-        drawWsBtn(workspaces, shown);
+        // Every chat on the PC, always: no workspace filter (2026-12-03; its old pick in prefs `ws-filter` is ignored).
+        List<String> shown = new ArrayList<>();
         Map<String, String> pcs = Account.pcWorkspaces(a);
         String hubId = st.optString("hub_id");
         scope = new WsFilter(shown, hubId, pcs.containsKey(hubId) ? pcs.get(hubId) : Account.wsOf(a.hub), pcs);
@@ -270,9 +258,9 @@ final class Sidebar {
         }
         // Their Update buttons need the PC: not while it doesn't answer.
         if (offTitle == null) banners(st);
-        // The drawer's pages (as Headquarters' drawer lists its app's): a project filter, Settings, and the
-        // workspaces and PCs; the tab's own page (Chats) is the list alone, its top bar has the rest.
-        // No rows for Projects, Settings and Workspaces & PCs: the head's title opens them (titleMenu). While one
+        // The drawer's pages (as Headquarters' drawer lists its app's): a project filter and Settings; the tab's own
+        // page (Chats) is the list alone, its top bar has the rest.
+        // No rows for Projects and Settings: the head's title opens them (titleMenu). While one
         // project is picked, its row stays to say so (a tap picks another or all).
         lastProjects = projects;
         if (!filter.isEmpty()) list.addView(nav(Ui.I_LAYERS, "Projects", projects.get(filter), v -> pickProject(projects)), Ui.fill());
@@ -305,10 +293,9 @@ final class Sidebar {
             byId.put(c.optString("id"), c);
         }
         String nothing = !q.isEmpty() ? "No chat matches “" + q + "”."
-                : scope.active() ? "No chats of " + (shown.size() == 1 ? workspaces.get(shown.get(0)) : "these workspaces") + " reach this PC."
                 : "No chats yet. Start one with New session.";
         // No projects at all: the desktop's empty list, with its Add project.
-        if (byId.isEmpty() && projects.isEmpty() && q.isEmpty() && !scope.active()) {
+        if (byId.isEmpty() && projects.isEmpty() && q.isEmpty()) {
             TextView t = Ui.bold(a, "No projects yet", 15, Ui.FG);
             t.setPadding(Ui.dp(20), Ui.dp(16), Ui.dp(20), Ui.dp(2));
             list.addView(t, Ui.fill());
@@ -994,53 +981,6 @@ final class Sidebar {
         if (!label.isEmpty()) r.addView(Ui.text(a, label, 12, Ui.G600), Ui.margins(Ui.wrap(), 4, 0, 0, 0));
     }
 
-    /** The workspaces picked on this phone, ids joined by commas ("": all), some maybe gone since. */
-    private String wsChoice() { return Ui.prefs(a).getString("ws-filter", ""); }
-
-    /** The title row's workspace button: only with workspaces to pick, tinted unless it's All. */
-    private void drawWsBtn(Map<String, String> workspaces, List<String> shown) {
-        wsBtn.setVisibility(workspaces.isEmpty() ? View.GONE : View.VISIBLE);
-        wsBtn.setTextColor(shown.isEmpty() ? Ui.FG : Ui.BLUE);
-        wsBtn.setBackground(Ui.press(shown.isEmpty() ? 0 : Ui.G100, 0, 22));
-        List<String> names = new ArrayList<>();
-        for (String id : shown) names.add(workspaces.get(id));
-        wsBtn.setContentDescription("Workspace: " + (names.isEmpty() ? "all" : String.join(", ", names)));
-    }
-
-    /** The desktop sidebar's workspace menu: a checklist that stays open. */
-    private void pickWorkspaces() {
-        Sheet s = new Sheet(a, "Workspace");
-        drawWorkspaces(s.card());
-        s.show();
-    }
-
-    /** All, then the account's workspaces: a tap on one turns it on or off, and the list behind follows. */
-    private void drawWorkspaces(LinearLayout c) {
-        c.removeAllViews();
-        Map<String, String> workspaces = Account.workspaces(a);
-        List<String> shown = WsFilter.picked(wsChoice(), workspaces.keySet());
-        String pc = st == null ? "" : st.optString("hub_name");
-        String here = Account.pcWorkspaces(a).get(st == null ? "" : st.optString("hub_id"));
-        c.addView(wsRow(c, "All", pc.isEmpty() ? "" : "Every chat on " + pc, shown.isEmpty(), ""), Ui.fill());
-        for (Map.Entry<String, String> w : workspaces.entrySet()) {
-            String id = w.getKey();
-            c.addView(Ui.gap(a));
-            String sub = id.equals(here) && !pc.isEmpty() ? pc + "'s Workspace" : "";
-            c.addView(wsRow(c, w.getValue(), sub, shown.contains(id), WsFilter.toggled(wsChoice(), id, workspaces.keySet())), Ui.fill());
-        }
-    }
-
-    /** One checklist row; a tap makes `then` the selection. */
-    private View wsRow(LinearLayout c, String title, String sub, boolean on, String then) {
-        LinearLayout r = Ui.cardRow(a, null, title, sub, Ui.FG, v -> {
-            Ui.prefs(a).edit().putString("ws-filter", then).apply();
-            if (st != null) render(st);
-            drawWorkspaces(c);
-        });
-        if (on) r.addView(Ui.icon(a, Ui.I_CHECK, 20, Ui.FG), new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
-        return r;
-    }
-
     private static final String ADD = "\u0000add";
 
     /** The projects as last drawn (the title menu's Show one project…). */
@@ -1051,7 +991,6 @@ final class Sidebar {
         List<Ds.Item> items = new ArrayList<>();
         if (!lastProjects.isEmpty()) items.add(Ds.item(Ui.I_LAYERS, filter.isEmpty() ? "Show one project…" : "Projects: " + lastProjects.get(filter), () -> pickProject(lastProjects)));
         items.add(Ds.item(Ui.I_SETTINGS, "Settings", this::settings));
-        items.add(Ds.item(Ui.I_MONITOR, "Workspaces & PCs", this::workspaces));
         Ds.menu(a, items);
     }
 

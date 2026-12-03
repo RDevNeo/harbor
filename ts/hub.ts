@@ -1155,7 +1155,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     if (chat.device === "") return null;
     const cfg = loadRemote(store);
     const h = remotes.find(cfg, remotes.tailnetCached(), chat.device);
-    if (h === null) throw new Error("This chat's device isn't in Settings › Workspace anymore. Add it again, or start a new chat on this PC.");
+    if (h === null) throw new Error("This chat's device isn't in Settings › This PC anymore. Add it again, or start a new chat on this PC.");
     if (account.kind !== "Claude") throw new Error(`Only Claude Code runs on other devices so far; this chat uses ${account.kind}.`);
     const repo = chat.repoId === null ? undefined : store.repos().find((r) => r.id === chat.repoId);
     const project = repo ? repoDir(repo) : null;
