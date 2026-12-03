@@ -1,0 +1,11 @@
+# A backup PC that was off or unreachable when the version changed gets it at the next look.
+[Unit]
+Description=Hub: bring backup PCs that were away up to date
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target
