@@ -1485,20 +1485,61 @@ final class PersonsChat {
             if (!det.isEmpty()) c.addView(Ui.text(a, det, 14, Ui.FG), Ui.margins(Ui.fill(), 0, 6, 0, 0));
             String why = PersonsUi.s(o, "why");
             c.addView(Ui.text(a, PersonsUi.s(o, "from") + (why.isEmpty() ? "" : ": " + why), 12.5f, Ui.G600), Ui.margins(Ui.fill(), 0, 6, 0, 0));
-            String note = "opened".equals(kind) ? "Opened as " + PersonsUi.s(st, "ref") : "failed".equals(kind) ? "Not opened: " + PersonsUi.s(st, "reason") : "opening".equals(kind) ? "Opening…" : store == null ? "Pick the store on the PC (Edit) before opening it." : "";
+            String note = "opened".equals(kind) ? "Opened as " + PersonsUi.s(st, "ref") : "failed".equals(kind) ? "Not opened: " + PersonsUi.s(st, "reason") : "opening".equals(kind) ? "Opening…" : store == null ? "Pick the store (Edit) before opening it." : "";
             if (!note.isEmpty()) c.addView(Ui.text(a, note, 13, "opened".equals(kind) ? PersonsUi.tone("green") : "failed".equals(kind) ? Ui.RED : Ui.G700), Ui.margins(Ui.fill(), 0, 6, 0, 0));
             if (!"opened".equals(kind) && !"opening".equals(kind)) {
                 LinearLayout acts = Ui.row(a);
                 acts.addView(Ds.chip(a, "failed".equals(kind) ? "Try again" : "Open site request", true, v -> {
-                    if (store == null) { Ui.toast(a, "Pick the store on the PC first"); return; }
+                    if (store == null) { editProposal(o); return; }
                     cardCall("POST", "/v1/persons/proposal/" + PersonsUi.enc(id) + "/open", new JSONObject());
                 }));
+                acts.addView(Ds.chip(a, "Edit", false, v -> editProposal(o)), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
                 acts.addView(Ds.chip(a, "Discard", false, v -> cardCall("DELETE", "/v1/persons/proposal/" + PersonsUi.enc(id), null)), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
                 c.addView(acts, Ui.margins(Ui.fill(), 0, 10, 0, 0));
             }
         }
         wrap.addView(c, new LinearLayout.LayoutParams(maxW() + Ui.dp(24), LinearLayout.LayoutParams.WRAP_CONTENT));
         return wrap;
+    }
+
+    /** Edit a proposal before Open (the PC's proposalDialog): the store (its SpokPay slug), the subject and the details
+     *  the store reads. PATCH /v1/persons/proposal/{id} {fields, store}. */
+    private void editProposal(JSONObject o) {
+        String id = PersonsUi.s(o, "id");
+        JSONObject store = PersonsUi.obj(o, "store");
+        String was = store == null ? "" : PersonsUi.s(store, "slug");
+        EditText slug = Ui.input(a, "Store (its SpokPay slug)", false);
+        slug.setText(was);
+        EditText subject = Ui.input(a, "Subject", false);
+        subject.setText(PersonsUi.s(o, "subject"));
+        EditText details = Ui.input(a, "Details", true);
+        details.setText(PersonsUi.s(o, "details"));
+        details.setMinLines(4);
+        details.setMaxLines(10);
+        details.setGravity(Gravity.TOP | Gravity.START);
+        LinearLayout box = Ui.col(a);
+        box.setPadding(Ui.dp(20), Ui.dp(4), Ui.dp(20), 0);
+        box.addView(Ui.text(a, "The store reads the subject and the details (in Portuguese). Open sends it to SpokPay.", 13, Ui.G700), Ui.margins(Ui.fill(), 0, 0, 0, 10));
+        box.addView(slug, Ui.fill());
+        box.addView(subject, Ui.margins(Ui.fill(), 0, 8, 0, 0));
+        box.addView(details, Ui.margins(Ui.fill(), 0, 8, 0, 0));
+        ScrollView sv = new ScrollView(a);
+        sv.addView(box);
+        Ui.dialog(a).setTitle("Site request").setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    String sl = slug.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                    String su = subject.getText().toString().trim();
+                    String de = details.getText().toString().trim();
+                    if (!sl.isEmpty() && !sl.matches("[a-z0-9][a-z0-9-]{0,99}")) { Ui.toast(a, "The store is its SpokPay slug: lowercase letters, numbers and dashes"); return; }
+                    if (su.isEmpty() || de.isEmpty()) { Ui.toast(a, "A site request needs a subject and details"); return; }
+                    JSONObject fields = PersonsUi.put(PersonsUi.put(PersonsUi.put(new JSONObject(), "category", PersonsUi.s(o, "category")), "subject", su), "details", de);
+                    JSONObject brief = o.optJSONObject("brief");
+                    PersonsUi.put(fields, "brief", brief == null ? new JSONObject() : brief);
+                    JSONObject b = PersonsUi.put(new JSONObject(), "fields", fields);
+                    PersonsUi.put(b, "store", sl.isEmpty() ? JSONObject.NULL : PersonsUi.put(PersonsUi.put(new JSONObject(), "slug", sl), "name", sl.equals(was) ? PersonsUi.s(store, "name") : sl));
+                    cardCall("PATCH", "/v1/persons/proposal/" + PersonsUi.enc(id), b);
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private static String category(String c) {

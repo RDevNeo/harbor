@@ -6,6 +6,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Persons (phone): Edit on a site request's card.** The phone's card had only Open and Discard ("pick the store on
+  the PC"); it now has Edit, as the PC's card: the store (its SpokPay slug), the subject and the details, saved to the
+  proposal before Open. Open with no store picked opens Edit instead of a toast. Phone only (app code, no new APK): the
+  PC's card has Edit already.
 - **Collector: the Partnership card is just the partner's link.** The link as found (`bloxcreator.com/x`; with no URL,
   the partner's domain or name), a tap or click opens it in the browser; no more "Possible partner: …", why, where,
   "checked <date>" or the expandable sources. Edit (the PC: the pencil) still sets it by hand. PC (Linux, macOS,
