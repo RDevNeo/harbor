@@ -71,12 +71,18 @@ export function wantsSpokpay(p: Pick<Person, "id" | "listIds">, data: Pick<AppDa
 }
 
 /**
- * "Open Site Request" in a message's menu (Person Hub d210e5a, f9c095e): wherever the person panel has site requests
- * (SpokPay people and store owners, or a chat that already has a proposal), once SpokPay is connected, even when the
- * key can't open them (the proposal card says so then).
+ * Site requests (the menu's Open Site Request, the chat's proposal cards) belong to the SpokPay section's chats only:
+ * never in Stores, Creators or All people (section "" / null), even for a store owner who is also a SpokPay person.
  */
-export function offersSiteRequests(o: { connected: boolean; person: Pick<Person, "id" | "listIds">; data: Pick<AppData, "stores">; proposals: number }): boolean {
-  return o.connected && (wantsSpokpay(o.person, o.data) || o.proposals > 0);
+export const siteRequestSection = (section: string | null | undefined): boolean => section === "spokpay";
+
+/**
+ * "Open Site Request" in a message's menu (Person Hub d210e5a, f9c095e): in a SpokPay section chat (siteRequestSection)
+ * wherever the person panel has site requests (SpokPay people and store owners, or a chat that already has a
+ * proposal), once SpokPay is connected, even when the key can't open them (the proposal card says so then).
+ */
+export function offersSiteRequests(o: { connected: boolean; section: string | null | undefined; person: Pick<Person, "id" | "listIds">; data: Pick<AppData, "stores">; proposals: number }): boolean {
+  return o.connected && siteRequestSection(o.section) && (wantsSpokpay(o.person, o.data) || o.proposals > 0);
 }
 
 /** The images a proposal can carry: the message's first, then the conversation's newest (Person Hub's chatImages). */

@@ -69,8 +69,9 @@ export class SiteRequests {
     return [...this.busy.values()].filter((p) => p.personId === personId && !p.local).map(({ local: _, ...p }) => p);
   }
 
-  offered(p: Person, data: Pick<AppData, "stores">): boolean {
-    return offersSiteRequests({ connected: this.sp.status().connected, person: p, data, proposals: this.proposals(p.id).length });
+  /** Open Site Request in a chat of `section` (SpokPay's only). */
+  offered(p: Person, data: Pick<AppData, "stores">, section: string | null | undefined): boolean {
+    return offersSiteRequests({ connected: this.sp.status().connected, section, person: p, data, proposals: this.proposals(p.id).length });
   }
 
   /** The SpokPay store the person is (remembered, their Persons store's, SpokPay's CRM by their Discord handle). */

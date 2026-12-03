@@ -27,11 +27,16 @@ describe("where Open Site Request is offered (Person Hub d210e5a, f9c095e)", () 
     expect(wantsSpokpay({ id: "a", listIds: ["spokpay"] }, { stores })).toBe(true);
     expect(wantsSpokpay({ id: "owner", listIds: [] }, { stores })).toBe(true);
     expect(wantsSpokpay({ id: "b", listIds: ["creators"] }, { stores })).toBe(false);
-    expect(offersSiteRequests({ connected: true, person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(true);
-    expect(offersSiteRequests({ connected: false, person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(false);
+    expect(offersSiteRequests({ connected: true, section: "spokpay", person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(true);
+    expect(offersSiteRequests({ connected: false, section: "spokpay", person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(false);
+  });
+  it("only in the SpokPay section's chats (not Stores, Creators or All people)", () => {
+    for (const section of ["stores", "creators", "", null]) {
+      expect(offersSiteRequests({ connected: true, section, person: { id: "owner", listIds: ["spokpay"] }, data: { stores }, proposals: 1 })).toBe(false);
+    }
   });
   it("anyone with a proposal in their chat", () => {
-    expect(offersSiteRequests({ connected: true, person: { id: "b", listIds: [] }, data: { stores }, proposals: 1 })).toBe(true);
+    expect(offersSiteRequests({ connected: true, section: "spokpay", person: { id: "b", listIds: [] }, data: { stores }, proposals: 1 })).toBe(true);
   });
   it("the message's images picked, the conversation's after them", () => {
     const im = chatImages(msg, [{ attachments: [{ name: "old.jpg", url: "o" }] }, { attachments: [{ name: "v.ogg", url: "v" }], voice: true }]);

@@ -32,7 +32,7 @@ import { bloxUrl, discordUrl, storeList } from "./storefields.ts";
 import type { SiteRequestBoard } from "./srboard.ts";
 import { initialsOf, siteRequestPageUrl } from "./srlist.ts";
 import { normalizeRef } from "./spokpay-core.ts";
-import { spError } from "./spokpay-view.ts";
+import { siteRequestSection, spError } from "./spokpay-view.ts";
 import { factRows, finishWords, type PaneView } from "./srpane.ts";
 import { normFolds, readFolds, writeFolds } from "./folds.ts";
 import type { Proposal, ProposalFields } from "./spokpay-core.ts";
@@ -840,11 +840,12 @@ export class PersonsRoutes {
     const personJson = { id: p.id, name: personLabel(p), initials: initials(personLabel(p)), color: colorOf(p.id), avatar: pic, avatarPath: this.picture(p), presence: row.presence ?? null };
     const ai = this.extra.ai ? await this.extra.ai.items(p, section ?? conn?.section ?? "stores").catch(() => []) : [];
     // the composer's AI switch and Forward to AI; the message menu's Open Site Request, the proposals' cards
-    const sites = this.extra.sites;
+    // site requests show only in the SpokPay section's chats (not Stores, Creators or All people)
+    const sites = siteRequestSection(section) ? this.extra.sites : undefined;
     const extras = {
       aiOn: !!this.extra.ai,
       aiChat: this.extra.ai?.chatOf?.(p, section ?? conn?.section ?? "stores") ?? null,
-      siteRequests: !!sites && !!this.s.data && sites.offered(p, this.s.data),
+      siteRequests: !!sites && !!this.s.data && sites.offered(p, this.s.data, section),
       proposals: sites ? sites.proposals(p.id).map(proposalJson) : [],
       proposing: sites ? json(sites.proposing(p.id).map((x) => ({ ...x, at: new Date(x.at).toISOString() }))) : [],
       linked: (p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person) })),
@@ -1163,7 +1164,7 @@ export class PersonsRoutes {
     const sites = this.extra.sites;
     const r = this.resolve(personId, b);
     if (!sites || !r || !this.s.data) return err(404, "no chat");
-    if (!sites.offered(r.p, this.s.data)) return err(409, "Site requests aren't offered for this person");
+    if (!sites.offered(r.p, this.s.data, str(b.section))) return err(409, "Site requests are only offered in SpokPay chats");
     const hit = this.findMessage(r.choices, str(b.messageId));
     if (!hit) return err(404, "That message isn't in this chat any more");
     const m = hit.m;
