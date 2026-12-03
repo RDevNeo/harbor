@@ -1703,10 +1703,9 @@ export class Collector {
     if (ch.kind === "gmail" && !subject) return { ok: false, error: "Add a subject." };
     const g = this.o.persons.guard(ch.id, to);
     if (g.justSent) return { ok: false, error: "Just sent to them: wait a couple of minutes before another." };
-    const refuse = g.limit && g.sentToday >= g.limit ? `${g.limit} new emails in the last 24 h already (Gmail flags bursts of cold mail). Try again later.` : "";
     let r: SendOutcome;
     try {
-      r = await this.o.persons.send({ rec: c, channel: ch.id, to, subject, text, place: place.value, ...(refuse ? { refuse } : {}) });
+      r = await this.o.persons.send({ rec: c, channel: ch.id, to, subject, text, place: place.value });
     } catch (e) {
       // nobody knows how far it got
       r = { ok: false, unsure: true, error: whyNot(e) };

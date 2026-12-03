@@ -223,8 +223,8 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   Paradise" → Stores › Robux Paradise, "Neobux" → Neobux), kept in templates.json from then on; the user's own
   otherwise none. Picking one (`compose?…&bytemplate=1`) moves Add to Persons › to its place (one without a place
   leaves it); the user can still pick another place after. The composer opening on the template picked last opens on
-  its place. Save as template stores the place picked with the template (an edit without a place keeps its own). The CRM's guards: 30 new emails a
-  rolling 24 h (shown only once reached), no second send to the same person within 2 minutes.
+  its place. Save as template stores the place picked with the template (an edit without a place keeps its own). The CRM's guard: no second send to the same
+  person within 2 minutes (no daily cap: sends go out however many went in the last 24 h).
   `HUB_COLLECTOR_SEND=fake` records instead of sending (its fake Persons has Gmail, WhatsApp, Discord and a signed-out
   Instagram).
 

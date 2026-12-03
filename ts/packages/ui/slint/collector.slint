@@ -140,7 +140,6 @@ export global CollectorBus {
     in-out property <string> s-to;
     in-out property <string> s-subject;
     in-out property <string> s-text;
-    in property <string> s-guard;
     in property <string> s-already;
     in property <string> s-error;
     in property <bool> s-busy;
@@ -1689,10 +1688,6 @@ component SendDialog inherits DialogFrame {
             }
             if CollectorBus.s-already != "": Hint {
                 text: CollectorBus.s-already;
-                wrap: word-wrap;
-            }
-            if CollectorBus.s-guard != "": Muted {
-                text: CollectorBus.s-guard;
                 wrap: word-wrap;
             }
         }

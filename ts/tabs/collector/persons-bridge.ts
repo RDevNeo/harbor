@@ -1,6 +1,6 @@
 // Collector ↔ Persons › Creators, in-process: who's already there (so a run never collects them again), the channels a
 // creator can be written on (every connection of Persons › Creators: Gmail, WhatsApp, Discord, Instagram), the CRM's
-// guards (30 new emails a day, no double sends, "already emailed"), and Send: the creator becomes (or joins) a person in
+// guards (no double sends, "already emailed"), and Send: the creator becomes (or joins) a person in
 // the place picked, with their picture, profiles, links and the address it goes to, and the message goes out through
 // Persons, so it's in that chat; one that fails leaves them there too, the failed message in their chat to retry. Persons is the only sender: nothing here talks to Gmail, WhatsApp, Discord or Instagram itself.
 import type { PersonsService } from "../../packages/persons/src/index.ts";
@@ -14,7 +14,7 @@ import { normalizeSocials } from "../../packages/persons/src/socials.ts";
 import { personKeys } from "./lib/identity.ts";
 import { kindOf } from "./lib/links.ts";
 import { instagramHandle } from "./lib/reach.ts";
-import { DAILY_LIMIT, REPEAT_GUARD_MS } from "./lib/templates.ts";
+import { REPEAT_GUARD_MS } from "./lib/templates.ts";
 import type { CreatorRecord } from "./lib/types.ts";
 
 /** The channels Send message goes on: Persons' own kinds. */
@@ -86,8 +86,6 @@ export const DEFAULT_PLACE = "creators";
 export const placeSection = (place: string): PersonsPlace["section"] => parsePlace(place)?.section ?? "creators";
 
 export interface Guard {
-  sentToday: number;
-  limit: number;
   /** "You emailed them on 12 Nov: “Sua loja profissional.”", or null. */
   already: string | null;
   /** Sent to them moments ago (a double click). */
@@ -103,8 +101,6 @@ export interface SendInput {
   place?: string;
   subject: string;
   text: string;
-  /** Why it mustn't be sent (the daily limit): the person is made and the message waits in their chat, failed. */
-  refuse?: string;
 }
 
 export interface SendOutcome {
@@ -160,7 +156,6 @@ export interface SentEvent {
   placeLabel: string;
 }
 
-const DAY_MS = 86_400_000;
 const at = (m: Message): number => Date.parse(m.timestamp) || 0;
 const isNewEmail = (m: Message): boolean => m.fromMe && !/^\s*re:/i.test(m.subject ?? "");
 
@@ -344,9 +339,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
     },
     guard: (channel, to, now = Date.now()) => {
       const v = svc()?.view(channel);
-      if (!v) return { sentToday: 0, limit: DAILY_LIMIT, already: null, justSent: false };
-      let sentToday = 0;
-      if (v.kind === "gmail") for (const c of Object.values(v.convos)) for (const m of c.messages) if (isNewEmail(m) && now - at(m) < DAY_MS) sentToday++;
+      if (!v) return { already: null, justSent: false };
       const peer = peerKey(v.kind, to, people());
       const theirs = v.convos[peer]?.messages ?? [];
       let last: Message | undefined;
@@ -356,7 +349,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       const maybe = (v.outgoing?.[peer] ?? []).some((o) => o.unsure) ? MAYBE_WENT : "";
       const already = [maybe, wrote].filter(Boolean).join(" ") || null;
       const justSent = theirs.some((m) => m.fromMe && now - at(m) < REPEAT_GUARD_MS && now >= at(m));
-      return { sentToday, limit: v.kind === "gmail" ? DAILY_LIMIT : 0, already, justSent };
+      return { already, justSent };
     },
     send: async (i) => {
       const s = svc();
@@ -368,7 +361,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       if (placeWord.startsWith("store:") && !(s.data?.stores ?? []).some((x) => `store:${x.id}` === placeWord)) return { ok: false, form: true, error: "That store isn't in Persons any more." };
       const kind = v.kind as SendKind;
       // why it can't be tried: never an account Collector wasn't given (Settings › Connections), whatever asks for it
-      let refuse = i.refuse ?? "";
+      let refuse = "";
       if (!collectorAllows(chosenBy(s, v.kind), v.id)) refuse = `Collector doesn't use ${s.accountName(v.id) || v.label}: choose it in Settings › Connections, or send on another.`;
       else if (!v.connected) refuse = `The ${v.label} isn't connected${v.state.error ? `: ${v.state.error}` : ` (Persons › ${SECTION_LABEL[v.section]} › Connections)`}.`;
       // who they are on that channel: the address or number as typed; a username is looked up for its id (never on an
@@ -481,7 +474,7 @@ export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: S
             { id: "creators-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, conn: "Creators Discord" },
             { id: "creators-instagram", kind: "instagram", label: "Instagram", account: "spokpay", connected: false, conn: "Creators Instagram" },
           ]),
-    guard: () => ({ sentToday: sent.length, limit: DAILY_LIMIT, already: null, justSent: false }),
+    guard: () => ({ already: null, justSent: false }),
     send: async (i) => {
       sent.push(i);
       return { ok: true, person: `p_fake${sent.length}`, created: true };

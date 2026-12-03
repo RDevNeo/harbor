@@ -179,7 +179,7 @@ describe("Collector: a send that fails", () => {
     expect(t.people()[0]).toMatchObject({ id: "p1", discordId: ROH, storeIds: ["shark"], listIds: ["creators"] });
   });
 
-  it("disconnected, the daily limit, an account Collector wasn't given: nothing is sent, the message waits failed in the chat", async () => {
+  it("disconnected, an account Collector wasn't given: nothing is sent, the message waits failed in the chat; no daily email cap", async () => {
     // (by a username whose id Persons has: that chat, with nothing looked up)
     const off = await setup([{ id: "p1", name: "Roh", discordId: ROH, discordUsername: "heyaroh" }]);
     off.w.connected = false;
@@ -199,9 +199,9 @@ describe("Collector: a send that fails", () => {
     const now = new Date().toISOString();
     const mails = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, fromMe: true, content: "x", subject: "Oi", timestamp: now }) as unknown as Message);
     (t.s as unknown as { onEvent(id: string, ev: unknown): void }).onEvent("sg", { type: "messages", peerId: "x@x.com", messages: mails });
-    expect((await t.send({ channel: "sg", to: "Roh@X.com", subject: "Parceria" })).body).toMatchObject({ ok: false, recorded: true, error: expect.stringContaining("30 new emails") });
-    expect(t.out("sg", "roh@x.com")).toMatchObject([{ text: "Oi Roh", subject: "Parceria", status: "failed" }]);
-    expect(t.w.tried).toEqual([]);
+    // 30 new emails in the last 24 h already: the next one still goes out
+    expect((await t.send({ channel: "sg", to: "Roh@X.com", subject: "Parceria" })).body).toMatchObject({ ok: true });
+    expect(t.w.tried).toHaveLength(1);
   });
 
   it("a mistake in the form moves nothing and makes nobody", async () => {

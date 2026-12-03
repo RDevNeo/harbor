@@ -268,11 +268,6 @@ final class CollectorCreator {
             JSONObject g = c.optJSONObject("guard");
             boolean blocked = false;
             if (g != null) {
-                int limit = g.optInt("limit"), sent = g.optInt("sentToday");
-                if (limit > 0 && sent >= limit) {
-                    blocked = true;
-                    body.addView(Collector.pad(Ui.text(a, limit + " new emails in the last 24 h from this account already: try again later.", 12.5f, Ui.RED), 14), Ui.fill());
-                }
                 String already = g.optString("already", "");
                 if (!already.isEmpty() && !"null".equals(already)) body.addView(Collector.pad(Ui.text(a, already, 12.5f, Ui.AMBER), 10), Ui.fill());
                 if (g.optBoolean("justSent")) {

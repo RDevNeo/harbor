@@ -110,7 +110,7 @@ export interface Compose {
   to: string;
   subject: string;
   text: string;
-  guard: { sentToday: number; limit: number; already: string | null; justSent: boolean } | null;
+  guard: { already: string | null; justSent: boolean } | null;
 }
 
 export type Page = "collector" | "available" | "approved" | "sent" | "restricted" | "history";
@@ -636,8 +636,6 @@ export function createCollectorUi(): TabUi {
     set("s_place_label", c.placeLabel ?? "Creators");
     set("s_is_email", kind === "gmail");
     const g = c.guard;
-    // The daily limit shows only once it's reached (the user doesn't want the running count).
-    set("s_guard", g && g.limit && g.sentToday >= g.limit ? `${g.limit} new emails in the last 24 h from this account already: try again later.` : "");
     set("s_already", g?.already ?? "");
     set("s_error", sendError);
     set("s_busy", sendBusy);

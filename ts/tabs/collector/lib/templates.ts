@@ -96,8 +96,6 @@ export function fillTemplate(template: string, who: { name?: string | null; hand
   return fill(fill(template, "{name}", name), "{handle}", handle);
 }
 
-/** The CRM's cap: Gmail flags accounts that send cold mail in bursts, so at most this many new emails a rolling 24 h. */
-export const DAILY_LIMIT = 30;
 /** A second send to the same creator inside this window is a double click. */
 export const REPEAT_GUARD_MS = 2 * 60 * 1000;
 
