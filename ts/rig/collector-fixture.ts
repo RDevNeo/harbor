@@ -101,6 +101,10 @@ export async function writeCollectorFixture(cdir: string, o: FixtureOpts = {}): 
     base("youtube", "UCrig0007duda", "Duda Robux", "@dudarobux", [{ label: "Linktree", url: "https://linktr.ee/dudarobux" }], [2, 6, 9], "Vestindo inscritos", { email: "dudarobux.parcerias@gmail.com", email_source: "linktr.ee/dudarobux", description: "Vestindo inscritos toda semana!\nZap pra parcerias: (11) 98765-4321\nInstagram: @dudarobux" }),
     base("instagram", "9988776655", "Gui Brookhaven", "@guibrookhaven", [], [5, 7, 11], "Brookhaven fits", { email: null, restricted: true }),
     base("tiktok", "68110055443322", "Nina Fits", "@ninafits", [], [3, 4, 9], "Fit check", { email: "nina@ninafits.com", email_source: "TikTok bio", restricted: true }),
+    // Approved, with a Discord Reach (Mark as sent opens on Discord); Sent: marked by hand (TikTok's DMs), and an email
+    base("tiktok", "68110077001122", "Vilma DTI", "@vilmadti", [], [1, 2, 5], "Tema: Anos 2000", { email: null, view_count: 310_000, reach: { kind: "discord", value: "516018941873618946" }, approved: { at: iso(now - day), to: "persons", person: null } }),
+    base("tiktok", "68110077003344", "Ayla Looks", "@aylalooks", [], [0, 3, 6], "Look de gala", { email: null, view_count: 92_000, approved: { at: iso(now - 2 * day), to: "persons", person: null }, contacted: { at: iso(now - 2 * 3_600_000), via: "tiktok", to: "@aylalooks", person: null, place: "neobux", placeLabel: "Neobux", manual: true } }),
+    base("youtube", "UCrig0011bel", "Bela Fashion", "@belafashion", [], [2, 4, 7], "Tema: Realeza", { email: "bela@belafashion.com", email_source: "YouTube About", subscriber_count: 46_000, contacted: { at: iso(now - day), via: "gmail", to: "bela@belafashion.com", person: null } }),
   ];
   const fixed = creators.length;
   const plats = ["youtube", "tiktok", "instagram"] as const;

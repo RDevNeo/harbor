@@ -7,6 +7,7 @@ import { discordIds, shownDiscord } from "./lib/discord-names.ts";
 import { compactCount, dayAgo } from "./lib/format.ts";
 import { historyView } from "./lib/history.ts";
 import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
+import { MARK_LABEL, MARK_VIA, markStart, markTo, type MarkVia } from "./lib/marksent.ts";
 import { brandOf, linkTitle, linksText, REACH_META, reachDrafts, reachHref, reachStart } from "./lib/reach.ts";
 import type { UpdateList, UpdateView } from "./lib/update.ts";
 import { GAP_CHOICES, listOf, PLATFORM_LABEL, APPROVE_PLACE, type ApproveTo, type SortMode, type CollectorData, type CreatorPlatform, type CreatorRecord, type ReachKind } from "./lib/types.ts";
@@ -68,8 +69,10 @@ export interface RowView {
   sent: boolean;
   /** When the newest one went, or failed (ISO, "" never): Sent's order. */
   sentAt: string;
-  /** "Email · 27 Nov 2026", "Discord · not sent · …" after a try that failed ("" never written to). */
+  /** "Email · 27 Nov 2026", "TikTok · …", "Discord · not sent · …" after a try that failed ("" never written to). */
   sentLine: string;
+  /** The channel of that line ("gmail", "whatsapp", "discord", "instagram", "tiktok"; "" never written to): its mark. */
+  sentVia: string;
   /** The line is of a try that failed. */
   sentFailed: boolean;
   /** Where Approve put them: "Creators", "Neobux" (the Persons list), "" (the Approved list alone, or not approved). */
@@ -115,7 +118,7 @@ const avatarId = (c: CreatorRecord): string | null => (c.avatar_url ? `${avatarK
 
 
 /** Sent's line: the channel a message went on. */
-const SENT_VIA: Record<string, string> = { gmail: "Email", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram" };
+const SENT_VIA: Record<string, string> = { gmail: "Email", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram", tiktok: "TikTok" };
 
 /** The lists' Sort menu: followers (YouTube subscribers count as followers), the default first. */
 export const SORT_CHOICES: { value: SortMode; label: string; group: number }[] = [
@@ -140,6 +143,7 @@ function contactedLine(c: CreatorRecord): string {
   if (!ct) return "";
   const what = SENT_WHAT[ct.via] ?? "a message";
   const to = ct.via === "discord" ? shownDiscord(c, ct.to) : ct.to;
+  if (ct.manual) return `Marked as sent: ${SENT_VIA[ct.via] ?? ct.via} on ${day(ct.at)}${to ? ` to ${to}` : ""}, written to outside Hub${ct.placeLabel ? ` (Persons › ${ct.placeLabel})` : ""}`;
   if (!ct.error) return `Sent ${what} on ${day(ct.at)} to ${to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}`;
   return `${ct.unsure ? "May not have been sent" : "Not sent"}: ${ct.error} ${ct.person ? `(Persons › ${ct.placeLabel || "Creators"})` : "(not in Persons)"}`;
 }
@@ -173,6 +177,7 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     sentAt: c.contacted?.at ?? "",
     sentLine: c.contacted ? [SENT_VIA[c.contacted.via] ?? "Sent", notSent(c), day(c.contacted.at)].filter(Boolean).join(" · ") : "",
     sentFailed: !!c.contacted?.error,
+    sentVia: c.contacted?.via ?? "",
     approvedTo: c.approved ? (APPROVE_PLACE[c.approved.to]?.label ?? "") : "",
     approvedLine: c.approved ? `${APPROVE_PLACE[c.approved.to]?.label ?? "Approved"} · ${day(c.approved.at)}` : "",
     platformKey: c.platform,
@@ -246,9 +251,21 @@ export interface DetailView extends RowView {
   partnership: PartnershipView;
   /** "Approved on 3 Nov 2026" / "… and added to Persons › Creators" (or Neobux), "" when not approved. */
   approvedNote: string;
+  /** Mark as sent (written to by hand outside Hub) can be used: never written to, or only a failed try. */
+  canMark: boolean;
+  /** In Sent by a mark made by hand: Unmark sent takes it back. */
+  marked: boolean;
+  /** Mark as sent's channels in order (TikTok, Discord, Email, WhatsApp, Instagram) with who it'd be to ("" unknown), and
+   *  the one it opens on (the Reach's, else TikTok). */
+  markChannels: { via: MarkVia; label: string; to: string }[];
+  markVia: MarkVia;
+  /** Persons' places Mark as sent can add them to (the engine's detail fills them in; Neobux is picked first). */
+  markPlaces?: { value: string; label: string; section: string }[];
+  /** The place picked first (Neobux; "" when Persons has none). */
+  markPlace?: string;
 }
 
-const SENT_WHAT: Record<string, string> = { gmail: "an email", whatsapp: "a WhatsApp message", discord: "a Discord message", instagram: "an Instagram message" };
+const SENT_WHAT: Record<string, string> = { gmail: "an email", whatsapp: "a WhatsApp message", discord: "a Discord message", instagram: "an Instagram message", tiktok: "a TikTok message" };
 
 const STAT_LABELS: Record<string, [string, string, string, string]> = {
   youtube: ["Subscribers", "Videos", "Views", "eye"],
@@ -300,6 +317,13 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
     note: c.note ?? "",
     partnership: partnershipView(c.partnership, now),
     approvedNote: row.approved && c.approved ? `Approved on ${day(c.approved.at)}${row.approvedTo ? ` and added to Persons › ${row.approvedTo}` : ""}` : "",
+    canMark: !c.contacted || !!c.contacted.error,
+    marked: !!c.contacted?.manual,
+    markChannels: MARK_VIA.map((via) => {
+      const to = markTo(c, via);
+      return { via, label: MARK_LABEL[via], to: via === "discord" ? shownDiscord(c, to) : to };
+    }),
+    markVia: markStart(c),
   };
 }
 

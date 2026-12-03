@@ -20,9 +20,10 @@ Seven views, picked in the sidebar (the phone: the drawer's rows), in this order
   followers' place. Their detail has no review bar (they're reviewed).
 - **Sent**: leads written to, by email, WhatsApp, Discord or Instagram: from Collector's Send message (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
-  profiles; Persons tells Collector only of sends that went, `PersonsService.onSent`). Newest sent
-  first (Sort doesn't apply there), each card with the channel and the day ("Email · 27 Nov 2026"; the phone: "Sent ·
-  Email · …"). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
+  profiles; Persons tells Collector only of sends that went, `PersonsService.onSent`); or marked by hand (**Mark as
+  sent**, below: written to outside Hub, TikTok's own DMs too). Newest sent first (Sort doesn't apply there), each card
+  with the channel's mark, the channel and the day ("Email · 27 Nov 2026", "TikTok · 3 Dec 2026"; the phone: "Sent ·
+  TikTok · …" after the mark). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
   every lead is never collected again; the people in Persons places Collector sent to are skipped by runs too.
   `listOf` in `lib/types.ts`: Restricted, else Sent (`contacted`), else No Contact, else Approved, else Available.
 - **No Contact** (icon: Lucide's phone-off): leads the user decided have no way to be contacted (the detail header's
@@ -100,6 +101,21 @@ the same content as a full-screen sheet:
   the partner's link as found (`bloxcreator.com/x`; with no URL, its domain or name), a click opens it in the browser.
   The pencil (the phone: the card's Edit) opens the edit control: Automatic, Has a partner (with a name, optional) or
   No partner. While it's open the review keys and ← → do nothing; Esc closes it. See "Partnerships".
+- **Mark as sent** (Reach's outline button beside Send message; the phone: under it): the user wrote to them by hand
+  outside Hub (TikTok's own DMs, Discord, an email…), so nothing is sent: a dialog (448; the phone: a card over the
+  screen) picks the channel, TikTok, Discord, Email, WhatsApp or Instagram (the Reach's, or the Reach icon clicked, else
+  TikTok; under them "To …", who it went to: that channel's Reach or best contact, a TikTok lead's handle, or "none
+  known: marked all the same") and **Add to Persons ›** (Neobux first; any place, or Don't add), then Mark as sent.
+  `POST sent {id, via: tiktok|discord|gmail (or "email")|whatsapp|instagram, to?, place?}` (`lib/marksent.ts`,
+  `markSent` in engine.ts) sets `contacted = {at, via, to, person, place, placeLabel, manual: true}`: the lead is Sent
+  (out of Approved and Available, Restricted too), nothing goes out. With a place it makes or joins the person there as
+  Approve does (`PersonsBridge.add(rec, place, via)`: first by who they were written to, a Discord ID or username, an
+  Instagram id or handle, an email or number, then by their profiles; email and number put in when known, notes
+  untouched; nothing looked up on the network). Not offered (409) for a lead a message already went to; over a failed
+  try it replaces it, the try kept in `contacted.before` (with Restricted). The detail then moves on as after a send.
+  A marked lead's detail says "Marked as sent: TikTok on 3 Dec 2026 to @x, written to outside Hub (Persons › Neobux)"
+  with **Unmark sent** (`POST sent {id, undo: true}`): back to the list it was in (Approved, Available, Restricted, or
+  the failed try), Persons keeps the person. A message that later goes from Persons or Send message replaces the mark.
 - **Reach**: one way to contact them (Email, Discord user ID, WhatsApp, Instagram handle; the CRM's checks), Save /
   Clear. Only ever typed: an email or WhatsApp Reach is also the address Send message uses, typed (never replaced by one
   found later). No help line under it: a value that doesn't fit says why (red) only once typed. Under it one **Send
@@ -369,7 +385,8 @@ one). 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GE
 discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
-`email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
+`email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `contacted` (the last message, or
+a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
@@ -395,5 +412,6 @@ Checks: `bun test tabs/collector packages/ui/test/collectorview.test.ts`; `bun t
 (`collector-fixture.ts <dir> updating|updated`: with Available's update going or ended;
 `HUB_COLLECTOR_SHOT_PAGE=available|nocontact|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
 run that found someone, `HUB_COLLECTOR_SHOT_SEND=1` the Send dialog,
-`HUB_COLLECTOR_SHOT_DETAIL=1` the first lead's detail); `scripts/boat/phoneshot --screen collector` (also
-`collector-available`, `collector-restricted`, `collector-history`, `collector-history-run`, `collector-send`, `collector-detail`).
+`HUB_COLLECTOR_SHOT_DETAIL=N` the Nth lead's detail of that view, with `HUB_COLLECTOR_SHOT_MARK=1` its Mark as sent
+dialog); `scripts/boat/phoneshot --screen collector` (also `collector-available`, `collector-sent`, `collector-restricted`,
+`collector-history`, `collector-history-run`, `collector-send`, `collector-detail`, `collector-detail:<id>[@Their_name]`).

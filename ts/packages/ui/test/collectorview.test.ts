@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -297,5 +297,14 @@ describe("collector detail header pills", () => {
     const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
     expect(java).not.toMatch(/"neobux"/);
     expect(java).toMatch(/nocontact \? "To Available" : "No Contact"/);
+  });
+});
+
+describe("Mark as sent", () => {
+  it("says who it'll go down as written to, or that none is known (marked all the same); every channel has a tint", () => {
+    expect(markToLine("TikTok", "tiktok", "@ayloca.dti")).toBe("To @ayloca.dti");
+    expect(markToLine("TikTok", "tiktok", "")).toBe("No TikTok handle known: it's marked all the same.");
+    expect(markToLine("Discord", "discord", "")).toBe("No Discord known for them: it's marked all the same.");
+    expect(Object.keys(MARK_COLOR).sort()).toEqual(["discord", "gmail", "instagram", "tiktok", "whatsapp"]);
   });
 });

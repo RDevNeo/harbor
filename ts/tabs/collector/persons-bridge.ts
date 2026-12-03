@@ -131,9 +131,11 @@ export interface PersonsBridge {
   refused?(channel: string, section: SectionId): Channel | null;
   guard(channel: string, to: string, now?: number): Guard;
   send(i: SendInput): Promise<SendOutcome>;
-  /** The review bar's Approve (Persons › Creators) or Neobux: the creator becomes (or joins) a person in that place
-   *  ("creators" when none given; the list made when missing), as Send makes them, with no message sent. */
-  add(rec: CreatorRecord, place?: string): SendOutcome;
+  /** The review bar's Approve (Persons › Creators) or Neobux, and Mark as sent: the creator becomes (or joins) a person
+   *  in that place ("creators" when none given; the list made when missing), as Send makes them, with no message sent.
+   *  `via`: who they were written to on (Mark as sent): found by it first, and kept on the person (an email or number,
+   *  a Discord ID or username, an Instagram handle); their email and number go in too when known. */
+  add(rec: CreatorRecord, place?: string, via?: { kind: SendKind; to: string }): SendOutcome;
   /** Every message Persons sent that went out (Collector's or typed in Persons; never a failed one), with who it went
    *  to: Collector moves the lead that is that person into Sent. Returns the unsubscribe. */
   onSent?(cb: (e: SentEvent) => void): () => void;
@@ -193,7 +195,7 @@ export const whyNot = (e: unknown): string => (e instanceof Error ? e.message : 
 
 /** The person in Persons for this creator (by their email, number, id or username, else their profiles), joined to Creators with
  *  what Collector knows filled in; or a new one in Creators. Send's way, used by Approve too. */
-function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to: string, username = "", placeWord = DEFAULT_PLACE): { person: Person; created: boolean } {
+function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to: string, username = "", placeWord = DEFAULT_PLACE, full = false): { person: Person; created: boolean } {
   const place: Place = parsePlace(placeWord) ?? { section: "creators" };
   const scope = place.section === "stores" ? ({ kind: "store", id: place.store } as const) : ({ kind: "list", id: place.section } as const);
   // the list joined is there (as Persons' Move to / Add contact make it)
@@ -206,9 +208,10 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
   const set = new Set(socials);
   const found = (kind && to ? people.find((p) => allPeers(p, kind).includes(to)) : undefined) ?? (kind ? named(people, kind, username, !!to) : undefined) ?? people.find((p) => (p.socials ?? []).some((u) => set.has(u)));
   const now = new Date().toISOString();
-  // A send to WhatsApp made them with the number alone, as before; Approve (no channel) with both when known.
-  const email = kind === "gmail" ? to : kind === null ? (rec.email ?? "").trim().toLowerCase() : "";
-  const wa = kind === "whatsapp" ? to : rec.whatsapp ? normWhatsApp(rec.whatsapp) : "";
+  // A send to WhatsApp made them with the number alone, as before; Approve (no channel) and Mark as sent (`full`) with
+  // both when known.
+  const email = kind === "gmail" && to ? to : kind === null || full ? (rec.email ?? "").trim().toLowerCase() : "";
+  const wa = kind === "whatsapp" && to ? to : rec.whatsapp ? normWhatsApp(rec.whatsapp) : "";
   if (!found) {
     const fresh: Person = {
       id: s.newId("p"),
@@ -254,6 +257,28 @@ function peerKey(kind: string, to: string, people: Person[]): string {
   if (kind === "discord") return /^\d{15,21}$/.test(cleanUsername(to)) ? cleanUsername(to) : idOf(people, "discord", to) || cleanUsername(to);
   const h = instagramHandle(to).toLowerCase();
   return people.find((p) => (p.instagramUsername ?? "").toLowerCase() === h)?.instagram ?? "";
+}
+
+/** Who a lead marked as sent on a channel is there, as Persons keeps them (no network): an email, a WhatsApp number, a
+ *  Discord user ID (a username: the ID Persons has for it, else the username alone), an Instagram id (their own as an
+ *  Instagram lead, else the one Persons has for the handle, else the handle alone). Null when there's nobody to keep. */
+export function markedPeer(rec: CreatorRecord, via: { kind: SendKind; to: string }, people: Person[]): { to: string; username: string } | null {
+  const raw = via.to.trim();
+  if (!raw) return null;
+  if (via.kind === "gmail") return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? { to: raw.toLowerCase(), username: "" } : null;
+  if (via.kind === "whatsapp") {
+    const d = normWhatsApp(raw);
+    return d.length >= 8 ? { to: d, username: "" } : null;
+  }
+  if (via.kind === "discord") {
+    const t = cleanUsername(raw);
+    if (/^\d{15,21}$/.test(t)) return { to: t, username: "" };
+    return t ? { to: idOf(people, "discord", t), username: t } : null;
+  }
+  const h = instagramHandle(raw);
+  if (!h) return null;
+  const own = rec.platform === "instagram" && (rec.handle ?? "").replace(/^@/, "").toLowerCase() === h.toLowerCase() && isInstagramId(rec.platform_id) ? rec.platform_id : "";
+  return { to: own || idOf(people, "instagram", h), username: h };
 }
 
 /** The lists whose people a run never collects, whether or not Collector sent there: creators already being talked to. */
@@ -437,9 +462,15 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       if (held) replaced();
       return { ok: false, error: whyNot(r.error), ...made, held, ...(r.unsure ? { unsure: true } : {}) };
     },
-    add: (rec, place = DEFAULT_PLACE) => {
+    add: (rec, place = DEFAULT_PLACE, via) => {
       const s = svc();
       if (!s) return { ok: false, error: "Persons isn't up." };
+      // who they were written to on (Mark as sent): their id there, else the username alone (nothing looked up)
+      const by = via ? markedPeer(rec, via, people()) : null;
+      if (by) {
+        const { person, created } = ensure(s, rec, via!.kind, by.to, by.username, place, true);
+        return { ok: true, person: person.id, created };
+      }
       const email = (rec.email ?? "").trim().toLowerCase();
       const wa = rec.whatsapp ? normWhatsApp(rec.whatsapp) : "";
       const kind = email ? "gmail" : wa ? "whatsapp" : null;
@@ -450,10 +481,11 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
 }
 
 /** For tests and the screenshot rig: records what would have been sent, sends nothing. */
-export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: SendInput[]; added?: CreatorRecord[]; addedTo?: string[]; places?: PersonsPlace[]; discord?: Partial<Pick<PersonsBridge, "discordKnown">> } = {}): PersonsBridge {
+export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: SendInput[]; added?: CreatorRecord[]; addedTo?: string[]; addedVia?: ({ kind: SendKind; to: string } | null)[]; places?: PersonsPlace[]; discord?: Partial<Pick<PersonsBridge, "discordKnown">> } = {}): PersonsBridge {
   const sent = o.sent ?? [];
   const added = o.added ?? [];
   const addedTo = o.addedTo ?? [];
+  const addedVia = o.addedVia ?? [];
   return {
     up: () => true,
     creatorKeys: () => o.keys ?? [],
@@ -479,9 +511,10 @@ export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: S
       sent.push(i);
       return { ok: true, person: `p_fake${sent.length}`, created: true };
     },
-    add: (rec, place = DEFAULT_PLACE) => {
+    add: (rec, place = DEFAULT_PLACE, via) => {
       added.push(rec);
       addedTo.push(place);
+      addedVia.push(via ?? null);
       return { ok: true, person: `p_added${added.length}`, created: true };
     },
   };

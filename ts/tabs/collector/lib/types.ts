@@ -50,7 +50,7 @@ export interface Contacted {
   unsure?: boolean;
   /** A failed try's message (not one that may have gone and is in their chat), also kept beside an earlier message that went. */
   unsent?: Unsent;
-  /** "gmail", "whatsapp", "discord", "instagram". */
+  /** "gmail", "whatsapp", "discord", "instagram"; "tiktok" only when marked by hand. */
   via: string;
   to: string;
   /** The person it made (or joined) in Persons; null for a failed try that couldn't (Persons wasn't up). */
@@ -58,6 +58,11 @@ export interface Contacted {
   /** Where in Persons: "creators" (also when absent), "spokpay", "neobux", "personal" or "store:<id>"; and its name then. */
   place?: string;
   placeLabel?: string;
+  /** Marked as sent by the user (Mark as sent, `POST sent`): written to by hand outside Hub, nothing sent from here.
+   *  `via` may then also be "tiktok" (the platform's own DMs). */
+  manual?: boolean;
+  /** What the mark replaced (a failed try's record, Restricted): Unmark puts it back. */
+  before?: { contacted: Contacted | null; restricted?: boolean };
 }
 
 export interface CreatorRecord {

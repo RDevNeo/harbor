@@ -32,6 +32,11 @@
 //                                     (out of Available into Approved; "persons" also adds them to Persons › Creators,
 //                                     "neobux" to Persons › Neobux, no message sent; the last "to" is remembered as
 //                                     settings.approveTo), or Unapprove
+//   POST v1/collector/sent            {id, via: tiktok|discord|gmail (email)|whatsapp|instagram, to?, place?}: Mark as sent
+//                                     (written to by hand outside Hub): into Sent, nothing sent; `to` defaults to that
+//                                     channel's Reach / best contact (TikTok: their handle); `place` ("neobux") also makes
+//                                     or joins the person there as Approve does. {id, undo: true}: back to the list it
+//                                     was in (only a mark made by hand). Answers the view
 //   POST v1/collector/note {id, note} the detail's Quick note (private: never exported)
 //   POST v1/collector/partnership     {id, value: "yes" | "none" | "auto", name?}: set by hand (no check touches it), or
 //                                     back to the checks (lib/partnerships.ts); answers the detail
@@ -84,6 +89,7 @@ import { crmCreators, crmRecord } from "./lib/crm.ts";
 import { keepRead } from "./lib/refresh.ts";
 import { clock, ReadGate, UPDATE_LISTS, Updater, updatesView, type ReadOutcome, type UpdateList, type UpdaterDeps } from "./lib/update.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
+import { MARK_LABEL, MARK_PLACE, markTo, markVia } from "./lib/marksent.ts";
 import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.ts";
 import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
 import { BLANK_TEMPLATE, fillTemplate, loadTemplates, templatePlace, templatesToSave, type Template } from "./lib/templates.ts";
@@ -443,7 +449,9 @@ export class Collector {
 
   detail(id: string): unknown | null {
     const c = this.find(id);
-    return c ? creatorDetail(c, (url) => this.avatarPath(url)) : null;
+    // (Mark as sent's places: Persons' as its sidebar has them, and the one picked first: Neobux)
+    const places = this.o.persons.places();
+    return c ? { ...creatorDetail(c, (url) => this.avatarPath(url)), markPlaces: places, markPlace: places.some((x) => x.value === MARK_PLACE) ? MARK_PLACE : "" } : null;
   }
 
   /** What an older lead misses that a read of their profile gives (the detail shows it). */
@@ -1265,6 +1273,56 @@ export class Collector {
     return person ? { person } : {};
   }
 
+  /** Mark as sent: the user wrote to them by hand outside Hub (TikTok's own DMs, Discord, an email…). Into Sent with
+   *  nothing sent: `contacted` {at: now, via, to, person, place, placeLabel, manual: true}. `to`: that channel's Reach or
+   *  best contact when not given (TikTok: their handle). `place`: they're also made or joined in that Persons place as
+   *  Approve does (by who they were written to first; email and number when known, their profiles; notes untouched).
+   *  A lead already Sent by a message that went isn't marked; a failed try's record (and Restricted) is kept in
+   *  `before` for `undo`, which takes a mark back to the list the lead was in (Persons keeps the person). */
+  markSent(id: string, b: { via?: unknown; to?: unknown; place?: unknown; undo?: unknown }): { error?: string; person?: string } {
+    const c = this.find(id);
+    if (!c) return { error: "No such lead." };
+    if (b.undo === true) {
+      if (!c.contacted?.manual) return { error: c.contacted ? "Only a lead marked as sent by hand can be unmarked." : "They aren't in Sent." };
+      const was = c.contacted.before;
+      if (was?.contacted) c.contacted = was.contacted;
+      else delete c.contacted;
+      if (was?.restricted) c.restricted = true;
+      this.logLine(`UNMARKED ${c.name}: not sent after all.`, "info");
+      this.touch();
+      return {};
+    }
+    const via = markVia(b.via);
+    if (!via) return { error: "Pick the channel you wrote to them on: TikTok, Discord, Email, WhatsApp or Instagram." };
+    if (c.contacted && !c.contacted.error && !c.contacted.manual) return { error: "A message already went to them: they're in Sent." };
+    const typed = typeof b.to === "string" ? b.to.trim() : "";
+    const to = typed ? (via === "discord" ? typedDiscord(c, typed) : typed) : markTo(c, via);
+    if (typed && via !== "tiktok") {
+      const bad = sendToError(via === "gmail" ? "email" : via, to);
+      if (bad) return { error: bad };
+    }
+    const placeWord = typeof b.place === "string" ? b.place.trim() : "";
+    let there: { person: string | null; place?: string; placeLabel?: string } = { person: c.contacted?.manual ? c.contacted.person : null };
+    if (placeWord) {
+      if (!this.o.persons.up()) return { error: "Persons isn't up: try again in a moment." };
+      const place = this.o.persons.places().find((x) => x.value === placeWord);
+      if (!place) return { error: "That place isn't in Persons." };
+      const peer = via === "tiktok" || !to ? undefined : { kind: via, to: via === "whatsapp" ? `+${whatsappDigits(to)}` : to };
+      const r = this.o.persons.add(c, place.value, peer);
+      if (!r.ok) return { error: r.error ?? `Couldn't add them to Persons › ${place.label}.` };
+      there = { person: r.person ?? null, place: place.value, placeLabel: place.label };
+    }
+    const cur = this.find(id);
+    if (!cur) return { error: "No such lead." };
+    // a mark over a mark keeps what the first one replaced
+    const before = cur.contacted?.manual ? cur.contacted.before : cur.contacted || cur.restricted ? { contacted: cur.contacted ?? null, ...(cur.restricted ? { restricted: true } : {}) } : undefined;
+    cur.contacted = { at: new Date().toISOString(), via, to, ...there, manual: true, ...(before ? { before } : {}) };
+    delete cur.restricted;
+    this.logLine(`MARKED AS SENT ${cur.name} (${MARK_LABEL[via]}${to ? `, ${to}` : ""}), written to outside Hub${there.placeLabel ? `; they're in Persons › ${there.placeLabel}` : ""}.`, "ok");
+    this.touch();
+    return there.person ? { person: there.person } : {};
+  }
+
   /** The detail's Quick note: private (never exported), "" clears it. */
   setNote(id: string, note: string): string | null {
     const c = this.find(id);
@@ -1875,6 +1933,12 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     case "POST approve": {
       const b = bodyOf(call);
       const r = c.approve(String(b.id ?? ""), b.approved !== false, typeof b.to === "string" ? b.to : undefined);
+      if (r.error) return err(r.error === "No such lead." ? 404 : 409, r.error);
+      return ok(c.view() as never);
+    }
+    case "POST sent": {
+      const b = bodyOf(call);
+      const r = c.markSent(String(b.id ?? ""), b);
       if (r.error) return err(r.error === "No such lead." ? 404 : 409, r.error);
       return ok(c.view() as never);
     }

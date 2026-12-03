@@ -52,6 +52,8 @@ export interface Row {
   sent?: boolean;
   sentAt?: string;
   sentLine?: string;
+  /** The channel of that line ("gmail", "tiktok"…): its mark on Sent's cards. */
+  sentVia?: string;
   /** Approved's "Neobux · 27 Nov 2026" (the Persons list Approve put them in, "Approved · …" the list alone). */
   approvedLine?: string;
   /** "youtube", "tiktok", "instagram". */
@@ -167,6 +169,15 @@ export function stepLead(queue: string[], current: string, dir: number): string 
 export function leadAfterSend(queue: string[], current: string, live: Iterable<string>): string | null {
   if (!queue.includes(current)) return null;
   return nextLead(queue, current, live) ?? "";
+}
+
+/** Mark as sent's channels' tints (the Reach's colours; TikTok's red). */
+export const MARK_COLOR: Record<string, string> = { tiktok: "#fe2c55", discord: REACH_META.discord.color, gmail: REACH_META.email.color, whatsapp: REACH_META.whatsapp.color, instagram: REACH_META.instagram.color };
+
+/** Under Mark as sent's channels (pure: tested): who it'll say it went to, or that none is known (it's marked all the same). */
+export function markToLine(label: string, via: string, to: string): string {
+  if (to) return `To ${to}`;
+  return via === "tiktok" ? "No TikTok handle known: it's marked all the same." : `No ${label} known for them: it's marked all the same.`;
 }
 
 export const LIST_PLATFORMS: { key: string; label: string; color: string }[] = [
@@ -447,6 +458,12 @@ export function createCollectorUi(): TabUi {
   const heldOrder = new Map<string, number | null>();
   /** Each lead's picture as last drawn: it stays until its new one is decoded. */
   const lastPx = new Map<string, Pixels>();
+  /** Mark as sent (written to by hand outside Hub): its dialog over the detail, the channel and Persons place picked. */
+  let markOpen = false;
+  let markVia = "tiktok";
+  let markPlace = "";
+  let markBusy = false;
+  let markErr = "";
   /** The partnership's popover (setting it by hand) is over the detail. */
   let partOpen = false;
   let partBusy = false;
@@ -582,8 +599,10 @@ export function createCollectorUi(): TabUi {
         shotDetail = false;
         // "1": the first lead; N: the Nth of the page's list (HUB_COLLECTOR_SHOT_PAGE)
         const n = Number(process.env.HUB_COLLECTOR_SHOT_DETAIL) || 1;
-        const first = n > 1 && view ? leadsOf(view, page, bus?.filter ?? "", historyRun).rows[n - 1] : view?.creators.find((c) => !c.restricted);
+        const first = (n > 1 || page !== "collector") && view ? leadsOf(view, page, bus?.filter ?? "", historyRun).rows[n - 1] : view?.creators.find((c) => !c.restricted);
         if (first) await showDetail(first.id);
+        // HUB_COLLECTOR_SHOT_MARK=1: its Mark as sent dialog open
+        if (first && process.env.HUB_COLLECTOR_SHOT_MARK === "1") (bus?.mark_show as (() => void) | undefined)?.();
         // HUB_COLLECTOR_SHOT_SENDS=S (only with the fake Persons, HUB_COLLECTOR_SEND=fake: nothing goes out): S s later
         // the detail's Send message opens, then (S s apart) the template HUB_COLLECTOR_SHOT_TEMPLATE is picked (when
         // set), Send.
@@ -720,6 +739,8 @@ export function createCollectorUi(): TabUi {
           approved: !!x.approved,
           // Sent: the channel and the day on the right, in the followers' place; Approved: the Persons list and the day
           followers: side ? side : x.subs !== null && x.subs !== undefined ? `${compactCount(x.subs)} followers` : "",
+          // Sent: the channel's mark before its line
+          side_mark: page === "sent" && side ? (x.sentVia ?? "") : "",
           ...contactLine(x.contacts ?? []),
           partner: x.partner ?? "",
           partner_tone: x.partnerTone ?? "",
@@ -731,6 +752,7 @@ export function createCollectorUi(): TabUi {
     if (b.rows !== rowModel) b.rows = rowModel;
     renderSend();
     renderDetail();
+    renderMark();
   }
 
   function renderHistory(v: CollectorView): void {
@@ -837,12 +859,40 @@ export function createCollectorUi(): TabUi {
     set("d_nocontact", !!d.nocontact);
     set("d_sent", !!d.sent);
     set("d_approved", !!d.approved);
+    set("d_can_mark", !!d.canMark);
+    set("d_marked", !!d.marked);
+    set("d_marked_note", d.marked ? d.contacted : "");
     set("d_review", underReview(d, page));
     const pos = queue.indexOf(d.id);
     set("d_position", pos >= 0 && queue.length > 1 ? `${pos + 1} of ${queue.length}` : "");
     set("d_has_prev", !!stepLead(queue, d.id, -1));
     set("d_has_next", !!stepLead(queue, d.id, 1));
     set("review_busy", reviewBusy);
+  }
+
+  /** Mark as sent's dialog: the five channels (who it'd be to on the one picked), the Persons place. */
+  function renderMark(): void {
+    const b = bus;
+    const d = detail;
+    set("mark_open", markOpen && detailOpen && !!d);
+    if (!b || !d || !markOpen) return;
+    const chans = d.markChannels ?? [];
+    const picked = chans.find((x) => x.via === markVia);
+    const chanSig = JSON.stringify([chans, markVia]);
+    if (sigs.m_channels !== chanSig) {
+      b.m_channels = new slint.ArrayModel(chans.map((x) => ({ kind: x.via, label: x.label, color: MARK_COLOR[x.via] ?? "#888888", on: x.via === markVia })));
+      sigs.m_channels = chanSig;
+    }
+    set("m_to", markToLine(picked?.label ?? "", markVia, picked?.to ?? ""));
+    const places = [...(d.markPlaces ?? []).map((x) => ({ value: x.value, label: x.label, store: x.section === "stores" })), { value: "", label: "Don't add to Persons", store: false }];
+    const placeSig = JSON.stringify([places, markPlace]);
+    if (sigs.m_places !== placeSig) {
+      b.m_places = new slint.ArrayModel(places.map((x) => ({ ...x, on: x.value === markPlace })));
+      sigs.m_places = placeSig;
+    }
+    set("m_place_label", places.find((x) => x.value === markPlace)?.label ?? "Neobux");
+    set("m_busy", markBusy);
+    set("m_error", markErr);
   }
 
   /** Takes a fresh detail; the Reach field keeps what the user typed unless it was the old value. */
@@ -869,6 +919,7 @@ export function createCollectorUi(): TabUi {
     detailOpen = false;
     editOpen = false;
     partOpen = false;
+    markOpen = false;
     queue = [];
     // a lead still being read for ← / → doesn't open the detail again
     stepping = "";
@@ -882,7 +933,7 @@ export function createCollectorUi(): TabUi {
    *  back to the list at its end (no toast: the move is the feedback, errors still toast). */
   const review = async (what: ReviewMove): Promise<void> => {
     const d = detail;
-    if (!d || !detailOpen || reviewBusy || editOpen || sendOpen || partOpen) return;
+    if (!d || !detailOpen || reviewBusy || editOpen || sendOpen || partOpen || markOpen) return;
     reviewBusy = true;
     render();
     try {
@@ -939,7 +990,7 @@ export function createCollectorUi(): TabUi {
    *  is over the detail, nor during a review move. */
   const step = (dir: number): void => {
     const d = detail;
-    if (!d || !detailOpen || editOpen || sendOpen || partOpen || reviewBusy) return;
+    if (!d || !detailOpen || editOpen || sendOpen || partOpen || markOpen || reviewBusy) return;
     const other = stepLead(queue, stepping || d.id, dir);
     if (other) void showDetail(other, false);
   };
@@ -1256,6 +1307,76 @@ export function createCollectorUi(): TabUi {
       void openCompose("", "", kind, kind && typed && !reachTextError(d, reachKind, typed) ? typed : "");
     });
     on("to_edited", () => renderSend());
+    // Mark as sent: written to by hand outside Hub (nothing is sent); on the Reach's channel, else TikTok; Persons › Neobux
+    on("mark_show", () => {
+      const d = detail;
+      if (!d || !d.canMark) return;
+      markVia = reachPicked && d.markChannels.some((x) => x.via === (reachKind === "email" ? "gmail" : reachKind)) ? (reachKind === "email" ? "gmail" : reachKind) : d.markVia;
+      markPlace = d.markPlace ?? "";
+      markErr = "";
+      markOpen = true;
+      render();
+    });
+    on("mark_close", () => {
+      if (markBusy) return;
+      markOpen = false;
+      render();
+    });
+    on("mark_pick", (via: string) => {
+      markVia = via;
+      markErr = "";
+      render();
+    });
+    on("mark_place", (v: string) => {
+      markPlace = v;
+      render();
+    });
+    on("mark_confirm", () => {
+      const d = detail;
+      if (!d || markBusy) return;
+      markBusy = true;
+      markErr = "";
+      render();
+      void call("POST", "v1/collector/sent", { id: d.id, via: markVia, ...(markPlace ? { place: markPlace } : {}) })
+        .then(async (r) => {
+          markOpen = false;
+          take(r as CollectorView);
+          const label = d.markChannels.find((x) => x.via === markVia)?.label ?? markVia;
+          const place = (d.markPlaces ?? []).find((x) => x.value === markPlace)?.label;
+          ctx?.toast(`Marked as sent (${label})${place ? `. They're in Persons › ${place}.` : "."}`);
+          if (!detailOpen || detail?.id !== d.id) return;
+          // as after a send: on to the lead that was after this one in its list, the list again at its end
+          const v = view;
+          const next = v ? leadAfterSend(queue, d.id, leadsOf(v, page, b.filter ?? "", historyRun).rows.map((x) => x.id)) : null;
+          if (next) void showDetail(next, false);
+          else if (next === "") closeDetail();
+          else void call("GET", `v1/collector/creator?id=${encodeURIComponent(d.id)}`).then((x) => takeDetail(x as DetailView, false), () => {});
+        })
+        .catch((e: unknown) => {
+          markErr = errText(e);
+        })
+        .finally(() => {
+          markBusy = false;
+          render();
+        });
+    });
+    // Unmark sent: a mark made by hand back to the list the lead was in (Persons keeps them)
+    on("mark_undo", () => {
+      const d = detail;
+      if (!d || !d.marked || markBusy) return;
+      markBusy = true;
+      void call("POST", "v1/collector/sent", { id: d.id, undo: true })
+        .then(async (r) => {
+          take(r as CollectorView);
+          const x = (await call("GET", `v1/collector/creator?id=${encodeURIComponent(d.id)}`)) as DetailView;
+          if (detail?.id === d.id) takeDetail(x, false);
+        })
+        .catch((e: unknown) => ctx?.toast(errText(e)))
+        .finally(() => {
+          markBusy = false;
+          render();
+        });
+    });
     on("edit_show", () => {
       const d = detail;
       if (!d) return;

@@ -20,6 +20,8 @@ export struct ClRow {
     contact: ClContact, has-contact: bool, more: [ClContact], more-n: int,
     /** "9.2M followers" (YouTube subscribers count as followers); "" unknown. */
     followers: string,
+    /** Sent: the channel its line is of ("gmail", "discord", "tiktok"…): its mark before it; "" none. */
+    side-mark: string,
     /** "Partner: Rox Store" ("found"), "Possible partner: …" ("possible"), "" none. */
     partner: string, partner-tone: string,
     /** The page's update: "queued", "updating", "updated", "failed" (and why), "" none. */
@@ -188,6 +190,19 @@ export global CollectorBus {
     /** In Sent: no No Contact button (a sent lead stays Sent). */
     in property <bool> d-sent;
     in property <bool> d-approved;
+    /** Mark as sent (written to by hand outside Hub) can be used: never written to, or only a failed try. */
+    in property <bool> d-can-mark;
+    /** In Sent by a mark made by hand: Unmark sent, and its line ("Marked as sent: TikTok on 3 Dec 2026 …"). */
+    in property <bool> d-marked;
+    in property <string> d-marked-note;
+    // Mark as sent's dialog: the channels (TikTok, Discord, Email, WhatsApp, Instagram), who it'd be to, the Persons place
+    in property <bool> mark-open;
+    in property <[ClReach]> m-channels;
+    in property <string> m-to;
+    in property <[ClPlace]> m-places;
+    in property <string> m-place-label;
+    in property <bool> m-busy;
+    in property <string> m-error;
     /** The lead is still under review (a run's leads, Available, No Contact, Restricted): the review bar shows. Not for Approved
      *  (nor Sent) leads. */
     in property <bool> d-review: true;
@@ -260,6 +275,13 @@ export global CollectorBus {
     callback reach-clear();
     /** The detail's Send message: the composer for this lead. */
     callback detail-send();
+    /** Mark as sent: its dialog, a channel, a Persons place ("" none), the mark; Unmark sent. */
+    callback mark-show();
+    callback mark-close();
+    callback mark-pick(string);
+    callback mark-place(string);
+    callback mark-confirm();
+    callback mark-undo();
     callback edit-show();
     callback edit-save();
     callback edit-close();
@@ -792,14 +814,25 @@ component LeadCard inherits Rectangle {
                 }
             }
         }
-        // Followers, on the right (hidden when unknown).
-        if root.r.followers != "": VerticalLayout {
-            alignment: center;
-            Text {
-                text: root.r.followers;
-                font-size: 12.5px;
-                color: Theme.gray-900;
-                horizontal-alignment: right;
+        // Followers, on the right (hidden when unknown); Sent's channel (with its mark) and day there.
+        if root.r.followers != "": HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            if root.r.side-mark != "": VerticalLayout {
+                alignment: center;
+                BrandMark {
+                    kind: root.r.side-mark == "email" ? "gmail" : root.r.side-mark;
+                    size: 12px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.r.followers;
+                    font-size: 12.5px;
+                    color: Theme.gray-900;
+                    horizontal-alignment: right;
+                }
             }
         }
     }
@@ -2020,7 +2053,7 @@ component DetailDialog inherits Rectangle {
         font-size: 12.5px;
     }
     // Edit, Send message or the partnership's popover closed over the detail: the keys come back to the review bar.
-    property <bool> covered: CollectorBus.edit-open || CollectorBus.send-open || CollectorBus.part-open;
+    property <bool> covered: CollectorBus.edit-open || CollectorBus.send-open || CollectorBus.part-open || CollectorBus.mark-open;
     changed covered => {
         if !self.covered {
             keys.focus();
@@ -2036,7 +2069,9 @@ component DetailDialog inherits Rectangle {
         }
         key-pressed(e) => {
             if e.text == Key.Escape {
-                if CollectorBus.part-open {
+                if CollectorBus.mark-open {
+                    CollectorBus.mark-close();
+                } else if CollectorBus.part-open {
                     CollectorBus.part-close();
                 } else if root.bio-open {
                     root.bio-open = false;
@@ -2048,7 +2083,7 @@ component DetailDialog inherits Rectangle {
                 return accept;
             }
             // Only while no text field has the focus (the scope itself has it), and never with a modifier.
-            if !self.has-focus || CollectorBus.part-open || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+            if !self.has-focus || CollectorBus.part-open || CollectorBus.mark-open || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
                 return reject;
             }
             // ← and →: the previous and next lead, in every list (under review or not).
@@ -2521,6 +2556,34 @@ component DetailDialog inherits Rectangle {
                                 CollectorBus.detail-send();
                             }
                         }
+                        // Written to by hand outside Hub (TikTok's DMs, Discord…): into Sent, nothing sent
+                        if CollectorBus.d-can-mark: Btn {
+                            text: "Mark as sent";
+                            icon: Icons.check;
+                            size: sm;
+                            variant: outline;
+                            tip: "You wrote to them outside Hub: move them to Sent (nothing is sent)";
+                            clicked => {
+                                CollectorBus.mark-show();
+                            }
+                        }
+                        if CollectorBus.d-marked: Btn {
+                            text: "Unmark sent";
+                            icon: Icons.rotate-cw;
+                            size: sm;
+                            variant: ghost-muted;
+                            enabled: !CollectorBus.m-busy;
+                            tip: "Not sent after all: back to the list they were in";
+                            clicked => {
+                                CollectorBus.mark-undo();
+                            }
+                        }
+                    }
+                    if CollectorBus.d-marked-note != "": Text {
+                        text: CollectorBus.d-marked-note;
+                        font-size: 11.5px;
+                        color: Theme.subtle;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -2824,6 +2887,173 @@ component EditDialog inherits DialogFrame {
     }
 }
 
+/** One of Mark as sent's channels: the brand's mark and name, on its tint when picked (the Reach squares' style). */
+component MarkOption inherits Rectangle {
+    in property <ClReach> k;
+    callback clicked();
+    height: 34px;
+    border-radius: Ds.radius-md;
+    background: root.k.on ? root.k.color.with-alpha(0.13) : ta.has-hover ? Theme.fg.with-alpha(0.08) : Theme.fg.with-alpha(0.04);
+    border-width: root.k.on ? 1px : 0px;
+    border-color: Theme.fg.with-alpha(0.4);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            BrandMark {
+                kind: root.k.kind;
+                size: 14px;
+                mono: !root.k.on && !ta.has-hover;
+                ink: Theme.fg.with-alpha(0.55);
+            }
+        }
+        Text {
+            text: root.k.label;
+            font-size: 13px;
+            font-weight: root.k.on ? 500 : 400;
+            color: root.k.on ? Theme.fg : Theme.fg.with-alpha(0.7);
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/** Mark as sent: the user wrote to the lead by hand outside Hub. Which channel (the Reach's picked, else TikTok), who it
+ *  went to, and the Persons place they join (Neobux first; the composer's place pill and menu). Nothing is sent. */
+component MarkDialog inherits DialogFrame {
+    title: "Mark as sent";
+    text: "You wrote to " + CollectorBus.d-name + " outside Hub. Nothing is sent: they move to Sent.";
+    box-w: 448px;
+    property <bool> place-open;
+    dismiss => {
+        CollectorBus.mark-close();
+    }
+    VerticalLayout {
+        spacing: 8px;
+        FieldLabel {
+            text: "Channel";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for k in CollectorBus.m-channels: MarkOption {
+                horizontal-stretch: 1;
+                k: k;
+                clicked => {
+                    CollectorBus.mark-pick(k.kind);
+                }
+            }
+        }
+        Text {
+            text: CollectorBus.m-to;
+            font-size: 12.5px;
+            color: Theme.subtle;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        height: 30px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Add to Persons ›";
+                font-size: 13px;
+                color: Theme.subtle;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: 30px;
+                width: mpl.preferred-width;
+                border-radius: 15px;
+                background: root.place-open || mpta.has-hover ? Theme.gray-300 : Theme.gray-200;
+                mpl := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 9px;
+                    spacing: 7px;
+                    Glyph {
+                        icon: Icons.users;
+                        size: 13px;
+                        color: Theme.fg.with-alpha(0.75);
+                    }
+                    Text {
+                        text: CollectorBus.m-place-label;
+                        font-size: 13px;
+                        font-weight: 500;
+                        color: Theme.fg;
+                        vertical-alignment: center;
+                    }
+                    Glyph {
+                        icon: Icons.down;
+                        size: 12px;
+                        color: Theme.fg.with-alpha(0.6);
+                    }
+                }
+                mpta := TipArea {
+                    tip: root.place-open ? "" : "Where they go in Persons (made, or joined, as Approve does)";
+                    clicked => {
+                        root.place-open = !root.place-open;
+                    }
+                }
+            }
+        }
+        // its menu opens upward, over the channels
+        if root.place-open: PopoverFrame {
+            x: 120px;
+            y: -self.height - 4px;
+            width: 260px;
+            height: mpmenu.preferred-height;
+            mpmenu := VerticalLayout {
+                padding: 4px;
+                spacing: 1px;
+                MenuLabel {
+                    text: "Add them to";
+                }
+                for p in CollectorBus.m-places: MenuItem {
+                    label: p.label;
+                    checked: p.on;
+                    icon: p.value == "" ? Icons.x : p.store ? Icons.tag : Icons.users;
+                    clicked => {
+                        root.place-open = false;
+                        CollectorBus.mark-place(p.value);
+                    }
+                }
+            }
+        }
+    }
+    if CollectorBus.m-error != "": Text {
+        text: CollectorBus.m-error;
+        font-size: Ds.t-sm;
+        color: Theme.red-900;
+        wrap: word-wrap;
+    }
+    DialogActions {
+        Btn {
+            text: "Cancel";
+            variant: outline;
+            clicked => {
+                CollectorBus.mark-close();
+            }
+        }
+        Btn {
+            text: CollectorBus.m-busy ? "Marking…" : "Mark as sent";
+            icon: Icons.check;
+            variant: primary;
+            enabled: !CollectorBus.m-busy;
+            clicked => {
+                CollectorBus.mark-confirm();
+            }
+        }
+    }
+}
+
 /** One scrolling column (a fresh one per view), at the view's kept scroll (CollectorBus.y-…). */
 component Column inherits Rectangle {
     in property <length> col-w;
@@ -3061,6 +3291,10 @@ export component CollectorPage {
         height: root.height;
     }
     if CollectorBus.send-open: SendDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if CollectorBus.mark-open: MarkDialog {
         width: root.width;
         height: root.height;
     }

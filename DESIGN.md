@@ -102,7 +102,8 @@ Per tab:
   Import); page = the screen's column (PageHead, Cards, Chips); the goal form, plans, wake times and import are
   DialogFrames.
 - **Collector**: sidebar = the six views as glyph rows (Collector with "running" while a run goes, Available,
-  Approved, Sent (send glyph; its cards show "Email · 27 Nov 2026" in the followers' place, Sort reads "Newest sent")
+  Approved, Sent (send glyph; its cards show the channel's 12px BrandMark and "Email · 27 Nov 2026" / "TikTok · …" in the
+  followers' place, Sort reads "Newest sent")
   and Restricted with their counts, History; the lists' bar: the filter SearchField full width, then 34px framed Sort
   and platform menu buttons, MenuItems and PlatRows with the tick on the left, brand mark, count); page = PageBar ("Collector / Collect leads", "Collector / Available  6 leads" with
   Update (Stop while it goes; also on Approved, Sent and Restricted) and Copy JSONL on the right; an update's 32px line
@@ -129,7 +130,10 @@ Per tab:
   "Approve to: …" trigger and its menu above it, Open channel / Edit) the review bar: three equal 56px cells with
   hairlines, Reject (red-900) / Skip (fg 60%) / Approve (green-900), icon + 15px/500 label + 16px outlined key caps,
   the cell tinted 8% on hover; keys R S A N and ↓ (Skip) only while no field has the focus; ← → (16px outlined caps
-  either side of the header's "3 of 12", clickable) go to the previous / next lead in every list, also outside review. Send message (the Reach section's one button) is a DialogFrame (760): templates on the left; on the right
+  either side of the header's "3 of 12", clickable) go to the previous / next lead in every list, also outside review. Beside Send message an outline sm "Mark as sent" (Unmark sent, ghost-muted, with a 11.5px subtle line under, on a lead marked
+  by hand) opens a DialogFrame (448): Channel as five 34px options on the Reach squares' style (BrandMark 14 + 13px name, the
+  brand's 13% tint and a hairline when picked), a 12.5px "To …" line, the composer's "Add to Persons ›" pill and menu, Cancel /
+  Mark as sent; the phone: a card over the screen (CARD, radius 18) with the composer's list rows and the same pill row. Send message (the Reach section's one button) is a DialogFrame (760): templates on the left; on the right
   Persons' composer frame (radius 12, hairline): a 48px To row (the destination pill, brand mark + name + chevron, whose
   PopoverFrame lists Email / WhatsApp / Discord / Instagram as 46px rows: tinted brand mark, who they are there, the
   account or why not in amber, a tick on the one picked; then the address Input), a hairline, Subject (email), a

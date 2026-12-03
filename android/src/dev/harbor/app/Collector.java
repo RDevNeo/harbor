@@ -289,6 +289,16 @@ public class Collector extends Base {
     }
 
 
+    /** A lead was marked as sent from its detail (CollectorCreator.Detail): as after a send, on to the lead that was
+     *  after it in its list, back to the list at its end; a detail not opened from a list stays, read again. */
+    void marked(String id, List<String> queue, CollectorCreator.Detail d) {
+        if (isDestroyed() || !isTop(d)) return;
+        String o = LeadNav.afterSend(queue, id, rowIds());
+        if (o == null) d.shown();
+        else if (o.isEmpty()) pop();
+        else replace(new CollectorCreator.Detail(this, o, nameOf(o), queue));
+    }
+
     private void hideKeyboard() {
         View f = getCurrentFocus();
         if (f != null) ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(f.getWindowToken(), 0);
@@ -1620,6 +1630,14 @@ public class Collector extends Base {
             email.setVisibility(sentLine || apprLine ? View.VISIBLE : View.GONE);
             if (sentLine) email.setText(r.optBoolean("sentFailed") ? sl : "Sent · " + sl);
             else if (apprLine) email.setText(ato.isEmpty() ? al : "Approved · " + al);
+            // Sent: the channel's mark before its line (TikTok's, Discord's, Gmail's…)
+            String via = sentLine ? r.optString("sentVia", "") : "";
+            if (!via.isEmpty() && BrandMark.has(via)) {
+                BrandMark m = new BrandMark(via, 0);
+                m.setBounds(0, 0, Ui.dp(13), Ui.dp(13));
+                email.setCompoundDrawables(m, null, null, null);
+                email.setCompoundDrawablePadding(Ui.dp(6));
+            } else email.setCompoundDrawables(null, null, null, null);
             String pn = r.optString("partner", "");
             boolean found = "found".equals(r.optString("partnerTone"));
             partner.setVisibility(pn.isEmpty() ? View.GONE : View.VISIBLE);

@@ -289,7 +289,7 @@ final class CollectorCreator {
 
         /** A list over the screen (the destination, the place, the template): rows of a mark, a title and a line under
          *  it, the picked one ticked; a tap picks and closes it. */
-        private void sheet(String title, java.util.List<View> rows, java.util.List<Runnable> picks) {
+        static void sheet(Context a, String title, java.util.List<View> rows, java.util.List<Runnable> picks) {
             android.app.Dialog dlg = new android.app.Dialog(a);
             dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
             LinearLayout box = Ui.col(a);
@@ -318,7 +318,7 @@ final class CollectorCreator {
         }
 
         /** One row of a list: its mark, the title (and what's beside it), the line under it, a tick when picked. */
-        private LinearLayout sheetRow(View mark, String title, String beside, String under, int underColor, boolean on, boolean dim) {
+        static LinearLayout sheetRow(Context a, View mark, String title, String beside, String under, int underColor, boolean on, boolean dim) {
             LinearLayout r = Ui.row(a);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setMinimumHeight(Ui.dp(56));
@@ -360,10 +360,10 @@ final class CollectorCreator {
                 String k = ch.optString("kind");
                 String acc = ch.optString("account", "");
                 String under = ok ? ch.optString("conn") + (!acc.isEmpty() && !"null".equals(acc) ? " · " + acc : "") + (ch.optString("to").isEmpty() ? " · none yet: type it in To" : "") : ch.optString("why");
-                rows.add(sheetRow(brand(a, k, 16, ok ? brandColor(k) : Ui.G600, !ok), kindLabel(ch.optString("kind")), ch.optString("to"), under, ok ? Ui.G600 : Ui.AMBER, on, !ok));
+                rows.add(sheetRow(a, brand(a, k, 16, ok ? brandColor(k) : Ui.G600, !ok), kindLabel(ch.optString("kind")), ch.optString("to"), under, ok ? Ui.G600 : Ui.AMBER, on, !ok));
                 picks.add(on ? null : () -> load(template(), cid, true, true, ""));
             }
-            sheet("Send through Persons › " + placeLabel(), rows, picks);
+            sheet(a, "Send through Persons › " + placeLabel(), rows, picks);
         }
 
         private void pickPlace() {
@@ -377,7 +377,7 @@ final class CollectorCreator {
                 final String pv = p.optString("value");
                 boolean on = pv.equals(place());
                 boolean store = "stores".equals(p.optString("section"));
-                rows.add(sheetRow(Ui.icon(a, store ? Ui.I_TAG : Ui.I_USERS, 15, Ui.G900), p.optString("label"), "", store ? "A store (Stores' connections)" : "", Ui.G600, on, false));
+                rows.add(sheetRow(a, Ui.icon(a, store ? Ui.I_TAG : Ui.I_USERS, 15, Ui.G900), p.optString("label"), "", store ? "A store (Stores' connections)" : "", Ui.G600, on, false));
                 picks.add(on ? null : () -> {
                     // the same kind of channel there when it has one, and what's written stays
                     switchKind = sendKind();
@@ -385,7 +385,7 @@ final class CollectorCreator {
                     load(template(), "", true, true, pv);
                 });
             }
-            sheet("Add them to", rows, picks);
+            sheet(a, "Add them to", rows, picks);
         }
 
         private void pickTemplate() {
@@ -398,10 +398,10 @@ final class CollectorCreator {
                 if (t == null) continue;
                 final String tid = t.optString("id");
                 boolean on = tid.equals(template());
-                rows.add(sheetRow(null, t.optString("name"), "", t.optString("description"), Ui.G600, on, false));
+                rows.add(sheetRow(a, null, t.optString("name"), "", t.optString("description"), Ui.G600, on, false));
                 picks.add(on ? null : () -> load(tid, channel(), false, true, "", true));
             }
-            sheet("Template", rows, picks);
+            sheet(a, "Template", rows, picks);
         }
 
         /** Checks what's typed (to whom, the subject, the message) and sends right away: no confirmation, the toast after says how it went. */
@@ -1077,6 +1077,138 @@ final class CollectorCreator {
             // Send message, the same whichever kind is picked: the composer with that channel picked in To
             btns.addView(Ui.rowButton(a, "Send message", true, v -> a.push(new Compose(a, id, d.optString("name"), reachPicked ? kind : "", reachPicked && field != null ? field.getText().toString() : ""))), Ui.wrap());
             c.addView(btns, Ui.margins(Ui.fill(), 0, 8, 0, 0));
+            // Written to by hand outside Hub (TikTok's DMs, Discord…): Mark as sent (nothing is sent); a mark: Unmark sent
+            boolean canMark = d.optBoolean("canMark"), marked = d.optBoolean("marked");
+            if (canMark || marked) {
+                LinearLayout mk = Ui.row(a);
+                mk.setGravity(Gravity.CENTER_VERTICAL);
+                if (marked) {
+                    TextView note = Ui.text(a, d.optString("contacted"), 12.5f, Ui.G700);
+                    mk.addView(note, Ui.weight());
+                    mk.addView(Ui.rowButton(a, "Unmark sent", false, v -> unmark()), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+                } else {
+                    mk.addView(new View(a), Ui.spacer());
+                    TextView b = Ui.rowButton(a, "Mark as sent", false, v -> markSent());
+                    b.setBackground(Ui.press(0, Ui.LINE, 18));
+                    mk.addView(b, Ui.wrap());
+                }
+                c.addView(mk, Ui.margins(Ui.fill(), 0, 8, 0, 0));
+            }
+        }
+
+        /** Mark as sent (the PC's dialog): they were written to by hand outside Hub, so they go to Sent; nothing is sent.
+         *  The channel (the Reach kind tapped here, else the engine's pick: the Reach's, else TikTok) with who it'll say
+         *  it went to, the Persons place they join (Neobux first; or none), then Cancel / Mark as sent. */
+        private String markVia = "tiktok", markPlace = "";
+
+        private void markSent() {
+            if (d == null || busy) return;
+            JSONArray chans = d.optJSONArray("markChannels");
+            if (chans == null || chans.length() == 0) return;
+            String tapped = "email".equals(kind) ? "gmail" : kind;
+            markVia = reachPicked ? tapped : d.optString("markVia", "tiktok");
+            markPlace = d.optString("markPlace", "");
+            android.app.Dialog dlg = new android.app.Dialog(a);
+            dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            LinearLayout box = Ui.col(a);
+            box.setBackground(Ui.round(Ui.CARD, Ui.LINE, 18));
+            box.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(10));
+            final Runnable[] fill = new Runnable[1];
+            fill[0] = () -> {
+                box.removeAllViews();
+                TextView t = Ds.caps(a, "Mark as sent", false);
+                t.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(2));
+                box.addView(t, Ui.fill());
+                TextView why = Ui.text(a, "You wrote to " + d.optString("name", title) + " outside Hub. Nothing is sent: they move to Sent.", 13.5f, Ui.G700);
+                why.setPadding(Ui.dp(12), Ui.dp(4), Ui.dp(12), Ui.dp(8));
+                box.addView(why, Ui.fill());
+                for (int i = 0; i < chans.length(); i++) {
+                    JSONObject ch = chans.optJSONObject(i);
+                    if (ch == null) continue;
+                    final String via = ch.optString("via");
+                    String to = ch.optString("to");
+                    boolean on = via.equals(markVia);
+                    LinearLayout r = Compose.sheetRow(a, brand(a, via, 16, brandColor(via)), ch.optString("label"), "", to.isEmpty() ? "None known: marked all the same" : "To " + to, Ui.G600, on, false);
+                    r.setOnClickListener(v -> { markVia = via; fill[0].run(); });
+                    box.addView(r, Ui.fill());
+                }
+                String pl = markPlace.isEmpty() ? "Don't add to Persons" : placeLabel(markPlace);
+                LinearLayout pr = Compose.sheetRow(a, Ui.icon(a, Ui.I_USERS, 15, Ui.G900), "Add to Persons › " + pl, "", "Where they go in Persons (made or joined, as Approve does)", Ui.G600, false, false);
+                pr.setOnClickListener(v -> pickMarkPlace(fill[0]));
+                box.addView(pr, Ui.margins(Ui.fill(), 0, 6, 0, 0));
+                LinearLayout foot = Ui.row(a);
+                foot.setGravity(Gravity.CENTER_VERTICAL);
+                foot.setPadding(Ui.dp(8), Ui.dp(10), Ui.dp(8), 0);
+                foot.addView(new View(a), Ui.spacer());
+                TextView cancel = Ui.rowButton(a, "Cancel", false, v -> dlg.dismiss());
+                cancel.setBackground(Ui.press(0, Ui.LINE, 18));
+                foot.addView(cancel, Ui.wrap());
+                foot.addView(Ui.rowButton(a, "Mark as sent", true, v -> {
+                    dlg.dismiss();
+                    mark();
+                }), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+                box.addView(foot, Ui.fill());
+            };
+            fill[0].run();
+            ScrollView sv = new ScrollView(a);
+            sv.addView(box);
+            dlg.setContentView(sv);
+            android.view.Window w = dlg.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                w.setLayout(a.getResources().getDisplayMetrics().widthPixels - Ui.dp(32), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setDimAmount(0.6f);
+            }
+            dlg.setCanceledOnTouchOutside(true);
+            dlg.show();
+        }
+
+        /** A Persons place's name ("" when Persons doesn't have it). */
+        private String placeLabel(String value) {
+            JSONArray ps = d == null ? null : d.optJSONArray("markPlaces");
+            for (int i = 0; ps != null && i < ps.length(); i++) {
+                JSONObject p = ps.optJSONObject(i);
+                if (p != null && value.equals(p.optString("value"))) return p.optString("label");
+            }
+            return "";
+        }
+
+        private void pickMarkPlace(Runnable then) {
+            JSONArray ps = d.optJSONArray("markPlaces");
+            java.util.List<View> rows = new java.util.ArrayList<>();
+            java.util.List<Runnable> picks = new java.util.ArrayList<>();
+            for (int i = 0; ps != null && i <= ps.length(); i++) {
+                JSONObject p = i < ps.length() ? ps.optJSONObject(i) : null;
+                if (i < ps.length() && p == null) continue;
+                final String v = p == null ? "" : p.optString("value");
+                boolean store = p != null && "stores".equals(p.optString("section"));
+                rows.add(Compose.sheetRow(a, Ui.icon(a, p == null ? Ui.I_X : store ? Ui.I_TAG : Ui.I_USERS, 15, Ui.G900), p == null ? "Don't add to Persons" : p.optString("label"), "", "", Ui.G600, v.equals(markPlace), false));
+                picks.add(() -> { markPlace = v; then.run(); });
+            }
+            Compose.sheet(a, "Add them to", rows, picks);
+        }
+
+        private void mark() {
+            if (busy) return;
+            busy = true;
+            final String via = markVia, place = markPlace;
+            String label = via;
+            JSONArray chans = d.optJSONArray("markChannels");
+            for (int i = 0; chans != null && i < chans.length(); i++) if (via.equals(chans.optJSONObject(i).optString("via"))) label = chans.optJSONObject(i).optString("label");
+            final String said = "Marked as sent (" + label + ")" + (place.isEmpty() ? "." : ". They're in Persons › " + placeLabel(place) + ".");
+            a.post("sent", () -> {
+                busy = false;
+                Ui.toast(a, said);
+                a.marked(id, queue, this);
+            }, "id", id, "via", via, "place", place);
+            Ui.main.postDelayed(() -> busy = false, 4000);
+        }
+
+        private void unmark() {
+            if (busy) return;
+            busy = true;
+            a.post("sent", () -> { busy = false; load(false); }, "id", id, "undo", true);
+            Ui.main.postDelayed(() -> busy = false, 4000);
         }
 
         /** Links from the profile (and typed ones): the brand's mark, the title and the address; a tap opens it, a long

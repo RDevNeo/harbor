@@ -5,7 +5,7 @@
 # both while a hub with made-up data starts (ts/rig/phonehub.ts); then plays the steps given and
 # leaves the PNGs in ~/out/shots, packed as ~/out/shots.tgz.
 #
-# Steps, one argument each: screen:<chats|chat|chat:lead|chat:files|chat:composer|chat:<gid>|settings|new|palette|collector|collector-available|collector-restricted|collector-history|collector-history-run|collector-send|collector-detail|persons|persons:ana|persons:files|routine|home>,
+# Steps, one argument each: screen:<chats|chat|chat:lead|chat:files|chat:composer|chat:<gid>|settings|new|palette|collector|collector-available|collector-restricted|collector-history|collector-history-run|collector-send|collector-detail|collector-detail:<id>[@Their_name]|collector-sent|persons|persons:ana|persons:files|routine|home>,
 # tap:<x>,<y>, press:<x>,<y> (long), swipe:<x1>,<y1>,<x2>,<y2>, text:<words>, key:<BACK|ENTER|…>,
 # broadcast:<action> (to the app; a test build's Rig hooks), wait:<seconds>, front:now (prints the
 # activity in front), cold:now (Harbor's process restarted by its service Listen alone, the test caller in front), view:/via-plain:/via-shared:<chat>[~<base64 query>] (a chat link; via-*: opened by
@@ -256,6 +256,9 @@ open() {
     collector-history-run) a+=("$pkg/$cls.Collector" --es page history --es run first) ;;
     collector-send) a+=("$pkg/$cls.Collector" --es creator youtube:UCrig0001lia --es name "'Lia Looks'" --ez send true) ;;
     collector-detail) a+=("$pkg/$cls.Collector" --es creator youtube:UCrig0001lia --es name "'Lia Looks'" --ez detail true) ;;
+    collector-detail:*) local l="${what#collector-detail:}" n=Lead; [[ $l == *@* ]] && { n="${l#*@}"; n="${n//_/ }"; l="${l%%@*}"; }
+      a+=("$pkg/$cls.Collector" --es creator "$l" --es name "'$n'" --ez detail true) ;;
+    collector-sent) a+=("$pkg/$cls.Collector" --es page sent) ;;
     persons) a+=("$pkg/$cls.Persons") ;;
     persons:files) a+=("$pkg/$cls.Persons" --es person p2 --es section stores) ;;
     persons:ana) a+=("$pkg/$cls.Persons" --es person p1 --es section stores) ;;
