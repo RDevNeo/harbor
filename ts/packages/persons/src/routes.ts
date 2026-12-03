@@ -8,7 +8,8 @@ import { paths } from "@harbor/os";
 import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
-import { attachmentKind } from "./model/conversation.ts";
+import { attachmentKind, stickerText } from "./model/conversation.ts";
+import { stickersOf, stickerUrl } from "./conn/discord-core.ts";
 import { deleteMode } from "./model/deleteMsg.ts";
 import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
@@ -737,7 +738,14 @@ export class PersonsRoutes {
 
   private msgJson(m: Message, ch: ChatRef<ConnView>, mine: Map<string, Message>, choices: ChatRef<ConnView>[]): Json {
     const conn = ch.conn;
-    const files: Record<string, Json>[] = (m.attachments ?? []).map((a, i) => {
+    // Discord's stickers: drawn as stickers (old copies kept them as a picture file or "[Sticker: name]")
+    const st = conn.kind === "discord" ? stickersOf(m) : { stickers: [], attachments: m.attachments ?? [], content: m.content };
+    const stickers = st.stickers.map((x) => {
+      const u = stickerUrl(x);
+      const name = `${x.name}.${x.format === 4 ? "gif" : "png"}`;
+      return { name: x.name, url: u ? `/v1/persons/file?account=${encodeURIComponent(conn.id)}&url=${encodeURIComponent(u)}&name=${encodeURIComponent(name)}` : "" };
+    });
+    const files: Record<string, Json>[] = st.attachments.map((a, i) => {
       const kind = attachmentKind(a, m.voice);
       const key = audioKey(conn.id, m.id, i);
       const meta = kind === "audio" ? this.extra.audio?.meta(key) : undefined;
@@ -793,12 +801,15 @@ export class PersonsRoutes {
         gif: f.gif,
       });
     }
-    const shown = richText(m.content, m.mentions);
+    // the phone (PersonsChat.java) draws stickers as the pictures they were, and a Lottie one as its name
+    for (const x of stickers) if (x.url) files.push({ name: x.name, url: x.url, raw: x.url, type: null, size: null, width: 160, height: 160, kind: "image", image: true, video: false, duration: null, sticker: true });
+    const lottieOnly = !st.content.trim() && stickers.length > 0 && stickers.every((x) => !x.url);
+    const shown = richText(lottieOnly ? stickerText({ content: "", stickers: st.stickers }) : st.content, m.mentions);
     return {
       id: m.id,
       fromMe: m.fromMe,
       // names, not tokens (custom emoji stay: the bubble draws them); `marks`: where the mentions are in it
-      text: conn.kind === "discord" || m.mentions ? shown.text : m.content,
+      text: conn.kind === "discord" || m.mentions ? shown.text : st.content,
       marks: conn.kind === "discord" || m.mentions ? json(shown.marks) : [],
       // Discord's markdown as drawn (model/discordmd.ts); none when it has none
       ...(conn.kind === "discord" ? mdJson(shown.text, shown.marks) : {}),
@@ -815,8 +826,10 @@ export class PersonsRoutes {
       voice: !!m.voice,
       embed: !!m.embed,
       forwarded: !!m.forwarded,
-      reply: r ? { id: r.id, text: quoted ? messageText(quoted) : r.content !== undefined ? plainText(r) : (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
+      reply: r ? { id: r.id, text: quoted ? messageText(quoted) || stickerText(quoted) : r.sticker && !r.content ? `Sticker: ${r.sticker}` : r.content !== undefined ? plainText(r) : (r.attachments ? "📎 Attachment" : r.deleted ? "Deleted message" : ""), fromMe: quoted?.fromMe ?? !!r.fromMe } : null,
       files,
+      stickers,
+      ...(lottieOnly ? { stickerText: true } : {}),
       channel: this.channelJson(ch, choices),
       // the message menu's Delete: "everyone", "me" (WhatsApp's Delete for me) or null (model/deleteMsg.ts)
       del: deleteMode({ kind: conn.kind, fromMe: m.fromMe, at: m.timestamp, connected: conn.connected }),

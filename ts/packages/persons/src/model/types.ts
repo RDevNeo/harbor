@@ -155,8 +155,17 @@ export interface Attachment {
   waveform?: string;
 }
 
+/** A Discord sticker on a message (format: 1 PNG, 2 APNG, 3 Lottie, 4 GIF). */
+export interface Sticker {
+  id: string;
+  name: string;
+  format: number;
+}
+
 export interface ReplyRef {
   id: string;
+  /** The quoted message was a sticker: its name. */
+  sticker?: string;
   authorId?: string;
   fromMe?: boolean;
   content?: string;
@@ -219,6 +228,8 @@ export interface Message {
   timestamp: string;
   edited?: boolean;
   attachments?: Attachment[];
+  /** Discord stickers (drawn as pictures, not files; previews say "Sticker: <name>"). */
+  stickers?: Sticker[];
   embed?: boolean;
   embeds?: Embed[];
   /** Discord: its embeds were removed by someone (no preview of its links either). */

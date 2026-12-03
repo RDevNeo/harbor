@@ -24,8 +24,17 @@ export function mergeMessages(conv: Conversation | undefined, msgs: Message[], c
 
 export const lastMessage = (conv: Conversation | undefined): Message | null => conv?.messages.at(-1) ?? null
 
+/** "Sticker: Wave" for a message's stickers (also an old copy's text "[Sticker: Wave]"), else "". */
+export function stickerText(m: Pick<Message, 'content' | 'stickers'>): string {
+  if (m.stickers?.length) return `Sticker: ${m.stickers.map((s) => s.name || 'sticker').join(', ')}`
+  const old = /^\[Sticker: (.*)\]$/.exec(m.content.trim())
+  return old ? `Sticker: ${old[1] || 'sticker'}` : ''
+}
+
 /** Text for a list preview: the content, or what it carries. */
 export function preview(m: Message): string {
+  const st = stickerText(m)
+  if (st && (!m.stickers?.length || !m.content.trim())) return st
   const text = m.content.trim() ? messageText(m) : ''
   if (text) return text
   if (m.voice) return '🎤 Voice message'

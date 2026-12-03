@@ -1056,6 +1056,13 @@ class PersonsTab {
       return { image: px ?? NO_PX, x: t.x, y: t.y, w: t.w, h: t.h, video: false, dur: "", loading: false, at: t.at ?? i, tip: "" };
     });
     const files = r.files.map((f) => this.cards.card(this.cardFile(f), this.fromEngine));
+    // stickers: the picture (asked for once; a chip with the name when there's none or it couldn't be had)
+    const stickers = r.stickers.map((st) => {
+      const drawn = st.url !== "" && !this.gone.has(st.url);
+      const path = drawn ? this.embedPath(st.url) : null;
+      const px = path ? this.pics.get(path, 320) : null;
+      return { image: px ?? NO_PX, has_image: drawn, name: st.name };
+    });
     // a Discord message's markdown: drawn without its marks (the engine's discordmd.ts), the styles over that
     const md = (r.kind === "msg" || r.kind === "out") && !r.toAi ? r.md : null;
     const shown = md?.text ?? r.text;
@@ -1082,6 +1089,9 @@ class PersonsTab {
       img_h: r.imgH,
       files,
       has_files: files.length > 0,
+      stickers,
+      // only stickers: no bubble behind them
+      sticker_only: stickers.length > 0 && !em.text && !images.length && !files.length && !r.cards.length && !r.audio,
       first: r.first,
       failed: r.failed,
       sending: r.sending,
@@ -2907,13 +2917,13 @@ class PersonsTab {
     const run: Record<string, () => void> = {
       reply: () => {
         this.setTo(false);
-        this.replyTo = { id: m.id, name: who, text: plainEmoji(m.text).slice(0, 160) || (m.files.length ? "📎 attachment" : "") };
+        this.replyTo = { id: m.id, name: who, text: plainEmoji(m.text).slice(0, 160) || (m.stickers?.length ? `Sticker: ${m.stickers[0]!.name}` : m.files.length ? "📎 attachment" : "") };
         this.focusField();
         this.render();
       },
       forward: () => {
         // Person Hub's Forward to AI: the AI composer, with this message quoted, ready for a question
-        this.forwarded = { id: m.id, name: who, text: plainEmoji(m.text).slice(0, 160) || (m.files[0] ? (m.voice ? "Voice message" : m.files[0].image ? "Photo" : m.files[0].name) : "Message") };
+        this.forwarded = { id: m.id, name: who, text: plainEmoji(m.text).slice(0, 160) || (m.stickers?.length ? `Sticker: ${m.stickers[0]!.name}` : m.files[0] ? (m.voice ? "Voice message" : m.files[0].image ? "Photo" : m.files[0].name) : "Message") };
         this.setTo(true);
         this.focusField();
         this.render();

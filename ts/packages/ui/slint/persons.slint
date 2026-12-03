@@ -87,6 +87,10 @@ export struct PEmojiCat { icon: string, label: string }
 export struct PEmojiCell { e: string, name: string }
 export struct PEmojiRow { cells: [PEmojiCell] }
 
+// A Discord sticker in a message: its picture, or (`has-image` false: a Lottie one, or it couldn't be had) a chip with
+// its name.
+export struct PSticker { image: image, has-image: bool, name: string }
+
 export struct PMsg {
     kind: string, // msg | day | unread | subject | ai | out
     id: string,
@@ -107,6 +111,9 @@ export struct PMsg {
     img-h: length,
     files: [FileCardData],
     has-files: bool,
+    // Discord stickers (160px, drawn without the bubble when the message is nothing else: `sticker-only`)
+    stickers: [PSticker],
+    sticker-only: bool,
     first: bool,
     failed: bool,
     sending: bool,
@@ -1601,14 +1608,15 @@ component Bubble {
     property <bool> thread: ai || m.to-ai;
     property <bool> copied;
     property <color> ai-ink: Theme.dark ? #b9a6ff : #6d4ad6;
-    property <color> bg: ai ? (Theme.dark ? #1d1830 : #f3effe) : m.to-ai ? (Theme.dark ? #241d3b : #ebe4fd) : m.mine ? (Theme.dark ? #1f2a44 : #e6f0ff) : Theme.gray-100;
-    property <length> pad-x: thread ? Ds.sp6 : 12px;
+    property <color> bg: m.sticker-only && !m.failed ? transparent : ai ? (Theme.dark ? #1d1830 : #f3effe) : m.to-ai ? (Theme.dark ? #241d3b : #ebe4fd) : m.mine ? (Theme.dark ? #1f2a44 : #e6f0ff) : Theme.gray-100;
+    property <length> pad-x: thread ? Ds.sp6 : m.sticker-only ? 2px : 12px;
+    property <length> stickers-w: m.stickers.length > 0 ? m.stickers.length * 164px - 4px : 0px;
     // A message of nothing but 1-3 emoji: drawn big (48px each, Discord's jumbo), not as text.
     property <bool> jumbo: !ai && m.jumbo.length > 0;
     property <length> text-w: min(root.max-w - 2 * pad-x, root.jumbo ? m.jumbo.length * 52px - 4px : body.preferred-width);
     // "TO THE AI · 00:00" fits.
     property <length> label-w: thread ? 124px : 0px;
-    property <length> w: ai ? root.max-w : max(max(root.m.has-image ? root.m.img-w : 0px, label-w), max(text-w, root.m.cards.length > 0 ? 322px : root.m.has-audio ? 280px : root.m.failed && root.m.meta != "" ? 260px : root.m.has-files ? 260px : root.m.has-reply ? 220px : 60px)) + 2 * pad-x;
+    property <length> w: ai ? root.max-w : max(max(max(root.m.has-image ? root.m.img-w : 0px, root.stickers-w), label-w), max(text-w, root.m.cards.length > 0 ? 322px : root.m.has-audio ? 280px : root.m.failed && root.m.meta != "" ? 260px : root.m.has-files ? 260px : root.m.has-reply ? 220px : 60px)) + 2 * pad-x;
     height: lay.preferred-height;
     lay := HorizontalLayout {
         width: root.width;
@@ -1719,6 +1727,50 @@ component Bubble {
                     f: f;
                     open => {
                         PersonsBus.open-file(root.m.id, i);
+                    }
+                }
+                if root.m.stickers.length > 0: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for st in root.m.stickers: Rectangle {
+                        width: 160px;
+                        height: st.has-image ? 160px : 36px;
+                        border-radius: st.has-image ? 0px : 18px;
+                        background: st.has-image ? transparent : Theme.fg.with-alpha(0.06);
+                        if st.has-image: Image {
+                            width: 160px;
+                            height: 160px;
+                            source: st.image;
+                            image-fit: contain;
+                        }
+                        if !st.has-image: HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            alignment: center;
+                            Glyph {
+                                icon: Icons.smile;
+                                size: Ds.icon-xs;
+                                color: Theme.subtle;
+                            }
+                            Text {
+                                text: "Sticker: " + st.name;
+                                font-size: 12px;
+                                color: Theme.subtle;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        TipArea {
+                            tip: st.name;
+                            mouse-cursor: default;
+                            // the message's menu still opens on a right-click over it
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
                     }
                 }
                 if root.m.has-audio: AudioPlayer {

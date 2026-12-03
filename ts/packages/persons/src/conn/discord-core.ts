@@ -2,7 +2,7 @@
 // upload/attachment rules of its shell/files.cjs): no network, so the unit tests load it.
 import { embedTexts, slimEmbeds } from "../model/embeds.ts";
 import { cleanName, mentionTokens } from "../model/richtext.ts";
-import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, ReplyRef } from "../model/types.ts";
+import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, ReplyRef, Sticker } from "../model/types.ts";
 
 const CDN = "https://cdn.discordapp.com";
 
@@ -59,11 +59,41 @@ export interface RawSticker {
   format_type?: number;
 }
 
-/** A sticker as a picture (Lottie ones have none: null). */
-export function stickerAttachment(s: RawSticker): Attachment | null {
-  if (!s.id || s.format_type === 3) return null;
-  const ext = s.format_type === 4 ? "gif" : "png";
-  return { name: `${s.name || "sticker"}.${ext}`, url: `https://media.discordapp.net/stickers/${s.id}.${ext}?size=160`, type: `image/${ext}`, width: 160, height: 160 };
+/** A raw sticker as the message keeps it (null without an id). */
+export function slimSticker(s: RawSticker): Sticker | null {
+  if (!s?.id) return null;
+  const format = [1, 2, 3, 4].includes(Number(s.format_type)) ? Number(s.format_type) : 1;
+  return { id: String(s.id), name: String(s.name || "sticker"), format };
+}
+
+/** A sticker's picture (160px): PNG and APNG as .png, GIF as .gif; Lottie ones have none Hub can draw (null). */
+export function stickerUrl(s: Pick<Sticker, "id" | "format">): string | null {
+  if (!s.id || s.format === 3) return null;
+  return `https://media.discordapp.net/stickers/${s.id}.${s.format === 4 ? "gif" : "png"}?size=160`;
+}
+
+const OLD_STICKER_URL = /^https:\/\/media\.discordapp\.net\/stickers\/(\d+)\.(png|gif)/;
+const OLD_STICKER_TEXT = /^\[Sticker: (.*)\]$/;
+
+/**
+ * A message's stickers, also from copies kept before they had their own field (a sticker was then an image attachment
+ * of media.discordapp.net/stickers, or the text "[Sticker: name]"): those come out of `attachments` / `content`.
+ */
+export function stickersOf(m: Pick<Message, "content" | "attachments" | "stickers">): { stickers: Sticker[]; attachments: Attachment[]; content: string } {
+  const stickers = [...(m.stickers ?? [])];
+  const attachments: Attachment[] = [];
+  for (const a of m.attachments ?? []) {
+    const old = OLD_STICKER_URL.exec(a.url ?? "");
+    if (old) stickers.push({ id: old[1]!, name: (a.name ?? "").replace(/\.(png|gif)$/, "") || "sticker", format: old[2] === "gif" ? 4 : 1 });
+    else attachments.push(a);
+  }
+  let content = m.content;
+  const said = OLD_STICKER_TEXT.exec(content.trim());
+  if (said && !m.stickers?.length) {
+    stickers.push({ id: "", name: said[1] || "sticker", format: 3 });
+    content = "";
+  }
+  return { stickers, attachments, content };
 }
 
 /** A user without its picture URL (what the connection keeps; `withAvatar` adds the URL). */
@@ -174,14 +204,10 @@ export function slimMessage(m: RawMessage, meId: string | null | undefined, name
   }
   const src = m.attachments?.length ? m.attachments : (snap?.attachments ?? []);
   const files = src.map(slimAttachment);
-  const stickers = [...(m.sticker_items ?? []), ...(snap?.sticker_items ?? [])];
-  for (const st of stickers) {
-    const a = stickerAttachment(st);
-    if (a) files.push(a);
-    else if (!out.content) out.content = `[Sticker: ${st.name || "sticker"}]`;
-  }
+  const stickers = [...(m.sticker_items ?? []), ...(snap?.sticker_items ?? [])].map(slimSticker).filter((x): x is Sticker => !!x);
   if (m.edited_timestamp) out.edited = true;
   if (files.length) out.attachments = files;
+  if (stickers.length) out.stickers = stickers;
   if ((m.flags ?? 0) & 8192) out.voice = true;
   const full = withEmbeds(out, m.embeds?.length ? m.embeds : snap?.embeds, (((m.flags ?? 0) | (snap?.flags ?? 0)) & NO_EMBEDS) !== 0);
   const refId = m.message_reference?.message_id;
@@ -207,6 +233,8 @@ export function slimReply(id: string, ref: RawMessage | null | undefined, meId: 
     out.attachment = slimAttachment(first);
   }
   if ((ref.flags ?? 0) & 8192) out.voice = true;
+  const sticker = ref.sticker_items?.find((x) => x?.id);
+  if (sticker) out.sticker = String(sticker.name || "sticker");
   return out;
 }
 

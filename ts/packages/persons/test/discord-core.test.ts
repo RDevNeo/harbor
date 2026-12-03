@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import * as core from "../src/conn/discord-core.ts";
 import type { Message } from "../src/model/types.ts";
+import { preview, stickerText } from "../src/model/conversation.ts";
 
 describe("Discord helpers", () => {
   it("builds avatar URLs, with Discord’s default avatar as fallback", () => {
@@ -28,8 +29,33 @@ describe("Discord helpers", () => {
     const fwd = core.slimMessage({ id: "12", channel_id: "5", author: { id: "u" }, content: "", message_snapshots: [{ message: { content: "look", attachments: [{ filename: "s.jpg", url: "v" }] } }] }, "me");
     expect(fwd).toMatchObject({ forwarded: true, content: "look", attachments: [{ name: "s.jpg", url: "v" }] });
     const st = core.slimMessage({ id: "13", channel_id: "5", author: { id: "u" }, content: "", sticker_items: [{ id: "99", name: "wave", format_type: 1 }, { id: "98", name: "dance", format_type: 3 }] }, "me");
-    expect(st.attachments).toEqual([{ name: "wave.png", url: "https://media.discordapp.net/stickers/99.png?size=160", type: "image/png", width: 160, height: 160 }]);
-    expect(st.content).toBe("[Sticker: dance]");
+    expect(st.attachments).toBeUndefined();
+    expect(st.content).toBe("");
+    expect(st.stickers).toEqual([{ id: "99", name: "wave", format: 1 }, { id: "98", name: "dance", format: 3 }]);
+  });
+
+  it("gives stickers their picture (none for Lottie), quotes and previews them", () => {
+    expect(core.stickerUrl({ id: "1", format: 1 })).toBe("https://media.discordapp.net/stickers/1.png?size=160");
+    expect(core.stickerUrl({ id: "2", format: 2 })).toBe("https://media.discordapp.net/stickers/2.png?size=160");
+    expect(core.stickerUrl({ id: "3", format: 3 })).toBeNull();
+    expect(core.stickerUrl({ id: "4", format: 4 })).toBe("https://media.discordapp.net/stickers/4.gif?size=160");
+    expect(core.slimSticker({ id: "5", name: "", format_type: 9 })).toEqual({ id: "5", name: "sticker", format: 1 });
+    expect(core.slimSticker({ name: "x" })).toBeNull();
+    const r = core.slimMessage({ id: "30", channel_id: "5", author: { id: "u" }, content: "lol", type: 19, message_reference: { message_id: "13" }, referenced_message: { id: "13", author: { id: "me" }, content: "", sticker_items: [{ id: "99", name: "Wave", format_type: 3 }] } }, "me");
+    expect(r.reply).toMatchObject({ id: "13", content: "", sticker: "Wave" });
+    const base = { id: "1", channelId: "5", authorId: "u", fromMe: false, timestamp: "t" };
+    expect(preview({ ...base, content: "", stickers: [{ id: "9", name: "Wave", format: 3 }] })).toBe("Sticker: Wave");
+    expect(preview({ ...base, content: "hi", stickers: [{ id: "9", name: "Wave", format: 1 }] })).toBe("hi");
+    expect(preview({ ...base, content: "[Sticker: Wave]" })).toBe("Sticker: Wave");
+    expect(stickerText({ content: "x" })).toBe("");
+  });
+
+  it("reads stickers of copies kept before they had their own field", () => {
+    const old = core.stickersOf({ content: "", attachments: [{ name: "a.jpg", url: "https://cdn.discordapp.com/attachments/1/2/a.jpg" }, { name: "wave.png", url: "https://media.discordapp.net/stickers/99.png?size=160" }, { name: "dance.gif", url: "https://media.discordapp.net/stickers/98.gif?size=160" }] });
+    expect(old.stickers).toEqual([{ id: "99", name: "wave", format: 1 }, { id: "98", name: "dance", format: 4 }]);
+    expect(old.attachments.map((a) => a.name)).toEqual(["a.jpg"]);
+    expect(core.stickersOf({ content: "[Sticker: dance]" })).toEqual({ stickers: [{ id: "", name: "dance", format: 3 }], attachments: [], content: "" });
+    expect(core.stickersOf({ content: "hello" }).content).toBe("hello");
   });
 
   it("keeps replies (quoted message) and voice waveforms", () => {

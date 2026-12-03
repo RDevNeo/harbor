@@ -35,8 +35,8 @@ export const SECTION_MEANING: Record<SectionId, string> = {
 /** What a message's attachments say in the context: "[voice 0:20] <transcript>" for speech, else their names. */
 export function attachmentsLine(m: Message, transcriptOf?: (m: Message, index: number) => string | null | undefined): string {
   const atts = m.attachments ?? [];
-  if (!atts.length) return "";
-  const parts: string[] = [];
+  const parts: string[] = (m.stickers ?? []).map((s) => `[sticker: ${s.name}]`);
+  if (!atts.length) return parts.join(" ");
   const others: string[] = [];
   atts.forEach((a, i) => {
     if (!isAudio(m, a)) return void others.push(a.name);

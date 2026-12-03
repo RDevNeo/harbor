@@ -56,7 +56,7 @@ describe("a message as it's kept", () => {
   test("its files, stickers, a voice message, a forward and who it mentions", () => {
     expect(inbox.toMessage({ ...raw, mentions: [{ id: "5", name: "Five" }], edited: "t" }, conv)).toMatchObject({ fromMe: true, edited: true, channelId: "9" });
     expect(inbox.toMessage({ ...raw, attachments: [{ name: "v.ogg", url: "https://x/v", contentType: "audio/ogg", duration: 3.2 }] }, conv)).toMatchObject({ voice: true, attachments: [{ name: "v.ogg", duration: 3.2 }] });
-    expect(inbox.toMessage({ ...raw, stickers: [{ id: "7", name: "wow", format: "gif" }] }, conv).attachments?.[0]?.name).toBe("wow.gif");
+    expect(inbox.toMessage({ ...raw, stickers: [{ id: "7", name: "wow", format: "gif" }] }, conv).stickers).toEqual([{ id: "7", name: "wow", format: 4 }]);
     expect(inbox.toMessage({ ...raw, content: "", forwarded: { content: "fwd", attachments: [{ name: "a.png", url: "https://x/a" }] } }, conv)).toMatchObject({ forwarded: true, content: "fwd", attachments: [{ name: "a.png" }] });
   });
   test("a reply is to this channel's message; a forward's reference isn't one; unknown ones are asked for once, newest first", () => {

@@ -367,7 +367,9 @@ export function listRows(s: StateJson, q: string, open: UiState["open"]): Row[] 
 // ---------- chat ----------
 
 /** An attachment; audio ones carry their key (play, transcribe), bars 0..1, whether it was played and its transcript. */
-export interface FileJson { name: string; url: string; raw: string; type: string | null; size: number | null; width: number | null; height: number | null; kind: string; image: boolean; video?: boolean; poster?: string; duration: number | null; audio?: string; bars?: number[] | null; played?: boolean; transcript?: string | null; transcribing?: boolean; transcriptFailed?: boolean; embed?: boolean; gif?: boolean }
+export interface FileJson { name: string; url: string; raw: string; type: string | null; size: number | null; width: number | null; height: number | null; kind: string; image: boolean; video?: boolean; poster?: string; duration: number | null; audio?: string; bars?: number[] | null; played?: boolean; transcript?: string | null; transcribing?: boolean; transcriptFailed?: boolean; embed?: boolean; gif?: boolean; sticker?: boolean }
+/** A Discord sticker of a message: its name and picture route ("" when Hub can't draw it, a Lottie one: a chip). */
+export interface StickerJson { name: string; url: string }
 /** A link preview or an embed under a message (the engine's model/embeds.ts Card): its pictures are routes. */
 export interface CardPicJson { src: string; w: number | null; h: number | null }
 export interface CardJson { url: string | null; site: string; author: string; authorUrl: string | null; title: string; text: string; color: string | null; fields: { name: string; value: string; inline: boolean }[]; footer: string; thumb: CardPicJson | null; media: (CardPicJson & { play: boolean }) | null }
@@ -375,7 +377,7 @@ export interface CardJson { url: string | null; site: string; author: string; au
 export interface ChannelJson { key: string; kind: string; label: string }
 /** A Discord message's markdown as drawn (the engine's model/discordmd.ts): its text, mentions there and styles (UTF-16). */
 export interface MdJson { text: string; marks: MarkJson[]; styles: { from: number; to: number; k: string; url?: string }[] }
-export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; channel?: ChannelJson; marks?: MarkJson[]; cards?: CardJson[]; hideText?: boolean; preview?: boolean; del?: "everyone" | "me" | null; md?: MdJson }
+export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; stickers?: StickerJson[]; stickerText?: boolean; channel?: ChannelJson; marks?: MarkJson[]; cards?: CardJson[]; hideText?: boolean; preview?: boolean; del?: "everyone" | "me" | null; md?: MdJson }
 export interface OutJson { key: string; text: string; status: string; error: string | null; unsure?: boolean; at: string; subject: string | null; files: { name: string; type: string; size: number }[]; channel?: ChannelJson; md?: MdJson }
 /** An answer's pieces (the engine's persons aiparts.ts): markdown, and the messages it drafted for the person (```reply). */
 export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string };
@@ -525,6 +527,8 @@ export interface MsgRow {
   imgW: number;
   imgH: number;
   files: FileRow[];
+  /** Discord stickers, drawn big without a bubble (or as a chip with the name). */
+  stickers: StickerJson[];
   /** Where the mentions are in `text`. */
   marks: readonly MarkJson[];
   /** Its Discord markdown as drawn (null: `text` as it is); copies and edits keep `text`. */
@@ -591,7 +595,7 @@ export function imageTiles(imgs: readonly { url: string; name?: string; type?: s
 }
 
 /** An empty chat row of a kind (the fields every PMsg carries). */
-export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], marks: [], md: null, cards: [], needPreview: false, first: true, failed: false, unsure: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
+export const blankRow = (kind: MsgRow["kind"], id: string): MsgRow => ({ kind, id, mine: false, text: "", time: "", meta: "", reply: "", replyId: "", images: [], imgW: 0, imgH: 0, files: [], stickers: [], marks: [], md: null, cards: [], needPreview: false, first: true, failed: false, unsure: false, sending: false, streaming: false, toAi: false, parts: [], card: { title: "", sub: "", state: "", note: "", why: "", chat: false }, folded: false, preview: "", draft: "", chan: "", chanLabel: "", audio: null, day: "" });
 
 /** A turn with the Person AI as its bubble: the user's note ("out", to the AI) or the AI's answer in parts. */
 export function aiRow(a: AiJson): MsgRow {
@@ -669,20 +673,23 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
       r.replyId = m.reply.id;
     } else if (m.forwarded) r.reply = "Forwarded";
     // every picture and video shown in the bubble (none of them again as a file below it)
-    const pics = m.files.filter((f) => f.image || f.video);
+    const pics = m.files.filter((f) => (f.image || f.video) && !f.sticker);
     const imgs = pics.filter((f) => !f.embed || !gone.has(f.url));
     const box = imageTiles(imgs);
     // a picture's own link says nothing more, unless the picture couldn't be had
     const hide = !!m.hideText && imgs.some((f) => f.embed);
-    r.text = hide ? "" : m.text || (m.embed && !imgs.length && !r.cards.length ? "(embed)" : "");
-    r.marks = hide ? [] : (m.marks ?? []);
-    r.md = hide ? null : (m.md ?? null);
+    // a Lottie sticker's name is its text for the phone; here it's the sticker's chip
+    const bare = hide || !!m.stickerText;
+    r.text = bare ? "" : m.text || (m.embed && !imgs.length && !r.cards.length ? "(embed)" : "");
+    r.marks = bare ? [] : (m.marks ?? []);
+    r.md = bare ? null : (m.md ?? null);
     r.images = box.tiles.map((t, i) => (imgs.length === pics.length ? t : { ...t, at: pics.indexOf(imgs[i]!) }));
     r.imgW = box.w;
     r.imgH = box.h;
     const sound = m.files.find((f) => !f.image && !f.video && (f.kind === "audio" || m.voice));
     if (sound) r.audio = audioRow(sound, m.voice, c.account?.conn ?? c.account?.id ?? "");
     r.files = restFiles(m).map((f) => ({ url: f.url, name: f.name, type: f.type, size: f.size }));
+    r.stickers = m.stickers ?? [];
     if (marks && m.channel) {
       r.chan = m.channel.kind;
       r.chanLabel = m.channel.label;

@@ -185,6 +185,7 @@ export function quoteOf(m: Message): ReplyRef {
     ...(m.mentions ? { mentions: m.mentions } : {}),
     ...(first ? { attachments: m.attachments!.length, attachment: first } : {}),
     ...(m.voice ? { voice: true } : {}),
+    ...(m.stickers?.[0] ? { sticker: m.stickers[0].name } : {}),
   };
 }
 
