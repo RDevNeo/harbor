@@ -1,0 +1,33 @@
+# Hub as a systemd user service (packaging/hub-install.sh installs it in ~/.config/systemd/user and enables it).
+# With lingering on (loginctl enable-linger), it starts at boot without anyone logging in, so phones and the
+# workspace's other PCs reach this PC; it starts again whenever Hub ends without being asked to (a crash, a kill,
+# a restart gone wrong). The window is the same process: opening Hub (menu, `hub`) asks this one to show it.
+#   systemctl --user restart hub      (or `hub restart`): restart it; never `hub quit` + a relaunch from a script
+#   systemctl --user stop hub         (or the tray's Quit, `hub quit`): stopped until started again or the next boot
+#   journalctl --user -u hub -f       its log
+[Unit]
+Description=Hub (agents, phone API, mesh) in the background
+# Never give up restarting: Hub staying dead is the failure this unit is for (RestartSteps backs off to a minute).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Hub knows it runs under this unit (ts/packages/os/src/service.ts): its own restarts hand the unit's main process
+# to the new Hub (MAINPID=, hence NotifyAccess=all), and a deliberate quit exits 75, which isn't restarted.
+Environment=HUB_SERVICE=hub.service
+ExecStart=%h/.local/lib/hub-service/start
+NotifyAccess=all
+Restart=always
+RestartSec=2
+RestartSteps=5
+RestartMaxDelaySec=60
+SuccessExitStatus=75
+RestartPreventExitStatus=75
+# Only Hub itself is stopped: its turns run in their own scopes (hub-turns.slice) and its app hosts (WhatsApp) are
+# meant to outlive a restart, as they did when Hub ran in the desktop session.
+KillMode=process
+TimeoutStopSec=60
+SyslogIdentifier=hub
+
+[Install]
+WantedBy=default.target

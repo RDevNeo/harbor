@@ -3,7 +3,10 @@
 #   ~/.local/lib/hub/{hub, harbor-app.js, VERSION, RUNTIME, hub-machines/}   the app (runtime + bundle)
 #   ~/.local/bin/hub                                                       the command (a link)
 #   ~/.local/share/applications/hub.desktop, ~/.local/share/icons/hicolor/scalable/apps/hub.svg
-#   ~/.config/autostart/hub.desktop                                        starts at login (`hub --background`)
+#   ~/.config/systemd/user/hub.service, ~/.local/lib/hub-service/          Hub as a systemd user service: up from boot
+#                                                                          (with lingering), started again if it dies
+#   ~/.config/autostart/hub-session.desktop                                gives that service the desktop session at login
+#   ~/.config/autostart/hub.desktop                                        without systemd: starts at login (`hub --background`)
 # Data: ~/.local/share/hub, state ~/.local/state/hub (made at its first start; scripts/hub-cutover.sh in
 # creators-hub copies Harbor's there). Port 47940. It never updates itself from Harbor. It does follow Hub's own branch:
 # the running Hub builds every push to `hub` of RDevNeo/harbor and restarts into it (HUB.md "Updates"; SOURCE names
@@ -20,6 +23,7 @@
 #   --apk FILE           Hub for Android (android/build.sh) to serve to phones at /app.apk (versionCode from its name's
 #                        version file, else ts/package.json's version)
 #   --prefix DIR install the app there instead of ~/.local/lib/hub (and no launcher, menu entry or autostart)
+#   --no-service         the old way: Hub starts at login from ~/.config/autostart, nothing restarts it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -32,6 +36,7 @@ STAGE_ONLY=""
 FROM_STAGE=""
 APK=""
 DESKTOP=1
+SERVICE=1
 GOOGLE_FROM=()
 MACHINES=""
 for d in "$HOME/Documents/harbor-projects/creators-hub/tools/hub-machines" "$HOME/Documents/harbor-projects/creators-hub-machines/tools/hub-machines"; do
@@ -46,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --google-from) GOOGLE_FROM+=("$2"); shift ;;
     --machines) MACHINES="$2"; shift ;;
     --no-desktop) DESKTOP=0 ;;
+    --no-service) SERVICE=0 ;;
     *) sed -n '2,20p' "$0"; exit 2 ;;
   esac
   shift
@@ -83,11 +89,36 @@ install_files() { # DIR with hub, harbor-app.js, RUNTIME, hub.svg, VERSION(.new)
     ln -sfn "$LIB/hub" "$HOME/.local/bin/hub"
     sed "s#^Exec=hub#Exec=$LIB/hub#" packaging/hub.desktop > "$HOME/.local/share/applications/hub.desktop"
     cp packaging/hub.svg "$HOME/.local/share/icons/hicolor/scalable/apps/hub.svg"
-    printf '[Desktop Entry]\nType=Application\nName=Hub\nComment=Starts Hub in the background\nExec=%s --background\nIcon=hub\nTerminal=false\nX-GNOME-Autostart-enabled=true\n' "$LIB/hub" > "$HOME/.config/autostart/hub.desktop"
+    if [[ $SERVICE == 1 ]] && install_service; then
+      # The service runs Hub; this entry stays (Settings › General shows start at login from it) but off.
+      printf '[Desktop Entry]\nType=Application\nName=Hub\nComment=Hub runs as the systemd user service hub.service\nExec=%s --background\nIcon=hub\nTerminal=false\nHidden=true\nX-GNOME-Autostart-enabled=false\n' "$LIB/hub" > "$HOME/.config/autostart/hub.desktop"
+    else
+      printf '[Desktop Entry]\nType=Application\nName=Hub\nComment=Starts Hub in the background\nExec=%s --background\nIcon=hub\nTerminal=false\nX-GNOME-Autostart-enabled=true\n' "$LIB/hub" > "$HOME/.config/autostart/hub.desktop"
+    fi
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
     command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
   fi
   say "installed Hub $version in $LIB"
+}
+# Hub as a systemd user service (packaging/service/hub.service): false where there's no systemd --user to run it.
+install_service() {
+  command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1 || return 1
+  local svc="$HOME/.local/lib/hub-service" units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  mkdir -p "$svc" "$units"
+  for f in start session; do cp packaging/service/$f "$svc/.$f.new" && chmod 755 "$svc/.$f.new" && mv -f "$svc/.$f.new" "$svc/$f"; done
+  cp packaging/service/hub.service "$units/hub.service"
+  printf '[Desktop Entry]\nType=Application\nName=Hub session\nComment=Gives Hub'"'"'s service this desktop session (display, tray)\nExec=%s\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' "$svc/session" > "$HOME/.config/autostart/hub-session.desktop"
+  systemctl --user daemon-reload
+  systemctl --user enable hub.service 2>/dev/null
+  [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" == yes ]] || say "lingering is off: Hub's service starts at login, not at boot (loginctl enable-linger $(id -un) turns it on)"
+  if systemctl --user is-active --quiet hub.service; then
+    :
+  elif ! flock -n "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hub.lock" true 2>/dev/null; then
+    say "hub.service is enabled; the Hub running now isn't it: it takes over at the next boot, or now with: $LIB/hub quit; systemctl --user start hub"
+  else
+    systemctl --user start hub.service && say "started hub.service"
+  fi
+  return 0
 }
 if [[ -n "$FROM_STAGE" ]]; then
   [[ -x "$FROM_STAGE/hub" && -f "$FROM_STAGE/harbor-app.js" ]] || { say "no staged build in $FROM_STAGE" >&2; exit 1; }

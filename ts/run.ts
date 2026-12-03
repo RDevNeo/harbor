@@ -27,7 +27,7 @@ import type * as slint from "slint-ui";
 import { isEmbedded, isOffline, startHub } from "./hub.ts";
 import { autostart, autostartByDefault, BACKGROUND_FLAG, healAutostart, keepsRunning } from "./packages/ui/src/background.ts";
 import { wire } from "./wire.ts";
-import { admin, autostart as osAutostart, env as osEnv, proc } from "./packages/os/src/index.ts";
+import { admin, autostart as osAutostart, env as osEnv, proc, service } from "./packages/os/src/index.ts";
 
 export interface RunOptions {
   window: boolean;
@@ -69,10 +69,22 @@ export async function runApp(o: RunOptions): Promise<number> {
     if (await admin.handOffStart(o.argv)) return 0;
   }
   admin.forgetViaTask();
+  // Linux, a PC whose Hub runs as the systemd unit (packaging/hub.service) and no Hub running: the unit starts instead
+  // of this process (the menu's Hub, the old autostart entry, a script), so the Hub that runs is the one systemd keeps up.
+  if (handover === null && reloadedFrom === 0 && !embedded && cfg.dir !== null && !cfg.preview && !isOffline() && single.lockHeld() === false && service.startUnit()) {
+    if (o.window) {
+      for (let i = 0; i < 150 && !(await single.socketListening()); i++) await new Promise((r) => setTimeout(r, 200));
+      await single.focusRunning();
+    }
+    return 0;
+  }
   if (!(await single.acquire(process.env, handover !== null ? 60_000 : undefined))) {
     if (o.window) await single.focusRunning();
     return 0;
   }
+  // Started for the systemd unit (by it, or by a restart of its main process): this process is its main one now.
+  const underUnit = service.claim();
+  if (underUnit) console.error(`hub: running as the systemd unit ${service.UNIT}: a quit stops it for good, anything else ending Hub makes systemd start it again`);
   const adminNow = admin.state();
   // Linux and macOS: whether sudo needs no password, looked at once now (a process, not on the main thread's way).
   if (adminNow.kind === "sudo") void admin.refresh();
@@ -251,6 +263,8 @@ export async function runApp(o: RunOptions): Promise<number> {
     handover: join(process.env.XDG_RUNTIME_DIR || runDir(), `harbor-handover-${process.pid}`),
     leaving: () => leave(),
     place: () => single.placeEnv(),
+    // Under the systemd unit: the new process becomes its main one before this one leaves (os service.ts).
+    ...(underUnit ? { successor: { env: service.successorEnv, handedOff: () => service.handedOff() } } : {}),
     // Windows: Run as administrator turned on or off, or on and this Harbor lacks the token: the next one starts
     // through a task (admin.ts); otherwise as a child, as everywhere.
     ...(adminNow.kind === "task" ? { spawn: (cmd: string[], env: Record<string, string | undefined>) => admin.restartSpawn(cmd, env, cfg.exe) } : {}),
@@ -278,24 +292,29 @@ export async function runApp(o: RunOptions): Promise<number> {
     void confirmStart(cfg);
     let quit = (): void => {};
     const tray = embedded || (offline && !process.env.HARBOR_TRAY) ? null : trayStart({ onOpen: reopen, onQuit: () => quit(), hidden: () => true });
+    // The tray's Quit or `hub quit` (not a signal): under the systemd unit, an exit it doesn't restart on.
+    let asked = false;
     await new Promise<void>((resolve) => {
-      quit = resolve;
-      quitApp = resolve;
+      quit = () => ((asked = true), resolve());
+      quitApp = quit;
       process.once("SIGTERM", resolve);
       process.once("SIGINT", resolve);
     });
     tray?.stop();
     await stopAll();
-    return 0;
+    return asked && underUnit ? service.QUIT_EXIT : 0;
   }
+  /** The window's Quit (or a quit asked for): under the unit, the exit it doesn't restart on. */
+  let quitting = false;
   if (ui && data) {
     let closeWindow = (): void => {};
-    let quitting = false;
     const quit = (): void => {
       quitting = true;
       closeWindow();
     };
     quitApp = quit;
+    // systemctl --user stop hub: the same quit as the tray's (data saved, turns stopped) rather than the signal's kill.
+    if (underUnit) process.once("SIGTERM", quit);
     // Offline rigs have no tray (HARBOR_TRAY=1 shows it anyway: a test session of the tray itself).
     const tray = offline && !process.env.HARBOR_TRAY ? null : trayStart({ onOpen: () => single.raise(), onQuit: quit });
     // The window shows only this PC's chats and copies from the PCs this account uses (account.ts `pcScope`).
@@ -426,7 +445,8 @@ export async function runApp(o: RunOptions): Promise<number> {
     }
   }
   await stopAll();
-  return 0;
+  // Quit, or the window closed with Hub set not to keep running: the unit stays stopped; a restart that failed: it starts again.
+  return underUnit && (quitting || !keepsRunning()) ? service.QUIT_EXIT : 0;
 }
 
 /**

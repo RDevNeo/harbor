@@ -112,6 +112,20 @@ test("a restart saves the screen first, starts the runtime again and then leaves
   expect(spawned[0]?.env.HARBOR_POINTER).toBeUndefined();
 });
 
+test("under a service manager the new process gets its environment, and this one leaves only once it took over", async () => {
+  const { r, calls, spawned } = reloader({
+    hidden: () => true,
+    successor: {
+      env: (env) => ({ ...env, HUB_SERVICE: "hub.service" }),
+      handedOff: async () => (calls.push("handedOff"), true),
+    },
+  });
+  expect(await r.now()).toBe(true);
+  expect(calls).toEqual(["snapshot", "beforeExit", "release", "spawn", "handedOff", "exit 0"]);
+  expect(spawned[0]?.env.HUB_SERVICE).toBe("hub.service");
+  expect(spawned[0]?.env[RELOADED_PID]).toBe(String(process.pid));
+});
+
 test("the new window is hidden only if this one was", async () => {
   const { r, spawned } = reloader({ hidden: () => true });
   await r.now();

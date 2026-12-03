@@ -136,6 +136,9 @@ const commands: Record<string, Command> = {
   restart: async () => {
     const { single } = await import("./packages/store/src/index.ts");
     if (await single.restartRunning()) return (console.log("Hub is restarting."), 0);
+    // Linux with Hub's service unit: no Hub answers (stopped, or stuck): the unit restarts.
+    const { service } = await import("./packages/os/src/index.ts");
+    if (service.restartUnit()) return (console.log(service.NOTES.restarted), 0);
     console.error("harbor: no running Hub answered");
     return 1;
   },
@@ -210,7 +213,11 @@ const commands: Record<string, Command> = {
     while (Date.now() < deadline) {
       // Gone: its lock is free (or, with no lock to test, its control socket no longer answers).
       const held = single.lockHeld();
-      if (held === false || (held === null && !(await single.socketListening()))) return (console.log("Hub quit."), 0);
+      if (held === false || (held === null && !(await single.socketListening()))) {
+        const { service } = await import("./packages/os/src/index.ts");
+        console.log(service.enabled() ? service.NOTES.quit : "Hub quit.");
+        return 0;
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
     console.error("harbor: Hub is still quitting after 30 s");

@@ -76,6 +76,21 @@ the same workspaces (Clerk organizations, members, invitations), with a device d
 its own. Each Hub (desktop and phone) signs in once (Settings › Account). `HUB_ACCOUNTS_URL` in the environment
 overrides `account.ts`; pairing keeps working beside it.
 
+## Runs as a service (Linux)
+
+`packaging/hub-install.sh` installs Hub as the systemd user unit `hub.service` (`packaging/service/`): with lingering
+on it starts at boot with nobody logged in, and systemd starts it again whenever it ends without being asked to (a
+crash, `kill -9`, a restart gone wrong; `Restart=always`, no start limit). The window is the same process: opening
+Hub asks the service to show it. Hub's own restarts (updates, follow-main, `hub restart`, the window opening) hand the
+unit's main process to the new Hub (`MAINPID=`, `ts/packages/os/src/service.ts`); the tray's Quit and `hub quit` exit
+75, which leaves it stopped until `systemctl --user start hub`, opening Hub, or the next boot. At login,
+`~/.config/autostart/hub-session.desktop` restarts it into the desktop session's variables if it started without
+them. `--no-service` installs the old autostart entry instead.
+
+- Restart Hub with `systemctl --user restart hub` or `hub restart`, never `hub quit` plus a relaunch from a script or
+  `systemd-run`: a Hub started that way belongs to the script's unit and dies with it.
+- Its log: `journalctl --user -u hub -f`. Its state: `systemctl --user status hub`.
+
 ## Commands
 
 - `bash packaging/hub-install.sh [--machines DIR]` builds and installs; `--stage DIR` builds only.

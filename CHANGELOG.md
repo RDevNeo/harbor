@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Hub runs as a systemd user service (Linux).** `packaging/hub-install.sh` installs and enables `hub.service`: up
+  from boot with nobody logged in (lingering), started again within seconds whenever Hub dies (a crash, a kill, a
+  relaunch that went wrong), never given up on. Hub's own restarts hand the unit over to the new process (`MAINPID=`), so
+  updates and `hub restart` stay seamless; the tray's Quit and `hub quit` leave it stopped; opening Hub with no Hub
+  running starts the service; at login it takes the desktop session's display. `--no-service` keeps the old autostart
+  entry. Linux only: macOS (launchd) and Windows have no unit yet and start at login as before.
 - **Collector: the Partnership card is just the partner's link.** The link as found (`bloxcreator.com/x`; with no URL,
   the partner's domain or name), a tap or click opens it in the browser; no more "Possible partner: …", why, where,
   "checked <date>" or the expandable sources. Edit (the PC: the pencil) still sets it by hand. PC (Linux, macOS,

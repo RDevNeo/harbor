@@ -39,6 +39,9 @@ when the lockfile is the one installed). `harbor follow-main status` says what i
 installs) and prints the timings. To release only what has run there
 for hours without a crash: `bun ts/scripts/soaked.ts status`, then `bun ts/scripts/soaked.ts release`
 (`--dry-run`, `--minor`, `--note TEXT`); `gate [COMMIT]` is the check alone. Manual tagging still works.
+Hub runs as the systemd user unit `hub.service` (HUB.md "Runs as a service"): restart it only with `systemctl --user
+restart hub` or `hub restart`, never `hub quit` plus a relaunch (`setsid`, `nohup`) from a script or `systemd-run`, which
+ties the new Hub to that script's unit and kills it with it.
 Every restart (follow-main, release, `harbor restart`) hands over: the new process builds its window first,
 the old one saves the screen (kv `reload_state`, `ui/src/logic/uistate.ts`) and leaves once the new window shows.
 New UI state that a restart should keep goes into `Shell.snapshot`/`restore` (Hub's tabs: `TabUi.snapshot`/`restore`,
