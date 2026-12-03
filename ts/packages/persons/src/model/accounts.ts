@@ -1,18 +1,20 @@
 import type { Person } from './types.ts'
-import { isDiscordId, isEmail, type Scope } from './data.ts'
+import { isDiscordId, isEmail, normTiktok, TIKTOK_USER, tiktokFromSocials, type Scope } from './data.ts'
+
+export { normTiktok, TIKTOK_USER, tiktokFromSocials }
 
 /**
  * Channels: every section (Stores, Creators, SpokPay, Neobux, Personal) can connect any number of integrations —
  * Discord, Gmail, WhatsApp — each its own account (a "connection", id from the shell). A person has
  * an identifier per kind (Discord id, email, WhatsApp number); their chat uses one connection.
  */
-export type ChannelKind = 'discord' | 'gmail' | 'whatsapp' | 'instagram'
+export type ChannelKind = 'discord' | 'gmail' | 'whatsapp' | 'instagram' | 'tiktok'
 export type SectionId = 'stores' | 'creators' | 'spokpay' | 'neobux' | 'personal'
 /** A connection's id (the shell's: "stores", "spokpay", "gmail" for the original three, else generated). */
 export type AccountId = string
 
-export const KINDS: ChannelKind[] = ['discord', 'gmail', 'whatsapp', 'instagram']
-export const KIND_LABEL: Record<ChannelKind, string> = { discord: 'Discord', gmail: 'Gmail', whatsapp: 'WhatsApp', instagram: 'Instagram' }
+export const KINDS: ChannelKind[] = ['discord', 'gmail', 'whatsapp', 'instagram', 'tiktok']
+export const KIND_LABEL: Record<ChannelKind, string> = { discord: 'Discord', gmail: 'Gmail', whatsapp: 'WhatsApp', instagram: 'Instagram', tiktok: 'TikTok' }
 export const SECTIONS: SectionId[] = ['stores', 'creators', 'spokpay', 'neobux', 'personal']
 export const SECTION_LABEL: Record<SectionId, string> = { stores: 'Stores', creators: 'Creators', spokpay: 'SpokPay', neobux: 'Neobux', personal: 'Personal' }
 export const isSection = (s: string): s is SectionId => (SECTIONS as string[]).includes(s)
@@ -60,6 +62,7 @@ export function peerOf(p: Person, kind: ChannelKind, section?: SectionId): strin
   if (kind === 'gmail') return (p.email ?? '').toLowerCase()
   if (kind === 'whatsapp') return normPhone(p.whatsapp ?? '')
   if (kind === 'instagram') return p.instagram ?? ''
+  if (kind === 'tiktok') return normTiktok(p.tiktok) || tiktokFromSocials(p.socials)
   return p.discordId
 }
 
@@ -121,7 +124,7 @@ export function pickChat<T extends ConnMeta>(chats: ChatRef<T>[], account: strin
 /** Read-state key of a chat: the connection and who the person is on it. */
 export const seenKey = (connId: string, peer: string) => `${connId}:${peer}`
 export function validPeer(kind: ChannelKind, s: string): boolean {
-  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) : isDiscordId(s)
+  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) : kind === 'tiktok' ? TIKTOK_USER.test(s) : isDiscordId(s)
 }
 /** An Instagram user id (the app API's pk). */
 export const isInstagramId = (s: string) => /^\d{1,25}$/.test(s)

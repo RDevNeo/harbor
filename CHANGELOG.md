@@ -5,6 +5,22 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 
 ## [Unreleased]
 
+### Added
+- **TikTok DMs in Persons, and TikTok in Settings › Connections.** Connections has a TikTok section like Discord's
+  (title, + Add, one card per account with the TikTok mark and @username, an amber status line when it isn't signed in,
+  Import again, Remove in red; the same on the phone, whose Add and Import again run on the PC). Add imports the
+  sign-in the user's own browser has (Helium first, else Chrome, Chromium or Brave): no password is typed anywhere.
+  One TikTok per PC. A Persons section adds it from its + menu like any account; a person's TikTok is the TikTok
+  profile among their socials (or a `tiktok` @username), and their conversation shows the TikTok chat and lets the
+  composer answer it. Only chats that exist are answered ("no TikTok chat with @x" otherwise). New messages arrive by
+  reading TikTok's chat list every 90 s or so (a chat is opened, which marks it read on TikTok, only when its line
+  changed or the person is opened) and count as unread. Hub's own TikTok engine drives tiktok.com headless with
+  Playwright on the user's Helium in a child process (`persons/tiktok/engine.mjs`, installed once per version with
+  playwright-core alone), sharing the browser profile and the send pacing (10 s apart, 20 an hour, 100 a day) with the
+  agents' TikTok tool; whoever has the profile, the other waits. Remove only makes Hub forget it (the browser stays
+  signed in). Typed sends to a TikTok lead in Persons move it to Collector's Sent. Rollback: a Hub from before reads a
+  registry with a TikTok card as damaged, so Remove it first. PC (Linux) and phone (app code; no new APK).
+
 ### Changed
 - **The tab row makes room for window controls drawn inside the window (Linux, Hyprland).** When Hyprland's hyprbars
   plugin draws macOS-style dots over the window's own top-left corner ("overlay" mode, no title strip), the tab switcher

@@ -76,13 +76,13 @@ const gmailAccountFile = (id: string): string => `gmail-account${fileSuffix(id)}
 
 /** The file or folder of a sign-in's session in Persons' folder (Gmail's account file, WhatsApp's auth folder, Instagram's
  *  session): only the session, never its chats' cache. */
-export const sessionPath = (kind: Exclude<Kind, "discord">, id: string): string => (kind === "gmail" ? gmailAccountFile(id) : kind === "whatsapp" ? join(`whatsapp-${id}`, "auth") : `instagram-${id}.json`);
+export const sessionPath = (kind: Exclude<Kind, "discord">, id: string): string => (kind === "gmail" ? gmailAccountFile(id) : kind === "whatsapp" ? join(`whatsapp-${id}`, "auth") : `${kind}-${id}.json`);
 
 /** Where a local connection keeps its session, in Hub's data. */
 function sessionOf(kind: Kind, id: string): string | null {
   if (kind === "gmail") return `persons/${gmailAccountFile(id)}`;
   if (kind === "whatsapp") return `persons/whatsapp-${id}/auth`;
-  return kind === "instagram" ? `persons/instagram-${id}.json` : null;
+  return kind === "instagram" || kind === "tiktok" ? `persons/${kind}-${id}.json` : null;
 }
 
 /** A Persons connection's runtime in the registry. */

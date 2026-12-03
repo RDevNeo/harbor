@@ -169,7 +169,7 @@ export const CONTACT_FIELD: Record<string, { label: string; hint: string }> = {
 export function composerHint(o: { toAi: boolean; forwarded: boolean; name: string; kind: string; me: string }): string {
   if (o.toAi) return o.forwarded ? "Ask about this message (empty: “What should I reply to this?”)" : `Tell the AI what to do about ${o.name}`;
   if (o.kind === "gmail") return `Email ${o.name}${o.me ? ` as ${o.me}` : ""}…`;
-  const on = o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : "";
+  const on = o.kind ? ` on ${o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "tiktok" ? "TikTok" : o.kind === "spokpay" ? "SpokPay" : "Discord"}` : "";
   // the account it goes from, whatever the kind (SpokPay's is the store's own)
   return `Message ${o.name}${on}${o.me && o.kind !== "spokpay" ? ` as ${o.me}` : ""}`;
 }
@@ -184,7 +184,7 @@ export interface NoDiscord {
 
 /** Why there's no chat with them here: the empty chat's text and the composer's (the phone's PersonsChat.noChannel says the same). */
 export function noChannelNote(d: NoDiscord | null | undefined): string {
-  if (!d) return "No channel to talk to them here: choose a Discord, Gmail or WhatsApp account in the section’s +, and give them that identifier (Edit).";
+  if (!d) return "No channel to talk to them here: choose a Discord, Gmail, WhatsApp or TikTok account in the section’s +, and give them that identifier (Edit, or their TikTok profile among their socials).";
   if (d.owner) return `@${d.username} is already ${d.owner} in Persons. Link them, or change the Discord username in Edit.`;
   const on = d.accounts?.length ? d.accounts.join(" or ") : "this section’s Discord";
   return `@${d.username} isn’t among the friends, DMs or servers of ${on}. They need to be a friend of that account, message it, or share a server with it: then this chat links by itself. Check the username’s spelling in Edit.`;
@@ -193,9 +193,9 @@ export function noChannelNote(d: NoDiscord | null | undefined): string {
 /** Why the composer can't write to the person (null: it can), Person Hub's notes. */
 export function blockedNote(o: { noDiscord?: NoDiscord | null | undefined; hasAccount: boolean; hasPeer: boolean; connected: boolean; kind: string; error?: string | null | undefined }): string | null {
   const what = o.kind === "gmail" ? "email address" : o.kind === "whatsapp" ? "WhatsApp number" : o.kind === "instagram" ? "Instagram account" : "Discord account";
-  const app = o.kind === "gmail" ? "Gmail" : o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : "Discord";
+  const app = o.kind === "gmail" ? "Gmail" : o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "tiktok" ? "TikTok" : "Discord";
   if (!o.hasAccount) return noChannelNote(o.noDiscord);
-  if (!o.hasPeer) return `Add their ${what} (Edit) to message them here.`;
+  if (!o.hasPeer) return o.kind === "tiktok" ? "Add their TikTok profile (tiktok.com/@name) to their socials (Edit) to message them here." : `Add their ${what} (Edit) to message them here.`;
   if (!o.connected && o.kind === "discord") return `${o.error || "Discord isn’t connected"}. You can still read this chat.`;
   if (!o.connected) return `Sign in to ${app} (the section’s + menu › Connections) to message.`;
   return null;

@@ -61,7 +61,7 @@ function rig(o: { started?: boolean; ai?: AiSignIns; apps?: ConnectionsDeps["app
 
 test("the places: the sections, the stores with an id that can be one, Collector, the projects and the Coach", () => {
   const { c } = rig();
-  expect(c.places().map((p) => `${p.group}/${p.name}/${p.kinds.length}`)).toEqual(["Persons/Stores/4", "Persons/Creators/4", "Stores/Made-up store/4", "Collector/Collector/4", "Projects/proj/3", "Coach/Coach/3"]);
+  expect(c.places().map((p) => `${p.group}/${p.name}/${p.kinds.length}`)).toEqual(["Persons/Stores/5", "Persons/Creators/5", "Stores/Made-up store/5", "Collector/Collector/5", "Projects/proj/3", "Coach/Coach/3"]);
 });
 
 test("the routes: list, Use in…, default, rename, remove with the list shown, restore; no AI setting", async () => {
@@ -116,7 +116,7 @@ test("the phone's Connections: the PC's cards by kind, an action only when not r
   await c.refresh(true);
   const s = (await c.phoneScreen())!;
   expect(s.poll).toBeUndefined();
-  expect(s.sections.map((x) => `${x.id}/${x.title}`)).toEqual(["connections_discord/Connections", "connections_gmail/", "connections_whatsapp/", "connections_instagram/"]);
+  expect(s.sections.map((x) => `${x.id}/${x.title}`)).toEqual(["connections_discord/Connections", "connections_gmail/", "connections_whatsapp/", "connections_instagram/", "connections_tiktok/"]);
   const rows = s.sections.flatMap((x) => x.rows);
   expect(rows.map((r) => `${r.kind}:${r.title}:${r.sub}`)).toEqual([
     "head:Discord:",
@@ -128,6 +128,7 @@ test("the phone's Connections: the PC's cards by kind, an action only when not r
     "head:WhatsApp:",
     "head:Instagram:",
     "login:Instagram account:Signed out",
+    "head:TikTok:",
   ]);
   // nothing of the old screen: owners, ids, where it's used, defaults
   const shown = (t: unknown): string[] => (t && typeof t === "object" ? Object.entries(t).flatMap(([k, v]) => (["title", "sub", "text", "label"].includes(k) && typeof v === "string" ? [v] : shown(v))) : []);
@@ -141,8 +142,9 @@ test("the phone's Connections: the PC's cards by kind, an action only when not r
   expect(by("@bia")).toMatchObject({ tone: "amber", buttons: [{ label: "Sign in", at: "below", tap: { kind: "info", title: "Sign in from your PC" } }, { label: "Remove" }] });
   expect(by("made.up@example.com").buttons![0]).toMatchObject({ label: "Reconnect", tap: { kind: "do", act: "conn_reconnect:gmail:made.up@example.com" } });
   expect(by("Instagram account").buttons![0]).toMatchObject({ label: "Paste session…", tap: { kind: "form", secret: true } });
-  // Add per kind: Discord and Gmail say where (the PC), WhatsApp links here, Instagram takes the session
-  expect(rows.filter((r) => r.kind === "head").map((r) => r.buttons![0]!.tap.kind)).toEqual(["info", "info", "do", "form"]);
+  // Add per kind: Discord and Gmail say where (the PC), WhatsApp links here, Instagram takes the session, TikTok imports
+  // the PC browser's sign-in (on the PC)
+  expect(rows.filter((r) => r.kind === "head").map((r) => r.buttons![0]!.tap.kind)).toEqual(["info", "info", "do", "form", "do"]);
   expect(JSON.stringify(rows[0]!.buttons)).toContain("Add Discord from your PC");
   // Remove: the PC's question (its title, the rest under it), checked again; Fagner's Discord only leaves Hub
   const rm = by("@fagner").buttons![0]!.tap as { act: string; value: string; confirm: { title: string; text: string; ok: string } };
@@ -322,7 +324,7 @@ test("signed out: a Discord, Gmail or WhatsApp has no card on the PC or the phon
     pcName: (id) => id,
   });
   await c.refresh(true);
-  expect(c.view()!.kinds.map((k) => `${k.kind}:${k.cards.map((x) => x.login).join(",")}`)).toEqual(["discord:@ana", "gmail:", "whatsapp:", "instagram:Instagram account"]);
+  expect(c.view()!.kinds.map((k) => `${k.kind}:${k.cards.map((x) => x.login).join(",")}`)).toEqual(["discord:@ana", "gmail:", "whatsapp:", "instagram:Instagram account", "tiktok:"]);
   // still in Hub, and still where they're used
   expect(reg.account(bia)?.removed).toBeUndefined();
   expect(c.view()!.kinds[1]!.accounts.map((a) => a.name)).toContain("out@example.com");
@@ -449,4 +451,31 @@ test("a WhatsApp the AI isn't linked to offers Link for the AI on the phone; its
   expect(await c.phoneDo("app_toggle:playwright", {})).toBe("");
   expect(asked).toEqual(["ai whatsapp link", "ai whatsapp cancel"]);
   expect(acts).toEqual(["signout github ", "save-key context7 made-up-key", "toggle playwright "]);
+});
+
+test("TikTok: Add imports the browser's sign-in (Helium first, else a browser that has one), one per PC; Import again; the card's action", async () => {
+  const { c, asked, added, reg } = rig();
+  Object.assign(added, { status: "connected", error: "", login: "@mara.studio" });
+  expect(await c.addTiktok()).toBe("@mara.studio");
+  expect(asked).toEqual(["add tiktok", "session added-tiktok-1 Helium", "state added-tiktok-1"]);
+  // the browser said who it is: a second Add is refused (one profile holds TikTok's sign-in)
+  reg.addRuntime({ id: "added-tiktok-1", kind: "tiktok", type: "local", host: "", instance: null, secret: "persons/tiktok-added-tiktok-1.json" });
+  reg.sawIdentity("added-tiktok-1", { value: "7000000000000000001", username: "mara.studio" });
+  await expect(c.addTiktok()).rejects.toThrow("Hub has a TikTok already (@mara.studio)");
+  asked.length = 0;
+  await c.importAgain("tiktok:7000000000000000001");
+  expect(asked).toEqual(["session added-tiktok-1 "]);
+  const a = reg.accounts("tiktok")[0]!;
+  const { actionFor } = await import("../connections.ts");
+  expect(actionFor(a, { ready: false, live: true })).toBe("import");
+  expect(actionFor(a, { ready: true, live: true })).toBe("");
+  // the phone: Add runs it, a card not ready offers Import again
+  expect(await c.phoneDo("conn_import:tiktok:7000000000000000001", {})).toBe("TikTok connected again.");
+});
+
+test("TikTok's Add that finds no sign-in: the new account goes again, and it says so", async () => {
+  const { c, asked, added } = rig();
+  Object.assign(added, { status: "signed-out", error: "Helium has no TikTok sign-in: sign in to tiktok.com there first", login: "" });
+  await expect(c.addTiktok("Helium")).rejects.toThrow("no TikTok sign-in");
+  expect(asked).toContain("cancel added-tiktok-1");
 });

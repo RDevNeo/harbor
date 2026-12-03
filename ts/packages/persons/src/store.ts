@@ -21,7 +21,7 @@ export function writeAtomic(file: string, text: string): void {
   renameSync(tmp, file);
 }
 
-const KINDS: ChannelKind[] = ["discord", "gmail", "whatsapp", "instagram"];
+const KINDS: ChannelKind[] = ["discord", "gmail", "whatsapp", "instagram", "tiktok"];
 const SECTIONS: SectionId[] = ["stores", "creators", "spokpay", "neobux", "personal"];
 
 export function loadConnections(dir: string): ConnMeta[] {

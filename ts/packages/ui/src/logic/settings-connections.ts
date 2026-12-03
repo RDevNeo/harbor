@@ -22,7 +22,7 @@ import type { BlockImage } from "./settings-blocks.ts";
 import { badge, btn, buttons, copy, field, form, gap, list, picture, qr, row, status, title, type Block, type BlockRow, type BlockTab } from "./settings-blocks.ts";
 import type { AppCard } from "./apps-cards.ts";
 
-export type Kind = "discord" | "gmail" | "whatsapp" | "instagram";
+export type Kind = "discord" | "gmail" | "whatsapp" | "instagram" | "tiktok";
 
 /** A card as @harbor/connections' center.ts gives it (only what the page reads). */
 export interface CenterCard {
@@ -32,7 +32,7 @@ export interface CenterCard {
   ids: string[];
   ready: boolean;
   status: string;
-  action: "" | "signin" | "reconnect" | "session";
+  action: "" | "signin" | "reconnect" | "session" | "import";
   /** The AI's own sign-in is one of it. */
   ai?: boolean;
 }
@@ -79,6 +79,11 @@ export interface ConnectionsHost {
   add(kind: "gmail" | "whatsapp"): Promise<string>;
   /** A new Instagram from a pasted session: who it is. */
   addInstagram(cookie: string): Promise<string>;
+  /** A new TikTok: the sign-in of a browser on this PC (none named: Helium, else the first one signed in), imported and
+   *  checked on TikTok: who it is. */
+  addTiktok?(browser?: string): Promise<string>;
+  /** That TikTok card's sign-in imported again from the browser. */
+  importAgain?(key: string): Promise<void>;
   addState(id: string): AddState;
   /** Given up before it was done: taken off again. */
   cancelAdd(id: string): Promise<void>;
@@ -117,9 +122,10 @@ export const ADD: Record<Kind, string> = {
   gmail: "None signed in.",
   whatsapp: "None signed in.",
   instagram: "None yet.",
+  tiktok: "None yet. Add uses the TikTok you're signed in to in your browser (Helium).",
 };
 
-const ACTION: Record<Exclude<CenterCard["action"], "">, string> = { signin: "Sign in", reconnect: "Reconnect", session: "Paste session…" };
+const ACTION: Record<Exclude<CenterCard["action"], "">, string> = { signin: "Sign in", reconnect: "Reconnect", session: "Paste session…", import: "Import again" };
 
 /** How often the page looks again while something is being added or signed in to. */
 export const TICK_MS = 3000;
@@ -208,6 +214,7 @@ function addBlocks(k: Kind, s: State, host: ConnectionsHost): Block[] {
     // made straight away, named by itself; its sign-in's code follows
     return [status(badge("Working", "gray"), "Setting up a Discord on the MacBook…"), copy(DISCORD_MEMORY, 12, { before: 4 }), gap(12)];
   }
+  if (k === "tiktok") return [status(badge("Importing", "gray"), "Taking your TikTok sign-in from your browser and opening TikTok's messages to check it (up to a minute)…"), gap(8), buttons([cancel]), gap(12)];
   if (k === "instagram")
     return [copy(PASTE_HOW, 12), gap(8), form("add-instagram", [field("cookie", "sessionid=…; ds_user_id=…", { mono: true, password: true, min: 10 })], btn("add-instagram", a.step === "working" ? "Connecting…" : "Connect", { variant: "primary", enabled: a.step !== "working" }), { cancel, frame: "card" }), gap(12)];
   const st = a.state;
@@ -472,6 +479,13 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
           s.error = fail(e);
         }
       } else if (verb === "session") [s.pasting, s.removing] = [id, null];
+      else if (verb === "import") {
+        s.said = "Importing your TikTok sign-in from your browser…";
+        void (host.importAgain?.(id) ?? Promise.reject(new Error("This Hub can't import a TikTok sign-in"))).then(() => {
+          s.said = "TikTok connected again.";
+          host.changed();
+        }, failed);
+      }
       else if (verb === "signin") {
         const card = cards().find((x) => x.key === id);
         if (card?.ids[0]) openSignIn(card.ids[0], false);
@@ -499,6 +513,19 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
         s.pasting = null;
         s.removing = null;
         if (kind === "instagram") s.adding = { kind, step: "form", id: "", state: null };
+        else if (kind === "tiktok") {
+          // nothing to type: the browser's sign-in is imported and checked straight away
+          const a: NonNullable<State["adding"]> = { kind, step: "working", id: "", state: null };
+          s.adding = a;
+          void (host.addTiktok?.() ?? Promise.reject(new Error("This Hub can't add TikTok"))).then((login) => {
+            if (s.adding === a) s.adding = null;
+            s.said = `${login || "TikTok"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+            host.changed();
+          }, (e: unknown) => {
+            if (s.adding === a) s.adding = null;
+            failed(e);
+          });
+        }
         else if (kind === "discord") {
           // no name to give: the hub takes the next free one, and its sign-in follows
           const a: NonNullable<State["adding"]> = { kind, step: "working", id: "", state: null };

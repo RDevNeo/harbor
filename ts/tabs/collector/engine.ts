@@ -305,16 +305,17 @@ export class Collector {
         (e.kind === "discord" && c.reach?.kind === "discord" && c.reach.value === peer) ||
         ((e.kind === "discord" || e.kind === "instagram") && contactsOf(c).some((x) => x.kind === e.kind && x.value.replace(/^@/, "").toLowerCase() === peer.replace(/^@/, "").toLowerCase())) ||
         (e.kind === "instagram" && c.platform === "instagram" && c.platform_id === peer) ||
+        (e.kind === "tiktok" && c.platform === "tiktok" && (c.handle ?? "").replace(/^@/, "").toLowerCase() === peer.toLowerCase()) ||
         (socials.size > 0 && socialsOf(c).some((u) => socials.has(u))) ||
         (!!e.person && c.contacted?.person === e.person && !!(c.contacted.error || c.contacted.unsent));
       if (!hit) continue;
       if (c.contacted && (c.contacted.error ? c.contacted.at > e.at : c.contacted.at >= e.at)) continue;
-      const to = e.kind === "whatsapp" ? `+${digits(peer)}` : e.kind === "instagram" && c.platform === "instagram" && c.handle ? `@${c.handle.replace(/^@/, "")}` : peer;
+      const to = e.kind === "whatsapp" ? `+${digits(peer)}` : e.kind === "instagram" && c.platform === "instagram" && c.handle ? `@${c.handle.replace(/^@/, "")}` : e.kind === "tiktok" ? `@${peer}` : peer;
       c.contacted = { at: e.at, via: e.kind, to, person: e.person, place: c.contacted?.place ?? e.place, placeLabel: c.contacted?.placeLabel ?? e.placeLabel };
       n++;
     }
     if (n) {
-      this.logLine(`SENT from Persons (${SEND_APP[e.kind]}): ${n} lead${n === 1 ? "" : "s"} moved to Sent.`, "ok");
+      this.logLine(`SENT from Persons (${e.kind === "tiktok" ? "TikTok" : SEND_APP[e.kind]}): ${n} lead${n === 1 ? "" : "s"} moved to Sent.`, "ok");
       this.touch();
     }
     return n;

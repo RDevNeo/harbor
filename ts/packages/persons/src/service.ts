@@ -22,6 +22,7 @@ import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversat
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
+import { sharedEngine, type TtEngine } from "./conn/tiktok-engine.ts";
 import { localRuntime, metasOf, openRegistry, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
@@ -129,13 +130,15 @@ export interface AccountInfo {
 /** "Ana · @ana", else whichever is known. */
 export function accountLabel(a: Account): string {
   const who = a.identity?.username ?? a.identity?.value ?? "";
-  const name = a.kind === "discord" && who ? `@${who}` : who;
+  const name = (a.kind === "discord" || a.kind === "tiktok") && who && !who.startsWith("@") ? `@${who}` : who;
   return [a.label, name].filter((x, i, l) => x && l.indexOf(x) === i).join(" · ") || KIND_LABEL[a.kind];
 }
 
 export interface ServiceOptions {
   dir?: string;
   factories?: Partial<Record<ChannelKind, ConnFactory>>;
+  /** TikTok's engine (tests: a stand-in; else the one this Hub runs, conn/tiktok-engine.ts). */
+  tiktokEngine?: TtEngine;
   openExternal?: (url: string) => void;
   /** Social profile picture of a URL (YouTube / TikTok): https URL, null = none, undefined = couldn't read. */
   socialPhoto?: (url: string) => Promise<string | null | undefined>;
@@ -422,17 +425,17 @@ export class PersonsService {
     if (this.stopped || !this.spares.has(id)) return;
     const kind = this.registry.runtime(id)?.kind;
     const a = this.registry.accountOf(id);
-    if (st.status === "connected" && st.me && a && !a.identity && (kind === "gmail" || kind === "whatsapp")) {
-      // the same login as an account Hub has, signed out: this sign-in brings that one back (the same account)
-      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : st.me.id.toLowerCase();
+    if (st.status === "connected" && st.me && a && !a.identity && (kind === "gmail" || kind === "whatsapp" || kind === "tiktok")) {
+      // the same login as an account Hub has, signed out (TikTok: one taken off): this sign-in brings that one back (the same account)
+      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : kind === "tiktok" ? st.me.id : st.me.id.toLowerCase();
       const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value.toLowerCase() === value));
       const back = same ? this.signedOutRuntime(same.id) : null;
       if (back) {
-        if (!this.handing.has(id)) void this.handOver(id, back, kind, kind === "whatsapp" ? `+${same!.identity!.value}` : same!.identity!.value);
+        if (!this.handing.has(id)) void this.handOver(id, back, kind, kind === "whatsapp" ? `+${same!.identity!.value}` : kind === "tiktok" ? `@${same!.identity!.username ?? same!.identity!.value}` : same!.identity!.value);
         return;
       }
     }
-    if (st.status === "connected" && st.me && a && !a.identity && (kind === "whatsapp" || kind === "instagram")) {
+    if (st.status === "connected" && st.me && a && !a.identity && (kind === "whatsapp" || kind === "instagram" || kind === "tiktok")) {
       const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : st.me.id;
       const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value === value));
       if (same) {
@@ -475,7 +478,7 @@ export class PersonsService {
    * the account comes back on Hub's list if it was taken off, and its sign-in starts again: its places, chats and read
    * marks are as they were. Never two runs of one session at once.
    */
-  private async handOver(id: string, to: string, kind: "gmail" | "whatsapp", who: string): Promise<void> {
+  private async handOver(id: string, to: string, kind: "gmail" | "whatsapp" | "tiktok", who: string): Promise<void> {
     this.handing.add(id);
     try {
       const target = this.registry.accountOf(to);
@@ -531,7 +534,7 @@ export class PersonsService {
 
   /** A connection's conversations from its cache file, without starting it (offline: the screenshot rig). */
   private cachedConvos(m: ConnMeta): Record<string, Conversation> {
-    const name = m.kind === "discord" ? discordCacheFile(m.id) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" ? `instagram-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
+    const name = m.kind === "discord" ? discordCacheFile(m.id) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" || m.kind === "tiktok" ? `${m.kind}-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
     try {
       const raw = JSON.parse(readFileSync(join(this.dir, name), "utf8")) as { conversations?: Record<string, Conversation>; chats?: Record<string, Message[]> };
       const out: Record<string, Conversation> = {};
@@ -981,7 +984,7 @@ export class PersonsService {
     if (!this.data || this.o.offline) return;
     this.checkAwaited();
     const keyFor = (kind: ChannelKind): string[] => [...new Set((this.data?.people ?? []).flatMap((p) => allPeers(p, kind)))].sort();
-    const key = JSON.stringify([keyFor("discord"), keyFor("gmail"), keyFor("whatsapp"), keyFor("instagram"), this.metas.map((m) => `${m.id}:${this.slices.get(m.id)?.state.status}`)]);
+    const key = JSON.stringify([keyFor("discord"), keyFor("gmail"), keyFor("whatsapp"), keyFor("instagram"), keyFor("tiktok"), this.metas.map((m) => `${m.id}:${this.slices.get(m.id)?.state.status}`)]);
     if (key === this.trackedKey) return;
     this.trackedKey = key;
     for (const m of this.metas) {
@@ -1310,13 +1313,20 @@ export class PersonsService {
    * pasted next). It runs as a spare until a section uses it. Returns its sign-in's id.
    */
   async addAccount(kind: Exclude<ChannelKind, "discord">): Promise<string> {
-    if (!["gmail", "whatsapp", "instagram"].includes(kind)) throw new Error("Gmail, WhatsApp or Instagram");
+    if (!["gmail", "whatsapp", "instagram", "tiktok"].includes(kind)) throw new Error("Gmail, WhatsApp, Instagram or TikTok");
     if (!this.o.factories?.[kind]) throw new Error(`${KIND_LABEL[kind]} isn't available in this build`);
     const id = `added-${kind}-${randomBytes(3).toString("hex")}`;
     await this.changeConnections((r) => void r.addRuntime(localRuntime(kind, id)));
-    if (kind !== "instagram") this.connect(id);
+    if (kind !== "instagram" && kind !== "tiktok") this.connect(id);
     this.log("account added", kind, id);
     return id;
+  }
+
+  /** TikTok: the browsers on this PC that have a TikTok sign-in (Add imports from the first, Helium first). */
+  async tiktokBrowsers(): Promise<{ name: string; signedIn: boolean }[]> {
+    if (this.o.offline) return [];
+    const r = await (this.o.tiktokEngine ?? sharedEngine((s) => this.log(s))).request("sources", {}, 30_000);
+    return (Array.isArray(r.sources) ? r.sources : []).map((x) => ({ name: String((x as { name?: unknown }).name ?? ""), signedIn: (x as { signedIn?: unknown }).signedIn === true })).filter((x) => x.name);
   }
 
   /** How an added sign-in is going: WhatsApp's code while it links, who it is once it's in, or why it was refused. */
@@ -1399,6 +1409,8 @@ export class PersonsService {
   /** A new sign-in for a section (Gmail, WhatsApp, Instagram). Discord's accounts are chosen, not signed in to here. */
   async addConnection(section: SectionId, kind: ChannelKind): Promise<ConnMeta> {
     if (kind === "discord") throw new Error("Choose one of the Discord accounts on the MacBook");
+    // one TikTok per PC: one browser profile holds its sign-in
+    if (kind === "tiktok" && this.registry.data.accounts.some((a) => a.kind === "tiktok" && !a.removed)) throw new Error("Hub has a TikTok already: choose it under TikTok in this menu (Settings › Connections has it)");
     const id = `${section}-${kind}-${randomBytes(3).toString("hex")}`;
     await this.changeConnections((r) => r.addUse(placeOf(section), r.addRuntime(localRuntime(kind, id)).id));
     this.connect(id);
@@ -1744,7 +1756,7 @@ export class PersonsService {
     const m = this.metas.find((x) => x.id === connId);
     if (!p || !m) return { ok: false, error: "Not found" };
     const pid = this.peerFor(p, m, opts.peer);
-    if (!validPeer(m.kind, pid)) return { ok: false, error: m.kind === "gmail" ? "No email address" : m.kind === "whatsapp" ? "No WhatsApp number" : m.kind === "instagram" ? "No Instagram account" : "No Discord id yet" };
+    if (!validPeer(m.kind, pid)) return { ok: false, error: m.kind === "gmail" ? "No email address" : m.kind === "whatsapp" ? "No WhatsApp number" : m.kind === "instagram" ? "No Instagram account" : m.kind === "tiktok" ? "No TikTok @username: give them one (Edit), or a TikTok profile link" : "No Discord id yet" };
     const key = `o${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
     const item: Outgoing = { key, text, status: "sending", at: new Date().toISOString() };
     if (opts.files?.length) item.files = opts.files;

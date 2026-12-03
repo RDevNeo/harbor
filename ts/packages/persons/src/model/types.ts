@@ -5,7 +5,7 @@
 export const DATA_VERSION = 8;
 
 export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
-export type ChannelKind = "discord" | "gmail" | "whatsapp" | "instagram";
+export type ChannelKind = "discord" | "gmail" | "whatsapp" | "instagram" | "tiktok";
 /** SpokPay's two sub-categories (model/spokpay-group.ts): Clients (the people SpokPay works with) and Leads. */
 export type SpokpayGroup = "clients" | "leads";
 
@@ -22,6 +22,8 @@ export interface Person {
   /** Instagram user id (the app API's pk, digits) and the username it was added by. */
   instagram?: string;
   instagramUsername?: string;
+  /** TikTok @username (lowercase, no @). Absent: the one of a TikTok profile among their socials (model/accounts.ts). */
+  tiktok?: string;
   /** More identities, each used in one section instead of the defaults above. */
   identities?: Identity[];
   /** Read state: per "<connection id>:<identifier>", the time of the newest message seen. */
@@ -95,7 +97,7 @@ export interface LinkAdded {
 
 export interface Identity {
   kind: ChannelKind;
-  /** Discord id, email address, WhatsApp number (digits) or Instagram user id. */
+  /** Discord id, email address, WhatsApp number (digits), Instagram user id or TikTok @username (lowercase, no @). */
   value: string;
   section: SectionId;
   username?: string;

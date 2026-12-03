@@ -145,7 +145,8 @@ export interface PersonsBridge {
 
 /** A message Persons sent (onSent), and who in Persons it went to. */
 export interface SentEvent {
-  kind: SendKind;
+  /** (TikTok: sent from Persons' composer; Collector's Send message doesn't send on it) */
+  kind: SendKind | "tiktok";
   /** The email, WhatsApp digits, Discord or Instagram id it went to. */
   peer: string;
   at: string;
@@ -303,7 +304,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
         const s = svc();
         if (!s || off || stopped || typeof s.onSent !== "function") return;
         off = s.onSent((e) => {
-          if (!(SEND_KINDS as readonly string[]).includes(e.kind)) return;
+          if (!(SEND_KINDS as readonly string[]).includes(e.kind) && e.kind !== "tiktok") return;
           const same = (v: string): boolean => v === e.peer || (e.kind === "whatsapp" && (phoneVariants(v).includes(e.peer) || phoneVariants(e.peer).includes(v)));
           const p = (s.data?.people ?? []).find((x) => allPeers(x, e.kind).some(same)) ?? null;
           // the section it went from: the connection's own, or one it is shared with (Neobux writes through Creators'
@@ -312,7 +313,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
           const sec = (p && served.find((x) => (x === "stores" ? p.storeIds.length > 0 : p.listIds.includes(x)))) || e.section;
           const place = sec === "stores" ? (p?.storeIds[0] ? `store:${p.storeIds[0]}` : DEFAULT_PLACE) : sec;
           const label = sec === "stores" ? (s.data?.stores.find((x) => `store:${x.id}` === place)?.name ?? SECTION_LABEL.stores) : (s.data?.lists.find((l) => l.id === sec)?.name ?? SECTION_LABEL[sec]);
-          cb({ kind: e.kind as SendKind, peer: e.peer, at: e.at, person: p?.id ?? null, socials: p?.socials ?? [], emails: p ? allPeers(p, "gmail") : [], place, placeLabel: label });
+          cb({ kind: e.kind as SendKind | "tiktok", peer: e.peer, at: e.at, person: p?.id ?? null, socials: p?.socials ?? [], emails: p ? allPeers(p, "gmail") : [], place, placeLabel: label });
         });
       };
       on();

@@ -19,6 +19,8 @@ ts/packages/persons/            @harbor/persons (new workspace package; engine s
   src/conn/gmail*.ts            port of shell/gmail.cjs + gmail-core.cjs (OAuth PKCE loopback, REST, history poll)
   src/conn/whatsapp*.ts         port of shell/whatsapp.cjs on Hub's own Baileys engine (whatsapp/engine.mjs,
                                 plus Person Hub's extra ops: presence, profile_picture, add_contact)
+  src/conn/tiktok*.ts           TikTok DMs: Hub's own engine (persons/tiktok/engine.mjs, Playwright on the user's
+                                Helium, in a child process), the sign-in imported from the user's browser
   src/spokpay.ts                port of shell/spokpay*.cjs (admin key in <data>/persons/spokpay.json 0600)
   src/socials.ts                YouTube / TikTok latest uploads + profile photo (fetched from the PC directly)
   src/avatars.ts                disk cache of Discord / Google / WhatsApp / social pictures → file paths

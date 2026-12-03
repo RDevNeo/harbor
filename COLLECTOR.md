@@ -18,9 +18,10 @@ Seven views, picked in the sidebar (the phone: the drawer's rows), in this order
   which Persons list Approve put them in and the day, as Sent shows its channel ("Neobux · 27 Nov 2026", "Creators ·
   …"; "Approved · …" for one approved before Approve added to Persons; the phone: "Approved · Neobux · …"), in the
   followers' place. Their detail has no review bar (they're reviewed).
-- **Sent**: leads written to, by email, WhatsApp, Discord or Instagram: from Collector's Send message (also when it
+- **Sent**: leads written to, by email, WhatsApp, Discord, Instagram or TikTok: from Collector's Send message (not
+  TikTok: its DMs only answer chats that exist) (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
-  profiles; Persons tells Collector only of sends that went, `PersonsService.onSent`); or marked by hand (**Mark as
+  profiles, a TikTok lead by its handle; Persons tells Collector only of sends that went, `PersonsService.onSent`); or marked by hand (**Mark as
   sent**, below: written to outside Hub, TikTok's own DMs too). Newest sent first (Sort doesn't apply there), each card
   with the channel's mark, the channel and the day ("Email · 27 Nov 2026", "TikTok · 3 Dec 2026"; the phone: "Sent ·
   TikTok · …" after the mark). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like

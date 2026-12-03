@@ -17,11 +17,12 @@ const time = (iso: string | undefined): number => {
 export const notesHeading = (name: string) => `— ${name} —`
 
 /** Profile fields that go with an identifier: copied (and taken back) together with it. */
-const GROUPS: { key: 'discordId' | 'email' | 'whatsapp' | 'instagram'; with: string[] }[] = [
+const GROUPS: { key: 'discordId' | 'email' | 'whatsapp' | 'instagram' | 'tiktok'; with: string[] }[] = [
   { key: 'discordId', with: ['discordUsername', 'displayName', 'avatar', 'profileAt'] },
   { key: 'email', with: ['photo', 'photoAt', 'photoFull'] },
   { key: 'whatsapp', with: [] },
   { key: 'instagram', with: ['instagramUsername'] },
+  { key: 'tiktok', with: [] },
 ]
 
 type Fields = Record<string, string | boolean | null | undefined>

@@ -17,7 +17,7 @@ export const TABS: Record<Tab, TabInfo> = {
   keybindings: { label: "Keybindings", icon: ICONS.KEYBOARD, keywords: "shortcuts keyboard keys hotkeys cheat sheet" },
   voice: { label: "Voice", icon: ICONS.MIC, keywords: "voice dictation speech microphone mic input device test parakeet transcribe dictionary model" },
   providers: { label: "Providers", icon: ICONS.BOT, keywords: "accounts claude codex cursor gemini sign in login models default" },
-  connections: { label: "Connections", icon: ICONS.LINK, keywords: "accounts apps integrations discord gmail whatsapp instagram github vercel linear sentry supabase cloudflare context7 convex mcp servers sign in sign out tools persons collector stores coach remove" },
+  connections: { label: "Connections", icon: ICONS.LINK, keywords: "accounts apps integrations discord gmail whatsapp instagram tiktok github vercel linear sentry supabase cloudflare context7 convex mcp servers sign in sign out tools persons collector stores coach remove" },
   secrets: { label: "Secrets", icon: ICONS.LOCK, keywords: "keys api keys tokens passwords environment variables env credentials" },
 };
 

@@ -12,8 +12,8 @@ import { qrRows } from "./packages/ui/src/qr.ts";
 import type { AppCard } from "./packages/ui/src/logic/apps-cards.ts";
 import type { AddState, DiscordSignIn } from "./packages/persons/src/service.ts";
 
-const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
-/** What a chat could use one day (Instagram has no tools). */
+const ALL: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram", "tiktok"];
+/** What a chat could use one day (Instagram and TikTok have no tools). */
 const CHATS: readonly Kind[] = ["discord", "gmail", "whatsapp"];
 const ID = /^[\w-]{1,60}$/;
 /** The phone asks for its screen again this often while a WhatsApp links; one it stopped asking for this long is given up. */
@@ -38,8 +38,10 @@ export interface ConnectionsPersons {
   setSession(connection: string, cookie: string): Promise<unknown>;
   /** One sign-in signed out with its provider and forgotten here, its chats kept (not Discord). */
   signOut(connection: string): Promise<void>;
-  /** A new Gmail, WhatsApp or Instagram sign-in that no section uses yet: its id (Persons runs it as a spare). */
-  addAccount(kind: "gmail" | "whatsapp" | "instagram"): Promise<string>;
+  /** A new Gmail, WhatsApp, Instagram or TikTok sign-in that no section uses yet: its id (Persons runs it as a spare). */
+  addAccount(kind: "gmail" | "whatsapp" | "instagram" | "tiktok"): Promise<string>;
+  /** TikTok: the browsers on this PC that have a TikTok sign-in (Helium first). */
+  tiktokBrowsers?(): Promise<{ name: string; signedIn: boolean }[]>;
   addState(id: string): AddState;
   cancelAdd(id: string): Promise<void>;
   /** A new Discord Host instance on the MacBook (the setup script): its account, nobody signed in yet. */
@@ -56,7 +58,7 @@ export function actionFor(a: Account, s: { ready: boolean; host?: string; live?:
   if (s.ready) return "";
   if (a.kind === "discord") return s.host === "login" && isMine(a) ? "signin" : "";
   if (!s.live) return "";
-  return a.kind === "instagram" ? "session" : "reconnect";
+  return a.kind === "instagram" ? "session" : a.kind === "tiktok" ? "import" : "reconnect";
 }
 
 export interface ConnectionsDeps {
@@ -389,6 +391,50 @@ export class Connections {
     return st.login;
   }
 
+  /**
+   * A new TikTok: the sign-in of a browser on this PC imported into TikTok's browser profile (`browser`, else Helium,
+   * else the first browser that's signed in), then checked on TikTok's messages page: who it is. One TikTok per PC (one
+   * profile): a second Add is refused, and the card's Import again brings a newer sign-in. Nothing stays when it fails.
+   */
+  async addTiktok(browser?: string): Promise<string> {
+    const p = this.d.persons();
+    if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    const have = p.registry.accounts("tiktok")[0];
+    if (have) throw new ConnectionError(`Hub has a TikTok already (@${have.identity?.username ?? "…"}): its card's Import again brings a newer sign-in`);
+    let from = browser?.trim() || "";
+    if (!from) {
+      const found = (await p.tiktokBrowsers?.().catch(() => [])) ?? [];
+      from = found.find((b) => b.signedIn)?.name ?? "Helium";
+      if (found.length && !found.some((b) => b.signedIn)) throw new ConnectionError(`No browser here is signed in to TikTok (${found.map((b) => b.name).join(", ")}): sign in to tiktok.com in Helium, then Add`);
+    }
+    const id = await p.addAccount("tiktok");
+    this.told();
+    try {
+      await p.setSession(id, from);
+    } catch (e) {
+      await p.cancelAdd(id).catch(() => {});
+      this.told();
+      throw e;
+    }
+    const st = p.addState(id);
+    if (st.status === "refused") throw new ConnectionError(st.error);
+    if (st.status !== "connected") {
+      await p.cancelAdd(id).catch(() => {});
+      this.told();
+      throw new ConnectionError(st.error || "TikTok didn't take that sign-in");
+    }
+    await this.refresh(true);
+    return st.login;
+  }
+
+  /** TikTok's card: its sign-in imported again from the browser (after signing in there again, or a captcha solved). */
+  async importAgain(key: string): Promise<void> {
+    const { ids, p, kind } = this.localRuntimes(key);
+    if (kind !== "tiktok" || !ids[0]) throw new ConnectionError("Only a TikTok imports its sign-in");
+    await p.setSession(ids[0], "");
+    await this.refresh(true);
+  }
+
   /** Connect again (Gmail, WhatsApp): each of its sign-ins here. */
   reconnect(key: string): void {
     const { ids, p, kind } = this.localRuntimes(key);
@@ -528,6 +574,7 @@ export class Connections {
   private phoneAction(c: CenterCard): { label: string; tap: Tap } | null {
     if (c.action === "reconnect") return { label: "Reconnect", tap: { kind: "do", act: `conn_reconnect:${c.key}` } };
     if (c.action === "session") return { label: "Paste session…", tap: { kind: "form", act: `conn_session:${c.key}`, title: "Instagram session", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true } };
+    if (c.action === "import") return { label: "Import again", tap: { kind: "do", act: `conn_import:${c.key}` } };
     if (c.action === "signin") return { label: "Sign in", tap: { kind: "info", title: "Sign in from your PC", text: `On your PC, Settings › Connections shows this Discord's code to scan. ${DISCORD_SCAN}` } };
     return null;
   }
@@ -535,6 +582,7 @@ export class Connections {
   private phoneAddTap(kind: Kind): Tap {
     if (kind === "whatsapp") return { kind: "do", act: "conn_add:whatsapp" };
     if (kind === "instagram") return { kind: "form", act: "conn_add:instagram", title: "Add Instagram", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true };
+    if (kind === "tiktok") return { kind: "do", act: "conn_add:tiktok" };
     if (kind === "gmail") return { kind: "info", title: "Add Gmail from your PC", text: "Google's sign-in for Hub opens in your PC's browser: Settings › Connections › Gmail › Add, on the PC." };
     return { kind: "info", title: "Add Discord from your PC", text: `On your PC: Settings › Connections › Discord › Add. It shows the code of your Discord on the MacBook (one that's signed out, or a new one). ${DISCORD_SCAN}` };
   }
@@ -590,6 +638,14 @@ export class Connections {
         this.phoneAdding = { kind: "whatsapp", id, timer: null };
         this.phoneAddLooked();
         return "";
+      }
+      if (verb === "conn_import" && key) {
+        await this.importAgain(key);
+        return "TikTok connected again.";
+      }
+      if (verb === "conn_add" && key === "tiktok") {
+        const login = await this.addTiktok();
+        return `${login || "TikTok"} is in Hub now. Add it to a Persons section from that section's + menu.`;
       }
       if (verb === "conn_add" && key === "instagram") {
         if (!text) return "Paste sessionid=…; ds_user_id=…";

@@ -193,6 +193,7 @@ final class PersonsUi {
             case "gmail": return "Gmail";
             case "whatsapp": return "WhatsApp";
             case "instagram": return "Instagram";
+            case "tiktok": return "TikTok";
             default: return k == null ? "" : k;
         }
     }

@@ -93,11 +93,11 @@ export component BrandMark inherits Rectangle {
     }
 }
 
-/** Where a conversation runs: Discord's, Gmail's, WhatsApp's or Instagram's logo; nothing for any other kind. */
+/** Where a conversation runs: Discord's, Gmail's, WhatsApp's, Instagram's or TikTok's logo; nothing for any other kind. */
 export component ChannelMark inherits Rectangle {
     in property <string> kind;
     in property <length> size: 12px;
-    property <bool> known: root.kind == "discord" || root.kind == "gmail" || root.kind == "whatsapp" || root.kind == "instagram";
+    property <bool> known: root.kind == "discord" || root.kind == "gmail" || root.kind == "whatsapp" || root.kind == "instagram" || root.kind == "tiktok";
     width: root.known ? root.size : 0px;
     height: root.size;
     if root.known: BrandMark {

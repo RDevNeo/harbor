@@ -1,0 +1,11 @@
+{
+  "name": "hub-tiktok-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hub's TikTok engine: the logged-in tiktok.com messages page, driven headless with Playwright",
+  "type": "module",
+  "main": "engine.mjs",
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

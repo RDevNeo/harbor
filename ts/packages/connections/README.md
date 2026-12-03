@@ -1,6 +1,6 @@
 # Connections
 
-Hub's accounts (Discord, Gmail, WhatsApp, Instagram), kept apart from where each is used, for every tab and app. Import
+Hub's accounts (Discord, Gmail, WhatsApp, Instagram, TikTok), kept apart from where each is used, for every tab and app. Import
 it as `@harbor/connections`.
 
 ## The registry (`src/registry.ts`)
@@ -147,6 +147,17 @@ and it stops before a section's own connection of it starts, so one session neve
 Instagram account Hub has already is refused: WhatsApp's new link alone is unlinked, Instagram's session is just
 forgotten (no sign-out: it's the same session), and the new account goes. A Gmail address twice is one card. Discord:
 see "A new instance" above. Which section uses a new account is still chosen in that section's own menu.
+
+**TikTok** (one per PC): Add imports the sign-in from the user's own browser (Helium first, else Chrome, Chromium or
+Brave: the first one signed in to tiktok.com), into the TikTok browser profile Hub shares with the agents' TikTok tool
+(`~/.local/share/tiktok-mcp`). No password is ever typed anywhere. The card is `@username` (pinned by TikTok's user id),
+and its action is **Import again** (also on the phone, where Add and Import again run on the PC). A second Add is
+refused. Remove and Sign out only make Hub forget it: the browser and the agents' tool stay signed in, because the
+session is theirs too. A card signed out by TikTok (or held up by a captcha) says so in amber: sign in to TikTok in
+Helium, then Import again.
+
+**Rollback.** A registry with a `tiktok` account is read as damaged by a Hub from before TikTok (an unknown kind). To
+go back to one, Remove the TikTok card first.
 
 ## AI
 

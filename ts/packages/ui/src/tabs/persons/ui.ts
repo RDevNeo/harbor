@@ -102,7 +102,7 @@ const hash = (id: string): number => {
 };
 const shortAgoText = (iso: string): string => shortAgo(iso);
 const SECTION_LABEL: Record<string, string> = { stores: "Stores", creators: "Creators", spokpay: "SpokPay", neobux: "Neobux", personal: "Personal" };
-const KIND_LABEL: Record<string, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram" };
+const KIND_LABEL: Record<string, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram", tiktok: "TikTok" };
 /** One entry of a Persons menu (showMenu): `children` makes it open a submenu. */
 type MenuIn = { id?: string; label: string; icon?: string; sub?: string; hint?: string; danger?: boolean; sep?: boolean; header?: boolean; disabled?: boolean; checked?: boolean; children?: MenuIn[]; run?: () => void };
 
@@ -812,7 +812,7 @@ class PersonsTab {
     b.c_can_send = !blocked;
     b.c_blocked = blocked ?? "";
     b.c_need_subject = kind === "gmail" && c.messages.length === 0 && c.outgoing.length === 0 && !blocked;
-    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : kind === "whatsapp" || kind === "instagram" ? (c.account?.label ?? "").replace(/^(WhatsApp|Instagram)( · )?/, "") : "" });
+    b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : kind === "whatsapp" || kind === "instagram" || kind === "tiktok" ? (c.account?.label ?? "").replace(/^(WhatsApp|Instagram|TikTok)( · )?/, "") : "" });
     b.has_ai_chat = !!c.aiChat;
     b.reply_name = this.aiMode ? "" : this.replyTo?.name ?? "";
     b.reply_text = this.aiMode ? "" : this.replyTo?.text ?? "";
@@ -1897,10 +1897,11 @@ class PersonsTab {
     if (path !== null && !this.noFiles()) this.addTo(to, [path]);
   }
 
-  /** The chat the composer sends on takes no files (Instagram's connector sends text only): said, true. */
+  /** The chat the composer sends on takes no files (Instagram's and TikTok's connectors send text only): said, true. */
   private noFiles(): boolean {
-    if (this.aiMode || this.sr || this.chat?.account?.kind !== "instagram") return false;
-    this.setToast("Pictures and files can't be sent to Instagram from here yet: send the text alone");
+    const k = this.chat?.account?.kind;
+    if (this.aiMode || this.sr || (k !== "instagram" && k !== "tiktok")) return false;
+    this.setToast(`Pictures and files can't be sent to ${k === "tiktok" ? "TikTok" : "Instagram"} from here: send the text alone`);
     return true;
   }
 
@@ -2219,7 +2220,7 @@ class PersonsTab {
 
   /** A section's + menu: add someone, the accounts it uses, and the ones it can use (accounts.ts has the rules). */
   private async sectionMenu(sec: string, x: number, y: number): Promise<void> {
-    const kinds = sec === "personal" ? ["discord", "whatsapp", "instagram"] : ["discord", "gmail", "whatsapp"];
+    const kinds = sec === "personal" ? ["discord", "whatsapp", "instagram", "tiktok"] : ["discord", "gmail", "whatsapp", "tiktok"];
     const place = SECTION_LABEL[sec] ?? sec;
     const lists = new Map<string, AccountJson[]>();
     await Promise.all([...new Set([...kinds, ...(this.state?.connections ?? []).filter((c) => servesSection(c, sec)).map((c) => c.kind)])].map(async (k) => {
@@ -2234,11 +2235,11 @@ class PersonsTab {
       const id = encodeURIComponent(c.id);
       const up = c.status === "connected";
       return [
-        ...(up || (c.kind === "discord" && a?.canSignIn) ? [] : [c.kind === "instagram" ? { label: "Paste the session…", run: () => this.sessionDialog(c.id) } : { label: c.kind === "discord" ? "Check again" : "Connect", run: () => void this.api("POST", `connections/${id}/connect`) }]),
+        ...(up || (c.kind === "discord" && a?.canSignIn) ? [] : [c.kind === "instagram" ? { label: "Paste the session…", run: () => this.sessionDialog(c.id) } : c.kind === "tiktok" ? { label: "Import the sign-in again", sub: "From your browser (Helium)", run: () => void this.importTiktok(c.id) } : { label: c.kind === "discord" ? "Check again" : "Connect", run: () => void this.api("POST", `connections/${id}/connect`) }]),
         ...entries(accountActions(lists.get(c.kind) ?? [], a?.id ?? "", place)),
         // the provider's own sign-out, apart from the section: Discord's is done in Discord
         ...(c.kind !== "discord" && up
-          ? [{ sep: true, label: "" }, { label: "Sign out…", danger: true, run: () => this.confirm(`Sign out of ${KIND_LABEL[c.kind]}${c.who ? ` (${c.who})` : ""}?`, `Everywhere Hub uses it, not only in ${place}: its session and its messages kept here go.${c.kind === "gmail" ? " Google takes back Hub's access, which can also end the AI's Gmail." : ""}`, "Sign out", async () => void (await this.api(c.kind === "instagram" ? "POST" : "DELETE", c.kind === "instagram" ? `connections/${id}/disconnect` : `connections/${id}`))) }]
+          ? [{ sep: true, label: "" }, { label: "Sign out…", danger: true, run: () => this.confirm(`Sign out of ${KIND_LABEL[c.kind]}${c.who ? ` (${c.who})` : ""}?`, `Everywhere Hub uses it, not only in ${place}: its session and its messages kept here go.${c.kind === "gmail" ? " Google takes back Hub's access, which can also end the AI's Gmail." : ""}`, "Sign out", async () => void (await this.api(c.kind === "instagram" || c.kind === "tiktok" ? "POST" : "DELETE", c.kind === "instagram" || c.kind === "tiktok" ? `connections/${id}/disconnect` : `connections/${id}`))) }]
           : []),
       ];
     };
@@ -2252,6 +2253,7 @@ class PersonsTab {
       const r = await this.api("POST", "connections", { section: sec, kind: k });
       if (r.status !== 200) return this.setToast(String(r.body.error ?? "It couldn't be added"));
       if (k === "instagram" && r.body.id) this.sessionDialog(String(r.body.id));
+      if (k === "tiktok" && r.body.id) await this.importTiktok(String(r.body.id));
     })();
     this.showMenu(x, y, [
       sec === "stores" ? { label: "New store", icon: "", run: () => this.storeDialog(null) } : sec === "personal" ? { label: "Add contact", run: () => this.contactDialog() } : { label: `Add to ${place}`, run: () => this.personDialog(null, sec) },
@@ -2268,7 +2270,9 @@ class PersonsTab {
       ...kinds.map((k): MenuIn => {
         const add = entries(accountsToAdd(lists.get(k) ?? []));
         if (k === "discord") return { label: "Discord", icon: k, children: add.length ? add : [{ label: lists.get(k)?.length ? "Every account is used here" : "No Discord account is set up", disabled: true }] };
-        // (Discord's accounts are the MacBook's; the others can also be signed in to here)
+        // (Discord's accounts are the MacBook's; the others can also be signed in to here. One TikTok per PC: its
+        // sign-in is the browser's, imported)
+        if (k === "tiktok") return add.length ? { label: "TikTok", icon: k, children: add } : (lists.get(k)?.length ? { label: "TikTok", icon: k, children: [{ label: "Hub's TikTok is used here already", disabled: true }] } : { label: "Connect TikTok", icon: k, sub: "Imports the sign-in of your browser", run: () => signIn(k) });
         return add.length ? { label: KIND_LABEL[k]!, icon: k, children: [...add, { sep: true, label: "" }, { label: `Add another ${KIND_LABEL[k]}…`, run: () => signIn(k) }] } : { label: `Connect ${KIND_LABEL[k]}`, icon: k, run: () => signIn(k) };
       }),
       ...(moves.length ? [{ sep: true, label: "" }, ...moves] : []),
@@ -2422,6 +2426,14 @@ class PersonsTab {
   }
 
   /** Personal's Instagram: the session from a browser signed in to Instagram (its cookies), checked before it's kept. */
+  /** TikTok's sign-in imported from the user's browser into that connection (the PC's Helium by default), then checked on
+   *  TikTok: said in a toast either way. */
+  private async importTiktok(connId: string): Promise<void> {
+    this.setToast("Importing your TikTok sign-in from your browser…");
+    const r = await this.api("POST", `connections/${encodeURIComponent(connId)}/session`, { cookie: "" });
+    this.setToast(r.status !== 200 || r.body.ok === false ? String(r.body.error ?? "TikTok isn't connected") : "TikTok connected");
+  }
+
   private sessionDialog(connId: string): void {
     this.bus.f_socials = "";
     this.openDialog("session", "Connect Instagram", "In a browser signed in to your Instagram: DevTools (F12) › Application › Cookies › instagram.com, copy sessionid and ds_user_id, and paste them here as sessionid=…; ds_user_id=…. It stays on this PC and is never shown again.", "Connect", async () => {

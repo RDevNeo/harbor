@@ -76,6 +76,16 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       session: async (key, cookie) => (conn ?? none()).session(key, cookie),
       add: (kind) => (conn ?? none()).add(kind),
       addInstagram: (cookie) => (conn ?? none()).addInstagram(cookie),
+      addTiktok: async (browser) => {
+        const c = conn ?? none();
+        if (!c.addTiktok) throw new Error("This Hub can't add TikTok");
+        return c.addTiktok(browser);
+      },
+      importAgain: async (key) => {
+        const c = conn ?? none();
+        if (!c.importAgain) throw new Error("This Hub can't import a TikTok sign-in");
+        await c.importAgain(key);
+      },
       addState: (id) => (conn ?? none()).addState(id),
       cancelAdd: (id) => (conn ?? none()).cancelAdd(id),
       addDiscord: (name) => (conn ?? none()).addDiscord(name),

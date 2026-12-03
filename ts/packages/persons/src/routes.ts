@@ -5,7 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { paths } from "@harbor/os";
-import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normWhatsApp, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
+import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
@@ -1398,7 +1398,8 @@ export class PersonsRoutes {
       ...(p.email ? [{ kind: "gmail", value: p.email, section: null, label: p.email }] : []),
       ...(p.whatsapp ? [{ kind: "whatsapp", value: p.whatsapp, section: null, label: `+${p.whatsapp}` }] : []),
       ...(p.instagram ? [{ kind: "instagram", value: p.instagram, section: null, label: p.instagramUsername ? `@${p.instagramUsername}` : p.instagram }] : []),
-      ...(p.identities ?? []).map((i) => ({ kind: i.kind, value: i.value, section: i.section, label: i.kind === "discord" && i.username ? `@${i.username}` : i.kind === "whatsapp" ? `+${i.value}` : i.value })),
+      ...(peerOf(p, "tiktok") ? [{ kind: "tiktok", value: peerOf(p, "tiktok"), section: null, label: `@${peerOf(p, "tiktok")}` }] : []),
+      ...(p.identities ?? []).map((i) => ({ kind: i.kind, value: i.value, section: i.section, label: (i.kind === "discord" && i.username) || i.kind === "tiktok" ? `@${i.username ?? i.value}` : i.kind === "whatsapp" ? `+${i.value}` : i.value })),
     ];
     return ok({
       person: json(p),
@@ -1443,7 +1444,7 @@ export class PersonsRoutes {
       let n: Person = { ...p };
       const at = new Date().toISOString();
       let changed = false;
-      const set = <K extends "notes" | "email" | "whatsapp">(k: K, v: string | undefined): void => {
+      const set = <K extends "notes" | "email" | "whatsapp" | "tiktok">(k: K, v: string | undefined): void => {
         if (v === undefined) return;
         changed = true;
         if (v) n[k] = v;
@@ -1452,6 +1453,8 @@ export class PersonsRoutes {
       if (typeof b.notes === "string") set("notes", b.notes.trim() ? b.notes : "");
       if (typeof b.email === "string") set("email", isEmail(b.email) ? b.email.trim().toLowerCase() : "");
       if (typeof b.whatsapp === "string") set("whatsapp", normWhatsApp(b.whatsapp));
+      // their TikTok @username (or profile link); "" goes back to the one among their socials
+      if (typeof b.tiktok === "string") set("tiktok", normTiktok(b.tiktok));
       // who they are on Discord: an id sent wins; another username alone is another account, so the old id goes (the new
       // one is looked up below). What was read from the old account goes with it.
       const sentId = typeof b.discordId === "string" && (b.discordId === "" || isDiscordId(b.discordId)) ? b.discordId.trim() : undefined;
@@ -1553,6 +1556,7 @@ export class PersonsRoutes {
     if (uname) p.discordUsername = uname;
     if (isEmail(email)) p.email = email;
     if (wa) p.whatsapp = wa;
+    if (normTiktok(str(b.tiktok))) p.tiktok = normTiktok(str(b.tiktok));
     if (typeof b.avatar === "string" || b.avatar === null) p.avatar = b.avatar as string | null;
     if (str(b.displayName)) p.displayName = str(b.displayName)!;
     const socials = normalizeSocials(b.socials);
@@ -1633,7 +1637,7 @@ export class PersonsRoutes {
       return ok({ matches: [], error: e instanceof Error ? e.message : String(e) });
     }
     const r = await this.s.lookup(conn.id, kind === "whatsapp" ? normWhatsApp(text) || text : text);
-    const known = (id: string): string | null => this.s.data?.people.find((p) => (kind === "discord" ? p.discordId === id : kind === "gmail" ? p.email === id : kind === "instagram" ? p.instagram === id : p.whatsapp === id))?.id ?? null;
+    const known = (id: string): string | null => this.s.data?.people.find((p) => (kind === "discord" ? p.discordId === id : kind === "gmail" ? p.email === id : kind === "instagram" ? p.instagram === id : kind === "tiktok" ? peerOf(p, "tiktok") === id : p.whatsapp === id))?.id ?? null;
     return ok({
       matches: r.matches.map((u) => ({ id: u.id, username: u.username, name: u.globalName ?? u.username, avatar: u.avatar, avatarUrl: u.avatarUrl, known: known(u.id) })),
       notFound: !!r.notFound,
@@ -1646,7 +1650,7 @@ export class PersonsRoutes {
   private async addConn(b: Record<string, unknown>): Promise<Reply> {
     const section = sectionOf(str(b.section));
     const kind = str(b.kind) as ChannelKind | undefined;
-    if (!section || !kind || !["discord", "gmail", "whatsapp", "instagram"].includes(kind)) return err(400, "section and kind");
+    if (!section || !kind || !["discord", "gmail", "whatsapp", "instagram", "tiktok"].includes(kind)) return err(400, "section and kind");
     if (kind === "discord") return err(400, "Choose one of the Discord accounts on the MacBook (update Hub on this device)");
     const m = await this.s.addConnection(section, kind);
     return ok({ ok: true, id: m.id });
@@ -1663,7 +1667,7 @@ export class PersonsRoutes {
     if (m === "GET" && rest.length === 0) {
       const section = sectionOf(q(c, "section"));
       const kind = q(c, "kind") ?? "discord";
-      if (!section || !["discord", "gmail", "whatsapp", "instagram"].includes(kind)) return err(400, "section and kind");
+      if (!section || !["discord", "gmail", "whatsapp", "instagram", "tiktok"].includes(kind)) return err(400, "section and kind");
       return ok({ accounts: json(await this.s.accountsFor(section, kind as ChannelKind)) });
     }
     if (m === "GET" && rest[0] && rest[1] === "status") return ok(json(await this.s.discordStatus(decodeURIComponent(rest[0]))));
@@ -1710,7 +1714,8 @@ export class PersonsRoutes {
     }
   }
 
-  /** `POST connections/{id}/session {cookie}`: Instagram's session pasted from a browser; checked before it's kept. */
+  /** `POST connections/{id}/session {cookie}`: Instagram's session pasted from a browser; TikTok's: the browser to import
+   *  its sign-in from ("" Helium). Checked before it's kept. */
   private async connSession(id: string, b: Record<string, unknown>): Promise<Reply> {
     try {
       const st = await this.s.setSession(decodeURIComponent(id), str(b.cookie) ?? "");

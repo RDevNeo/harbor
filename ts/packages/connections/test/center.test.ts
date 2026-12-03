@@ -39,7 +39,7 @@ test("the accounts by kind: who each is, whose, how, where it's signed in and wh
   await center.use(ana, stores, true);
   await center.use(mail, creators, true);
   const v = centerView(reg, facts);
-  expect(v.kinds.map((k) => [k.title, k.accounts.map((a) => a.name)])).toEqual([["Discord", ["ana · @ana", "fagner · @fagner"]], ["Gmail", ["made.up@example.com"]], ["WhatsApp", []], ["Instagram", []]]);
+  expect(v.kinds.map((k) => [k.title, k.accounts.map((a) => a.name)])).toEqual([["Discord", ["ana · @ana", "fagner · @fagner"]], ["Gmail", ["made.up@example.com"]], ["WhatsApp", []], ["Instagram", []], ["TikTok", []]]);
   const [a, f] = v.kinds[0]!.accounts;
   expect(a).toMatchObject({ owner: "Yours", mine: true, ready: true, status: "Ready", identity: "100000000000000001", where: "Discord Host on Fagner's MacBook" });
   expect(a!.uses).toEqual([{ place: stores, name: "Stores", group: "Persons", default: true }]);
@@ -58,9 +58,12 @@ test("the page's cards: one per login, the login as the provider says it, why no
   reg.addRuntime({ id: "stores-whatsapp-cc", kind: "whatsapp", type: "local", host: "", instance: null, secret: "persons/z" });
   reg.sawIdentity("stores-whatsapp-cc", { value: "5511900000001", username: "+5511900000001" });
   const ig = reg.addRuntime({ id: "personal-instagram-dd", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/w" }).id;
+  reg.addRuntime({ id: "creators-tiktok-ee", kind: "tiktok", type: "local", host: "", instance: null, secret: "persons/tiktok-creators-tiktok-ee.json" });
+  reg.sawIdentity("creators-tiktok-ee", { value: "7000000000000000001", username: "mara.studio" });
+  const tt = reg.accountOf("creators-tiktok-ee")!.id;
   const f: CenterFacts = {
     ...facts,
-    status: (a) => (a.id === fagner ? { ready: false, note: "Sign in on the MacBook", action: "" } : a.id === second ? { ready: false, note: "Signed out", action: "reconnect" } : a.id === ig ? { ready: false, note: "Paste your Instagram session to connect", action: "session" } : { ready: true, note: "" }),
+    status: (a) => (a.id === tt ? { ready: false, note: "TikTok signed this session out. Sign in to TikTok in your browser (Helium), then Import again", action: "import" } : a.id === fagner ? { ready: false, note: "Sign in on the MacBook", action: "" } : a.id === second ? { ready: false, note: "Signed out", action: "reconnect" } : a.id === ig ? { ready: false, note: "Paste your Instagram session to connect", action: "session" } : { ready: true, note: "" }),
   };
   const v = centerView(reg, f);
   const cards = Object.fromEntries(v.kinds.map((k) => [k.kind, k.cards.map((c) => [c.login, c.ids.length, c.ready, c.status, c.action])]));
@@ -69,7 +72,9 @@ test("the page's cards: one per login, the login as the provider says it, why no
     gmail: [["made.up@example.com", 2, false, "Signed out", "reconnect"]],
     whatsapp: [["+5511900000001", 1, true, "", ""]],
     instagram: [["Instagram account", 1, false, "Paste your Instagram session to connect", "session"]],
+    tiktok: [["@mara.studio", 1, false, "TikTok signed this session out. Sign in to TikTok in your browser (Helium), then Import again", "import"]],
   });
+  expect(cardRemoval(reg, "tiktok:7000000000000000001", f).text).toContain("Your browser and the agents' TikTok tool stay signed in");
   expect(v.kinds[1]!.cards[0]!.ids).toEqual([mail, second]);
   expect(v.kinds[0]!.cards[0]!.ids).toEqual([ana]);
 });

@@ -1,4 +1,4 @@
-// Hub's accounts (Discord, Gmail, WhatsApp, Instagram) in one registry: who each account is, how it's signed in (its
+// Hub's accounts (Discord, Gmail, WhatsApp, Instagram, TikTok) in one registry: who each account is, how it's signed in (its
 // runtimes), where it's used, and what AI may do with it are four separate records. README.md has the rules. No secret
 // is ever in it, only where one is kept. The running Hub is its one writer; other processes read it (readRegistry).
 import { randomBytes } from "node:crypto";
@@ -11,12 +11,12 @@ export const REGISTRY_VERSION = 1;
 /** A local service Hub must never use, whatever a file says: it's another person's. */
 export const REFUSED_PORTS: readonly number[] = [8795];
 
-export type Kind = "discord" | "gmail" | "whatsapp" | "instagram";
-export const KINDS: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram"];
+export type Kind = "discord" | "gmail" | "whatsapp" | "instagram" | "tiktok";
+export const KINDS: readonly Kind[] = ["discord", "gmail", "whatsapp", "instagram", "tiktok"];
 
 /** Who the account is for its provider, as the provider said it. `value` is pinned; the username is how it reads. */
 export interface Identity {
-  /** Discord user id, Gmail address (lowercase), WhatsApp number (digits), Instagram user id. */
+  /** Discord user id, Gmail address (lowercase), WhatsApp number (digits), Instagram user id, TikTok user id. */
   value: string;
   username?: string;
 }
@@ -101,7 +101,7 @@ export interface RegistryChange {
 export class ConnectionError extends Error {}
 
 const TYPES: readonly PlaceType[] = ["persons", "store", "collector", "project", "coach"];
-const KIND_NAME: Record<Kind, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram" };
+const KIND_NAME: Record<Kind, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram", tiktok: "TikTok" };
 const ID = /^[\w-]{1,60}$/;
 export const isPlace = (p: unknown): p is Place => !!p && typeof p === "object" && TYPES.includes((p as Place).type) && ID.test(String((p as Place).id));
 export const samePlace = (a: Place, b: Place): boolean => a.type === b.type && a.id === b.id;

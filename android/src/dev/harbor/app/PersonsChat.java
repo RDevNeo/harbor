@@ -1660,10 +1660,10 @@ final class PersonsChat {
         if (data == null) return null;
         JSONObject ac = PersonsUi.obj(data, "account");
         String k = kind();
-        String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "Discord";
+        String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "tiktok".equals(k) ? "TikTok" : "Discord";
         String what = "gmail".equals(k) ? "email address" : "whatsapp".equals(k) ? "WhatsApp number" : "instagram".equals(k) ? "Instagram account" : "Discord account";
         if (ac == null) return noChannel("No channel to talk to " + name() + " here: choose an account in the section's +, and give them that identifier.");
-        if (PersonsUi.s(data, "peer").isEmpty()) return "Add their " + what + " on the PC (Edit) to message them here.";
+        if (PersonsUi.s(data, "peer").isEmpty()) return "tiktok".equals(k) ? "Add their TikTok profile (tiktok.com/@name) to their socials on the PC (Edit) to message them here." : "Add their " + what + " on the PC (Edit) to message them here.";
         if (!ac.optBoolean("connected", true) && "discord".equals(k)) {
             String e = PersonsUi.s(ac, "error");
             return (e.isEmpty() ? "Discord isn't connected" : e) + ". You can still read this chat.";
@@ -1772,6 +1772,7 @@ final class PersonsChat {
     private String noFiles() {
         if (toAi) return "Photos and files go to " + name() + ", not to the AI";
         if ("instagram".equals(kind())) return "Pictures and files can't be sent to Instagram from here yet: send the text alone";
+        if ("tiktok".equals(kind())) return "Pictures and files can't be sent to TikTok from here: send the text alone";
         return blockedNote();
     }
 

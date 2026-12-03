@@ -111,7 +111,8 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
     let value = (str(i.value) ?? '').trim()
     if (kind === 'gmail') value = value.toLowerCase()
     if (kind === 'whatsapp') value = value.replace(/\D/g, '')
-    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? /^\d{1,25}$/.test(value) : false
+    if (kind === 'tiktok') value = normTiktok(value)
+    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? /^\d{1,25}$/.test(value) : kind === 'tiktok' ? !!value : false
     if (!ok || !section || !SETTLE_SECTIONS.includes(section)) return null
     const id: Identity = { kind: kind as Identity['kind'], value, section: section as Identity['section'] }
     if (str(i.username)) id.username = str(i.username)!
@@ -136,6 +137,8 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   if (/^\d{1,25}$/.test(ig)) person.instagram = ig
   const igName = str(p.instagramUsername)?.trim().replace(/^@/, '')
   if (igName) person.instagramUsername = igName
+  const tt = normTiktok(str(p.tiktok))
+  if (tt) person.tiktok = tt
   const display = str(p.displayName)?.trim()
   if (display) person.displayName = display
   if (typeof p.avatar === 'string' || p.avatar === null) person.avatar = p.avatar as string | null
@@ -191,7 +194,7 @@ function normLinks(v: unknown, storeIds: Set<string>, listIds: Set<string>, now:
 }
 
 /** The fields Link may copy into the person they join (link.ts). */
-export const LINK_FIELDS = ['name', 'discordId', 'discordUsername', 'displayName', 'avatar', 'profileAt', 'email', 'photo', 'photoAt', 'photoFull', 'whatsapp', 'instagram', 'instagramUsername']
+export const LINK_FIELDS = ['name', 'discordId', 'discordUsername', 'displayName', 'avatar', 'profileAt', 'email', 'photo', 'photoAt', 'photoFull', 'whatsapp', 'instagram', 'instagramUsername', 'tiktok']
 
 const SETTLE_SECTIONS = ['stores', 'creators', 'spokpay', 'neobux', 'personal']
 const ms = (iso: string | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : NaN }
@@ -298,7 +301,7 @@ export function dropDiscordProfile(p: Person): Person {
 
 /** What search looks at: names, identifiers and notes, theirs and their linked people's (lowercase). */
 export function searchText(p: Person): string {
-  const one = (x: Person): string[] => [x.name, x.displayName ?? '', x.discordUsername ?? '', x.discordId, x.email ?? '', x.whatsapp ?? '', x.instagramUsername ?? '', x.notes ?? '', ...(x.identities ?? []).flatMap((i) => [i.value, i.username ?? '', i.displayName ?? '']), ...(x.links ?? []).flatMap((l) => one(l.person))]
+  const one = (x: Person): string[] => [x.name, x.displayName ?? '', x.discordUsername ?? '', x.discordId, x.email ?? '', x.whatsapp ?? '', x.instagramUsername ?? '', x.tiktok ?? '', x.notes ?? '', ...(x.identities ?? []).flatMap((i) => [i.value, i.username ?? '', i.displayName ?? '']), ...(x.links ?? []).flatMap((l) => one(l.person))]
   return one(p).filter(Boolean).join('\n').toLowerCase()
 }
 
@@ -440,3 +443,24 @@ export function personFromDiscord(u: ChannelUser, id: string, now = new Date().t
   return p
 }
 
+/** A TikTok username as kept: lowercase, no @ (letters, digits, _ and ., 2 to 24). */
+export const TIKTOK_USER = /^[a-z0-9._]{2,24}$/
+
+/** A typed @username or TikTok profile link (tiktok.com/@name) as kept, or '' when it isn't one. */
+export function normTiktok(s: string | null | undefined): string {
+  const raw = String(s ?? '').trim()
+  const fromLink = /(?:^|\/\/|\.)tiktok\.com\/@([^/?#\s]+)/i.exec(raw)?.[1]
+  const u = (fromLink ?? raw).replace(/^@+/, '').toLowerCase()
+  return TIKTOK_USER.test(u) ? u : ''
+}
+
+/** The @username of the first TikTok profile among a person's social links ('' none): who they are on TikTok when
+ *  no other was set. */
+export function tiktokFromSocials(socials: readonly string[] | undefined): string {
+  for (const s of socials ?? []) {
+    if (!/tiktok\.com\/@/i.test(s)) continue
+    const u = normTiktok(s)
+    if (u) return u
+  }
+  return ''
+}

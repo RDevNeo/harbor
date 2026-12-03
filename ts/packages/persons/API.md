@@ -7,7 +7,7 @@ Pictures are URLs on this same API (`/v1/persons/img/...`), fetched with the sam
 Long-poll: with `rev` equal to the current one, waits up to 25 s for a change, then answers.
 ```
 { rev: 12, unread: 4,
-  connections: [{ id, kind: "discord"|"gmail"|"whatsapp"|"instagram", section, also: [sections it serves too], status: "connected"|"connecting"|"signed-out"|"signing-in"|"starting",
+  connections: [{ id, kind: "discord"|"gmail"|"whatsapp"|"instagram"|"tiktok", section, also: [sections it serves too], status: "connected"|"connecting"|"signed-out"|"signing-in"|"starting",
                   label: "Discord · igor", error: null, qr: null|"<raw QR payload>", qrRows: null|["0101…", …] }],
   stores: [{ id, name, color: "#3b82f6", image: "/v1/persons/img/store/ID"|null, ownerId|null, count }],
   lists:  [{ id: "creators"|"spokpay"|"neobux"|"personal", name, accountId }],
@@ -20,7 +20,7 @@ Long-poll: with `rev` equal to the current one, waits up to 25 s for a change, t
                                   icon: "/v1/persons/img/url?u=…"|null, url: "https://spokpay.com/admin/requests?thread=SR-121" }] } }
 RowInfo = { lastAt|null, unread: 0, presence: "online"|"idle"|"dnd"|"offline"|null,
             status: { text: "Online", tone: "green"|"yellow"|"red"|"muted" }|null,
-            channel: "discord"|"gmail"|"whatsapp"|null, typing: "typing"|"recording"|null }
+            channel: "discord"|"gmail"|"whatsapp"|"instagram"|"tiktok"|null, typing: "typing"|"recording"|null }
 ```
 Sidebar order: Stores (each store: owner first, then members by last message), then lists in order.
 Within a section, people are sorted by `rows[section].lastAt` desc; settled ones go to a "Settled" fold.
@@ -209,14 +209,29 @@ Hub's accounts and which sections use them (packages/connections/README.md). Cho
 
 ## Connections
 A section's sign-ins (`connections` in the state: `account` is the account's id, `host` how its Discord is).
-- `POST /v1/persons/connections { section, kind }` adds a new sign-in (Gmail, WhatsApp, Instagram; Discord is a 400).
+- `POST /v1/persons/connections { section, kind }` adds a new sign-in (Gmail, WhatsApp, Instagram, TikTok; Discord is a 400).
 - `POST /v1/persons/connections/{id}/connect` starts its sign-in (WhatsApp: a QR code in the state's `qr` / `qrRows`);
   Discord: looks at the MacBook again.
 - `POST /v1/persons/connections/{id}/cancel` stops a sign-in under way. `DELETE /v1/persons/connections/{id}` is the
   provider's sign-out: it forgets the session and its cache everywhere. Discord refuses it: that's done in Discord itself.
 - `POST /v1/persons/connections/{id}/session { cookie }` (Instagram): the session pasted from a browser signed in to
   Instagram (`sessionid=…; ds_user_id=…`), checked with Instagram before it's kept → `{ ok, status }` or `{ ok: false, error }`.
-  `POST /v1/persons/connections/{id}/disconnect` signs out and forgets the session; the connection stays, signed out.
+  TikTok: `cookie` is the browser to import the sign-in from (`""`: the first one signed in, Helium first) → the same
+  answer, with who's signed in checked against the account (another TikTok account is refused).
+  `POST /v1/persons/connections/{id}/disconnect` signs out and forgets the session; the connection stays, signed out
+  (TikTok: Hub forgets it only; the browser stays signed in).
+
+## TikTok
+DMs of the TikTok account the user's browser is signed in to, through Hub's TikTok engine (`persons/tiktok/engine.mjs`:
+Playwright driving tiktok.com/messages headless on the user's own Helium, in a child process run by Hub's Bun; the
+browser closes after a minute idle). A person's TikTok is their `tiktok` (`PATCH person { tiktok: "@name" }`), else the
+TikTok profile link among their socials. Only chats that exist are answered: none with that @username among the 50
+most recent says so (TikTok's own DMs start them). The inbox list is read every 90 s or so while a section uses TikTok
+and follows someone on it; a chat is opened (which marks it read on TikTok) only when its line in the list changed, at
+most three per look, or when the person is opened (not again within 2 minutes). New messages from them are unread in
+Hub. Sends keep the pace shared with the agents' tool (`~/.local/share/tiktok-mcp/state.json`: 10 s apart, 20 an hour,
+100 a day) and check the chat's @username before typing; a send that can't be confirmed is "may have gone", never
+resent. The profile is one browser's at a time: while the agents' tool has it, Hub's look waits for the next one.
 - `GET /v1/persons/agent/discord` says AI's Discord tools are off; `POST` answers any tool call with why.
 
 ## Personal
