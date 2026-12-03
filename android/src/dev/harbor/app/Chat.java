@@ -352,6 +352,7 @@ public class Chat extends Base implements Images.Gallery {
         load(!loaded);
         refreshState();
         links.load();
+        if (echo != null) resend(hub, chatId, echoKey);
     }
 
     @Override
@@ -379,6 +380,8 @@ public class Chat extends Base implements Images.Gallery {
     @Override
     void onEvents(Set<String> changed, boolean stateChanged, boolean reconnect) {
         if (reconnect || changed.contains(chatId)) load(reconnect);
+        // Back in touch with the PC (its Hub restarted, the way came back): what failed on the way goes again.
+        if (reconnect && echo != null) resend(hub, chatId, echoKey);
         if (reconnect || stateChanged) work.load();
         if (stateChanged) refreshState();
         // The hub counts a change in a team as a change of its lead.
@@ -1284,8 +1287,19 @@ public class Chat extends Base implements Images.Gallery {
         String el = s < 60 ? s + "s" : s / 60 + "m " + s % 60 + "s";
         String text = w.optString("text", "Working…");
         workingText.setText(text + " · " + el);
+        // The line follows the PC's events; one missed (its Hub restarted, the way dropped) would leave it working
+        // forever: while it shows, the chat is read again now and then, and an idle chat's answer takes it away.
+        long now = System.currentTimeMillis();
+        if (front && now - workingCheck >= WORKING_CHECK_MS) {
+            if (workingCheck != 0) load(false);
+            workingCheck = now;
+        }
         Ui.main.postDelayed(ticker, 1000);
     }
+
+    /** How often a shown working line is checked with the PC (tick). */
+    private static final long WORKING_CHECK_MS = 20_000;
+    private long workingCheck;
 
     /** The limit line's Continue on…: a sheet of the accounts the hub offers; the chat moves
      *  to the one picked and continues there (`POST continue_on`). */
@@ -2809,6 +2823,7 @@ public class Chat extends Base implements Images.Gallery {
                 if (o == null) continue;
                 Echo.Msg m = new Echo.Msg(o.optString("cid"), o.optString("text"), o.optString("body"), o.optLong("at"), o.optInt("seq"), o.optInt("state"));
                 m.why = o.optString("why");
+                m.dropped = o.optBoolean("dropped");
                 if (!m.cid.isEmpty() && !m.body.isEmpty()) saved.add(m);
             }
         } catch (org.json.JSONException ignored) { }
@@ -2823,7 +2838,7 @@ public class Chat extends Base implements Images.Gallery {
         JSONArray a = new JSONArray();
         for (Echo.Msg m : e.shown()) {
             try {
-                a.put(new JSONObject().put("cid", m.cid).put("text", m.text).put("body", m.body).put("at", m.at).put("seq", m.seq).put("state", m.state).put("why", m.why));
+                a.put(new JSONObject().put("cid", m.cid).put("text", m.text).put("body", m.body).put("at", m.at).put("seq", m.seq).put("state", m.state).put("why", m.why).put("dropped", m.dropped));
             } catch (org.json.JSONException ignored) { }
         }
         if (a.length() == 0) echoPrefs().edit().remove(key).apply();
@@ -2845,22 +2860,48 @@ public class Chat extends Base implements Images.Gallery {
         }
         lane.execute(() -> {
             String err = null;
+            boolean dropped = false;
             try {
                 hub.send(chat, new JSONObject(m.body));
             } catch (Exception x) {
                 err = Hub.why(x);
+                // No answer from the PC (the way, its Hub restarting), or one that passes (the chat's PC off, the chat
+                // syncing): sent again once the PC answers. A refusal (a bad upload…) stays until Retry or Discard.
+                dropped = x instanceof Hub.ApiError ? passing((Hub.ApiError) x) : !(x instanceof Net.WrongKey || x instanceof org.json.JSONException);
             }
             final String fe = err;
+            final boolean fd = dropped;
             Ui.main.post(() -> {
                 Echo e = echoes.get(key);
                 if (e == null) return;
-                boolean there = fe == null ? e.sent(m.cid, System.currentTimeMillis()) : e.failed(m.cid, fe);
-                if (!there) return; // its card came first
+                boolean there = fe == null ? e.sent(m.cid, System.currentTimeMillis()) : e.failed(m.cid, fe, fd);
+                if (!there) return; // its card came first, or it was discarded
                 saveEcho(key, e);
                 Chat c = showing.get(key);
                 if (c != null && !c.isFinishing()) c.echoed(fe == null);
+                // The PC answers: what failed on the way before goes again.
+                if (fe == null) resend(hub, chat, key);
             });
         });
+    }
+
+    /** A refusal that passes by itself: the chat's PC off or unreachable (503), the chat syncing (409 "Syncing…"). */
+    static boolean passing(Hub.ApiError x) {
+        String m = x.getMessage() == null ? "" : x.getMessage();
+        return x.code == 503 || (x.code == 409 && m.startsWith("Syncing"));
+    }
+
+    /** The chat's messages that failed on the way (Echo.again) go again: the PC answers now (the
+     *  chat reconnected, another send went, the screen came back). */
+    private static void resend(Hub hub, String chat, String key) {
+        Echo e = echoes.get(key);
+        if (e == null) return;
+        List<Echo.Msg> again = e.again(System.currentTimeMillis());
+        if (again.isEmpty()) return;
+        saveEcho(key, e);
+        Chat c = showing.get(key);
+        if (c != null && !c.isFinishing()) c.drawBars();
+        for (Echo.Msg m : again) deliver(hub, chat, key, m);
     }
 
     /** The PC answered a send: the bubble shows it; once accepted, the chat is read at once
@@ -2906,12 +2947,41 @@ public class Chat extends Base implements Images.Gallery {
         String mark = m.state == Echo.SENT ? "✓" : m.state == Echo.FAILED ? "⚠ Not sent · Tap to retry" : now - m.at >= SLOW ? "🕓 Sending…" : "🕓";
         TextView st = Ui.text(this, mark, 12, m.state == Echo.FAILED ? Ui.RED : Ui.G600);
         st.setContentDescription(m.state == Echo.SENT ? "sent" : m.state == Echo.FAILED ? "not sent" : "sending");
-        w.addView(st, Ui.margins(Ui.wrap(), 0, 3, 4, 0));
-        if (m.state == Echo.FAILED) {
-            w.setOnClickListener(v -> retryEcho(m));
-            w.setOnLongClickListener(v -> { echoMenu(m); return true; });
+        if (m.state != Echo.FAILED) {
+            w.addView(st, Ui.margins(Ui.wrap(), 0, 3, 4, 0));
+            return w;
         }
+        // Not sent: why (the PC's answer, or that it didn't answer), and a way out beside Tap to retry: Discard
+        // (Persons' failed bubbles go with a long press; that menu is here too, with Edit).
+        if (!m.why.isEmpty()) {
+            TextView why = Ui.text(this, m.why, 12, Ui.G600);
+            why.setMaxWidth(maxBubble());
+            why.setMaxLines(3);
+            why.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            why.setGravity(Gravity.END);
+            w.addView(why, Ui.margins(Ui.wrap(), 0, 3, 4, 0));
+        }
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView discard = Ui.bold(this, "✕ Discard", 12, Ui.G700);
+        discard.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+        discard.setBackground(Ui.press(Ui.CARD, Ui.LINE, 12));
+        discard.setContentDescription("Discard this message");
+        discard.setOnClickListener(v -> discardEcho(m));
+        row.addView(discard, Ui.wrap());
+        row.addView(st, Ui.margins(Ui.wrap(), 10, 0, 4, 0));
+        w.addView(row, Ui.margins(Ui.wrap(), 0, 4, 0, 0));
+        w.setOnClickListener(v -> retryEcho(m));
+        w.setOnLongClickListener(v -> { echoMenu(m); return true; });
+        w.setContentDescription("Not sent" + (m.why.isEmpty() ? "" : ": " + m.why) + ". Tap to retry, long-press for more.");
         return w;
+    }
+
+    /** A message that wasn't sent, away: it won't go (a late answer for it finds nothing). */
+    private void discardEcho(Echo.Msg m) {
+        echo.remove(m.cid);
+        saveEcho(echoKey, echo);
+        drawBars();
     }
 
     private static String filesOf(Echo.Msg m) {
@@ -2936,7 +3006,7 @@ public class Chat extends Base implements Images.Gallery {
         List<Sheet.Option> o = new ArrayList<>();
         o.add(new Sheet.Option("retry", "Try again", m.why.isEmpty() ? null : m.why, true));
         o.add(new Sheet.Option("edit", "Edit", "Back to the composer", true));
-        o.add(new Sheet.Option("delete", "Delete", "Don't send it", true));
+        o.add(new Sheet.Option("delete", "Discard", "Don't send it", true));
         Sheet.pick(this, "Not sent", null, o, null, id -> {
             if ("retry".equals(id)) { retryEcho(m); return; }
             if ("edit".equals(id)) {
@@ -2944,9 +3014,7 @@ public class Chat extends Base implements Images.Gallery {
                 composer.setText(now.trim().isEmpty() ? m.text : now + "\n" + m.text);
                 composer.setSelection(composer.length());
             }
-            echo.remove(m.cid);
-            saveEcho(echoKey, echo);
-            drawBars();
+            discardEcho(m);
         });
     }
 

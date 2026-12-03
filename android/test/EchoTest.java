@@ -106,6 +106,40 @@ public class EchoTest {
         same(again.get(0).cid, "r1", "the recent one");
         same(texts(back), Arrays.asList("recent:" + Echo.SENDING, "old:" + Echo.FAILED, "failed:" + Echo.FAILED), "restored");
 
+        // Failed on the way (no answer: the PC's Hub restarting): it goes again once the PC answers,
+        // with the same client id; a refusal doesn't (Retry or Discard), nor one too old.
+        Echo net = new Echo();
+        Echo.Msg w = net.add("n1", "during the restart", "{}", t, 0);
+        net.add("n2", "refused", "{}", t, 0);
+        net.add("n3", "long ago", "{}", t - Echo.RESEND_WITHIN, 0);
+        net.failed("n1", "The PC isn't answering.", true);
+        net.failed("n2", "unknown upload x", false);
+        net.failed("n3", "The PC isn't answering.", true);
+        List<Echo.Msg> again2 = net.again(t + 1000);
+        same(again2.size(), 1, "one goes again");
+        same(again2.get(0).cid, "n1", "the dropped, recent one");
+        same(w.state, Echo.SENDING, "sending again");
+        same(w.why, "", "no why while it goes");
+        same(net.again(t + 2000).size(), 0, "not twice while it goes");
+        // A dropped one back from disk goes again at once.
+        Echo.Msg d = new Echo.Msg("d1", "dropped", "{}", t, 0, Echo.FAILED);
+        d.dropped = true;
+        same(new Echo().restore(Arrays.asList(d), t + 1000).size(), 1, "restored dropped: again");
+        // Discard: gone, and a late answer for it finds nothing.
+        check(net.remove("n2"), "discarded");
+        check(!net.failed("n2", "x", false) && !net.sent("n2", t), "a late answer after discarding: nothing");
+
+        // Its card's text differs only in spacing (line ends, double spaces): still its card.
+        Echo sp = new Echo();
+        sp.add("s1", "[Image #1] one.\r\n\nTwo  [Image #2]", "{}", t, 4);
+        sp.failed("s1", "x", true);
+        check(sp.settle(Arrays.asList(card(4, "[Image #1] one.\n\nTwo [Image #2]")), t), "spacing aside, the same: gone");
+        // A different message (another version of the draft) isn't its card.
+        Echo other = new Echo();
+        other.add("o1", "I wanna get rid of Workspaces, im the only one using it.", "{}", t, 4);
+        other.failed("o1", "x", false);
+        check(!other.settle(Arrays.asList(card(5, "I wanna get rid of Workspaces.")), t), "another text: kept (Discard takes it away)");
+
         if (failed > 0) {
             System.err.println(failed + " echo check(s) failed");
             System.exit(1);

@@ -12,8 +12,10 @@ import java.util.List;
  *
  *  A message is SENDING until the PC answers, SENT once it accepted it (until its card comes;
  *  at most SENT_FOR), FAILED when it couldn't be sent: kept, with Retry (the same client id, so
- *  a send that did arrive isn't run twice), Edit and Delete. Nothing typed is lost: Chat keeps
- *  the list on disk until each message is on the chat.
+ *  a send that did arrive isn't run twice, also after the PC's Hub restarted: ts once.ts keeps
+ *  them), Edit and Discard. One that failed on the way (`dropped`: no answer, the Hub restarting)
+ *  goes again by itself when the PC answers again ({@link #again}). Nothing typed is lost: Chat
+ *  keeps the list on disk until each message is on the chat or discarded.
  *
  *  Plain Java, no Android: android/test/EchoTest.java runs it on the JVM. Times are passed in. */
 final class Echo {
@@ -33,6 +35,8 @@ final class Echo {
         int state;
         long ackAt;
         String why = "";
+        /** Failed on the way (no answer from the PC), not refused by it: sent again on reconnecting. */
+        boolean dropped;
 
         Msg(String cid, String text, String body, long at, int seq, int state) {
             this.cid = cid; this.text = text; this.body = body; this.at = at; this.seq = seq; this.state = state;
@@ -54,13 +58,15 @@ final class Echo {
         return m;
     }
 
-    /** Back from disk: what was under way goes again (true in the result's state SENDING) while
-     *  it's recent, else it's shown as not sent; what was accepted is left to the chat. */
+    /** Back from disk: what was under way, or failed on the way, goes again (the result, SENDING)
+     *  while it's recent, else it's shown as not sent; what was accepted is left to the chat. */
     List<Msg> restore(List<Msg> saved, long now) {
         List<Msg> again = new ArrayList<>();
         for (Msg m : saved) {
             if (m.state == SENT) continue;
-            if (m.state == SENDING && now - m.at >= RESEND_WITHIN) { m.state = FAILED; m.why = "It may not have been sent."; }
+            if (m.state == SENDING && now - m.at >= RESEND_WITHIN) { m.state = FAILED; m.why = "It may not have been sent."; m.dropped = true; }
+            // Failed on the way, recently: it goes again too.
+            if (m.state == FAILED && m.dropped && now - m.at < RESEND_WITHIN) { m.state = SENDING; m.why = ""; }
             list.add(m);
             if (m.state == SENDING) again.add(m);
         }
@@ -81,12 +87,30 @@ final class Echo {
         return true;
     }
 
-    boolean failed(String cid, String why) {
+    /** It couldn't be sent: `dropped` when the PC never answered (the way, a restart), else it
+     *  refused it (the why says what). */
+    boolean failed(String cid, String why, boolean dropped) {
         Msg m = get(cid);
         if (m == null) return false;
         m.state = FAILED;
         m.why = why == null ? "" : why;
+        m.dropped = dropped;
         return true;
+    }
+
+    boolean failed(String cid, String why) { return failed(cid, why, false); }
+
+    /** The PC answers again (the chat reconnected, another send went): what failed on the way
+     *  while it's recent goes again, sending; the PC runs each client id once. */
+    List<Msg> again(long now) {
+        List<Msg> out = new ArrayList<>();
+        for (Msg m : list) {
+            if (m.state != FAILED || !m.dropped || now - m.at >= RESEND_WITHIN) continue;
+            m.state = SENDING;
+            m.why = "";
+            out.add(m);
+        }
+        return out;
     }
 
     /** Retry: sending again. */
@@ -95,6 +119,7 @@ final class Echo {
         if (m == null || m.state != FAILED) return false;
         m.state = SENDING;
         m.why = "";
+        m.dropped = false;
         return true;
     }
 
@@ -113,7 +138,7 @@ final class Echo {
             Msg m = it.next();
             Seen hit = null;
             for (Seen s : left) {
-                if ((s.seq < 0 || s.seq >= m.seq) && norm(s.text).equals(m.text)) { hit = s; break; }
+                if ((s.seq < 0 || s.seq >= m.seq) && same(s.text, m.text)) { hit = s; break; }
             }
             if (hit != null) {
                 left.remove(hit);
@@ -139,4 +164,10 @@ final class Echo {
     }
 
     static String norm(String s) { return s == null ? "" : s.trim(); }
+
+    /** A card's text and a message's: the same apart from spacing (the PC trims; line ends may
+     *  come back otherwise). */
+    static boolean same(String card, String msg) {
+        return norm(card).replaceAll("\\s+", " ").equals(norm(msg).replaceAll("\\s+", " "));
+    }
 }

@@ -72,6 +72,31 @@ describe("Once: a repeated send runs once", () => {
     expect(ran).toBe(true); // "a" was dropped to make room
   });
 
+  test("kept: a Hub restarted under a send answers its repeat instead of running it again", async () => {
+    let t = 0;
+    let kept: string | null = null;
+    const keep = { get: () => kept, set: (v: string) => void (kept = v) };
+    let runs = 0;
+    const f = async () => ok(++runs);
+    const before = new Once<Reply>(1000, 100, () => t, keep);
+    expect((await before.run("a", f)).body).toEqual({ n: 1 });
+    expect((await before.run("refused", async () => err(400, "unknown upload x"))).status).toBe(400);
+    // The restart: a new Once on the same kv.
+    t = 500;
+    const after = new Once<Reply>(1000, 100, () => t, keep);
+    expect((await after.run("a", f)).body).toEqual({ n: 1 });
+    expect(runs).toBe(1);
+    // Refused sends weren't kept: tried again, they run.
+    expect((await after.run("refused", f)).body).toEqual({ n: 2 });
+    // Past the ttl, even kept ones are new sends.
+    t = 1000;
+    const later = new Once<Reply>(1000, 100, () => t, keep);
+    expect((await later.run("a", f)).body).toEqual({ n: 3 });
+    // A broken value is nothing kept.
+    kept = "{not json";
+    expect((await new Once<Reply>(1000, 100, () => t, keep).run("a", f)).body).toEqual({ n: 4 });
+  });
+
   test("sendKey: only a well-formed client id, per chat", () => {
     expect(sendKey("g1", { client_id: "0b9f3c1e-7d2a-4f5e-9c3b-1a2b3c4d5e6f" })).toBe("g1\n0b9f3c1e-7d2a-4f5e-9c3b-1a2b3c4d5e6f");
     expect(sendKey("g2", { client_id: "0b9f3c1e-7d2a-4f5e-9c3b-1a2b3c4d5e6f" })).not.toBe(sendKey("g1", { client_id: "0b9f3c1e-7d2a-4f5e-9c3b-1a2b3c4d5e6f" }));
@@ -158,6 +183,22 @@ describe("phone sends: a retried POST can't send the message twice", () => {
     expect((await send({ text: " ", client_id: "6f1d2c3b-aaaa-4bbb-8ccc-000000000003" })).status).toBe(400);
     expect((await send({ text: "now", client_id: "6f1d2c3b-aaaa-4bbb-8ccc-000000000003" })).status).toBe(200);
     expect(sent.at(-1)).toBe("now");
+    store.close();
+  });
+
+  test("a Hub restarted under a send (the phone resends it, same client id): it still runs once", async () => {
+    const store = Store.openAt(join(tmp, "restart.db"));
+    const hub = new Hub([], 0);
+    const sent: string[] = [];
+    const replica = new StoreReplica({ store, hub, version: "t" });
+    const c = store.createChat(blankChat({ title: "m" }));
+    const body = { text: "after the restart", client_id: "6f1d2c3b-aaaa-4bbb-8ccc-0000000000aa" };
+    const call = { method: "POST", path: ["v1", "chats", String(c.id), "send"], query: [], body, token: "", device: "Pixel", global: false };
+    const first = new PhoneRoutes({ store, hub, replica, mesh: null, version: "t", myFp: () => "", engine: engineFor(store, sent) });
+    expect((await first.route({ ...call, body: { ...body } })).status).toBe(200);
+    const second = new PhoneRoutes({ store, hub, replica, mesh: null, version: "t", myFp: () => "", engine: engineFor(store, sent) });
+    expect((await second.route({ ...call, body: { ...body } })).status).toBe(200);
+    expect(sent).toEqual(["after the restart"]);
     store.close();
   });
 
