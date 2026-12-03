@@ -14,10 +14,10 @@ import { lastMessage, mergeMessages } from "./model/conversation.ts";
 import { deleteMode } from "./model/deleteMsg.ts";
 import { movePerson, type Place } from "./model/move.ts";
 import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
-import { DEFAULT_LISTS } from "./model/data.ts";
+import { DEFAULT_LISTS, SEEN_KEY } from "./model/data.ts";
 import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, matchDiscordUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
 import { mergePresence, PRESENCE_RANK, rowStatus, type RowStatus } from "./model/presence.ts";
-import { badgeChats, chatUnread, defaultChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
+import { badgeChats, chatUnread, composerChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
 import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, Message, OutgoingFile, Person, PresenceStatus, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
@@ -1934,13 +1934,23 @@ export class PersonsService {
     const views = this.views();
     const stores = this.storeChatsOf(p, views, section);
     const choices = stores.chats;
-    // the section's own account first: chats carried from a section they were moved out of only when it has none
-    const own = section ? choices.filter((c) => serves(c.conn, section)) : [];
-    const pick = defaultChat(p, own.length ? own : choices, this.data?.readSince);
-    // nothing written yet on any of them: the store's default
-    const quiet = !choices.some((c) => (c.conn.convos[c.peer]?.messages.length ?? 0) > 0);
-    const preferred = quiet && stores.preferred ? choices.find((c) => c.conn.id === stores.preferred) : undefined;
-    return { choices, current: preferred ?? pick };
+    return { choices, current: composerChat({ p, choices, section, via: this.viaNow(p.via), preferred: stores.preferred }) };
+  }
+
+  /** A saved `via` under the connection id that means it now (one merged into another still means it). */
+  private viaNow(via: string | undefined): string | null {
+    if (!via) return null;
+    const i = via.indexOf(":");
+    return i < 0 ? null : this.idNow(via.slice(0, i)) + via.slice(i);
+  }
+
+  /** The user chose the chat to send on for a person (the header's SEND ON): their page opens on it from now on (in
+   *  any section where it is one of their chats; on the phone too, which asks this engine). `chat`: a chat key. */
+  chooseChat(personId: string, chat: string): boolean {
+    const p = this.person(personId);
+    if (!p || !SEEN_KEY.test(chat) || !chat.includes(":")) return false;
+    if (p.via !== chat) this.updatePerson(personId, (x) => ({ ...x, via: chat }));
+    return true;
   }
 
   /**

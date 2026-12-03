@@ -126,6 +126,8 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   const seen = obj(p.seen)
   const seenOk = Object.fromEntries(Object.entries(seen).filter(([k, v]) => SEEN_KEY.test(k) && typeof v === 'string' && Number.isFinite(Date.parse(v))))
   if (Object.keys(seenOk).length) person.seen = seenOk as Record<string, string>
+  const via = str(p.via)
+  if (via && via.includes(':') && SEEN_KEY.test(via)) person.via = via
   const settled = Object.fromEntries(Object.entries(obj(p.settled)).filter(([k, v]) => SETTLE_SECTIONS.includes(k) && typeof v === 'string' && Number.isFinite(Date.parse(v))))
   if (Object.keys(settled).length) person.settled = settled as Record<string, string>
   const wa = (str(p.whatsapp) ?? '').replace(/\D/g, '')

@@ -127,6 +127,10 @@ A card's picture; a link's direct picture or video, answering as `file` does (bo
 Deletes the message on its platform the way its `del` says (Discord: `discord_delete` on Discord Host, paced, in the DM
 with them only; WhatsApp: a revoke, or Delete for me), then it's gone from the chat. Ask the user first.
 ## POST /v1/persons/chat/{personId}/read  { section, account? }  → `{ ok }`
+## POST /v1/persons/chat/{personId}/via  { section, account } → `{ ok, account }`
+The user chose the chat to send on (the header's SEND ON; `account` = an `accounts[].id`). Kept on the person
+(`via` in data.json): `GET chat` without `account` opens on it from then on (any client), while it is one of their chats.
+Without a choice it opens where they talked last (their latest message), else the store's default, else the section's own.
 ## POST /v1/persons/chat/{personId}/typing { section, account?, on } → `{ ok }`
 ## POST /v1/persons/chat/{personId}/ai  { section, account?, text, forward?: <message id>, paths?: [file on this PC] } → `{ ok, chat: <hub chat id> }`
 Asks the Person AI; the answer shows in `ai`. `forward` (Forward to AI) quotes that message in the note (its images and

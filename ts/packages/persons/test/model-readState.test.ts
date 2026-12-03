@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { normalizeData } from '../src/model/data.ts'
 import { seenKey, type ConnMeta } from '../src/model/accounts.ts'
-import { defaultChat, laterMark, mergeSeen, migrateSeen, personUnread, unreadSince, type BadgeConn } from '../src/model/readState.ts'
+import { composerChat, defaultChat, laterMark, mergeSeen, migrateSeen, personUnread, unreadSince, type BadgeConn } from '../src/model/readState.ts'
 import type { AppData, Conversation, Message, Person } from '../src/model/types.ts'
 
 const EVELLIN = '678676528648683585'
@@ -90,6 +90,45 @@ describe('badges across a restart', () => {
     // none of theirs anywhere: the most recent conversation
     const mine = chats.map((c) => ({ ...c, conn: { ...c.conn, convos: { [EVELLIN]: conv(msg(`x${c.conn.id}`, c.conn.id === 'spokpay' ? '2026-11-25T00:00:00Z' : '2026-11-24T00:00:00Z', true)) } } }))
     expect(defaultChat(p, mine, READ_SINCE)?.conn.id).toBe('spokpay')
+  })
+})
+
+describe('composerChat', () => {
+  const P = normalizeData(DISK).people[0]!
+  // a person moved from Stores into SpokPay: Igor's Stores Discord (carried) and Fagner's SpokPay Discord
+  const igor: BadgeConn = { id: 'stores-discord-f2fcf9', kind: 'discord', section: 'stores', convos: { [EVELLIN]: conv(msg('1', '2026-12-03T18:27:33.153000+00:00'), msg('2', '2026-12-03T18:28:00.011000+00:00', true)) } }
+  const fagner: BadgeConn = { id: 'spokpay', kind: 'discord', section: 'spokpay', convos: {} }
+  const gmail: BadgeConn = { id: 'spokpay-gmail', kind: 'gmail', section: 'spokpay', convos: {} }
+  const chats = [fagner, igor, gmail].map((conn) => ({ conn, peer: conn.kind === 'gmail' ? CLARA : EVELLIN }))
+  const id = (c: { conn: { id: string } } | undefined) => c?.conn.id
+
+  it('opens on the chat last chosen for them, in any section where it is one of theirs', () => {
+    expect(id(composerChat({ p: P, choices: chats, section: 'spokpay', via: `spokpay:${EVELLIN}` }))).toBe('spokpay')
+    expect(id(composerChat({ p: P, choices: chats, section: null, via: `spokpay-gmail:${CLARA}` }))).toBe('spokpay-gmail')
+    // a choice that isn't one of their chats (here) is let go
+    expect(id(composerChat({ p: P, choices: chats, section: 'spokpay', via: `gone:${EVELLIN}` }))).toBe('stores-discord-f2fcf9')
+  })
+
+  it('no choice: where they talked last, never the section\'s own quiet account', () => {
+    expect(id(composerChat({ p: P, choices: chats, section: 'spokpay' }))).toBe('stores-discord-f2fcf9')
+    expect(id(composerChat({ p: P, choices: chats, section: 'spokpay', preferred: 'spokpay' }))).toBe('stores-discord-f2fcf9')
+    // talked on both: their latest message decides
+    const both = [{ conn: { ...fagner, convos: { [EVELLIN]: conv(msg('9', '2026-12-03T19:00:00.000Z')) } }, peer: EVELLIN }, chats[1]!]
+    expect(id(composerChat({ p: P, choices: both, section: 'spokpay' }))).toBe('spokpay')
+  })
+
+  it('nothing written anywhere: the store\'s default, else the section\'s own account first', () => {
+    const quiet = chats.map((c) => ({ ...c, conn: { ...c.conn, convos: {} } }))
+    expect(id(composerChat({ p: P, choices: quiet, section: 'stores', preferred: 'spokpay' }))).toBe('spokpay')
+    expect(id(composerChat({ p: P, choices: [quiet[1]!, quiet[0]!], section: 'spokpay' }))).toBe('spokpay')
+    expect(id(composerChat({ p: P, choices: [quiet[1]!], section: 'spokpay' }))).toBe('stores-discord-f2fcf9')
+    expect(composerChat({ p: P, choices: [], section: 'spokpay' })).toBeUndefined()
+  })
+
+  it('data.json keeps a chosen chat key, and drops a malformed one', () => {
+    const d = normalizeData({ ...DISK, people: [{ ...DISK.people[0]!, via: `stores-discord-f2fcf9:${EVELLIN}` }, { ...DISK.people[1]!, via: 'no key' }] })
+    expect(d.people[0]!.via).toBe(`stores-discord-f2fcf9:${EVELLIN}`)
+    expect(d.people[1]!.via).toBeUndefined()
   })
 })
 

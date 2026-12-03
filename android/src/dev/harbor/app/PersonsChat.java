@@ -720,6 +720,7 @@ final class PersonsChat {
             if (o == null) return;
             typingOff();
             account = PersonsUi.s(o, "id");
+            postVia(account);
             msgs.clear();
             replyTo = null;
             first = true;
@@ -2006,6 +2007,15 @@ final class PersonsChat {
         lastTyping = 0;
         String ac = acctId();
         if (ac != null) postTyping(ac, false);
+    }
+
+    /** Keeps the chat chosen to send on, on the person (POST chat/{id}/via): reopened anywhere, it's this one. */
+    private void postVia(String ac) {
+        if (p.hub == null || ac == null || ac.isEmpty()) return;
+        JSONObject b = PersonsUi.put(new JSONObject(), "section", section);
+        PersonsUi.put(b, "account", ac);
+        String path = base() + "/via";
+        Ui.pool.execute(() -> { try { p.hub.call("POST", path, b); } catch (Exception ignored) { } });
     }
 
     private void postTyping(String ac, boolean on) {

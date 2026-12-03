@@ -1535,6 +1535,7 @@ class PersonsTab {
     const open = this.ui.open;
     if (!open) return;
     const seq = ++this.chatSeq;
+    // a new page opens on the engine's choice: the chat last chosen for them, else where they talked last
     if (first) this.account = null;
     const account = this.account;
     const q: Record<string, string> = { section: open.section };
@@ -2839,6 +2840,9 @@ class PersonsTab {
       ...c.accounts.map((a) => ({ label: a.to && a.to.includes(" · ") ? `${a.label} → ${a.to.split(" · ").slice(1).join(" · ")}` : a.label, icon: a.kind, sub: a.id === c.account?.id ? "In use" : a.connected === false ? "Not connected" : "", run: () => {
         this.account = a.id;
         void this.loadChat(false);
+        // kept on the person (engine: Person.via): reopening them, after a restart or on the phone, it's this one again
+        const open = this.ui.open;
+        if (open) void this.api("POST", `chat/${encodeURIComponent(open.id)}/via`, { section: open.section, account: a.id }).catch(() => {});
       } })),
     ]);
   }

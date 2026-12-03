@@ -26,6 +26,9 @@ export interface Person {
   identities?: Identity[];
   /** Read state: per "<connection id>:<identifier>", the time of the newest message seen. */
   seen?: Record<string, string>;
+  /** The chat ("<connection id>:<identifier>") the user last chose to send on (the chat header's SEND ON): their page
+   *  opens on it while it is one of their chats (model/readState.ts composerChat). */
+  via?: string;
   /** Settled per section: when. A newer message in that section unsettles them. */
   settled?: Record<string, string>;
   displayName?: string;

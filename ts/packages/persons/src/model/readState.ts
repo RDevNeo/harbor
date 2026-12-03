@@ -1,5 +1,5 @@
 import { isDiscordId, isEmail } from './data.ts'
-import { chatsFor, KINDS, normPhone, peerOf, SECTIONS, seenKey, validPeer, type ChannelKind, type ChatRef, type ConnMeta, type SectionId } from './accounts.ts'
+import { chatsFor, KINDS, normPhone, peerOf, SECTIONS, seenKey, serves, validPeer, type ChannelKind, type ChatRef, type ConnMeta, type SectionId } from './accounts.ts'
 import type { AppData, Conversation, Person } from './types.ts'
 
 /**
@@ -147,4 +147,26 @@ export function defaultChat<T extends BadgeConn>(p: Person, choices: ChatRef<T>[
   const lastIn = (c: ChatRef<T>) => time(msgs(c).findLast((m) => !m.fromMe)?.timestamp) || 0
   const lastAny = (c: ChatRef<T>) => time(msgs(c).at(-1)?.timestamp) || 0
   return [...choices].sort((a, b) => lastIn(b) - lastIn(a) || lastAny(b) - lastAny(a))[0]
+}
+
+/**
+ * The chat a person's page opens on (its composer's account), from a section (null: All people):
+ * 1. the one the user last chose for them (the header's SEND ON picker, `Person.via`) while it is still one of theirs;
+ * 2. else where they talked last (defaultChat over the chats with messages), whichever section's account it is: a
+ *    person moved into SpokPay whose conversation is on the Stores Discord stays there, never Fagner's quiet one;
+ * 3. nothing written anywhere: the store's default account (`preferred`), else the section's own account first
+ *    (chats carried from a section they were moved out of only when it has none).
+ */
+export function composerChat<T extends BadgeConn>(o: { p: Person; choices: ChatRef<T>[]; section: SectionId | null; via?: string | null | undefined; preferred?: string | null | undefined }): ChatRef<T> | undefined {
+  const { p, choices, section, via, preferred } = o
+  if (via) {
+    const chosen = choices.find((c) => seenKey(c.conn.id, c.peer) === via)
+    if (chosen) return chosen
+  }
+  const talked = choices.filter((c) => (c.conn.convos[c.peer]?.messages.length ?? 0) > 0)
+  if (talked.length) return defaultChat(p, talked)
+  const pre = preferred ? choices.find((c) => c.conn.id === preferred) : undefined
+  if (pre) return pre
+  const own = section ? choices.filter((c) => serves(c.conn, section)) : []
+  return defaultChat(p, own.length ? own : choices)
 }

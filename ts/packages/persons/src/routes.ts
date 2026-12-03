@@ -144,6 +144,7 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "read") return this.read(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "ai-seen") return this.aiSeen(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "unread") return this.unread(rest[1], obj(c.body));
+        if (m === "POST" && rest[2] === "via") return this.via(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "delete") return await this.deleteMsg(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "typing") return this.typing(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "friend") return this.friend(rest[1], obj(c.body));
@@ -1026,6 +1027,19 @@ export class PersonsRoutes {
     const gone = ai.seen([p.id, ...(p.links ?? []).map((l) => l.person.id)], section);
     if (gone) this.s.touch();
     return ok({ ok: true, seen: gone });
+  }
+
+  /**
+   * `POST chat/{person}/via { section?, account }`: the user chose the chat to send on (the header's SEND ON; `account`
+   * a chat key as `chat`'s `accounts[].id`). Kept on the person (data.json): their page opens on it from now on, after
+   * switching chats and restarts, on the phone too, while it is one of their chats there.
+   */
+  private via(personId: string, b: Record<string, unknown>): Reply {
+    const p = this.s.person(decodeURIComponent(personId));
+    if (!p) return err(404, "no such person");
+    const picked = pickChat(this.chatConn(p, sectionOf(str(b.section))).choices, this.accountNow(str(b.account)));
+    if (!picked) return ok({ ok: false });
+    return ok({ ok: this.s.chooseChat(p.id, chatKey(picked)), account: chatKey(picked) });
   }
 
   private unread(personId: string, b: Record<string, unknown>): Reply {
