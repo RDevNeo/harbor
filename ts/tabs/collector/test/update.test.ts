@@ -7,9 +7,10 @@ import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
 import { Instagram } from "../lib/instagram.ts";
 import { newestVideos } from "../lib/refresh.ts";
 import type { Profile, SocialClient } from "../lib/social.ts";
+import { PROFILE_DELAY_MS } from "../lib/social.ts";
 import { TikTok } from "../lib/tiktok.ts";
 import { exportText, listOf, type CreatorRecord, type RecentVideo } from "../lib/types.ts";
-import { READ_POOL, UPDATE_LISTS, type UpdateJob, type UpdateList, type UpdateView } from "../lib/update.ts";
+import { READ_AT_ONCE, READ_POOL, UPDATE_LISTS, type UpdateJob, type UpdateList, type UpdateView } from "../lib/update.ts";
 import { fakePersons } from "../persons-bridge.ts";
 
 const OLD = "2026-10-01T00:00:00Z";
@@ -48,6 +49,8 @@ class Reads {
   readonly log: string[] = [];
   readonly on = new Map<string, number>();
   readonly most = new Map<string, number>();
+  /** "<platform>:<strict>" of each social read. */
+  readonly strict: string[] = [];
   private waiting: { id: string; go: () => void }[] = [];
   async at(platform: string, id: string): Promise<void> {
     this.log.push(`${platform}:${id}`);
@@ -72,7 +75,8 @@ type About = Record<string, unknown>;
 function world(o: { about?: (id: string) => About; feed?: (id: string) => RecentVideo[]; profile?: (h: string, platform: string) => Partial<Profile> } = {}): { reads: Reads; deps: Partial<CollectorDeps> } {
   const reads = new Reads();
   const social = (platform: "tiktok" | "instagram"): SocialClient => ({
-    async profile(h) {
+    async profile(h, opts) {
+      reads.strict.push(`${platform}:${opts?.strict === true}`);
       await reads.at(platform, h);
       return { platform, platform_id: "", name: `New ${h}`, handle: `@${h}`, profile_url: "", avatar_url: null, followers: 99, posts: 5, likes: 9, bio: "new bio", links: [], email: null, country: null, last_post_at: NEW, recent: [video(`v-${h}`, NEW)], private: false, precision: "exact", ...(o.profile?.(h, platform) ?? {}) };
     },
@@ -139,21 +143,23 @@ describe("update: which leads", () => {
 });
 
 describe("update: at once", () => {
-  it("platforms side by side, pools shared by the pages, Instagram one at a time", async () => {
+  it("platforms side by side, pools shared by the pages, TikTok and Instagram read one at a time", async () => {
     const w = world();
     w.reads.open = false;
     const all = (["available", "approved"] as const).flatMap((l, i) => ["youtube", "tiktok", "instagram"].flatMap((p) => many(p, 8, i * 100, inList[l])));
     const { c, call } = make(all, w.deps);
     await call("POST", "update", { list: "available" });
     await call("POST", "update", { list: "approved" });
-    await until(() => w.reads.on.get("youtube") === READ_POOL.youtube && w.reads.on.get("tiktok") === READ_POOL.tiktok && w.reads.on.get("instagram") === 1);
+    await until(() => w.reads.on.get("youtube") === READ_POOL.youtube && w.reads.on.get("tiktok") === 1 && w.reads.on.get("instagram") === 1);
     // both pages go on (they take turns), and each says so
     expect([(await look(call, "available")).running, (await look(call, "approved")).running]).toEqual([true, true]);
     expect((await look(call, "available")).detail).toBe("YouTube 0/8 · TikTok 0/8 · Instagram 0/8");
     const updating = async (l: UpdateList): Promise<number> => Object.values((await look(call, l)).leads).filter((x) => x === "updating").length;
+    // TikTok's second lead waits for the first's read (its turn in the pool)
     expect(await updating("available")).toBe(8);
+    expect(w.reads.log.length).toBe(READ_POOL.youtube + 1 + 1);
     w.reads.letGo();
-    await until(() => w.reads.log.length === 16);
+    await until(() => w.reads.log.length === 14);
     expect([(await updating("available")) > 0, (await updating("approved")) > 0]).toEqual([true, true]);
     for (let i = 0; i < 60 && c.updates.active(); i++) {
       w.reads.letGo();
@@ -161,24 +167,50 @@ describe("update: at once", () => {
     }
     w.reads.release();
     await c.updates.settled();
-    expect(Object.fromEntries(w.reads.most)).toEqual({ youtube: READ_POOL.youtube, tiktok: READ_POOL.tiktok, instagram: 1 });
+    expect(Object.fromEntries(w.reads.most)).toEqual({ youtube: READ_POOL.youtube, tiktok: READ_AT_ONCE.tiktok, instagram: 1 });
     expect(new Set(w.reads.log).size).toBe(48);
     expect(w.reads.log.length).toBe(48);
   });
 
-  it("an opening detail takes a place in the same pool", async () => {
+  it("an opening detail takes its turn in the same pool, before the update's next read", async () => {
     const w = world();
     w.reads.open = false;
-    const { c, call } = make([...many("tiktok", 4), rec("tiktok", "77", { ...inList.restricted, description: null })], w.deps);
+    const { c, call } = make([...many("youtube", 6), rec("youtube", "77", { ...inList.restricted, description: null })], w.deps);
     await call("POST", "update", { list: "available" });
-    await until(() => w.reads.on.get("tiktok") === 2);
-    const filled = c.fill("tiktok:77");
+    await until(() => w.reads.on.get("youtube") === READ_POOL.youtube);
+    const filled = c.fill("youtube:UC77");
     await tick(20);
-    expect(w.reads.on.get("tiktok")).toBe(2);
+    expect(w.reads.on.get("youtube")).toBe(READ_POOL.youtube);
+    w.reads.letGo(w.reads.log[0]);
+    await until(() => w.reads.log.length === READ_POOL.youtube + 1);
+    expect(w.reads.log.at(-1)).toBe("youtube:UC77");
     w.reads.release();
     expect(await filled).toBe(true);
     await c.updates.settled();
-    expect(w.reads.most.get("tiktok")).toBe(2);
+    expect(w.reads.most.get("youtube")).toBe(READ_POOL.youtube);
+  });
+
+  it("TikTok: one read at a time, as a run reads (not strict), a run's pause after each; an opening detail goes next", async () => {
+    const w = world();
+    w.reads.open = false;
+    const slept: number[] = [];
+    const { c, call } = make([...many("tiktok", 3), rec("tiktok", "77", { ...inList.restricted, description: null })], { ...w.deps, sleep: async (ms) => void slept.push(ms) });
+    await call("POST", "update", { list: "available" });
+    await until(() => w.reads.on.get("tiktok") === 1);
+    // two leads in the update's pool, one reading
+    expect(Object.values((await look(call, "available")).leads).filter((x) => x === "updating").length).toBe(READ_POOL.tiktok);
+    const filled = c.fill("tiktok:77");
+    await tick(20);
+    w.reads.letGo();
+    await until(() => w.reads.log.length === 2);
+    expect(w.reads.log[1]).toBe("tiktok:old77");
+    w.reads.release();
+    expect(await filled).toBe(true);
+    await c.updates.settled();
+    expect(w.reads.most.get("tiktok")).toBe(1);
+    expect(w.reads.log.length).toBe(4);
+    expect(w.reads.strict.filter((x) => x.startsWith("tiktok")).every((x) => x === "tiktok:false")).toBe(true);
+    expect(slept.filter((ms) => ms > 1000 && ms <= PROFILE_DELAY_MS).length).toBeGreaterThanOrEqual(3);
   });
 
   it("a lead in two pages' updates is read once, and counts in both", async () => {
@@ -451,20 +483,36 @@ describe("update: stopping", () => {
   });
 
   it("a platform that refuses is left alone and rests; the others go on, and Update says until when", async () => {
-    const w = world({ profile: (_h, p) => (p === "tiktok" ? (() => { throw new Error("TikTok HTTP 403"); })() : {}) });
-    const { c, call } = make([...many("youtube", 6), ...many("tiktok", 10), ...many("instagram", 3)], w.deps);
+    const w = world({ about: () => { throw new Error("YouTube HTTP 403"); } });
+    const { c, call } = make([...many("youtube", 10), ...many("tiktok", 6), ...many("instagram", 3)], w.deps);
     await call("POST", "update", { list: "available" });
     await c.updates.settled();
-    const tt = w.reads.log.filter((x) => x.startsWith("tiktok")).length;
-    expect(tt).toBeLessThanOrEqual(READ_POOL.tiktok);
+    const yt = w.reads.log.filter((x) => x.startsWith("youtube")).length;
+    expect(yt).toBeLessThanOrEqual(READ_POOL.youtube);
     const v = await look(call, "available");
     expect(v.line).toStartWith("Updated 9 of 19 · 10 not reached · ");
-    expect(v.detail).toMatch(/^TikTok stopped: it refused a read \(HTTP 403\), resting until tomorrow \d\d:\d\d$/);
+    expect(v.detail).toMatch(/^YouTube stopped: it refused a read \(HTTP 403\), resting until tomorrow \d\d:\d\d$/);
     expect(v.again).toBe("Continue");
     await call("POST", "update", { list: "available", again: true });
     await c.updates.settled();
-    expect(w.reads.log.filter((x) => x.startsWith("tiktok")).length).toBe(tt);
-    expect((await look(call, "available")).detail).toMatch(/^TikTok resting until tomorrow \d\d:\d\d$/);
+    expect(w.reads.log.filter((x) => x.startsWith("youtube")).length).toBe(yt);
+    expect((await look(call, "available")).detail).toMatch(/^YouTube resting until tomorrow \d\d:\d\d$/);
+  });
+
+  it("TikTok, as a run: a refusal is one failed read, 5 in a row stop it with no rest; a rest already on doesn't stop it", async () => {
+    let n = 0;
+    const w = world({ profile: (_h, p) => (p === "tiktok" && n++ !== 1 ? (() => { throw new Error("TikTok challenge not accepted"); })() : {}) });
+    const rest = { tiktok: { until: new Date(Date.now() + 3_600_000).toISOString(), times: 1, why: "TikTok HTTP 403" } };
+    // (the pause after each read lets the update see the 5th refusal before the next read would begin)
+    const { c, call } = make([...many("youtube", 2), ...many("tiktok", 9)], { ...w.deps, sleep: () => tick(1) }, { partnershipSweep: { rest } });
+    await call("POST", "update", { list: "available" });
+    await c.updates.settled();
+    // refused, read, then 5 refused in a row
+    expect(w.reads.log.filter((x) => x.startsWith("tiktok")).length).toBe(7);
+    const v = await look(call, "available");
+    expect([v.line.split(" · ").slice(0, 3).join(" · "), v.detail]).toEqual(["Updated 3 of 11 · 6 failed · 2 not reached", "TikTok stopped: 5 reads in a row failed (TikTok challenge not accepted)"]);
+    expect(v.leads["tiktok:9"]).toBe("failed: TikTok challenge not accepted");
+    expect(c.data.partnershipSweep?.rest).toEqual(rest);
   });
 
   it("five failed reads in a row stop that platform, with no rest", async () => {
@@ -514,7 +562,7 @@ describe("update: a strict read hides no refusal", () => {
     await expect(ig([[404, { status: "fail" }]]).client.profile("ana", { strict: true })).rejects.toThrow("not found");
   });
 
-  it("TikTok: a refused embed page throws (a plain read stands without its videos)", async () => {
+  it("TikTok: a refused embed page throws (a plain read, Update's and a run's, stands without its videos)", async () => {
     const page = `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({ __DEFAULT_SCOPE__: { "webapp.user-detail": { statusCode: 0, userInfo: { user: { id: "1", uniqueId: "ana", nickname: "Ana" }, stats: { followerCount: 3, videoCount: 2 } } } } })}</script>`;
     const tt = (): TikTok => new TikTok(async (url) => (url.includes("/embed/") ? new Response("", { status: 429 }) : new Response(page)));
     expect((await tt().profile("ana")).name).toBe("Ana");

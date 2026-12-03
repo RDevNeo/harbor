@@ -241,11 +241,16 @@ is left out.
 
 - **Read**: the profile (name, handle, profile link, bio, links, counts, YouTube's country), the newest 3 videos, the
   link-in-bio pages (their own site too only when no email is known), the picture (downloaded each time) and the new
-  thumbnails. The same readers as runs and fills, with `strict`: a refusal of any request throws, so it isn't hidden by
-  a fallback (Instagram's crawler page, a TikTok profile without its videos).
+  thumbnails. The same readers as runs and fills. YouTube and Instagram with `strict`: a refusal of any request throws,
+  so it isn't hidden by a fallback (Instagram's crawler page). TikTok exactly as a run reads a new creator (not strict:
+  the profile page, its embed page for the videos, or for everything when the page comes without the account; a
+  refused embed leaves the profile without its videos).
 - **At once**: the platforms side by side; YouTube 5 leads, TikTok 2, Instagram 1 (`READ_POOL`), shared by the four
-  pages (they take turns), opening details and the background check (`ReadGate`). Profile reads start at least 350 ms
-  (YouTube) and 1.2 s (TikTok) apart; Instagram keeps 2.5 s between any two calls. Link pages and sites: one at a time
+  pages (they take turns), opening details and the background check (`ReadGate`). Profile reads: YouTube 5 at once,
+  starting at least 350 ms apart; TikTok one at a time with a run's 1.2 s pause after each (`READ_AT_ONCE`,
+  `READ_REST_MS`; its two leads take turns, one's link pages and pictures while the other reads: two TikTok reads at
+  once had its WAF answer the second 403 while the first solved its challenge); Instagram keeps 2.5 s between any two
+  calls. Link pages and sites: one at a time
   per host, 0.7 s apart. A lead in two updates is read once. A search goes first: that platform's leads wait for it, and
   it waits for the reads going on there. The background partnership check waits for updates to end.
 - **Kept**: into the lead as it is by then, so an approval, a send, an edit or a removal made during the read holds; an
@@ -262,9 +267,11 @@ is left out.
 - **Failed** (the lead stays as it was, the reason on its card): Not found (gone, or a TikTok or Instagram account
   renamed: those are only read by handle), Private, "Their handle is another account now" (another id), a read error. When
   only the videos, or all but them, could be read, that part is kept and the card says so.
-- **A platform stops alone**, its other leads "not reached", when: YouTube or TikTok refuses a read (it then rests a
-  day, as after a check's refusal, and Update respects any rest already on: "resting until 14:20"); Instagram refuses
-  (a 429 is waited out 60 s, once); 5 reads in a row fail (no rest); or there's no Instagram session.
+- **A platform stops alone**, its other leads "not reached" (a read waiting for its turn there doesn't begin), when:
+  YouTube refuses a read (it then rests a day, as after a check's refusal, and Update respects any rest already on:
+  "resting until 14:20"); Instagram refuses (a 429 is waited out 60 s, once); 5 reads in a row fail (no rest: TikTok's
+  refusals count here, as in a run, and a TikTok rest a check left doesn't stop Update); or there's no Instagram
+  session.
 - **Shown**: under the filter, "Updating 42 of 166 · 3 failed", each platform's count (and what it waits for) and a thin
   bar; then "Updated 160 of 166 · 6 failed · 14:32" and the platforms that stopped, until dismissed
   (`update-dismiss`) or the next update. **Retry failed** (**Continue** when some weren't reached) is `{again: true}`:

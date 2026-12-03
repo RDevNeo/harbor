@@ -235,7 +235,7 @@ export class Collector {
       exists: (id) => !!this.find(id),
       closed: (p) => this.closedTo(p),
       hold: this.runFirst,
-      read: (id, wanted) => this.updateLead(id, wanted),
+      read: (id, wanted, open) => this.updateLead(id, wanted, open),
       moved: (ended) => {
         // each lead done is only saved now and then; a start or an end is told to the PC and the phones
         this.rev++;
@@ -629,10 +629,11 @@ export class Collector {
   /** The search on this platform, which goes before an update's reads there. */
   private readonly runFirst: UpdaterDeps["hold"] = (p) => (this.running && this.data.run?.platform === p ? { why: "waiting for the search", over: this.running } : null);
 
-  /** Why an update can't read a platform now ("" it can): the rest after a refusal is kept, as a check keeps it. */
+  /** Why an update can't read a platform now ("" it can): the rest after a refusal is kept, as a check keeps it. TikTok
+   *  is read as a run reads it, which keeps no rest: only 5 refusals in a row stop it. */
   private closedTo(p: CreatorPlatform): string {
     if (p === "instagram" && !this.sessions.instagram) return "needs your session (Collector › Instagram)";
-    return this.resting(p) ? this.restText(p) : "";
+    return p !== "tiktok" && this.resting(p) ? this.restText(p) : "";
   }
 
   private restText(p: CreatorPlatform): string {
@@ -685,7 +686,7 @@ export class Collector {
    * removed meanwhile. A dead, private or different account changes nothing. The partnership stays as it is: its own
    * checks see the new videos when they're due.
    */
-  private async updateLead(id: string, wanted: () => boolean): Promise<ReadOutcome> {
+  private async updateLead(id: string, wanted: () => boolean, open: () => boolean = wanted): Promise<ReadOutcome> {
     // an opening detail or a check is reading it: after that
     while (this.filling.has(id) && wanted()) await Bun.sleep(100);
     const start = this.find(id);
@@ -701,17 +702,21 @@ export class Collector {
             delete this.updates.notes.instagram;
           }
           const c = this.find(id);
-          if (!c || !wanted()) return { r: "dropped" };
+          // (its platform left alone while it waited for its turn: not reached)
+          if (!c || !open()) return { r: "dropped" };
           if (this.runFirst(platform)) return { r: "held" };
           // refused to another reader, or signed out, while it waited for its turn
           const closed = this.closedTo(platform);
           if (closed) return { r: "refused", why: closed };
           try {
-            return await this.readProfile(c, true);
+            // TikTok: the run's read of a new creator (profile page, its embed page when the page comes without the
+            // account or for the videos), not strict: a refused embed leaves the profile without its videos
+            return await this.readProfile(c, platform !== "tiktok");
           } catch (e) {
             const error = errText(e);
             if (/not found|HTTP 404|HTTP 410/i.test(error)) return { r: "failed", why: "Not found", answered: true };
-            if (!isBlocked(error)) return { r: "failed", why: readError(error) };
+            // TikTok, as a run: a refusal is one failed read; 5 in a row stop it (no rest)
+            if (!isBlocked(error) || platform === "tiktok") return { r: "failed", why: readError(error) };
             if (platform !== "instagram") {
               this.restPlatform(platform, error);
               return { r: "refused", why: `stopped: it refused a read (${bare(error)}), ${this.restText(platform)}` };

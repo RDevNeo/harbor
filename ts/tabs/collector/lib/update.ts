@@ -4,17 +4,24 @@
 // that refuses (or fails too often in a row) is left alone, its other leads not reached, and the rest go on. A search
 // on a platform goes first: its leads wait for it. A job is kept in state.json with the leads' own data, so a restart
 // goes on with the leads left. How a lead is read and kept is the engine's (UpdaterDeps.read).
-import { BLOCKED_LIMIT } from "./social.ts";
+import { BLOCKED_LIMIT, PROFILE_DELAY_MS } from "./social.ts";
 import type { CreatorPlatform } from "./types.ts";
 
 export const UPDATE_LISTS = ["available", "approved", "sent", "restricted"] as const;
 export type UpdateList = (typeof UPDATE_LISTS)[number];
 
-/** How many leads each platform updates at once, whichever pages asked. Instagram: the user's own session. */
+/** How many leads each platform updates at once, whichever pages asked (their profile reads go through `ReadGate`:
+ *  TikTok's two take turns reading it, one's link pages and pictures while the other reads). Instagram: the user's own
+ *  session. */
 export const READ_POOL: Record<CreatorPlatform, number> = { youtube: 5, tiktok: 2, instagram: 1 };
+/** Profile reads at once on a platform, whoever asks (`ReadGate`). TikTok's one at a time, as a run reads its
+ *  creators: two at once had its WAF answer the second 403 while the first solved its challenge. */
+export const READ_AT_ONCE: Record<CreatorPlatform, number> = { youtube: 5, tiktok: 1, instagram: 1 };
 /** Least time between two profile reads' starts on a platform (a run's pace between two creators); Instagram's client
  *  keeps its own 2.5 s between any two calls. */
-export const READ_GAP_MS: Record<CreatorPlatform, number> = { youtube: 350, tiktok: 1200, instagram: 0 };
+export const READ_GAP_MS: Record<CreatorPlatform, number> = { youtube: 350, tiktok: 0, instagram: 0 };
+/** A pause after a read ends before the next starts: TikTok's is a run's pause after each creator. */
+export const READ_REST_MS: Record<CreatorPlatform, number> = { youtube: 0, tiktok: PROFILE_DELAY_MS, instagram: 0 };
 /** Restarts in a row without one lead done before a job gives up (Hub may be crashing on it). */
 const RESUMES_MAX = 3;
 
@@ -55,7 +62,8 @@ export interface UpdaterDeps {
   closed: (p: CreatorPlatform) => string;
   /** What goes first on a platform (a search), and when it's over. */
   hold: (p: CreatorPlatform) => { why: string; over: Promise<unknown> } | null;
-  read: (id: string, wanted: () => boolean) => Promise<ReadOutcome>;
+  /** `open`: whether it may still begin (false once its platform was left alone, e.g. while it waited for its turn). */
+  read: (id: string, wanted: () => boolean, open: () => boolean) => Promise<ReadOutcome>;
   /** A lead was done, or a job ended (`ended`: the line to log). */
   moved: (ended?: string) => void;
 }
@@ -225,7 +233,7 @@ export class Updater {
       this.now.add(id);
       let out: ReadOutcome;
       try {
-        out = this.o.exists(id) ? await this.o.read(id, () => this.wanted(id)) : { r: "dropped" };
+        out = this.o.exists(id) ? await this.o.read(id, () => this.wanted(id), () => this.wanted(id) && this.running().some(([, j]) => j.ids.includes(id) && this.open(j, id))) : { r: "dropped" };
       } catch (e) {
         out = { r: "failed", why: e instanceof Error ? e.message : String(e) };
       } finally {
@@ -371,8 +379,8 @@ export function parseJobs(raw: unknown): UpdateJobs {
 }
 
 /**
- * Who may read profiles on a platform now: READ_POOL reads at once, READ_GAP_MS between two starts, whoever asks (an
- * update, an opening detail, the background check). An opening detail goes first.
+ * Who may read profiles on a platform now: READ_AT_ONCE reads at once, READ_GAP_MS between two starts and READ_REST_MS
+ * after one ends, whoever asks (an update, an opening detail, the background check). An opening detail goes first.
  */
 export class ReadGate {
   private readonly on: Record<CreatorPlatform, number> = { youtube: 0, tiktok: 0, instagram: 0 };
@@ -386,7 +394,7 @@ export class ReadGate {
   }
 
   async through<T>(p: CreatorPlatform, first: boolean, f: () => Promise<T>): Promise<T> {
-    if (this.on[p] < READ_POOL[p]) this.on[p]++;
+    if (this.on[p] < READ_AT_ONCE[p]) this.on[p]++;
     else await new Promise<void>((r) => (first ? this.queue[p].unshift(r) : this.queue[p].push(r)));
     try {
       const now = Date.now();
@@ -395,6 +403,7 @@ export class ReadGate {
       if (at > now) await this.sleep(at - now);
       return await f();
     } finally {
+      if (READ_REST_MS[p]) this.nextAt[p] = Math.max(this.nextAt[p], Date.now() + READ_REST_MS[p]);
       // the place goes straight to whoever waits
       const next = this.queue[p].shift();
       if (next) next();
