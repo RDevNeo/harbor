@@ -140,8 +140,8 @@ Discord runs only on Discord Host, on the MacBook. Hub holds no Discord login an
 
 ## Adding accounts (Settings › Connections)
 
-Each kind's heading has **Add**. Gmail, WhatsApp and Instagram use Persons' own sign-in (`addAccount`: Google's page in
-the browser, WhatsApp's code to scan, Instagram's pasted session), with no section: a local sign-in that no Persons
+Each kind's heading has **Add**. Gmail and WhatsApp use Persons' own sign-in (`addAccount`: Google's page in the
+browser, WhatsApp's code to scan; Instagram: the sign-in imported from the browser, below), with no section: a local sign-in that no Persons
 section uses runs as a **spare** (it signs in, its identity is pinned, the AI may use it; nothing of its chats is shown,
 and it stops before a section's own connection of it starts, so one session never runs twice). A WhatsApp number or
 Instagram account Hub has already is refused: WhatsApp's new link alone is unlinked, Instagram's session is just
@@ -155,6 +155,16 @@ and its action is **Import again** (also on the phone, where Add and Import agai
 refused. Remove and Sign out only make Hub forget it: the browser and the agents' tool stay signed in, because the
 session is theirs too. A card signed out by TikTok (or held up by a captcha) says so in amber: sign in to TikTok in
 Helium, then Import again.
+
+**Instagram**: Add imports the sign-in from the user's own browser the same way (Helium first, else Chrome, Chromium
+or Brave: the first one signed in to instagram.com; `@harbor/os` browserCookies copies the cookie database to a private
+temporary folder and decrypts it with the keyring's key, Linux only), kept as the connection's session (0600). No
+password is typed. The card is `@username` (pinned by Instagram's user id; another account in that browser is refused:
+add it as its own account), its action is **Import again**. A section's Instagram talks through Instagram's app API
+(`persons/src/conn/instagram.ts`) and only answers conversations the account already wrote in. Remove and Sign out only
+make Hub forget the session (the browser stays signed in). A checkpoint/challenge or Instagram signing the session out
+shows in amber: do it on instagram.com in Helium, then Import again. Collector uses this sign-in when it has no pasted
+session of its own.
 
 **Rollback.** A registry with a `tiktok` account is read as damaged by a Hub from before TikTok (an unknown kind). To
 go back to one, Remove the TikTok card first.

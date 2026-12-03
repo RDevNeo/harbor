@@ -5,7 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { paths } from "@harbor/os";
-import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
+import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normInstagram, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
@@ -1397,9 +1397,9 @@ export class PersonsRoutes {
       ...(p.discordId ? [{ kind: "discord", value: p.discordId, section: null, label: p.discordUsername ? `@${p.discordUsername}` : p.discordId }] : []),
       ...(p.email ? [{ kind: "gmail", value: p.email, section: null, label: p.email }] : []),
       ...(p.whatsapp ? [{ kind: "whatsapp", value: p.whatsapp, section: null, label: `+${p.whatsapp}` }] : []),
-      ...(p.instagram ? [{ kind: "instagram", value: p.instagram, section: null, label: p.instagramUsername ? `@${p.instagramUsername}` : p.instagram }] : []),
+      ...(peerOf(p, "instagram") ? [{ kind: "instagram", value: peerOf(p, "instagram"), section: null, label: /^\d+$/.test(peerOf(p, "instagram")) ? peerOf(p, "instagram") : `@${peerOf(p, "instagram")}` }] : []),
       ...(peerOf(p, "tiktok") ? [{ kind: "tiktok", value: peerOf(p, "tiktok"), section: null, label: `@${peerOf(p, "tiktok")}` }] : []),
-      ...(p.identities ?? []).map((i) => ({ kind: i.kind, value: i.value, section: i.section, label: (i.kind === "discord" && i.username) || i.kind === "tiktok" ? `@${i.username ?? i.value}` : i.kind === "whatsapp" ? `+${i.value}` : i.value })),
+      ...(p.identities ?? []).map((i) => ({ kind: i.kind, value: i.value, section: i.section, label: (i.kind === "discord" && i.username) || i.kind === "tiktok" || (i.kind === "instagram" && (i.username || !/^\d+$/.test(i.value))) ? `@${i.username ?? i.value}` : i.kind === "whatsapp" ? `+${i.value}` : i.value })),
     ];
     return ok({
       person: json(p),
@@ -1444,7 +1444,7 @@ export class PersonsRoutes {
       let n: Person = { ...p };
       const at = new Date().toISOString();
       let changed = false;
-      const set = <K extends "notes" | "email" | "whatsapp" | "tiktok">(k: K, v: string | undefined): void => {
+      const set = <K extends "notes" | "email" | "whatsapp" | "tiktok" | "instagramUsername">(k: K, v: string | undefined): void => {
         if (v === undefined) return;
         changed = true;
         if (v) n[k] = v;
@@ -1455,6 +1455,13 @@ export class PersonsRoutes {
       if (typeof b.whatsapp === "string") set("whatsapp", normWhatsApp(b.whatsapp));
       // their TikTok @username (or profile link); "" goes back to the one among their socials
       if (typeof b.tiktok === "string") set("tiktok", normTiktok(b.tiktok));
+      // their Instagram @username (or profile link); "" goes back to the one among their socials. Another one than the
+      // user id Persons has was for is another account: the id goes
+      if (typeof b.instagram === "string") {
+        const h = normInstagram(b.instagram);
+        if (h !== (n.instagramUsername ?? "").toLowerCase() && n.instagram) delete n.instagram;
+        set("instagramUsername", h);
+      }
       // who they are on Discord: an id sent wins; another username alone is another account, so the old id goes (the new
       // one is looked up below). What was read from the old account goes with it.
       const sentId = typeof b.discordId === "string" && (b.discordId === "" || isDiscordId(b.discordId)) ? b.discordId.trim() : undefined;
@@ -1557,6 +1564,7 @@ export class PersonsRoutes {
     if (isEmail(email)) p.email = email;
     if (wa) p.whatsapp = wa;
     if (normTiktok(str(b.tiktok))) p.tiktok = normTiktok(str(b.tiktok));
+    if (normInstagram(str(b.instagram))) p.instagramUsername = normInstagram(str(b.instagram));
     if (typeof b.avatar === "string" || b.avatar === null) p.avatar = b.avatar as string | null;
     if (str(b.displayName)) p.displayName = str(b.displayName)!;
     const socials = normalizeSocials(b.socials);
@@ -1637,7 +1645,7 @@ export class PersonsRoutes {
       return ok({ matches: [], error: e instanceof Error ? e.message : String(e) });
     }
     const r = await this.s.lookup(conn.id, kind === "whatsapp" ? normWhatsApp(text) || text : text);
-    const known = (id: string): string | null => this.s.data?.people.find((p) => (kind === "discord" ? p.discordId === id : kind === "gmail" ? p.email === id : kind === "instagram" ? p.instagram === id : kind === "tiktok" ? peerOf(p, "tiktok") === id : p.whatsapp === id))?.id ?? null;
+    const known = (id: string): string | null => this.s.data?.people.find((p) => (kind === "discord" ? p.discordId === id : kind === "gmail" ? p.email === id : kind === "instagram" ? p.instagram === id || peerOf(p, "instagram") === id.toLowerCase() : kind === "tiktok" ? peerOf(p, "tiktok") === id : p.whatsapp === id))?.id ?? null;
     return ok({
       matches: r.matches.map((u) => ({ id: u.id, username: u.username, name: u.globalName ?? u.username, avatar: u.avatar, avatarUrl: u.avatarUrl, known: known(u.id) })),
       notFound: !!r.notFound,

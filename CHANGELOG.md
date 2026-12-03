@@ -20,6 +20,21 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   agents' TikTok tool; whoever has the profile, the other waits. Remove only makes Hub forget it (the browser stays
   signed in). Typed sends to a TikTok lead in Persons move it to Collector's Sent. Rollback: a Hub from before reads a
   registry with a TikTok card as damaged, so Remove it first. PC (Linux) and phone (app code; no new APK).
+- **Instagram DMs in Persons, and Instagram's Add imports the browser's sign-in.** Settings › Connections' Instagram
+  section is now like TikTok's: Add takes the Instagram sign-in the user's own browser has (Helium first, else Chrome,
+  Chromium or Brave; the cookie database is copied to a temporary folder and decrypted with the keyring's key, the
+  browser's profile never touched, the session kept 0600), so no `sessionid` is pasted and no password typed. The card
+  is @username with Import again; Remove only makes Hub forget it. A Persons section adds Instagram from its + menu (now
+  any section, not only Personal); a person's Instagram is their @handle, or the Instagram profile among their socials,
+  and their conversation shows the DM thread and lets the composer answer it. **Only conversations the account already
+  wrote in are answered**: anyone else is refused ("You haven't messaged @x on Instagram yet") and no thread is ever
+  started, checked in Persons' engine before any send. Sends are paced and persisted (10 s apart, 20 an hour, 100 a
+  day). Instagram's app API with the imported session, one call at a time; the inbox list is read every 90 s or so
+  (was 30 s) and new messages count as unread. A 429 backs off, and a checkpoint/challenge stops the connection with
+  "open Instagram in Helium" instead of retrying. Collector uses this sign-in when it has no pasted session of its own,
+  and its Send message reaches Instagram leads by @handle through it, under the same rule. PC (Linux only for the
+  import) and phone (app code; no new APK; Add is on the PC). Rollback: an older Hub still reads the connection (its
+  session file is the same), but its Add asks for a pasted session again.
 
 ### Changed
 - **The tab row makes room for window controls drawn inside the window (Linux, Hyprland).** When Hyprland's hyprbars

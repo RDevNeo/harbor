@@ -26,7 +26,7 @@ export interface SettingsRuntime {
     add: ConnectionsHost["add"];
     addInstagram: ConnectionsHost["addInstagram"];
     addTiktok?(browser?: string): Promise<string>;
-    importAgain?(key: string): Promise<void>;
+    importAgain?(key: string): Promise<unknown>;
     addState: ConnectionsHost["addState"];
     cancelAdd: ConnectionsHost["cancelAdd"];
     addDiscord: ConnectionsHost["addDiscord"];

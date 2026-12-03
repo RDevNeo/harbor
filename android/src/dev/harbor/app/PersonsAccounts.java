@@ -16,7 +16,7 @@ final class PersonsAccounts {
         List<Ds.Item> m = new ArrayList<>();
         if (!"stores".equals(section) || (stores != null && !stores.isEmpty()))
             m.add(Ds.item(Ui.I_PLUS, "Add contact", () -> PersonsHome.addContact(p, section, stores)));
-        String[] kinds = "personal".equals(section) ? new String[]{"discord", "whatsapp", "instagram", "tiktok"} : new String[]{"discord", "gmail", "whatsapp", "tiktok"};
+        String[] kinds = "personal".equals(section) ? new String[]{"discord", "whatsapp", "instagram", "tiktok"} : new String[]{"discord", "gmail", "whatsapp", "instagram", "tiktok"};
         for (String k : kinds) m.add(Ds.item(Ui.I_USER, PersonsUi.kindLabel(k), () -> list(p, section, k)));
         Ds.menu(p.a, m);
     }
@@ -28,7 +28,7 @@ final class PersonsAccounts {
             for (int i = 0; got != null && i < got.length(); i++) if (got.optJSONObject(i) != null) all.add(got.optJSONObject(i));
             String place = PersonsUi.sectionLabel(section), title = PersonsUi.kindLabel(kind) + " in " + place;
             if (all.isEmpty()) {
-                Ui.toast(p.a, "discord".equals(kind) ? "No Discord account is set up" : "tiktok".equals(kind) ? "Add TikTok on the PC first: Settings › Connections › TikTok › Add" : "Sign in to " + PersonsUi.kindLabel(kind) + " on the PC first");
+                Ui.toast(p.a, "discord".equals(kind) ? "No Discord account is set up" : "tiktok".equals(kind) ? "Add TikTok on the PC first: Settings › Connections › TikTok › Add" : "instagram".equals(kind) ? "Add Instagram on the PC first: Settings › Connections › Instagram › Add" : "Sign in to " + PersonsUi.kindLabel(kind) + " on the PC first");
                 return;
             }
             List<Sheet.Option> o = new ArrayList<>();

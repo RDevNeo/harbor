@@ -112,7 +112,9 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
     if (kind === 'gmail') value = value.toLowerCase()
     if (kind === 'whatsapp') value = value.replace(/\D/g, '')
     if (kind === 'tiktok') value = normTiktok(value)
-    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? /^\d{1,25}$/.test(value) : kind === 'tiktok' ? !!value : false
+    // Instagram: their @username (lowercase), or the user id (digits) older identities kept
+    if (kind === 'instagram' && !/^\d{1,25}$/.test(value)) value = normInstagram(value)
+    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? !!value : kind === 'tiktok' ? !!value : false
     if (!ok || !section || !SETTLE_SECTIONS.includes(section)) return null
     const id: Identity = { kind: kind as Identity['kind'], value, section: section as Identity['section'] }
     if (str(i.username)) id.username = str(i.username)!
@@ -135,7 +137,7 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   if (wa.length >= 8 && wa.length <= 15) person.whatsapp = wa
   const ig = (str(p.instagram) ?? '').trim()
   if (/^\d{1,25}$/.test(ig)) person.instagram = ig
-  const igName = str(p.instagramUsername)?.trim().replace(/^@/, '')
+  const igName = normInstagram(str(p.instagramUsername)) || str(p.instagramUsername)?.trim().replace(/^@/, '')
   if (igName) person.instagramUsername = igName
   const tt = normTiktok(str(p.tiktok))
   if (tt) person.tiktok = tt
@@ -169,7 +171,7 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   return tidyGroup(person)
 }
 
-export const validPerson = (p: Person): boolean => !!(p.id && (p.name || p.discordId || p.discordUsername || p.email || p.whatsapp || p.instagram))
+export const validPerson = (p: Person): boolean => !!(p.id && (p.name || p.discordId || p.discordUsername || p.email || p.whatsapp || p.instagram || p.instagramUsername))
 
 function normLinks(v: unknown, storeIds: Set<string>, listIds: Set<string>, now: string, depth: number): PersonLink[] {
   if (!Array.isArray(v)) return []
@@ -460,6 +462,32 @@ export function tiktokFromSocials(socials: readonly string[] | undefined): strin
   for (const s of socials ?? []) {
     if (!/tiktok\.com\/@/i.test(s)) continue
     const u = normTiktok(s)
+    if (u) return u
+  }
+  return ''
+}
+
+/** An Instagram username as kept: lowercase, no @ (letters, digits, _ and ., up to 30, not digits alone: those are
+ *  Instagram's user ids). */
+export const INSTAGRAM_USER = /^(?!\d+$)[a-z0-9._]{1,30}$/
+
+/** A typed @username or Instagram profile link (instagram.com/name) as kept, or '' when it isn't one. */
+export function normInstagram(s: string | null | undefined): string {
+  const raw = String(s ?? '').trim()
+  if (/instagram\.com|instagr\.am/i.test(raw)) {
+    const t = parseSocialUrl(raw)
+    return t?.platform === 'instagram' && INSTAGRAM_USER.test(t.value) ? t.value : ''
+  }
+  const u = raw.replace(/^@+/, '').toLowerCase()
+  return INSTAGRAM_USER.test(u) ? u : ''
+}
+
+/** The @username of the first Instagram profile among a person's social links ('' none): who they are on Instagram
+ *  when no other was set. */
+export function instagramFromSocials(socials: readonly string[] | undefined): string {
+  for (const s of socials ?? []) {
+    if (!/instagram\.com|instagr\.am/i.test(s)) continue
+    const u = normInstagram(s)
     if (u) return u
   }
   return ''

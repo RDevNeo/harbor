@@ -92,3 +92,24 @@ describe('storeChats: what a person\'s stores chose', () => {
     expect(storeChats(p({ storeIds: ['s1'] }), all, choice({ s1: { discord: { ids: ['d9'], default: 'd9' } } })).chats.map((c) => c.conn.id)).toEqual(['w1'])
   })
 })
+
+describe('Instagram: who someone is there', () => {
+  it('their @username set, else the Instagram profile among their socials, else an older contact\'s user id', () => {
+    expect(peerOf(p({ instagramUsername: 'Ana.S' }), 'instagram')).toBe('ana.s')
+    expect(peerOf(p({ socials: ['https://www.youtube.com/@ana', 'https://www.instagram.com/Ana.Studio/'] }), 'instagram')).toBe('ana.studio')
+    expect(peerOf(p({ instagramUsername: 'ana.s', socials: ['https://www.instagram.com/other/'] }), 'instagram')).toBe('ana.s')
+    expect(peerOf(p({ instagram: '4242' }), 'instagram')).toBe('4242')
+    expect(peerOf(p({ socials: ['https://www.instagram.com/p/ABC123/'] }), 'instagram')).toBe('')
+    expect(peerOf(p(), 'instagram')).toBe('')
+  })
+  it('a handle or a user id is a peer; nonsense is not; a section with Instagram reaches them by their socials alone', () => {
+    expect(validPeer('instagram', 'ana.s')).toBe(true)
+    expect(validPeer('instagram', '4242')).toBe(true)
+    expect(validPeer('instagram', 'Ana S')).toBe(false)
+    expect(validPeer('instagram', '')).toBe(false)
+    const ig: ConnMeta = { id: 'creators-ig', kind: 'instagram', section: 'creators' }
+    expect(channelsFor(p({ listIds: ['creators'], socials: ['instagram.com/ana.s'] }), [ig], 'creators').map((c) => c.id)).toEqual(['creators-ig'])
+    expect(channelsFor(p({ listIds: ['creators'] }), [ig], 'creators')).toEqual([])
+    expect(allPeers(p({ instagramUsername: 'ana.s', instagram: '4242' }), 'instagram')).toEqual(['ana.s'])
+  })
+})

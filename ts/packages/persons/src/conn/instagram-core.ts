@@ -1,6 +1,8 @@
 // Instagram direct messages, the pure parts: the session as Instagram's Android app sends it (as Collector's Instagram
-// source does, ts/tabs/collector/lib/instagram.ts), and the app API's inbox / thread / user JSON turned into Persons'
-// messages and users. No I/O here (instagram.ts does it), so it is unit tested.
+// source does, ts/tabs/collector/lib/instagram.ts), the browser's cookies made into that session, the app API's inbox /
+// thread / user JSON turned into Persons' messages and users, the checks Instagram asks for (a challenge), the send
+// pacing, and whether the account itself ever wrote in a thread (the only threads Hub sends in). No I/O here
+// (instagram.ts does it), so it is unit tested.
 import type { Attachment, ChannelUser, Message, ReplyRef } from "../model/types.ts";
 
 export const IG_API = "https://i.instagram.com/api/v1";
@@ -64,6 +66,59 @@ export function igHeaders(cookie: string, deviceId: string, extra: Record<string
   const mid = cookieValue(cookie, "mid");
   if (mid) h["X-MID"] = mid;
   return { ...h, ...extra };
+}
+
+/** The cookies Hub keeps of a browser's Instagram sign-in (the session, who it is, the device's ids). */
+export const KEPT_COOKIES = ["sessionid", "ds_user_id", "csrftoken", "mid", "ig_did", "rur"] as const;
+
+/** A browser's instagram.com cookies as the session string Hub keeps ("sessionid=…; ds_user_id=…; …"), or null when it
+ *  has no session (signed out there). */
+export function cookieFrom(cookies: readonly { name: string; value: string; domain?: string }[]): string | null {
+  const pick = (n: string): string | undefined => cookies.filter((c) => c.name === n && c.value && (!c.domain || /(^|\.)instagram\.com$/.test(c.domain.replace(/^\./, "")))).at(-1)?.value;
+  const parts = KEPT_COOKIES.map((n) => [n, pick(n)] as const).filter(([, v]) => !!v);
+  const cookie = parts.map(([n, v]) => `${n}=${v}`).join("; ");
+  return igAuth(cookie) ? cookie : null;
+}
+
+/**
+ * Instagram wants something done by a person before it answers again: a checkpoint or challenge (prove it's you), or a
+ * "feedback" block (it thinks the account is spamming). Hub never retries those: it stops and says what to do.
+ */
+export function challengeOf(status: number, body: unknown): "challenge" | "feedback" | null {
+  const b = obj(body);
+  const m = str(b.message);
+  if (m === "challenge_required" || m === "checkpoint_required" || isObj(b.challenge) || str(b.checkpoint_url) || /checkpoint|challenge/i.test(str(b.error_type))) return "challenge";
+  if (m === "feedback_required" || b.spam === true || (status === 400 && /feedback/i.test(m))) return "feedback";
+  return null;
+}
+
+/** Sends on Instagram from Hub: at least 10 s apart, 20 an hour, 100 a day (kept across restarts). */
+export const LIMITS = { minIntervalMs: 10_000, perHour: 20, perDay: 100 } as const;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** Where the pace is for the send times given (ms): how many in the last hour and day, and how long until the next. */
+export function paceInfo(sends: readonly number[], now = Date.now()): { lastHour: number; lastDay: number; waitMs: number; why: string } {
+  const day = sends.filter((t) => now - t < DAY && t <= now).sort((a, b) => a - b);
+  const hour = day.filter((t) => now - t < HOUR);
+  let wait = 0;
+  let why = "";
+  const last = day.at(-1);
+  if (last !== undefined && last + LIMITS.minIntervalMs - now > wait) [wait, why] = [last + LIMITS.minIntervalMs - now, `at least ${LIMITS.minIntervalMs / 1000} s between Instagram messages`];
+  if (hour.length >= LIMITS.perHour && hour[hour.length - LIMITS.perHour]! + HOUR - now > wait) [wait, why] = [hour[hour.length - LIMITS.perHour]! + HOUR - now, `the limit of ${LIMITS.perHour} Instagram messages an hour`];
+  if (day.length >= LIMITS.perDay && day[day.length - LIMITS.perDay]! + DAY - now > wait) [wait, why] = [day[day.length - LIMITS.perDay]! + DAY - now, `the limit of ${LIMITS.perDay} Instagram messages a day`];
+  return { lastHour: hour.length, lastDay: day.length, waitMs: Math.max(0, wait), why };
+}
+
+/** Items that aren't something the account wrote: a log line ("You liked a message"), a stand-in. */
+const NOT_WRITTEN = new Set(["action_log", "placeholder"]);
+
+/** Whether the account (`me`) wrote one of these thread items itself: a real message, not a log line. */
+export function wroteIn(items: unknown, me: string): boolean {
+  return !!me && arr(items).some((i) => {
+    const x = obj(i);
+    return (str(x.user_id) === me || x.is_sent_by_viewer === true) && !NOT_WRITTEN.has(str(x.item_type));
+  });
 }
 
 /** Whether an answer means the session is gone (sign in again), not just a refusal for now. */
@@ -212,6 +267,12 @@ export interface IgThread {
   id: string;
   /** The other person's user id (one-to-one threads only; groups are left out). */
   peer: string;
+  /** Their @username (lowercase). */
+  username: string;
+  /** The account itself wrote in the items read (not a log line). */
+  wrote: boolean;
+  /** A message request the account hasn't accepted. */
+  pending: boolean;
   user: ChannelUser | null;
   messages: Message[];
   /** For the page before the oldest message read. */
@@ -233,6 +294,9 @@ export function igThread(t: unknown, me: string): IgThread | null {
   return {
     id,
     peer: user.id,
+    username: user.username.toLowerCase(),
+    wrote: wroteIn(x.items, me) || (!!me && str(obj(x.last_permanent_item).user_id) === me && !NOT_WRITTEN.has(str(obj(x.last_permanent_item).item_type))),
+    pending: x.pending === true,
     user,
     messages,
     oldestCursor: str(x.oldest_cursor) || null,

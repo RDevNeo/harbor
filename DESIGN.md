@@ -110,7 +110,8 @@ Per tab:
   is under the filter: Spinner, 13px progress, 12.5px platforms (amber once ended), xs Retry failed / Continue, ×, a 2px
   blue-900 bar on gray-400; each card's 12px mark sits over its top-right corner: clock, Spinner, green check, amber
   alert; on the phone an 18dp mark on the picture's corner), then a column: on Collector the form Card (platform Chips, Instagram's "· needs sign-in"
-  and, when picked, the session Well; search Input, Leads with −/+, Collect/Stop, Last upload Chips), one line under
+  and, when picked, the session Well, "Instagram: @x" with a muted "Settings › Connections" in Remove's place when the
+  session is Hub's Instagram; search Input, Leads with −/+, Collect/Stop, Last upload Chips), one line under
   it while a run goes (Spinner + "3 of 20 · Checking @x…", or how it ended), then the run's leads; on Available and
   Restricted one framed SearchField, then the leads; on History ("Collector / History  10 searches") Headquarters'
   Timeline in a 680px column: 13px day heads, rows of a 52px mono time, a 10px tone dot on a 1px gray-400 line, the

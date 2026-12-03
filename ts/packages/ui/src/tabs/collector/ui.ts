@@ -76,7 +76,7 @@ export interface CollectorView {
   rev: number;
   settings: { platform: string; query: string; gapDays: number; target: number; lastTemplate: string; approveTo?: string; sort?: string; platforms?: string[] };
   sources: Source[];
-  sessions: { platform: string; label: string; connected: boolean; account: string | null; savedAt: number; help: string }[];
+  sessions: { platform: string; label: string; connected: boolean; account: string | null; savedAt: number; hub?: boolean; help: string }[];
   canSend: boolean;
   gaps: { value: number; label: string }[];
   run: { running: boolean; label: string; platform: string; query: string; found: number; target: number; known: number; line: string; status: string; ids: string[]; elapsed: number } | null;
@@ -688,6 +688,7 @@ export function createCollectorUi(): TabUi {
     set("show_session", f.session);
     set("session_on", !!ig?.connected);
     set("session_account", ig?.account ?? "");
+    set("session_hub", !!ig?.hub);
     set("session_help", ig?.help ?? "");
     set("session_busy", sessionBusy);
     // Don't fight the user's typing: the fields follow the engine only while they aren't being edited.

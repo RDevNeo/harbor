@@ -83,7 +83,7 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       },
       importAgain: async (key) => {
         const c = conn ?? none();
-        if (!c.importAgain) throw new Error("This Hub can't import a TikTok sign-in");
+        if (!c.importAgain) throw new Error("This Hub can't import a sign-in");
         await c.importAgain(key);
       },
       addState: (id) => (conn ?? none()).addState(id),

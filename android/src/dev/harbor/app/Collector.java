@@ -622,7 +622,7 @@ public class Collector extends Base {
             JSONObject o = src.optJSONObject(i);
             if (o != null) sig.append('|').append(o.optString("value")).append(o.optBoolean("available")).append(o.optString("why"));
         }
-        if (ig != null) sig.append("|ig").append(ig.optBoolean("connected")).append(ig.optString("account"));
+        if (ig != null) sig.append("|ig").append(ig.optBoolean("connected")).append(ig.optString("account")).append(ig.optBoolean("hub"));
         String qv = s.optString("query");
         int t = s.optInt("target");
         if (sig.toString().equals(formSig) && query != null) {
@@ -730,9 +730,15 @@ public class Collector extends Base {
             TextView who = Ui.text(this, acc.isEmpty() ? "Instagram session saved" : "Signed in as @" + acc, 14, Ui.FG);
             who.setPadding(Ui.dp(8), 0, 0, 0);
             r.addView(who, Ui.weight());
-            r.addView(Ui.danger(Ui.rowButton(this, "Remove", false, going ? null : v ->
+            // Hub's own Instagram (the PC's Settings › Connections): nothing to remove here
+            if (!ig.optBoolean("hub")) r.addView(Ui.danger(Ui.rowButton(this, "Remove", false, going ? null : v ->
                     post("session-clear", () -> Ui.toast(this, "Instagram session removed"), "platform", "instagram"))));
             box.addView(r, Ui.fill());
+            if (ig.optBoolean("hub")) {
+                TextView from = Ui.text(this, "Hub's Instagram, from the PC's Settings › Connections", 12.5f, Ui.G700);
+                from.setPadding(Ui.dp(28), Ui.dp(2), 0, 0);
+                box.addView(from, Ui.fill());
+            }
             return box;
         }
         box.addView(Ui.bold(this, "Instagram session", 14, Ui.FG), Ui.fill());

@@ -2220,7 +2220,7 @@ class PersonsTab {
 
   /** A section's + menu: add someone, the accounts it uses, and the ones it can use (accounts.ts has the rules). */
   private async sectionMenu(sec: string, x: number, y: number): Promise<void> {
-    const kinds = sec === "personal" ? ["discord", "whatsapp", "instagram", "tiktok"] : ["discord", "gmail", "whatsapp", "tiktok"];
+    const kinds = sec === "personal" ? ["discord", "whatsapp", "instagram", "tiktok"] : ["discord", "gmail", "whatsapp", "instagram", "tiktok"];
     const place = SECTION_LABEL[sec] ?? sec;
     const lists = new Map<string, AccountJson[]>();
     await Promise.all([...new Set([...kinds, ...(this.state?.connections ?? []).filter((c) => servesSection(c, sec)).map((c) => c.kind)])].map(async (k) => {
@@ -2235,7 +2235,7 @@ class PersonsTab {
       const id = encodeURIComponent(c.id);
       const up = c.status === "connected";
       return [
-        ...(up || (c.kind === "discord" && a?.canSignIn) ? [] : [c.kind === "instagram" ? { label: "Paste the session…", run: () => this.sessionDialog(c.id) } : c.kind === "tiktok" ? { label: "Import the sign-in again", sub: "From your browser (Helium)", run: () => void this.importTiktok(c.id) } : { label: c.kind === "discord" ? "Check again" : "Connect", run: () => void this.api("POST", `connections/${id}/connect`) }]),
+        ...(up || (c.kind === "discord" && a?.canSignIn) ? [] : [c.kind === "instagram" || c.kind === "tiktok" ? { label: "Import the sign-in again", sub: "From your browser (Helium)", run: () => void this.importSignIn(c.id, c.kind) } : { label: c.kind === "discord" ? "Check again" : "Connect", run: () => void this.api("POST", `connections/${id}/connect`) }]),
         ...entries(accountActions(lists.get(c.kind) ?? [], a?.id ?? "", place)),
         // the provider's own sign-out, apart from the section: Discord's is done in Discord
         ...(c.kind !== "discord" && up
@@ -2252,8 +2252,7 @@ class PersonsTab {
     const signIn = (k: string): void => void (async () => {
       const r = await this.api("POST", "connections", { section: sec, kind: k });
       if (r.status !== 200) return this.setToast(String(r.body.error ?? "It couldn't be added"));
-      if (k === "instagram" && r.body.id) this.sessionDialog(String(r.body.id));
-      if (k === "tiktok" && r.body.id) await this.importTiktok(String(r.body.id));
+      if ((k === "instagram" || k === "tiktok") && r.body.id) await this.importSignIn(String(r.body.id), k);
     })();
     this.showMenu(x, y, [
       sec === "stores" ? { label: "New store", icon: "", run: () => this.storeDialog(null) } : sec === "personal" ? { label: "Add contact", run: () => this.contactDialog() } : { label: `Add to ${place}`, run: () => this.personDialog(null, sec) },
@@ -2273,6 +2272,8 @@ class PersonsTab {
         // (Discord's accounts are the MacBook's; the others can also be signed in to here. One TikTok per PC: its
         // sign-in is the browser's, imported)
         if (k === "tiktok") return add.length ? { label: "TikTok", icon: k, children: add } : (lists.get(k)?.length ? { label: "TikTok", icon: k, children: [{ label: "Hub's TikTok is used here already", disabled: true }] } : { label: "Connect TikTok", icon: k, sub: "Imports the sign-in of your browser", run: () => signIn(k) });
+        // Instagram's sign-in is the browser's too (imported): the accounts Hub has, else one imported from Helium
+        if (k === "instagram") return add.length ? { label: "Instagram", icon: k, children: add } : (lists.get(k)?.length ? { label: "Instagram", icon: k, children: [{ label: "Hub's Instagram is used here already", disabled: true }] } : { label: "Connect Instagram", icon: k, sub: "Imports the sign-in of your browser", run: () => signIn(k) });
         return add.length ? { label: KIND_LABEL[k]!, icon: k, children: [...add, { sep: true, label: "" }, { label: `Add another ${KIND_LABEL[k]}…`, run: () => signIn(k) }] } : { label: `Connect ${KIND_LABEL[k]}`, icon: k, run: () => signIn(k) };
       }),
       ...(moves.length ? [{ sep: true, label: "" }, ...moves] : []),
@@ -2425,22 +2426,13 @@ class PersonsTab {
     });
   }
 
-  /** Personal's Instagram: the session from a browser signed in to Instagram (its cookies), checked before it's kept. */
-  /** TikTok's sign-in imported from the user's browser into that connection (the PC's Helium by default), then checked on
-   *  TikTok: said in a toast either way. */
-  private async importTiktok(connId: string): Promise<void> {
-    this.setToast("Importing your TikTok sign-in from your browser…");
+  /** TikTok's or Instagram's sign-in imported from the user's browser into that connection (the PC's Helium by default),
+   *  then checked with the platform: said in a toast either way. No password and no pasted cookie. */
+  private async importSignIn(connId: string, kind: string): Promise<void> {
+    const app = KIND_LABEL[kind] ?? kind;
+    this.setToast(`Importing your ${app} sign-in from your browser…`);
     const r = await this.api("POST", `connections/${encodeURIComponent(connId)}/session`, { cookie: "" });
-    this.setToast(r.status !== 200 || r.body.ok === false ? String(r.body.error ?? "TikTok isn't connected") : "TikTok connected");
-  }
-
-  private sessionDialog(connId: string): void {
-    this.bus.f_socials = "";
-    this.openDialog("session", "Connect Instagram", "In a browser signed in to your Instagram: DevTools (F12) › Application › Cookies › instagram.com, copy sessionid and ds_user_id, and paste them here as sessionid=…; ds_user_id=…. It stays on this PC and is never shown again.", "Connect", async () => {
-      const r = await this.api("POST", `connections/${encodeURIComponent(connId)}/session`, { cookie: String(this.bus.f_socials ?? "").trim() });
-      if (r.status !== 200 || r.body.ok === false) throw new Error(String(r.body.error ?? "Not connected"));
-      this.setToast("Instagram connected");
-    });
+    this.setToast(r.status !== 200 || r.body.ok === false ? String(r.body.error ?? `${app} isn't connected`) : `${app} connected`);
   }
 
   private rowMenu(id: string, sec: string, store: string, x: number, y: number): void {

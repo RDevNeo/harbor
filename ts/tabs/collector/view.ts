@@ -29,6 +29,9 @@ export interface SessionInfo {
   connected: boolean;
   account: string | null;
   savedAt: number;
+  /** It's Hub's Instagram (Settings › Connections, imported from the browser), used while Collector has none of its own:
+   *  nothing to remove here. */
+  hub?: boolean;
   /** What it's for and how to get it. */
   help: string;
 }

@@ -1,7 +1,7 @@
 // Settings › Connections on made-up accounts, for the PC's screenshots (scripts/shot --empty --view settings:connections
 // --env HARBOR_FAKE_CONNECTIONS=rig): the hub's own Connections (connections.ts) over an in-memory registry, with how
 // each account is said here. Some are signed out, so the page shows what the user sees: a signed-out Discord, Gmail or
-// WhatsApp has no card, an Instagram whose session ended keeps its, and so does a TikTok whose session TikTok ended. The AI's own logins join them (a Gmail address of
+// WhatsApp has no card, an Instagram held up by Instagram's check keeps its, and so does a TikTok whose session TikTok ended. The AI's own logins join them (a Gmail address of
 // Persons' and one of its own, a WhatsApp link of a number Persons has signed out), and Apps has made-up sign-ins.
 // Nothing signs in; nothing is written.
 import { registerHosts, Registry, type Account } from "../packages/connections/src/index.ts";
@@ -29,7 +29,7 @@ export async function fakeConnections(): Promise<Connections> {
     if (a.id === g2) return { ready: false, note: "Google signed this session out: connect Gmail again", live: true, signedOut: true };
     if (a.id === w2) return { ready: false, note: "Signed out", live: true, signedOut: true };
     if (a.id === t1) return { ready: false, note: "TikTok signed this session out. Sign in to TikTok in your browser (Helium), then Import again", live: true, signedOut: true };
-    if (a.id === i1) return { ready: false, note: "Instagram ended this session: paste a new one", live: true, signedOut: false };
+    if (a.id === i1) return { ready: false, note: "Instagram wants a check (checkpoint/challenge): open Instagram in Helium and do it there, then Import again", live: true, signedOut: true };
     return { ready: true, note: "", live: true, signedOut: false };
   };
   const no = async (): Promise<never> => {

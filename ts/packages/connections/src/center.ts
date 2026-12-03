@@ -50,7 +50,8 @@ export interface CenterAccount {
 }
 
 /** What a card offers when its login isn't ready: Discord's sign-in picture (your own, at its sign-in page), Gmail's or
- *  WhatsApp's connect again, Instagram's session pasted. "" none (it's said, and done elsewhere). */
+ *  WhatsApp's connect again, Instagram's or TikTok's sign-in imported again from the browser ("session": a pasted
+ *  Instagram session, older Hubs). "" none (it's said, and done elsewhere). */
 export type CardAction = "" | "signin" | "reconnect" | "session" | "import";
 
 /** One login on the PC's page: every account with the same verified identity (two sign-ins of one Gmail) is one card. */
@@ -101,7 +102,7 @@ export interface CenterFacts {
 
 export const accountName = (a: Account): string => {
   const who = a.identity?.username ?? a.identity?.value ?? "";
-  const shown = (a.kind === "discord" || a.kind === "tiktok") && who && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
+  const shown = (a.kind === "discord" || a.kind === "tiktok" || a.kind === "instagram") && who && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
   return [a.label, shown].filter((x, i, l) => x && l.indexOf(x) === i).join(" · ") || KIND_TITLE[a.kind];
 };
 
@@ -152,7 +153,7 @@ function accountView(reg: Registry, a: Account, f: CenterFacts): CenterAccount {
 export const loginOf = (a: Account): string => {
   const who = a.identity?.username || a.identity?.value || "";
   if (!who) return a.label || `${KIND_TITLE[a.kind]} account`;
-  return (a.kind === "discord" || a.kind === "tiktok") && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
+  return (a.kind === "discord" || a.kind === "tiktok" || a.kind === "instagram") && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
 };
 
 /** The same real login: the kind and the identity the provider gave (an address in any case). */
@@ -259,7 +260,7 @@ export function cardRemoval(reg: Registry, key: string, f: CenterFacts): { card:
   const what: Record<Kind, string> = {
     gmail: `This signs ${card.login} out of Hub${both || (!card.ai && f.aiGmail?.(card.login) ? ", for you and the AI" : "")}.`,
     whatsapp: `This unlinks Hub from that WhatsApp${both}.`,
-    instagram: "Hub forgets its Instagram session.",
+    instagram: "Hub stops using it. Your browser stays signed in to Instagram: the session is the browser's too.",
     tiktok: "Hub stops using it. Your browser and the agents' TikTok tool stay signed in: TikTok's session is theirs too.",
     discord: mine ? "Hub stops using it. Discord Host on the MacBook stays signed in: it has no sign-out Hub can use." : "Hub stops using it. It stays signed in on the MacBook.",
   };
@@ -273,7 +274,7 @@ export const KEEPS: Record<Kind, string> = {
   discord: "Discord Host on the MacBook stays signed in and nothing there is deleted. Its chats stay in Hub, and adding it back gives the same account.",
   gmail: "Nothing is signed out at Google and Hub's access isn't revoked, so the AI's own sign-in of it goes on as it is. Its mail stays in Hub.",
   whatsapp: "It stays a linked device on the phone (remove it there, in Linked devices, if you want). Its chats stay in Hub.",
-  instagram: "Its session stays saved and its chats stay in Hub.",
+  instagram: "Nothing is signed out at Instagram. Its chats stay in Hub, and adding it back gives the same account.",
   tiktok: "Nothing is signed out at TikTok. Its chats stay in Hub, and adding it back gives the same account.",
 };
 

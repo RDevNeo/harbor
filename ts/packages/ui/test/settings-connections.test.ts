@@ -15,7 +15,7 @@ function fake(v: CenterView | null) {
   /** Whether the page is on screen: `changed` draws it again only then. */
   const screen = { on: true };
   /** addDiscord fails as a MacBook short of memory does. */
-  const ctl = { failAdd: false };
+  const ctl = { failAdd: false, igSignedOut: false };
   const host: ConnectionsHost = {
     view: () => v,
     refresh: () => log.push("refresh"),
@@ -32,10 +32,10 @@ function fake(v: CenterView | null) {
     reconnect: (key) => void log.push(`reconnect ${key}`),
     session: async (key, cookie) => void log.push(`session ${key} ${cookie}`),
     add: async (kind) => (log.push(`add ${kind}`), `added-${kind}-1`),
-    addInstagram: async (cookie) => {
-      log.push(`add instagram ${cookie}`);
-      if (!cookie.includes("ds_user_id")) throw new Error("Instagram didn't take that session");
-      return "ig.made.up";
+    addInstagram: async (from) => {
+      log.push(`add instagram ${from ?? "(browser)"}`);
+      if (ctl.igSignedOut) throw new Error("Helium has no Instagram sign-in: sign in to instagram.com there first");
+      return "@ig.made.up";
     },
     addState: (id) => (log.push(`state ${id}`), { ...added }),
     cancelAdd: async (id) => void log.push(`cancel ${id}`),
@@ -287,20 +287,21 @@ test("Add Gmail and WhatsApp: Persons' own sign-in; WhatsApp's code shown; signe
   expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("+5511987650001 is in Hub already, so the new link was undone.");
 });
 
-test("Add Instagram: the paste form, then who it is", async () => {
+test("Add Instagram: nothing to type, the browser's sign-in is imported straight away, then who it is; a browser signed out says so", async () => {
   const f = fake(VIEW());
   const tab = connectionsTab(f.host, clock().opts);
   f.bind(tab);
+  f.igSignedOut = true;
   tab.pressed("add:instagram");
-  const form = tab.blocks().find((x) => x.kind === "form")!;
-  expect(form.fields[0]).toMatchObject({ password: true });
-  expect(tab.submitted("add-instagram", [""])).toContain("Paste");
-  tab.submitted("add-instagram", ["sessionid=x"]);
+  expect(tab.blocks().some((x) => x.kind === "form")).toBe(false);
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("Taking your Instagram sign-in from your browser");
   await tick();
-  expect(tab.blocks().find((x) => x.kind === "status")?.text).toBe("Instagram didn't take that session");
-  tab.submitted("add-instagram", ["sessionid=x; ds_user_id=1"]);
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("Helium has no Instagram sign-in");
+  f.igSignedOut = false;
+  tab.pressed("add:instagram");
   await tick();
-  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("ig.made.up is in Hub now");
+  expect(f.log).toContain("add instagram (browser)");
+  expect(tab.blocks().find((x) => x.kind === "status")?.text).toContain("@ig.made.up is in Hub now");
 });
 
 test("Add Discord: no name asked, made straight away (the memory it needs said), its code follows; a failure said; one Hub has already is refused, with Remove it", async () => {

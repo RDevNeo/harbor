@@ -73,8 +73,12 @@ export interface Connection extends ConnMeta {
   typing?(peer: string, on: boolean): Promise<unknown>;
   /** Follow their typing / presence closely while their chat is open. */
   watch?(peer: string): Promise<unknown>;
-  /** Instagram: a session pasted from a browser's cookies; checked with Instagram, kept only when it works. */
+  /** Instagram: the sign-in imported from a browser on this PC ("" Helium, or a browser's name) or a session pasted from
+   *  a browser's cookies; TikTok: the browser to import from. Checked with the platform, kept only when it works. */
   setSession?(cookie: string): Promise<ConnState>;
+  /** Instagram: the signed-in session, for Hub's other Instagram reader (Collector's search, when it has none of its
+   *  own). Null while it isn't connected. Never logged or shown. */
+  session?(): { cookie: string; account: string } | null;
   /** WhatsApp: save the number in the address book. */
   saveContact?(peer: string, name: string): Promise<{ ok: boolean; saved?: boolean; already?: boolean; error?: string }>;
   /** WhatsApp profile photo of a number, as a local file path (cached daily), or null. */

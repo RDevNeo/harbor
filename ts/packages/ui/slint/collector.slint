@@ -69,6 +69,8 @@ export global CollectorBus {
     in property <bool> show-session;
     in property <bool> session-on;
     in property <string> session-account;
+    /** The session is Hub's Instagram (Settings › Connections): nothing to remove here. */
+    in property <bool> session-hub;
     in property <string> session-help;
     in-out property <string> session-cookie;
     in property <bool> session-busy;
@@ -482,14 +484,20 @@ component Controls inherits Card {
                         color: CollectorBus.session-on ? Theme.green-800 : Theme.gray-800;
                     }
                     Text {
-                        text: CollectorBus.session-on ? "Instagram session: " + (CollectorBus.session-account != "" ? "@" + CollectorBus.session-account : "saved") : "Instagram session";
+                        text: CollectorBus.session-on ? (CollectorBus.session-hub ? "Instagram: " : "Instagram session: ") + (CollectorBus.session-account != "" ? "@" + CollectorBus.session-account : "saved") : "Instagram session";
                         font-size: Ds.t-sm;
                         font-weight: 600;
                         color: Theme.fg;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    if CollectorBus.session-on: Btn {
+                    if CollectorBus.session-on && CollectorBus.session-hub: Text {
+                        text: "Settings › Connections";
+                        font-size: Ds.t-meta;
+                        color: Theme.gray-800;
+                        vertical-alignment: center;
+                    }
+                    if CollectorBus.session-on && !CollectorBus.session-hub: Btn {
                         text: "Remove";
                         size: xs;
                         variant: ghost-muted;

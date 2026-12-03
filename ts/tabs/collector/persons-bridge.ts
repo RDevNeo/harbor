@@ -5,7 +5,7 @@
 // Persons, so it's in that chat; one that fails leaves them there too, the failed message in their chat to retry. Persons is the only sender: nothing here talks to Gmail, WhatsApp, Discord or Instagram itself.
 import type { PersonsService } from "../../packages/persons/src/index.ts";
 import type { Outgoing } from "../../packages/persons/src/service.ts";
-import { allPeers, facets, isInstagramId, normWhatsApp, phoneVariants, SECTION_LABEL, serves } from "../../packages/persons/src/model/accounts.ts";
+import { allPeers, facets, isInstagramId, normInstagram, normWhatsApp, phoneVariants, SECTION_LABEL, serves } from "../../packages/persons/src/model/accounts.ts";
 import { cleanUsername, DEFAULT_LISTS, joinScope, sameUsername } from "../../packages/persons/src/model/data.ts";
 import { LIST_SECTIONS, parsePlace, type Place } from "../../packages/persons/src/model/move.ts";
 import type { Message, Person, SectionId, SendResult } from "../../packages/persons/src/model/types.ts";
@@ -141,6 +141,9 @@ export interface PersonsBridge {
   onSent?(cb: (e: SentEvent) => void): () => void;
   /** The Discord username Persons already has for a user ID ("" none, or two different ones). No network. */
   discordKnown(id: string): string;
+  /** Hub's Instagram (Settings › Connections, imported from the browser) while it's connected: Collector's search uses
+   *  it when it has no session of its own. Never logged or shown. */
+  instagramSession?(): { cookie: string; account: string } | null;
 }
 
 /** A message Persons sent (onSent), and who in Persons it went to. */
@@ -212,6 +215,9 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
   // A send to WhatsApp made them with the number alone, as before; Approve (no channel) and Mark as sent (`full`) with
   // both when known.
   const email = kind === "gmail" && to ? to : kind === null || full ? (rec.email ?? "").trim().toLowerCase() : "";
+  // Instagram: their @username is who they are (`to` is it, or their user id when that's known); the id is kept too
+  const igPk = kind === "instagram" && isInstagramId(to) ? to : "";
+  const igName = kind === "instagram" ? normInstagram(username) || normInstagram(to) : "";
   const wa = kind === "whatsapp" && to ? to : rec.whatsapp ? normWhatsApp(rec.whatsapp) : "";
   if (!found) {
     const fresh: Person = {
@@ -221,8 +227,8 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
       ...(kind === "discord" && username ? { discordUsername: username } : {}),
       ...(email ? { email } : {}),
       ...(wa ? { whatsapp: wa } : {}),
-      ...(kind === "instagram" && to ? { instagram: to } : {}),
-      ...(kind === "instagram" && username ? { instagramUsername: username } : {}),
+      ...(igPk ? { instagram: igPk } : {}),
+      ...(igName ? { instagramUsername: igName } : {}),
       storeIds: place.section === "stores" ? [place.store] : [],
       listIds: place.section === "stores" ? [] : [place.section],
       socials,
@@ -240,10 +246,10 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
     if (kind === "gmail" && to && !n.email) n = { ...n, email: to, updatedAt: now };
     if (kind === "whatsapp" && to && !n.whatsapp) n = { ...n, whatsapp: to, updatedAt: now };
     if (kind === "discord" && to && !n.discordId) n = { ...n, discordId: to, ...(username && !n.discordUsername ? { discordUsername: username } : {}), updatedAt: now };
-    if (kind === "instagram" && to && !n.instagram) n = { ...n, instagram: to, ...(username ? { instagramUsername: username } : {}), updatedAt: now };
+    if (igPk && !n.instagram) n = { ...n, instagram: igPk, ...(igName && !n.instagramUsername ? { instagramUsername: igName } : {}), updatedAt: now };
     // not looked up: the username alone, on someone with neither (Persons finds a Discord one's id by itself)
     if (kind === "discord" && !to && username && !n.discordId && !n.discordUsername) n = { ...n, discordUsername: username, updatedAt: now };
-    if (kind === "instagram" && !to && username && !n.instagram && !n.instagramUsername) n = { ...n, instagramUsername: username, updatedAt: now };
+    if (igName && !n.instagramUsername) n = { ...n, instagramUsername: igName, updatedAt: now };
     const merged = normalizeSocials([...(n.socials ?? []), ...socials]).slice(0, 12);
     if (merged.length !== (n.socials ?? []).length) n = { ...n, socials: merged, updatedAt: now };
     return n;
@@ -251,13 +257,12 @@ function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to
   return { person: found, created: false };
 }
 
-/** The chat's key in a connection's convos for what was typed (an Instagram handle: the id of whoever has it in Persons). */
+/** The chat's key in a connection's convos for what was typed (an Instagram handle: the handle, lowercase). */
 function peerKey(kind: string, to: string, people: Person[]): string {
   if (kind === "gmail") return to.trim().toLowerCase();
   if (kind === "whatsapp") return normWhatsApp(to);
   if (kind === "discord") return /^\d{15,21}$/.test(cleanUsername(to)) ? cleanUsername(to) : idOf(people, "discord", to) || cleanUsername(to);
-  const h = instagramHandle(to).toLowerCase();
-  return people.find((p) => (p.instagramUsername ?? "").toLowerCase() === h)?.instagram ?? "";
+  return normInstagram(instagramHandle(to));
 }
 
 /** Who a lead marked as sent on a channel is there, as Persons keeps them (no network): an email, a WhatsApp number, a
@@ -328,6 +333,10 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
         if (t) clearInterval(t);
       };
     },
+    instagramSession: () => {
+      const s = svc() as (PersonsService & { instagramSession?: () => { cookie: string; account: string } | null }) | null;
+      return s?.instagramSession?.() ?? null;
+    },
     discordKnown: (id) => {
       const names = new Set<string>();
       for (const p of people()) {
@@ -394,6 +403,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       // account it can't go on). One that couldn't be: the id Persons has for it, else none, never a made-up one.
       let to = "";
       let username = "";
+      let igId = "";
       const look = async (): Promise<void> => {
         if (kind !== "discord" && kind !== "instagram") return;
         try {
@@ -419,10 +429,12 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
           if (username) await look();
         }
       } else {
+        // Instagram: their @username is who they are there (the connection finds the thread with them, and sends only
+        // into one the account has written in before); nothing is looked up here
         username = instagramHandle(i.to);
-        const own = i.rec.platform === "instagram" && (i.rec.handle ?? "").replace(/^@/, "").toLowerCase() === username.toLowerCase() && isInstagramId(i.rec.platform_id) ? i.rec.platform_id : "";
-        if (own) to = own;
-        else if (username) await look();
+        to = normInstagram(username);
+        // an Instagram lead's own user id is kept on the person too
+        if (to && i.rec.platform === "instagram" && (i.rec.handle ?? "").replace(/^@/, "").toLowerCase() === to && isInstagramId(i.rec.platform_id)) igId = i.rec.platform_id;
       }
       if (!to && !username) return { ok: false, form: true, error: kind === "gmail" ? "No email address." : kind === "whatsapp" ? "No WhatsApp number." : kind === "discord" ? "A Discord user ID has 17-20 digits." : "No Instagram account." };
       const subject = kind === "gmail" ? i.subject : "";
@@ -437,7 +449,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
       let p: Person;
       let created = false;
       try {
-        ({ person: p, created } = ensure(s, i.rec, kind, to, username, placeWord));
+        ({ person: p, created } = ensure(s, i.rec, kind, igId || to, username, placeWord));
       } catch (e) {
         return { ok: false, error: refuse || whyNot(e) };
       }

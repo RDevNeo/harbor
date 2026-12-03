@@ -1,7 +1,8 @@
 // Settings › Connections (the hub's connections.ts): one simple card per login, by kind: the brand's logo, the login as
 // the provider says it, why not and what to do only when it isn't ready, and Remove. The same login signed in to twice
 // is one card, and Remove takes off every one of them. Each kind's heading has Add: Gmail (Google's page in the
-// browser), WhatsApp (its code to scan), Instagram (the session pasted) and Discord (a new Discord Host on the MacBook,
+// browser), WhatsApp (its code to scan), Instagram and TikTok (the sign-in of the user's browser, Helium, imported) and
+// Discord (a new Discord Host on the MacBook,
 // named by itself "discord2", "discord3"…, then its sign-in straight away). Which place uses which account is chosen in that place's own menu (Persons' sections, stores,
 // Collector), not here; Hub's AI may use them all.
 //
@@ -77,12 +78,13 @@ export interface ConnectionsHost {
   session(key: string, cookie: string): Promise<void>;
   /** A new Gmail or WhatsApp sign-in (no section uses it yet): its id. */
   add(kind: "gmail" | "whatsapp"): Promise<string>;
-  /** A new Instagram from a pasted session: who it is. */
-  addInstagram(cookie: string): Promise<string>;
+  /** A new Instagram: the sign-in of a browser on this PC (none named: Helium, else the first one signed in) imported
+   *  and checked with Instagram, or a pasted `sessionid=…`: who it is. */
+  addInstagram(from?: string): Promise<string>;
   /** A new TikTok: the sign-in of a browser on this PC (none named: Helium, else the first one signed in), imported and
    *  checked on TikTok: who it is. */
   addTiktok?(browser?: string): Promise<string>;
-  /** That TikTok card's sign-in imported again from the browser. */
+  /** That TikTok's or Instagram's card's sign-in imported again from the browser. */
   importAgain?(key: string): Promise<void>;
   addState(id: string): AddState;
   /** Given up before it was done: taken off again. */
@@ -121,7 +123,7 @@ export const ADD: Record<Kind, string> = {
   discord: "None signed in. Add signs in yours that's signed out on the MacBook, or makes a new one.",
   gmail: "None signed in.",
   whatsapp: "None signed in.",
-  instagram: "None yet.",
+  instagram: "None yet. Add uses the Instagram you're signed in to in your browser (Helium).",
   tiktok: "None yet. Add uses the TikTok you're signed in to in your browser (Helium).",
 };
 
@@ -215,8 +217,7 @@ function addBlocks(k: Kind, s: State, host: ConnectionsHost): Block[] {
     return [status(badge("Working", "gray"), "Setting up a Discord on the MacBook…"), copy(DISCORD_MEMORY, 12, { before: 4 }), gap(12)];
   }
   if (k === "tiktok") return [status(badge("Importing", "gray"), "Taking your TikTok sign-in from your browser and opening TikTok's messages to check it (up to a minute)…"), gap(8), buttons([cancel]), gap(12)];
-  if (k === "instagram")
-    return [copy(PASTE_HOW, 12), gap(8), form("add-instagram", [field("cookie", "sessionid=…; ds_user_id=…", { mono: true, password: true, min: 10 })], btn("add-instagram", a.step === "working" ? "Connecting…" : "Connect", { variant: "primary", enabled: a.step !== "working" }), { cancel, frame: "card" }), gap(12)];
+  if (k === "instagram") return [status(badge("Importing", "gray"), "Taking your Instagram sign-in from your browser and asking Instagram who it is…"), gap(8), buttons([cancel]), gap(12)];
   const st = a.state;
   if (k === "whatsapp") {
     if (st?.qr) return [qr("On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.", host.qrImage(st.qr), [cancel]), gap(12)];
@@ -480,9 +481,10 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
         }
       } else if (verb === "session") [s.pasting, s.removing] = [id, null];
       else if (verb === "import") {
-        s.said = "Importing your TikTok sign-in from your browser…";
-        void (host.importAgain?.(id) ?? Promise.reject(new Error("This Hub can't import a TikTok sign-in"))).then(() => {
-          s.said = "TikTok connected again.";
+        const app = id.startsWith("instagram:") ? "Instagram" : "TikTok";
+        s.said = `Importing your ${app} sign-in from your browser…`;
+        void (host.importAgain?.(id) ?? Promise.reject(new Error(`This Hub can't import a ${app} sign-in`))).then(() => {
+          s.said = `${app} connected again.`;
           host.changed();
         }, failed);
       }
@@ -512,14 +514,14 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
         if (s.adding) closeAdd();
         s.pasting = null;
         s.removing = null;
-        if (kind === "instagram") s.adding = { kind, step: "form", id: "", state: null };
-        else if (kind === "tiktok") {
+        if (kind === "tiktok" || kind === "instagram") {
           // nothing to type: the browser's sign-in is imported and checked straight away
           const a: NonNullable<State["adding"]> = { kind, step: "working", id: "", state: null };
           s.adding = a;
-          void (host.addTiktok?.() ?? Promise.reject(new Error("This Hub can't add TikTok"))).then((login) => {
+          const app = kind === "tiktok" ? "TikTok" : "Instagram";
+          void (kind === "instagram" ? host.addInstagram() : host.addTiktok?.() ?? Promise.reject(new Error("This Hub can't add TikTok"))).then((login) => {
             if (s.adding === a) s.adding = null;
-            s.said = `${login || "TikTok"} is in Hub now. Add it to a Persons section from that section's + menu.`;
+            s.said = `${login || app} is in Hub now. Add it to a Persons section from that section's + menu.`;
             host.changed();
           }, (e: unknown) => {
             if (s.adding === a) s.adding = null;
@@ -583,25 +585,6 @@ export function connectionsTab(host: ConnectionsHost, clock: Partial<Clock> = {}
     toggled: () => {},
     edited: () => {},
     submitted(key, values) {
-      if (key === "add-instagram") {
-        const cookie = (values[0] ?? "").trim();
-        if (!cookie) return "Paste sessionid=…; ds_user_id=…";
-        const a = s.adding;
-        if (!a || a.kind !== "instagram") return "";
-        a.step = "working";
-        s.error = "";
-        s.said = "";
-        void host.addInstagram(cookie).then((login) => {
-          if (s.adding === a) s.adding = null;
-          s.said = `${login || "Instagram"} is in Hub now. Add it to a Persons section from that section's + menu.`;
-          host.changed();
-        }, (e: unknown) => {
-          if (s.adding === a) a.step = "form";
-          failed(e);
-        });
-        host.changed();
-        return "";
-      }
       if (key.startsWith("app-key:")) {
         const id = key.slice("app-key:".length);
         const v = (values[0] ?? "").trim();

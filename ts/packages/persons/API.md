@@ -214,12 +214,12 @@ A section's sign-ins (`connections` in the state: `account` is the account's id,
   Discord: looks at the MacBook again.
 - `POST /v1/persons/connections/{id}/cancel` stops a sign-in under way. `DELETE /v1/persons/connections/{id}` is the
   provider's sign-out: it forgets the session and its cache everywhere. Discord refuses it: that's done in Discord itself.
-- `POST /v1/persons/connections/{id}/session { cookie }` (Instagram): the session pasted from a browser signed in to
-  Instagram (`sessionid=…; ds_user_id=…`), checked with Instagram before it's kept → `{ ok, status }` or `{ ok: false, error }`.
-  TikTok: `cookie` is the browser to import the sign-in from (`""`: the first one signed in, Helium first) → the same
-  answer, with who's signed in checked against the account (another TikTok account is refused).
+- `POST /v1/persons/connections/{id}/session { cookie }` (Instagram, TikTok): `cookie` is the browser to import the
+  sign-in from (`""`: the first one signed in, Helium first) → `{ ok, status }` or `{ ok: false, error }`, with who's
+  signed in checked against the account (another Instagram or TikTok account is refused). Instagram also still takes a
+  session pasted from a browser (`sessionid=…; ds_user_id=…`), checked with Instagram before it's kept.
   `POST /v1/persons/connections/{id}/disconnect` signs out and forgets the session; the connection stays, signed out
-  (TikTok: Hub forgets it only; the browser stays signed in).
+  (Instagram, TikTok: Hub forgets it only; the browser stays signed in).
 
 ## TikTok
 DMs of the TikTok account the user's browser is signed in to, through Hub's TikTok engine (`persons/tiktok/engine.mjs`:
@@ -232,11 +232,29 @@ most three per look, or when the person is opened (not again within 2 minutes). 
 Hub. Sends keep the pace shared with the agents' tool (`~/.local/share/tiktok-mcp/state.json`: 10 s apart, 20 an hour,
 100 a day) and check the chat's @username before typing; a send that can't be confirmed is "may have gone", never
 resent. The profile is one browser's at a time: while the agents' tool has it, Hub's look waits for the next one.
+
+## Instagram
+DMs of the Instagram account the user's browser is signed in to, through Instagram's app API (`conn/instagram.ts`, the
+same `i.instagram.com/api/v1` Collector reads with) on the session imported from Helium (else Chrome, Chromium or
+Brave): `@harbor/os` `browserCookies` copies the browser's cookie database to a private temporary folder, decrypts the
+Instagram cookies with the browser's key from the desktop keyring (Linux only for now) and Hub keeps them in
+`instagram-<id>.json` (0600). No browser is driven and no password is typed. A person's Instagram is their
+`instagramUsername` (`PATCH person { instagram: "@name" }`), else the Instagram profile link among their socials (or an
+Instagram id). Calls go one at a time, ~2.5 s apart; the inbox list (only the list) is read every 90 s or so while a
+section uses Instagram and follows someone on it, and a thread is opened only when the person is opened. New messages
+from them are unread in Hub. **Only conversations the account already took part in are answered**: a send goes only
+into the existing thread with that person, and only when the account itself has written in it before (read in the
+thread's latest pages); otherwise it's refused ("You haven't messaged @x on Instagram yet") and no thread is ever made
+(`broadcast/text` with `thread_ids` only, never `recipient_users`). Sends are paced per account in
+`instagram-pace.json` (10 s apart, 20 an hour, 100 a day), the place kept before the call; one that can't be confirmed
+is "may have gone", never resent. A 429 pauses every call (2 minutes, doubling up to 30); a checkpoint/challenge stops
+the connection with "open Instagram in Helium and do it there, then Import again", never retried; a `feedback_required`
+pauses an hour.
 - `GET /v1/persons/agent/discord` says AI's Discord tools are off; `POST` answers any tool call with why.
 
 ## Personal
 The user's own contacts. Personal talks through the accounts chosen for it (Stores' Discord and WhatsApp when it was set up) and its own Instagram
-connection (Instagram's app API on a pasted session: the inbox read every 30 s while connected, one call at a time).
+connection (Instagram's app API on the sign-in imported from the browser: see Instagram above).
 - `POST /v1/persons/contacts { kind: "discord"|"whatsapp"|"instagram", handle, name? }`: `handle` is a WhatsApp number,
   a Discord username (or id) or an Instagram username / profile link, found on that platform first, on the section's own
   account (Discord: among whom that account already knows; an id: one profile). → `{ ok: true, person, existed }` (someone already in Persons

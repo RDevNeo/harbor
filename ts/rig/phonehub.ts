@@ -63,6 +63,8 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       person("p6", "Felipe Costa", { email: "felipe@example.com", listIds: ["creators"] }),
       // a creator reached on TikTok: their TikTok profile among their socials is their TikTok chat (`--screen persons:lia`)
       person("p10", "Lia Dias", { listIds: ["creators"], socials: ["https://www.tiktok.com/@lia.dias"] }),
+      // a creator reached on Instagram: their Instagram profile among their socials is their Instagram chat (`--screen persons:rafa`)
+      person("p11", "Rafa Melo", { listIds: ["creators"], socials: ["https://www.instagram.com/rafa.melo.art/"] }),
       // SpokPay: a Client and two Leads (none = a Lead)
       person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients", notes: "C-7 · gabi-store, gabi-fruits, gabi-pets, gabi-games, gabi-gifts · active" }),
       person("p8", "Hugo Martins", { email: "hugo@example.com", listIds: ["spokpay"], spokpayGroup: "leads" }),
@@ -91,7 +93,7 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       acc("acc_rig_t1", "tiktok", "7000000000000000001", "mara.studio"),
     ],
     runtimes: [rt("stores", "acc_rig_d1", "discord"), rt("rig-discord-rui", "acc_rig_d2", "discord"), rt("rig-discord-shop", "acc_rig_d3", "discord"), rt("rig-gmail-1", "acc_rig_g1", "gmail"), rt("rig-gmail-2", "acc_rig_g2", "gmail"), rt("rig-whatsapp-1", "acc_rig_w1", "whatsapp"), rt("rig-instagram-1", "acc_rig_i1", "instagram"), rt("rig-tiktok-1", "acc_rig_t1", "tiktok")],
-    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }],
+    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_i1", runtime: "rig-instagram-1", default: true }],
     ai: [],
   }));
   // Lia's TikTok chat, as the TikTok connection keeps it (made up; ids carry their time as TikTok's do)
@@ -107,6 +109,20 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
     ];
     const msgs = lia.map(([mine, content, dt], i) => ({ id: tt(base + dt, 1000 + i), channelId: conv, authorId: mine ? "mara.studio" : "lia.dias", fromMe: mine, content, timestamp: new Date((base + dt) * 1000).toISOString() }));
     writeFileSync(join(dir, "persons", "tiktok-cache-rig-tiktok-1.json"), JSON.stringify({ version: 1, conversations: { "lia.dias": { channelId: conv, messages: msgs } }, marks: {} }));
+  }
+  // Rafa's Instagram chat, as the Instagram connection keeps it (made up): the account wrote first, so Hub may answer
+  {
+    const base = Date.parse("2026-12-02T16:20:00.000Z");
+    const thread = "340282366841710300949128100000000001";
+    const rafa: [boolean, string, number][] = [
+      [true, "Oi Rafa! Curti muito suas artes, topa uma parceria com a loja?", 0],
+      [false, "Oiii, topo sim! Como funciona?", 18 * 60],
+      [false, "Faço reels e stories, posso mandar os valores", 19 * 60],
+      [true, "Manda sim, e te passo o cupom de 7% pro seu público 🙌", 32 * 60],
+      [false, "Fechado! Te mando hoje à noite", 40 * 60],
+    ];
+    const msgs = rafa.map(([mine, content, dt], i) => ({ id: `3203${i}000000000000000000000000000`, channelId: thread, authorId: mine ? "5550001" : "5550777", fromMe: mine, content, timestamp: new Date(base + dt * 1000).toISOString(), ...(mine ? { status: "read" } : {}) }));
+    writeFileSync(join(dir, "persons", "instagram-cache-rig-instagram-1.json"), JSON.stringify({ version: 2, conversations: { "rafa.melo.art": { channelId: thread, messages: msgs } }, wrote: [thread], who: { "rafa.melo.art": { pk: "5550777", thread } } }));
   }
   const ana = "100000000000000001";
   const lines: [boolean, string][] = [

@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { addPending, connectionsDir, cropSignInPicture, DiscordHosts, dropPending, hostClash, hostFailure, INSTANCE_NAME, isMine, machinesFile, noteOf, readMachine, Registry, readHosts, readRegistry, registerHosts, runSetup, setupRemote, setupSsh, pinPending, type Account, type HostClient, type HostSignIn, type HostStatus, type Place as UsePlace, type Runtime, type SetupResult, type SignInLook } from "@harbor/connections";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { browserCookies } from "@harbor/os";
 import { allPeers, chatKey, chatsFor, facets, KIND_LABEL, peerOf, personSections, phoneVariants, SECTION_LABEL, seenKey, serves, storeChats, validPeer, type ChatRef } from "./model/accounts.ts";
 import { freshIncoming, type IncomingLine } from "./incoming.ts";
 import { contactConflict, resolveContact, whatsAppContactToSave, type AddKind } from "./model/personal.ts";
@@ -130,7 +131,7 @@ export interface AccountInfo {
 /** "Ana · @ana", else whichever is known. */
 export function accountLabel(a: Account): string {
   const who = a.identity?.username ?? a.identity?.value ?? "";
-  const name = (a.kind === "discord" || a.kind === "tiktok") && who && !who.startsWith("@") ? `@${who}` : who;
+  const name = (a.kind === "discord" || a.kind === "tiktok" || a.kind === "instagram") && who && !/^\d+$/.test(who) && !who.startsWith("@") ? `@${who}` : who;
   return [a.label, name].filter((x, i, l) => x && l.indexOf(x) === i).join(" · ") || KIND_LABEL[a.kind];
 }
 
@@ -425,13 +426,13 @@ export class PersonsService {
     if (this.stopped || !this.spares.has(id)) return;
     const kind = this.registry.runtime(id)?.kind;
     const a = this.registry.accountOf(id);
-    if (st.status === "connected" && st.me && a && !a.identity && (kind === "gmail" || kind === "whatsapp" || kind === "tiktok")) {
-      // the same login as an account Hub has, signed out (TikTok: one taken off): this sign-in brings that one back (the same account)
-      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : kind === "tiktok" ? st.me.id : st.me.id.toLowerCase();
+    if (st.status === "connected" && st.me && a && !a.identity && (kind === "gmail" || kind === "whatsapp" || kind === "tiktok" || kind === "instagram")) {
+      // the same login as an account Hub has, signed out (TikTok, Instagram: one taken off): this sign-in brings that one back (the same account)
+      const value = kind === "whatsapp" ? st.me.username.replace(/\D/g, "") : kind === "tiktok" || kind === "instagram" ? st.me.id : st.me.id.toLowerCase();
       const same = this.registry.data.accounts.find((x) => x.id !== a.id && x.kind === kind && !!x.identity && (kind === "whatsapp" ? phoneVariants(value).includes(x.identity.value) || phoneVariants(x.identity.value).includes(value) : x.identity.value.toLowerCase() === value));
       const back = same ? this.signedOutRuntime(same.id) : null;
       if (back) {
-        if (!this.handing.has(id)) void this.handOver(id, back, kind, kind === "whatsapp" ? `+${same!.identity!.value}` : kind === "tiktok" ? `@${same!.identity!.username ?? same!.identity!.value}` : same!.identity!.value);
+        if (!this.handing.has(id)) void this.handOver(id, back, kind, kind === "whatsapp" ? `+${same!.identity!.value}` : kind === "tiktok" || kind === "instagram" ? `@${same!.identity!.username ?? same!.identity!.value}` : same!.identity!.value);
         return;
       }
     }
@@ -478,7 +479,7 @@ export class PersonsService {
    * the account comes back on Hub's list if it was taken off, and its sign-in starts again: its places, chats and read
    * marks are as they were. Never two runs of one session at once.
    */
-  private async handOver(id: string, to: string, kind: "gmail" | "whatsapp" | "tiktok", who: string): Promise<void> {
+  private async handOver(id: string, to: string, kind: "gmail" | "whatsapp" | "tiktok" | "instagram", who: string): Promise<void> {
     this.handing.add(id);
     try {
       const target = this.registry.accountOf(to);
@@ -518,7 +519,7 @@ export class PersonsService {
   }
 
   /** An added sign-in that's an account Hub has already: WhatsApp's new link is unlinked (only it: a linked device of its
-   *  own), Instagram's pasted session is forgotten here without signing out (it's the same session as the one kept), and
+   *  own), Instagram's imported session is forgotten here without signing out (it's the same session as the one kept), and
    *  the new account is taken off. */
   private async refuseAdd(id: string, kind: ChannelKind, who: string): Promise<void> {
     const c = this.spares.get(id);
@@ -1329,6 +1330,24 @@ export class PersonsService {
     return (Array.isArray(r.sources) ? r.sources : []).map((x) => ({ name: String((x as { name?: unknown }).name ?? ""), signedIn: (x as { signedIn?: unknown }).signedIn === true })).filter((x) => x.name);
   }
 
+  /** Instagram: the browsers on this PC and whether each has an Instagram sign-in (Add imports from the first, Helium
+   *  first). Nothing is decrypted: only whether a session cookie is there. */
+  async instagramBrowsers(): Promise<{ name: string; signedIn: boolean }[]> {
+    if (this.o.offline) return [];
+    return Promise.all(browserCookies.browsers().map(async (name) => ({ name, signedIn: await browserCookies.has(name, /(^|\.)instagram\.com$/, ["sessionid"]) })));
+  }
+
+  /** Hub's Instagram session for Collector's search (which uses its own when it has one): the first Instagram sign-in
+   *  that is connected, its cookies and @username. Null: none. Never logged. */
+  instagramSession(): { cookie: string; account: string } | null {
+    for (const c of [...this.conns.values(), ...this.spares.values()]) {
+      if (c.kind !== "instagram" || !c.session) continue;
+      const s = c.session();
+      if (s) return s;
+    }
+    return null;
+  }
+
   /** How an added sign-in is going: WhatsApp's code while it links, who it is once it's in, or why it was refused. */
   addState(id: string): AddState {
     const refused = this.refusedAdds.get(id);
@@ -1417,7 +1436,8 @@ export class PersonsService {
     return this.metas.find((m) => m.id === id)!;
   }
 
-  /** Instagram: the session pasted from a browser's cookies (sessionid=…; ds_user_id=…), checked before it's kept. */
+  /** Instagram: the sign-in imported from a browser ("" Helium, or its name) or a session pasted from a browser's cookies
+   *  (sessionid=…; ds_user_id=…); TikTok: the browser to import from. Checked before it's kept. */
   async setSession(id: string, cookie: string): Promise<ConnState> {
     const spare = this.spares.get(id);
     if (spare?.setSession) {

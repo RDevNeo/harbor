@@ -25,6 +25,7 @@ export * as notify from "./notify.ts";
 export * as screen from "./screen/index.ts";
 export * as nodedist from "./nodedist.ts";
 export * as browsers from "./browsers.ts";
+export * as browserCookies from "./browsercookies.ts";
 export * as service from "./service.ts";
 export * as wmControls from "./wmcontrols.ts";
 export * as winFocus from "./winfocus.ts";

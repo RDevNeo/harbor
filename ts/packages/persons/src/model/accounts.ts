@@ -1,7 +1,7 @@
 import type { Person } from './types.ts'
-import { isDiscordId, isEmail, normTiktok, TIKTOK_USER, tiktokFromSocials, type Scope } from './data.ts'
+import { INSTAGRAM_USER, instagramFromSocials, isDiscordId, isEmail, normInstagram, normTiktok, TIKTOK_USER, tiktokFromSocials, type Scope } from './data.ts'
 
-export { normTiktok, TIKTOK_USER, tiktokFromSocials }
+export { INSTAGRAM_USER, instagramFromSocials, normInstagram, normTiktok, TIKTOK_USER, tiktokFromSocials }
 
 /**
  * Channels: every section (Stores, Creators, SpokPay, Neobux, Personal) can connect any number of integrations —
@@ -61,7 +61,8 @@ export function peerOf(p: Person, kind: ChannelKind, section?: SectionId): strin
   if (own) return own.value
   if (kind === 'gmail') return (p.email ?? '').toLowerCase()
   if (kind === 'whatsapp') return normPhone(p.whatsapp ?? '')
-  if (kind === 'instagram') return p.instagram ?? ''
+  // their @username (set, or the one of the Instagram profile among their socials); a user id alone (older contacts)
+  if (kind === 'instagram') return normInstagram(p.instagramUsername) || instagramFromSocials(p.socials) || (p.instagram ?? '')
   if (kind === 'tiktok') return normTiktok(p.tiktok) || tiktokFromSocials(p.socials)
   return p.discordId
 }
@@ -124,7 +125,7 @@ export function pickChat<T extends ConnMeta>(chats: ChatRef<T>[], account: strin
 /** Read-state key of a chat: the connection and who the person is on it. */
 export const seenKey = (connId: string, peer: string) => `${connId}:${peer}`
 export function validPeer(kind: ChannelKind, s: string): boolean {
-  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) : kind === 'tiktok' ? TIKTOK_USER.test(s) : isDiscordId(s)
+  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) || INSTAGRAM_USER.test(s) : kind === 'tiktok' ? TIKTOK_USER.test(s) : isDiscordId(s)
 }
 /** An Instagram user id (the app API's pk). */
 export const isInstagramId = (s: string) => /^\d{1,25}$/.test(s)

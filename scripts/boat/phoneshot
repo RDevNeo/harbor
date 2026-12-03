@@ -18,7 +18,7 @@ Screens and steps run in the order given; each --screen opens a screen and shoot
   --screen NAME    chats (the chat list), chat (the chat with every card kind), chat:lead (a lead
                    with its team), chat:files (files of every kind), chat:composer (two images in its
                    shared draft), chat:GID,
-                   settings, new (new chat), palette, collector, collector-history (History), collector-history-run (its newest run with leads), persons, routine (those tabs), routine:sleep (a Routine page), persons:lia (Lia's TikTok chat in Creators), persons:ana (Ana's
+                   settings, new (new chat), palette, collector, collector-history (History), collector-history-run (its newest run with leads), persons, routine (those tabs), routine:sleep (a Routine page), persons:lia (Lia's TikTok chat in Creators), persons:rafa (Rafa's Instagram chat in Creators), persons:ana (Ana's
                    chat in Persons › Stores), persons:files (Bruno's, files of every kind), home (the app's first screen). Several:
                    --screen chats,chat,settings. Default: chats.
   --tap X,Y        a tap, in the PNG's pixels (1080x2400)

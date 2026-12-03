@@ -304,13 +304,13 @@ export class Collector {
         (e.kind === "whatsapp" && !!c.whatsapp && (digits(c.whatsapp) === digits(peer) || normWhatsApp(c.whatsapp) === digits(peer))) ||
         (e.kind === "discord" && c.reach?.kind === "discord" && c.reach.value === peer) ||
         ((e.kind === "discord" || e.kind === "instagram") && contactsOf(c).some((x) => x.kind === e.kind && x.value.replace(/^@/, "").toLowerCase() === peer.replace(/^@/, "").toLowerCase())) ||
-        (e.kind === "instagram" && c.platform === "instagram" && c.platform_id === peer) ||
+        (e.kind === "instagram" && c.platform === "instagram" && (c.platform_id === peer || (c.handle ?? "").replace(/^@/, "").toLowerCase() === peer.toLowerCase())) ||
         (e.kind === "tiktok" && c.platform === "tiktok" && (c.handle ?? "").replace(/^@/, "").toLowerCase() === peer.toLowerCase()) ||
         (socials.size > 0 && socialsOf(c).some((u) => socials.has(u))) ||
         (!!e.person && c.contacted?.person === e.person && !!(c.contacted.error || c.contacted.unsent));
       if (!hit) continue;
       if (c.contacted && (c.contacted.error ? c.contacted.at > e.at : c.contacted.at >= e.at)) continue;
-      const to = e.kind === "whatsapp" ? `+${digits(peer)}` : e.kind === "instagram" && c.platform === "instagram" && c.handle ? `@${c.handle.replace(/^@/, "")}` : e.kind === "tiktok" ? `@${peer}` : peer;
+      const to = e.kind === "whatsapp" ? `+${digits(peer)}` : e.kind === "instagram" && c.platform === "instagram" && c.handle ? `@${c.handle.replace(/^@/, "")}` : e.kind === "tiktok" || (e.kind === "instagram" && !/^\d+$/.test(peer)) ? `@${peer}` : peer;
       c.contacted = { at: e.at, via: e.kind, to, person: e.person, place: c.contacted?.place ?? e.place, placeLabel: c.contacted?.placeLabel ?? e.placeLabel };
       n++;
     }
@@ -396,15 +396,24 @@ export class Collector {
 
   // ---------- view ----------
 
+  /** The Instagram session the search reads with: Collector's own (pasted), else Hub's Instagram (Settings ›
+   *  Connections, imported from the browser) while it's connected. */
+  private igSession(): { cookie: string; account: string | null; savedAt: number; hub?: boolean } | null {
+    const own = this.sessions.instagram;
+    if (own) return own;
+    const hub = this.o.offline ? null : this.o.persons.instagramSession?.();
+    return hub ? { cookie: hub.cookie, account: hub.account || null, savedAt: 0, hub: true } : null;
+  }
+
   sources(): SourceInfo[] {
-    const ig = !!this.sessions.instagram;
+    const ig = !!this.igSession();
     return PLATFORMS.map((p): SourceInfo => {
       if (p === "instagram")
         return {
           value: p,
           label: "Instagram",
           available: ig,
-          why: ig ? "" : "Instagram's search only answers a signed-in account. Add your Instagram session below (it stays on this PC).",
+          why: ig ? "" : "Instagram's search only answers a signed-in account: add Instagram in Settings › Connections (it imports your browser's sign-in), or paste a session below (it stays on this PC).",
           note: "Searches the term for reels and posts, as Instagram's own search shows them, then opens each one's creator. On your Instagram session, gently (a read every 2.5 s).",
         };
       if (p === "tiktok")
@@ -420,7 +429,7 @@ export class Collector {
   }
 
   sessionInfo(): SessionInfo[] {
-    const s = this.sessions.instagram;
+    const s = this.igSession();
     return [
       {
         platform: "instagram",
@@ -428,7 +437,10 @@ export class Collector {
         connected: !!s,
         account: s?.account ?? null,
         savedAt: s?.savedAt ?? 0,
-        help: "In a browser signed in to Instagram: DevTools (F12) › Application › Cookies › instagram.com, copy sessionid and ds_user_id (mid too, if there), paste them here as sessionid=…; ds_user_id=…. Kept only on this PC, never shown again.",
+        ...(s?.hub ? { hub: true } : {}),
+        help: s?.hub
+          ? "Hub's Instagram, from Settings › Connections (your browser's sign-in). A session pasted here would be used instead."
+          : "Add Instagram in Settings › Connections: it imports the sign-in of your browser (Helium), and the search uses it. Or, for another account: in a browser signed in to it, DevTools (F12) › Application › Cookies › instagram.com, copy sessionid and ds_user_id (mid too, if there) and paste them here as sessionid=…; ds_user_id=…. Kept only on this PC, never shown again.",
       },
     ];
   }
@@ -474,7 +486,7 @@ export class Collector {
     const c = this.find(id);
     if (!c || this.o.offline || this.filling.has(id)) return false;
     if (this.running && this.data.run?.platform === c.platform) return false;
-    if (c.platform === "instagram" && (!this.sessions.instagram || Date.now() < this.igWaitUntil)) return false;
+    if (c.platform === "instagram" && (!this.igSession() || Date.now() < this.igWaitUntil)) return false;
     const fill = Collector.missing(c) && !(c.filled_at && Date.now() - Date.parse(c.filled_at) < DAY);
     // No check (its link pages neither) while the platform is left alone; a fill of what's missing stays as it was.
     // Instagram is only ever read to fill what's missing (the check then reads what that gave): no request for a check.
@@ -644,7 +656,7 @@ export class Collector {
   /** Why an update can't read a platform now ("" it can): the rest after a refusal is kept, as a check keeps it. TikTok
    *  is read as a run reads it, which keeps no rest: only 5 refusals in a row stop it. */
   private closedTo(p: CreatorPlatform): string {
-    if (p === "instagram" && !this.sessions.instagram) return "needs your session (Collector › Instagram)";
+    if (p === "instagram" && !this.igSession()) return "needs a sign-in (Settings › Connections › Instagram, or a session in Collector › Instagram)";
     return p !== "tiktok" && this.resting(p) ? this.restText(p) : "";
   }
 
@@ -1101,7 +1113,8 @@ export class Collector {
   }
 
   private instagram(): InstagramClient {
-    const s = this.sessions.instagram ? { cookie: this.sessions.instagram.cookie } : null;
+    const ig = this.igSession();
+    const s = ig ? { cookie: ig.cookie } : null;
     return this.o.instagram ? this.o.instagram(s) : (new Instagram(this.o.fetch, s) as unknown as InstagramClient);
   }
 

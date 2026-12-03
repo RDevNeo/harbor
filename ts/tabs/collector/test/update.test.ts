@@ -542,7 +542,7 @@ describe("update: stopping", () => {
     await call("POST", "update", { list: "available", again: true });
     await c.updates.settled();
     expect(w.reads.log.filter((x) => x.startsWith("instagram")).length).toBe(3);
-    expect((await look(call, "available")).detail).toBe("Instagram needs your session (Collector › Instagram)");
+    expect((await look(call, "available")).detail).toBe("Instagram needs a sign-in (Settings › Connections › Instagram, or a session in Collector › Instagram)");
   });
 });
 

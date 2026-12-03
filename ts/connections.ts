@@ -42,6 +42,8 @@ export interface ConnectionsPersons {
   addAccount(kind: "gmail" | "whatsapp" | "instagram" | "tiktok"): Promise<string>;
   /** TikTok: the browsers on this PC that have a TikTok sign-in (Helium first). */
   tiktokBrowsers?(): Promise<{ name: string; signedIn: boolean }[]>;
+  /** Instagram: the browsers on this PC and whether each has an Instagram sign-in (Helium first). */
+  instagramBrowsers?(): Promise<{ name: string; signedIn: boolean }[]>;
   addState(id: string): AddState;
   cancelAdd(id: string): Promise<void>;
   /** A new Discord Host instance on the MacBook (the setup script): its account, nobody signed in yet. */
@@ -58,7 +60,7 @@ export function actionFor(a: Account, s: { ready: boolean; host?: string; live?:
   if (s.ready) return "";
   if (a.kind === "discord") return s.host === "login" && isMine(a) ? "signin" : "";
   if (!s.live) return "";
-  return a.kind === "instagram" ? "session" : a.kind === "tiktok" ? "import" : "reconnect";
+  return a.kind === "instagram" || a.kind === "tiktok" ? "import" : "reconnect";
 }
 
 export interface ConnectionsDeps {
@@ -368,13 +370,24 @@ export class Connections {
     this.told();
   }
 
-  /** A new Instagram from its pasted session (checked with Instagram first): who it is. Nothing stays when it fails. */
-  async addInstagram(cookie: string): Promise<string> {
+  /**
+   * A new Instagram: the sign-in of a browser on this PC (`from`: a browser's name, else Helium, else the first one signed
+   * in to instagram.com; or a pasted `sessionid=…; ds_user_id=…`), checked with Instagram: who it is. An account Hub has
+   * already is refused (or, taken off before, comes back). Nothing stays when it fails.
+   */
+  async addInstagram(from?: string): Promise<string> {
     const p = this.d.persons();
     if (!p) throw new ConnectionError("Persons hasn't started yet: try again in a moment");
+    let source = from?.trim() || "";
+    if (!source) {
+      const found = (await p.instagramBrowsers?.().catch(() => [])) ?? [];
+      source = found.find((b) => b.signedIn)?.name ?? "Helium";
+      if (found.length && !found.some((b) => b.signedIn)) throw new ConnectionError(`No browser here is signed in to Instagram (${found.map((b) => b.name).join(", ")}): sign in to instagram.com in Helium, then Add`);
+    }
     const id = await p.addAccount("instagram");
+    this.told();
     try {
-      await p.setSession(id, cookie);
+      await p.setSession(id, source);
     } catch (e) {
       await p.cancelAdd(id).catch(() => {});
       this.told();
@@ -385,7 +398,7 @@ export class Connections {
     if (st.status !== "connected") {
       await p.cancelAdd(id).catch(() => {});
       this.told();
-      throw new ConnectionError(st.error || "Instagram didn't take that session");
+      throw new ConnectionError(st.error || "Instagram didn't take that sign-in");
     }
     await this.refresh(true);
     return st.login;
@@ -427,12 +440,14 @@ export class Connections {
     return st.login;
   }
 
-  /** TikTok's card: its sign-in imported again from the browser (after signing in there again, or a captcha solved). */
-  async importAgain(key: string): Promise<void> {
+  /** TikTok's or Instagram's card: its sign-in imported again from the browser (after signing in there again, or a
+   *  captcha or Instagram's check done there). */
+  async importAgain(key: string): Promise<"TikTok" | "Instagram"> {
     const { ids, p, kind } = this.localRuntimes(key);
-    if (kind !== "tiktok" || !ids[0]) throw new ConnectionError("Only a TikTok imports its sign-in");
+    if ((kind !== "tiktok" && kind !== "instagram") || !ids[0]) throw new ConnectionError("Only a TikTok or an Instagram imports its sign-in");
     await p.setSession(ids[0], "");
     await this.refresh(true);
+    return kind === "tiktok" ? "TikTok" : "Instagram";
   }
 
   /** Connect again (Gmail, WhatsApp): each of its sign-ins here. */
@@ -581,7 +596,7 @@ export class Connections {
 
   private phoneAddTap(kind: Kind): Tap {
     if (kind === "whatsapp") return { kind: "do", act: "conn_add:whatsapp" };
-    if (kind === "instagram") return { kind: "form", act: "conn_add:instagram", title: "Add Instagram", text: PASTE_HOW, hint: "sessionid=…; ds_user_id=…", ok: "Connect", secret: true };
+    if (kind === "instagram") return { kind: "do", act: "conn_add:instagram" };
     if (kind === "tiktok") return { kind: "do", act: "conn_add:tiktok" };
     if (kind === "gmail") return { kind: "info", title: "Add Gmail from your PC", text: "Google's sign-in for Hub opens in your PC's browser: Settings › Connections › Gmail › Add, on the PC." };
     return { kind: "info", title: "Add Discord from your PC", text: `On your PC: Settings › Connections › Discord › Add. It shows the code of your Discord on the MacBook (one that's signed out, or a new one). ${DISCORD_SCAN}` };
@@ -640,15 +655,14 @@ export class Connections {
         return "";
       }
       if (verb === "conn_import" && key) {
-        await this.importAgain(key);
-        return "TikTok connected again.";
+        return `${await this.importAgain(key)} connected again.`;
       }
       if (verb === "conn_add" && key === "tiktok") {
         const login = await this.addTiktok();
         return `${login || "TikTok"} is in Hub now. Add it to a Persons section from that section's + menu.`;
       }
       if (verb === "conn_add" && key === "instagram") {
-        if (!text) return "Paste sessionid=…; ds_user_id=…";
+        // imported from the PC's browser (Helium); a pasted session still works
         const login = await this.addInstagram(text);
         return `${login || "Instagram"} is in Hub now. Add it to a Persons section from that section's + menu.`;
       }

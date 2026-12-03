@@ -141,10 +141,10 @@ test("the phone's Connections: the PC's cards by kind, an action only when not r
   expect(by("@fagner").buttons!.map((b) => b.label)).toEqual(["Remove"]);
   expect(by("@bia")).toMatchObject({ tone: "amber", buttons: [{ label: "Sign in", at: "below", tap: { kind: "info", title: "Sign in from your PC" } }, { label: "Remove" }] });
   expect(by("made.up@example.com").buttons![0]).toMatchObject({ label: "Reconnect", tap: { kind: "do", act: "conn_reconnect:gmail:made.up@example.com" } });
-  expect(by("Instagram account").buttons![0]).toMatchObject({ label: "Paste session…", tap: { kind: "form", secret: true } });
-  // Add per kind: Discord and Gmail say where (the PC), WhatsApp links here, Instagram takes the session, TikTok imports
-  // the PC browser's sign-in (on the PC)
-  expect(rows.filter((r) => r.kind === "head").map((r) => r.buttons![0]!.tap.kind)).toEqual(["info", "info", "do", "form", "do"]);
+  expect(by("Instagram account").buttons![0]).toMatchObject({ label: "Import again", tap: { kind: "do", act: "conn_import:id:" + reg.accountOf("personal-instagram-cc")!.id } });
+  // Add per kind: Discord and Gmail say where (the PC), WhatsApp links here, Instagram and TikTok import the PC
+  // browser's sign-in (on the PC)
+  expect(rows.filter((r) => r.kind === "head").map((r) => r.buttons![0]!.tap.kind)).toEqual(["info", "info", "do", "do", "do"]);
   expect(JSON.stringify(rows[0]!.buttons)).toContain("Add Discord from your PC");
   // Remove: the PC's question (its title, the rest under it), checked again; Fagner's Discord only leaves Hub
   const rm = by("@fagner").buttons![0]!.tap as { act: string; value: string; confirm: { title: string; text: string; ok: string } };
@@ -158,11 +158,12 @@ test("the phone's Connections: the PC's cards by kind, an action only when not r
   expect(asked).toEqual([]);
   expect(await c.phoneDo(mail.act, { value: mail.value })).toBe("made.up@example.com is signed out and off Hub. Its chats stay.");
   expect(asked).toEqual(["sign out creators-gmail-aa", "ai gmail out made.up@example.com"]);
-  // Instagram's session, pasted; an act that isn't one is refused
+  // Instagram's sign-in imported again from the PC's browser (a session pasted still works); an act that isn't one is refused
   asked.length = 0;
+  expect(await c.phoneDo("conn_import:id:" + reg.accountOf("personal-instagram-cc")!.id, {})).toBe("Instagram connected again.");
   expect(await c.phoneDo("conn_session:id:" + reg.accountOf("personal-instagram-cc")!.id, { value: "  " })).toBe("Paste sessionid=…; ds_user_id=…");
   expect(await c.phoneDo("conn_session:id:" + reg.accountOf("personal-instagram-cc")!.id, { value: "sessionid=x" })).toBe("Instagram connected.");
-  expect(asked).toEqual(["session personal-instagram-cc sessionid=x"]);
+  expect(asked).toEqual(["session personal-instagram-cc ", "session personal-instagram-cc sessionid=x"]);
   expect(await c.phoneDo("conn_nope:x", {})).toBeNull();
   expect(await c.phoneDo("conn_add:discord", {})).toBeNull();
   expect(await c.phoneDo("conn_uses:" + ana, { values: { "persons:creators": true } })).toBeNull();
@@ -199,10 +200,10 @@ test("the phone's WhatsApp Add: its code to scan, asked again while it links, sa
   void reg;
 });
 
-test("the phone's Instagram Add: the pasted session, who it is said", async () => {
-  const { c } = rig();
-  expect(await c.phoneDo("conn_add:instagram", { value: "" })).toBe("Paste sessionid=…; ds_user_id=…");
-  expect(await c.phoneDo("conn_add:instagram", { value: "sessionid=x; ds_user_id=1" })).toBe("ig.made.up is in Hub now. Add it to a Persons section from that section's + menu.");
+test("the phone's Instagram Add: the PC's browser's sign-in imported, who it is said", async () => {
+  const { c, asked } = rig();
+  expect(await c.phoneDo("conn_add:instagram", { value: "" })).toBe("ig.made.up is in Hub now. Add it to a Persons section from that section's + menu.");
+  expect(asked).toEqual(["add instagram", "session added-instagram-1 Helium", "state added-instagram-1"]);
 });
 
 test("the PC's cards: the action each one offers, done through Persons, and Remove by card checked again", async () => {
@@ -217,14 +218,14 @@ test("the PC's cards: the action each one offers, done through Persons, and Remo
   const v = c.view()!;
   const cards = v.kinds.flatMap((k) => k.cards.map((x) => `${x.login}:${x.action}`));
   // someone else's Discord at its sign-in page isn't signed in from here; your own is
-  expect(cards).toEqual(["@ana:", "@fagner:", "@bia:signin", "made.up@example.com:reconnect", "Instagram account:session"]);
+  expect(cards).toEqual(["@ana:", "@fagner:", "@bia:signin", "made.up@example.com:reconnect", "Instagram account:import"]);
   const key = (login: string): string => v.kinds.flatMap((k) => k.cards).find((x) => x.login === login)!.key;
   expect(await c.signInPicture(reg.byIdentity("discord", "300000000000000003")!.id)).toEqual({ data: "AAAA", mime: "image/png" });
   await expect(c.signInPicture(reg.byIdentity("discord", "200000000000000002")!.id)).rejects.toThrow("your own");
   c.reconnect(key("made.up@example.com"));
-  await c.session(key("Instagram account"), "sessionid=x");
+  await c.importAgain(key("Instagram account"));
   expect(() => c.reconnect(key("@ana"))).toThrow("another way");
-  expect(asked).toEqual([`picture ${reg.byIdentity("discord", "300000000000000003")!.id}`, "connect creators-gmail-aa", "connect personal-gmail-bb", "session personal-instagram-cc sessionid=x"]);
+  expect(asked).toEqual([`picture ${reg.byIdentity("discord", "300000000000000003")!.id}`, "connect creators-gmail-aa", "connect personal-gmail-bb", "session personal-instagram-cc "]);
   // Remove: one question saying the AI's Gmail ends too; both sign-ins of the address signed out, then off Hub
   asked.length = 0;
   const plan = c.cardRemoval(key("made.up@example.com"));
@@ -478,4 +479,32 @@ test("TikTok's Add that finds no sign-in: the new account goes again, and it say
   Object.assign(added, { status: "signed-out", error: "Helium has no TikTok sign-in: sign in to tiktok.com there first", login: "" });
   await expect(c.addTiktok("Helium")).rejects.toThrow("no TikTok sign-in");
   expect(asked).toContain("cancel added-tiktok-1");
+});
+
+test("Instagram: Add imports the browser's sign-in (Helium first, else a browser that has one; none: said, nothing added); Import again; the card's action", async () => {
+  const { c, asked, added, reg } = rig();
+  // the browsers this PC has, as Persons finds them (nothing decrypted: only whether a session is there)
+  let browsers = [{ name: "Helium", signedIn: false }, { name: "Google Chrome", signedIn: true }];
+  const d = (c as unknown as { d: { persons: () => Record<string, unknown> | null } }).d;
+  const before = d.persons;
+  d.persons = () => ({ ...before()!, instagramBrowsers: async () => browsers });
+  // only Chrome has an Instagram sign-in: it's the one imported
+  Object.assign(added, { status: "connected", error: "", login: "@ig.made.up" });
+  expect(await c.addInstagram()).toBe("@ig.made.up");
+  expect(asked).toEqual(["add instagram", "session added-instagram-1 Google Chrome", "state added-instagram-1"]);
+  // no browser signed in: nothing is added, and it says where to sign in
+  asked.length = 0;
+  browsers = [{ name: "Helium", signedIn: false }];
+  await expect(c.addInstagram()).rejects.toThrow("sign in to instagram.com in Helium, then Add");
+  expect(asked).toEqual([]);
+  // the card: Import again when it isn't ready, done through Persons with no cookie typed
+  reg.addRuntime({ id: "added-instagram-1", kind: "instagram", type: "local", host: "", instance: null, secret: "persons/instagram-added-instagram-1.json" });
+  reg.sawIdentity("added-instagram-1", { value: "5550001", username: "ig.made.up" });
+  const a = reg.accounts("instagram")[0]!;
+  const { actionFor } = await import("../connections.ts");
+  expect(actionFor(a, { ready: false, live: true })).toBe("import");
+  await c.refresh(true);
+  expect(c.view()!.kinds.find((k) => k.kind === "instagram")!.cards.map((x) => x.login)).toEqual(["@ig.made.up"]);
+  await c.importAgain("instagram:5550001");
+  expect(asked).toEqual(["session added-instagram-1 "]);
 });

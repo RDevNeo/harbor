@@ -660,6 +660,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
         signOut: (connection) => s.signOutKeepChats(connection),
         addAccount: (kind) => s.addAccount(kind),
         tiktokBrowsers: () => s.tiktokBrowsers(),
+        instagramBrowsers: () => s.instagramBrowsers(),
         addState: (id) => s.addState(id),
         cancelAdd: (id) => s.cancelAdd(id),
         addDiscord: (name) => s.addDiscord(name),
