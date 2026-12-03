@@ -2119,7 +2119,7 @@ component MsgRow {
     }
     // how far the tint reaches past the row on each side (the chat's padding: it spans the whole column)
     in property <length> bleed: 0px;
-    // In the chat's view (about): only then do its GIFs play. Read by rows with a GIF alone (a handler on every row
+    // In the chat's view (some of it): only then do its GIFs play. Read by rows with a GIF alone (a handler on every row
     // costs while a chat is built).
     in property <bool> in-view: true;
     if root.m.anim: Rectangle {
@@ -2937,7 +2937,8 @@ component ChatPane inherits Rectangle {
                         m: m;
                         max-w: sv.max-w;
                         bleed: 16px;
-                        in-view: self.y + self.height + sv.content-y > -40px && self.y + sv.content-y < sv.visible-height + 40px;
+                        // inside the chat's view (any of it: no slack, GIFs above or below it don't play)
+                        in-view: self.y + self.height + sv.content-y > 0px && self.y + sv.content-y < sv.visible-height;
                         enter: root.live && i >= PersonsBus.msgs.length - 3 && (m.kind == "msg" || m.kind == "out" || m.kind == "ai");
                         changed called => {
                             // (1000000 itself: across the top with no move yet, which isn't a place)

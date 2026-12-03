@@ -284,6 +284,7 @@ class PersonsTab {
     this.bus = Reflect.get(ctx.win, "PersonsBus") as Bus;
     this.pics = new Pictures(() => this.render(), (b, cap) => images.decodeBytes(b, cap).then((r) => r.image));
     this.gifs = new Gifs(() => this.render(), sharpAnim(sharpLib));
+    this.gifs.focus(ctx.focused?.() ?? true);
     const host: FileHost & ConstructorParameters<typeof Attached>[0] = {
       changed: () => this.render(),
       toast: (m) => this.setToast(m),
@@ -3523,6 +3524,7 @@ export const personsUi: TabUi = {
     Reflect.set(Reflect.get(ctx.win, "PersonsBus") as object, "ready", true);
     await tab.start();
   },
+  focus: (on) => tab?.["gifs"].focus(on),
   shown: (on) => {
     tab?.["gifs"].shown(on);
     if (on) void tab?.["refresh"]().then(() => tab?.["seenOpen"]());

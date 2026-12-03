@@ -20,6 +20,8 @@ export interface TabCtx {
   openImage?(path: string, group?: string[], pictures?: string[]): void;
   /** Whether the tab is the one on screen. */
   shown(): boolean;
+  /** Whether the window has the OS focus (shown, not minimized and, where the compositor says, focused). */
+  focused?(): boolean;
   /** Called every 3 s while a tab besides Projects is on screen (a phone may have changed something): re-read. */
   onChanged(f: () => void): void;
   /** Shows a Hub chat in Projects (a Person AI's, a SpokPay agent's). */
@@ -37,6 +39,8 @@ export interface TabUi {
   mount(ctx: TabCtx): void | Promise<void>;
   /** The tab came on screen (true) or left it. */
   shown?(on: boolean): void;
+  /** The window got the OS focus (true) or lost it (or was minimized, hidden): see TabCtx.focused. */
+  focus?(on: boolean): void;
   /** Where the tab is, for the next start (an update's restart, or a crash): its page, open item, drafts, scroll.
    *  Plain JSON, no secrets. Called only once mounted. */
   snapshot?(): unknown;

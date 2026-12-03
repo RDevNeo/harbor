@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sharpLib } from "@harbor/media";
-import { frameDelay, frameStep, Gifs, sharpAnim, thinned, type Anim } from "../src/tabs/persons/gifs.ts";
+import { frameDelay, frameStep, Gifs, MAX_PLAYING, sharpAnim, thinned, type Anim } from "../src/tabs/persons/gifs.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "persons-gifs-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -95,6 +95,81 @@ describe("GIF player", () => {
     await wait(10);
     expect(g.slot(f, 600, "m")).toBe(0);
     expect(g.slot(join(dir, "missing.gif"), 600, "m")).toBe(0);
+    g.stop();
+  });
+
+  /** `n` GIF files, each read (animated) in rows m0…m(n-1) of the open chat. */
+  async function chat(n: number, name: string): Promise<{ g: Gifs; files: string[]; rows: string[] }> {
+    const g = new Gifs(() => {}, async () => anim);
+    const files = Array.from({ length: n }, (_, i) => join(dir, `${name}${i}.gif`));
+    const rows = files.map((_, i) => `${name}-m${i}`);
+    for (const f of files) writeFileSync(f, "x");
+    files.forEach((f, i) => g.slot(f, 600, rows[i]!));
+    await wait(10);
+    files.forEach((f, i) => g.slot(f, 600, rows[i]!));
+    g.keep(rows);
+    return { g, files, rows };
+  }
+
+  test("the window without the OS focus: nothing plays and no timer runs; back on its frame of then", async () => {
+    const { g, files, rows } = await chat(1, "focus");
+    g.seen("", rows[0]!);
+    expect(g.playing()).toEqual(files);
+    expect(g.ticking()).toBe(true);
+    g.focus(false);
+    expect(g.playing()).toEqual([]);
+    expect(g.ticking()).toBe(false);
+    const still = g.frames.rowData(0)!.data[0];
+    await wait(70);
+    expect(g.frames.rowData(0)!.data[0]).toBe(still);
+    expect(g.ticking()).toBe(false);
+    g.focus(true);
+    expect(g.playing()).toEqual(files);
+    expect(g.ticking()).toBe(true);
+    g.stop();
+    expect(g.ticking()).toBe(false);
+  });
+
+  test("another chat opened: the old one's GIFs stop and let go of their frames (their places reused)", async () => {
+    const { g, files, rows } = await chat(2, "chat");
+    g.seen("", rows[0]!);
+    g.seen("", rows[1]!);
+    expect(g.playing().length).toBe(2);
+    // the other chat's rows: none of these
+    g.keep(["other-m0"]);
+    expect(g.playing()).toEqual([]);
+    expect(g.ticking()).toBe(false);
+    expect([g.frames.rowData(0)!.width, g.frames.rowData(1)!.width]).toEqual([1, 1]);
+    const f = join(dir, "other.gif");
+    writeFileSync(f, "x");
+    g.slot(f, 600, "other-m0");
+    await wait(10);
+    expect(g.slot(f, 600, "other-m0")).toBeLessThanOrEqual(2);
+    expect(g.frames.rowCount()).toBe(2);
+    // back to the first chat: read again before they play
+    expect(g.slot(files[0]!, 600, rows[0]!)).toBe(0);
+    g.stop();
+  });
+
+  test("only rows in the chat's view play; none in view: no timer", async () => {
+    const { g, files, rows } = await chat(3, "view");
+    g.seen("", rows[1]!);
+    expect(g.playing()).toEqual([files[1]!]);
+    g.seen(rows[1]!, rows[2]!);
+    expect(g.playing()).toEqual([files[2]!]);
+    g.seen(rows[2]!, "");
+    expect(g.playing()).toEqual([]);
+    expect(g.ticking()).toBe(false);
+    g.stop();
+  });
+
+  test(`at most ${MAX_PLAYING} play at once, the newest messages first`, async () => {
+    const { g, files, rows } = await chat(MAX_PLAYING + 2, "cap");
+    for (const r of rows) g.seen("", r);
+    expect(g.playing().sort()).toEqual(files.slice(-MAX_PLAYING).sort());
+    // the newest scrolled out: the next older one plays in its place
+    g.seen(rows.at(-1)!, "");
+    expect(g.playing().sort()).toEqual(files.slice(-MAX_PLAYING - 1, -1).sort());
     g.stop();
   });
 });

@@ -1,9 +1,12 @@
 // Animated pictures in the chat (Discord's GIF picker, .gif files and links, GIF stickers). Each GIF's frames are
 // decoded once (sharp, off the main thread, at most `cap` pixels a side and FRAME_BUDGET bytes: longer ones keep every
 // n-th frame) and drawn through one image per GIF, `frames` (PersonsBus.anim-frames; a tile's `anim` is its place + 1),
-// which a timer swaps to the next frame. Only GIFs of messages in view (PersonsBus.anim-seen) play, only while the tab
-// is on screen; the rest stay on the frame they were at. Decoded GIFs not playing go once there are more than BUDGET
-// bytes of them (decoded again when they come back into view).
+// which a timer swaps to the next frame. A GIF plays only while all of these hold: the window has the OS focus
+// (`focus`), the Persons tab is on screen (`shown`), its message is in the open chat (`keep`) and inside the chat's
+// view (PersonsBus.anim-seen), and it's one of the MAX_PLAYING nearest the bottom. The rest stay on the frame they
+// were at, and with none playing there's no timer at all. GIFs of a chat that closed are let go (their places in
+// `frames` reused); decoded GIFs of the open chat not playing go once there are more than BUDGET bytes of them
+// (decoded again when they play).
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import * as slint from "slint-ui";
@@ -22,6 +25,9 @@ const BUDGET = 96 * 2 ** 20;
 const FRAME_BUDGET = 24 * 2 ** 20;
 const MAX_FRAMES = 240;
 const MAX_FILE = 16 * 2 ** 20;
+/** At most this many GIFs play at once: those nearest the bottom (the newest messages). */
+export const MAX_PLAYING = 4;
+const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 
 /** A GIF frame's delay as browsers play it: 0-10 ms (meant as "as fast as you can") is 100 ms, nothing under 20. */
 export const frameDelay = (ms: number | undefined): number => (!ms || ms <= 10 ? 100 : Math.max(20, Math.round(ms)));
@@ -77,6 +83,7 @@ export function sharpAnim(lib: () => Promise<Sharp>): DecodeAnim {
 }
 
 interface Slot {
+  key: string;
   /** Its place in `frames`, + 1. */
   n: number;
   path: string;
@@ -97,8 +104,15 @@ export class Gifs {
   readonly frames = new slint.ArrayModel<Pixels>([]);
   private slots = new Map<string, Slot>();
   private seenRows = new Map<string, number>();
+  /** The open chat's rows drawn now, oldest first: their place. */
+  private order = new Map<string, number>();
+  /** Places in `frames` let go (a closed chat's GIFs), given to the next GIF read. */
+  private free: number[] = [];
+  /** The GIFs playing now (see the top). */
+  private live = new Set<Slot>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private on = true;
+  private focused = true;
 
   constructor(
     /** A GIF was read: the chat is drawn again (its tiles get their `anim`). */
@@ -129,17 +143,17 @@ export class Gifs {
       s.mtime = mtime;
     }
     if (!s) {
-      s = { n: 0, path, cap, mtime, anim: undefined, busy: false, at: 0, due: 0, rows: new Set(), used: 0 };
+      s = { key, n: 0, path, cap, mtime, anim: undefined, busy: false, at: 0, due: 0, rows: new Set(), used: 0 };
       this.slots.set(key, s);
     }
     s.rows.add(row);
     s.used = this.now();
-    if (s.anim === undefined && size <= MAX_FILE) this.read(s);
-    if (s.n && s.anim !== null) this.schedule();
+    // read once to know it's animated (and get its place); after that only when it plays
+    if (s.anim === undefined && size <= MAX_FILE && (!s.n || this.live.has(s))) this.read(s);
     return s.anim === null ? 0 : s.n;
   }
 
-  /** A message row came into view (`on`) and/or one left it (`off`): "" for none. */
+  /** A message row came into the chat's view (`on`) and/or one left it (`off`): "" for none. */
   seen(off: string, on: string): void {
     if (off) {
       const c = (this.seenRows.get(off) ?? 0) - 1;
@@ -147,41 +161,78 @@ export class Gifs {
       else this.seenRows.delete(off);
     }
     if (on) this.seenRows.set(on, (this.seenRows.get(on) ?? 0) + 1);
-    for (const s of this.slots.values()) if (s.anim === undefined && s.n && this.plays(s)) this.read(s);
-    this.schedule();
+    this.update();
   }
 
-  /** The rows drawn now: the others are out of view (and their GIFs no longer theirs). */
-  keep(rows: ReadonlySet<string>): void {
-    for (const r of this.seenRows.keys()) if (!rows.has(r)) this.seenRows.delete(r);
-    for (const s of this.slots.values()) for (const r of s.rows) if (!rows.has(r)) s.rows.delete(r);
+  /** The open chat's rows drawn now, oldest first (none: no chat open). GIFs no row of it shows are let go. */
+  keep(rows: Iterable<string>): void {
+    this.order = new Map();
+    let i = 0;
+    for (const r of rows) this.order.set(r, i++);
+    for (const r of this.seenRows.keys()) if (!this.order.has(r)) this.seenRows.delete(r);
+    for (const s of this.slots.values()) {
+      for (const r of s.rows) if (!this.order.has(r)) s.rows.delete(r);
+      if (s.rows.size) continue;
+      // another chat's (or scrolled far off): its frames go, its place is reused
+      this.slots.delete(s.key);
+      if (s.n) {
+        this.frames.setRowData(s.n - 1, NO_PX);
+        this.free.push(s.n);
+      }
+    }
+    this.update();
   }
 
   /** The tab came on screen or left it: GIFs play only while it's there. */
   shown(on: boolean): void {
     this.on = on;
-    if (on) {
-      const t = this.now();
-      for (const s of this.slots.values()) s.due = Math.max(s.due, t);
-    }
-    this.schedule();
+    this.update();
+  }
+
+  /** The window got the OS focus or lost it (or was minimized, hidden): GIFs play only while it has it. */
+  focus(on: boolean): void {
+    this.focused = on;
+    this.update();
   }
 
   stop(): void {
     this.on = false;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.update();
   }
 
   /** Playing now (tests). */
   playing(): string[] {
-    return [...this.slots.values()].filter((s) => s.anim && this.plays(s)).map((s) => s.path);
+    return [...this.live].filter((s) => s.anim).map((s) => s.path);
   }
 
-  private plays(s: Slot): boolean {
-    if (!this.on) return false;
-    for (const r of s.rows) if (this.seenRows.has(r)) return true;
-    return false;
+  /** The frame timer is set (tests). */
+  ticking(): boolean {
+    return this.timer !== null;
+  }
+
+  /** Which GIFs play now; those that just began are read if they need it, their clocks start from now, and the timer is
+   *  set for them alone (none: no timer). */
+  private update(): void {
+    const was = this.live;
+    this.live = new Set();
+    if (this.on && this.focused) {
+      const last = (s: Slot): number => {
+        let m = -1;
+        for (const r of s.rows) if (this.seenRows.has(r)) m = Math.max(m, this.order.get(r) ?? 0);
+        return m;
+      };
+      const cands = [...this.slots.values()].map((s) => ({ s, at: s.n && s.anim !== null ? last(s) : -1 })).filter((c) => c.at >= 0);
+      cands.sort((a, b) => b.at - a.at);
+      for (const c of cands.slice(0, MAX_PLAYING)) this.live.add(c.s);
+    }
+    const t = this.now();
+    for (const s of this.live) {
+      if (!was.has(s)) s.due = Math.max(s.due, t);
+      if (s.anim === undefined) this.read(s);
+    }
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.schedule();
   }
 
   private read(s: Slot): void {
@@ -196,31 +247,37 @@ export class Gifs {
       )
       .then((a) => {
         s.busy = false;
-        if (s.mtime !== mtime) return;
+        // changed meanwhile, or let go (its chat closed)
+        if (s.mtime !== mtime || this.slots.get(s.key) !== s) return;
         s.anim = a && a.frames.length > 1 ? a : null;
         if (!s.anim) return;
         if (!s.n) {
-          this.frames.push(s.anim.frames[0]!);
-          s.n = this.frames.rowCount();
+          const n = this.free.pop();
+          if (n) this.frames.setRowData(n - 1, s.anim.frames[0]!);
+          else this.frames.push(s.anim.frames[0]!);
+          s.n = n ?? this.frames.rowCount();
           s.at = 0;
         } else this.frames.setRowData(s.n - 1, s.anim.frames[(s.at %= s.anim.frames.length)]!);
         s.due = this.now() + s.anim.delays[s.at]!;
         this.trim();
         this.changed();
-        this.schedule();
+        this.update();
       });
   }
 
-  /** Decoded GIFs over BUDGET: the ones not playing go, the least recently drawn first. */
+  /** Decoded GIFs over BUDGET: the ones not playing go, the least recently drawn first (their frame now kept, copied:
+   *  a frame is a view on the whole decoded GIF). */
   private trim(): void {
     const bytes = (s: Slot): number => (s.anim ? s.anim.frames.reduce((a, f) => a + f.data.byteLength, 0) : 0);
     let total = 0;
     for (const s of this.slots.values()) total += bytes(s);
     if (total <= BUDGET) return;
-    const idle = [...this.slots.values()].filter((s) => s.anim && !this.plays(s)).sort((a, b) => a.used - b.used);
+    const idle = [...this.slots.values()].filter((s) => s.anim && !this.live.has(s)).sort((a, b) => a.used - b.used);
     for (const s of idle) {
       if (total <= BUDGET) break;
       total -= bytes(s);
+      const f = s.anim!.frames[s.at]!;
+      if (s.n) this.frames.setRowData(s.n - 1, { width: f.width, height: f.height, data: f.data.slice() });
       s.anim = undefined;
     }
   }
@@ -228,7 +285,7 @@ export class Gifs {
   private schedule(): void {
     if (this.timer) return;
     let next = Infinity;
-    for (const s of this.slots.values()) if (s.anim && s.n && this.plays(s)) next = Math.min(next, s.due);
+    for (const s of this.live) if (s.anim && s.n) next = Math.min(next, s.due);
     if (next === Infinity) return;
     this.timer = setTimeout(() => this.tick(), Math.max(16, next - this.now()));
   }
@@ -236,9 +293,9 @@ export class Gifs {
   private tick(): void {
     this.timer = null;
     const t = this.now();
-    for (const s of this.slots.values()) {
+    for (const s of this.live) {
       const a = s.anim;
-      if (!a || !s.n || !this.plays(s) || s.due > t) continue;
+      if (!a || !s.n || s.due > t) continue;
       // behind (a busy main thread, a long stall): on to the frame of now, not every one missed
       let guard = a.frames.length;
       while (s.due <= t && guard-- > 0) {

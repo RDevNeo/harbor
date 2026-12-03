@@ -2,7 +2,7 @@ import * as switchTrace from "./switchtrace.ts";
 import { deviceWorkspace } from "./logic/devices.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { desktop as osDesktop, wmControls } from "@harbor/os";
+import { desktop as osDesktop, winFocus, wmControls } from "@harbor/os";
 import { basename, isAbsolute, join } from "node:path";
 import * as slint from "slint-ui";
 import { type Account, chatpr, git, type Kind, memory, patches, providers, recap, waiting, Work } from "@harbor/agents";
@@ -4311,6 +4311,7 @@ export class Shell {
   shutdown(): void {
     void this.modalOpacity.update(false);
     this.wmWatch?.stop();
+    this.focusWatch?.stop();
     if (this.spinTimer !== null) clearInterval(this.spinTimer);
     if (this.zoomCards !== null) clearTimeout(this.zoomCards);
     this.surfaces.dispose();
@@ -5787,6 +5788,25 @@ export class Shell {
    *  @harbor/os reports them; the tab row's switcher starts after them (TabsBus.wm-controls). */
   private wmNow: wmControls.Controls = wmControls.NONE;
   private wmWatch: { stop(): void } | null = null;
+  /** Whether the compositor says one of this window's is focused (null: it doesn't say, off Hyprland). */
+  private osFocused: boolean | null = null;
+  private focusWatch: { stop(): void } | null = null;
+  /** What the mounted tabs were told last (TabUi.focus). */
+  private tabsFocused = true;
+
+  /** The window has the OS focus: shown, not minimized, and focused where the compositor says. */
+  private windowFocused(): boolean {
+    const w = this.win.window;
+    return w.visible && !w.minimized && this.osFocused !== false;
+  }
+
+  /** The mounted tabs are told when the window's focus changed (TabUi.focus). */
+  private focusChanged(): void {
+    const on = this.windowFocused();
+    if (on === this.tabsFocused) return;
+    this.tabsFocused = on;
+    for (const t of TAB_UIS) if (this.tabsMounted.has(t.id)) t.focus?.(on);
+  }
   private applyWmControls(): void {
     const tabs = this.tabsBus;
     if (!tabs) return;
@@ -5898,6 +5918,10 @@ export class Shell {
       this.wmNow = c;
       this.applyWmControls();
     });
+    this.focusWatch ??= winFocus.watch((f) => {
+      this.osFocused = f;
+      this.focusChanged();
+    });
     const mounted = this.tabsMounted;
     const ctx = (id: string): TabCtx => ({
       win: this.win,
@@ -5911,6 +5935,7 @@ export class Shell {
       openExternal: (url) => this.openExternal(url),
       openImage: (path, group, pictures) => void this.openImageIn(path, group, pictures),
       shown: () => tabs.current === id,
+      focused: () => this.windowFocused(),
       onChanged: (f) => void this.tabChanged.add(f),
       openChat: (chat) => {
         const n = Number(chat);
@@ -5922,7 +5947,9 @@ export class Shell {
       saveSoon: () => this.keepResume.poke(),
     });
     // What a phone changed shows here too: while a tab besides Projects is on screen, it re-reads every 3 s.
+    // Minimized or hidden (no event for those; off Hyprland, the only focus there is): looked at every 3 s.
     const tick = setInterval(() => {
+      this.focusChanged();
       if (tabs.current !== "projects") this.tabsChanged();
     }, 3000);
     tick.unref?.();
