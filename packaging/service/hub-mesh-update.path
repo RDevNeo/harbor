@@ -1,0 +1,10 @@
+# Hub's VERSION is written last by every install (hub-install.sh, follow-main, a rollback): the backup PCs follow.
+[Unit]
+Description=Hub: a new version here goes to the backup PCs
+
+[Path]
+PathChanged=%h/.local/lib/hub/VERSION
+Unit=hub-mesh-update.service
+
+[Install]
+WantedBy=default.target

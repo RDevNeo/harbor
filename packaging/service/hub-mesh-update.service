@@ -1,0 +1,12 @@
+# The main PC's Hub version to its backup PCs (packaging/hub-mesh-update.sh; the PCs: ~/.config/hub/backups).
+# Started by hub-mesh-update.path (VERSION changed: an install, follow-main, a rollback) and hub-mesh-update.timer
+# (a backup that was off). Its log: ~/.local/share/hub/hub-mesh-update.log, journalctl --user -u hub-mesh-update.
+[Unit]
+Description=Hub: bring the backup PCs to this PC's Hub version
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/hub-service/packaging/hub-mesh-update.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=45min

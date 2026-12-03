@@ -25,3 +25,4 @@ export * as notify from "./notify.ts";
 export * as screen from "./screen/index.ts";
 export * as nodedist from "./nodedist.ts";
 export * as browsers from "./browsers.ts";
+export * as service from "./service.ts";

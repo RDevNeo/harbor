@@ -74,6 +74,14 @@ export interface ReloaderOptions {
   leaving?: () => void;
   /** Extra environment that puts the new window where this one is (handover.ts `placeEnv`). */
   place?: () => Promise<Record<string, string>>;
+  /**
+   * Under a service manager (@harbor/os `service`): the new process's environment, and the wait, before this one
+   * leaves, until the manager watches the new process instead (else this exit looks like a crash to it).
+   */
+  successor?: {
+    env: (env: Record<string, string | undefined>) => Record<string, string | undefined>;
+    handedOff: () => Promise<boolean>;
+  };
 }
 
 export interface Spawned {
@@ -138,7 +146,7 @@ export class Reloader {
     const hidden = this.o.hidden();
     const args = this.o.args().filter((a) => a !== BACKGROUND_FLAG);
     if (hidden) args.push(BACKGROUND_FLAG);
-    const env: Record<string, string | undefined> = { ...process.env, [RELOADED_PID]: String(process.pid) };
+    const env: Record<string, string | undefined> = { ...(this.o.successor?.env(process.env) ?? process.env), [RELOADED_PID]: String(process.pid) };
     for (const k of DEV_HOOKS) delete env[k];
     delete env[HANDOVER];
     const cmd = [cfg.exe, ...(cfg.script === undefined ? [] : [cfg.script]), ...args];
@@ -156,8 +164,15 @@ export class Reloader {
       this.going = false;
       return false;
     }
+    await this.leaveWhenHandedOff();
     (this.o.exit ?? process.exit)(0);
     return true;
+  }
+
+  /** Under a service manager: not before it watches the new process (or gives up waiting: then it starts Hub itself). */
+  private async leaveWhenHandedOff(): Promise<void> {
+    if (this.o.successor === undefined) return;
+    if (!(await this.o.successor.handedOff())) this.o.cfg.log("reload: the service manager didn't take the new process as its main one in time");
   }
 
   /**
@@ -199,6 +214,7 @@ export class Reloader {
     }
     // The window stays until the new one is on screen.
     await until(file, "shown", () => ended, SHOWN_MS);
+    await this.leaveWhenHandedOff();
     (this.o.exit ?? process.exit)(0);
     return true;
   }

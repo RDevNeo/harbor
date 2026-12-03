@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Runs at login (~/.config/autostart/hub-session.desktop). Hub's service may have started at boot, before anyone
+# logged in, or in an earlier desktop session: then it lacks this session's display (WAYLAND_DISPLAY,
+# HYPRLAND_INSTANCE_SIGNATURE…), which its window, tray and screen tools need. It restarts into this session's
+# variables (systemd's, imported at login); and a Hub that was stopped starts again.
+set -u
+unit=hub.service
+systemctl --user is-enabled --quiet "$unit" || exit 0
+if ! systemctl --user is-active --quiet "$unit"; then
+  exec systemctl --user start "$unit"
+fi
+pid=$(systemctl --user show -p MainPID --value "$unit")
+[[ $pid =~ ^[1-9][0-9]*$ ]] || exit 0
+var() { tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n "s/^$1=//p"; }
+want() { systemctl --user show-environment | sed -n "s/^$1=//p"; }
+for k in WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE DISPLAY; do
+  if [[ "$(var "$k")" != "$(want "$k")" ]]; then
+    # A Hub that knows the unit (service.ts) restarts with the handover and takes the session's variables then;
+    # an older one only gets them from systemd starting it.
+    if grep -q HUB_SERVICE "$HOME/.local/lib/hub/harbor-app.js" 2>/dev/null; then "$HOME/.local/lib/hub/hub" restart
+    else systemctl --user restart "$unit"; fi
+    exit 0
+  fi
+done

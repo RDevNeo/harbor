@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# hub.service's ExecStart (packaging/service/hub.service): starts `hub --background` as the unit's main process.
+# Before that, if a Hub already holds the instance lock ($XDG_RUNTIME_DIR/hub.lock):
+#   - in this unit (a Hub without ts/packages/os/src/service.ts restarted itself and left before handing over): it
+#     becomes the unit's main process (MAINPID=) and this script leaves, rather than starting a second one;
+#   - outside it (a Hub started by hand): this waits for it to end, then starts Hub (systemd shows the unit active).
+set -u
+HUB=${HUB_EXE:-$HOME/.local/lib/hub/hub}
+LOCK=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hub.lock
+say() { echo "hub-service: $*"; }
+
+# At boot nobody logged in, so systemd's PATH is the bare default: the agents need the login shell's (~/.local/bin,
+# mise shims…), and Omarchy's own commands.
+login=$(env -i HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${USER:-$(id -un)}" SHELL=/bin/bash bash -lc 'printf %s "$PATH"' 2>/dev/null)
+PATH=$(printf '%s' "$PATH:$login:/usr/share/omarchy/bin" | tr ':' '\n' | awk 'NF && !seen[$0]++ && system("test -d \"" $0 "\"") == 0' | paste -sd:)
+export PATH
+
+holder() { # the process holding hub.lock (flock), from /proc/locks: no lock taken, so no race with a starting Hub
+  local ino
+  ino=$(stat -c %i "$LOCK" 2>/dev/null) || return 0
+  awk -v ino="$ino" '$2 == "FLOCK" && $4 == "WRITE" { n = split($6, a, ":"); if (a[n] == ino) { print $5; exit } }' /proc/locks
+}
+own=$(sed -n 's/^0:://p' /proc/self/cgroup)
+for (( i = 0; ; i++ )); do
+  pid=$(holder)
+  [[ -z $pid ]] && break
+  if [[ $(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) == "$own" ]]; then
+    say "Hub $pid already runs in this unit: it is the unit's main process now"
+    systemd-notify "MAINPID=$pid" READY=1 || { say "systemd-notify failed"; exit 1; }
+    # this process leaves once systemd took the new main process (a message it reads asynchronously)
+    for _ in $(seq 50); do
+      [[ $(systemctl --user show -p MainPID --value hub.service) == "$pid" ]] && exit 0
+      sleep 0.1
+    done
+    say "systemd didn't take $pid as the main process"; exit 1
+  fi
+  (( i % 60 == 0 )) && say "another Hub ($pid) runs outside this unit; waiting for it to end before starting"
+  sleep 5
+done
+exec "$HUB" --background

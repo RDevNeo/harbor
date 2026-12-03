@@ -76,6 +76,47 @@ the same workspaces (Clerk organizations, members, invitations), with a device d
 its own. Each Hub (desktop and phone) signs in once (Settings › Account). `HUB_ACCOUNTS_URL` in the environment
 overrides `account.ts`; pairing keeps working beside it.
 
+## Runs as a service (Linux)
+
+`packaging/hub-install.sh` installs Hub as the systemd user unit `hub.service` (`packaging/service/`): with lingering
+on it starts at boot with nobody logged in, and systemd starts it again whenever it ends without being asked to (a
+crash, `kill -9`, a restart gone wrong; `Restart=always`, no start limit). The window is the same process: opening
+Hub asks the service to show it. Hub's own restarts (updates, follow-main, `hub restart`, the window opening) hand the
+unit's main process to the new Hub (`MAINPID=`, `ts/packages/os/src/service.ts`); the tray's Quit and `hub quit` exit
+75, which leaves it stopped until `systemctl --user start hub`, opening Hub, or the next boot. At login,
+`~/.config/autostart/hub-session.desktop` restarts it into the desktop session's variables if it started without
+them. `--no-service` installs the old autostart entry instead.
+
+- Restart Hub with `systemctl --user restart hub` or `hub restart`, never `hub quit` plus a relaunch from a script or
+  `systemd-run`: a Hub started that way belongs to the script's unit and dies with it.
+- Its log: `journalctl --user -u hub -f`. Its state: `systemctl --user status hub`.
+
+## Backup PCs (headless, updated from the main PC)
+
+A backup PC runs Hub **only as a background service**: `bash packaging/hub-install.sh --headless` (remembered in
+`~/.config/hub/install.conf`, so every later install there stays headless; `--desktop` undoes it). It installs the
+runtime, the bundle, the `hub` command and the service (systemd `hub.service`; macOS: the LaunchAgent
+`dev.hub.service`), and removes the app's parts: no menu entry or icon, no `hub.desktop` launcher or autostart, no
+`hub-session.desktop` (it would hand the service the desktop's display, and with it a tray), no tray icon
+(`HARBOR_NO_TRAY=1` in the unit's drop-in `hub.service.d/headless.conf` or the plist), Hub's own start-at-login default
+taken (kv `autostart_default`), and follow-main off (the main PC brings each version, so all PCs run the same one). An
+install there stops the service, installs, and starts it again. Nothing essential needs the desktop session: the phone
+API, mesh, account loop and agents run without it (lingering starts the service at boot).
+
+The **main PC** pushes its version to them: `~/.config/hub/backups` lists them (one `machines.json` name per line).
+`hub-mesh-update.path` (systemd, installed with the service on a non-headless Linux PC) starts
+`packaging/hub-mesh-update.sh` whenever `~/.local/lib/hub/VERSION` changes (this installer, follow-main, a rollback),
+and `hub-mesh-update.timer` every 15 minutes (a backup that was off gets it when it's back). Once this PC runs the new
+version itself (`starting.json`), each backup that doesn't gets, over SSH on Tailscale (the machines tools' transport,
+`hub-machines/machines.json`), this PC's bundle (the same file on Linux and macOS), its platform's runtime only when
+its RUNTIME differs (pinned per platform in `hub-install.sh`, `--fetch-runtime`), and this PC's copy of the installer
+(`~/.local/lib/hub-service/packaging/`, written by `hub-install.sh`), which installs it there with `--headless`. Then it
+waits until that PC's service runs the version (restarting it once if not). A backup that fails or is away never
+touches this PC's install; it's tried again at the next look. Log: `~/.local/share/hub/hub-mesh-update.log` (changes
+only); by hand: `~/.local/lib/hub-service/packaging/hub-mesh-update.sh [NAME…]`. The shipped installer is the one from
+this PC's last `hub-install.sh` run (`--service-only` refreshes it and the units without touching the app).
+Hub's mesh has no update channel of its own (PCs only exchange `update::info` versions), hence SSH.
+
 ## Commands
 
 - `bash packaging/hub-install.sh [--machines DIR]` builds and installs; `--stage DIR` builds only.

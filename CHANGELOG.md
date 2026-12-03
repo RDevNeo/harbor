@@ -10,6 +10,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   the PC"); it now has Edit, as the PC's card: the store (its SpokPay slug), the subject and the details, saved to the
   proposal before Open. Open with no store picked opens Edit instead of a toast. Phone only (app code, no new APK): the
   PC's card has Edit already.
+- **Backup PCs: Hub headless, at the main PC's version.** `packaging/hub-install.sh --headless` (remembered per PC)
+  installs Hub as a background service only: no menu entry, launcher, autostart, session entry or tray icon, follow-main
+  off; macOS gets the same as the LaunchAgent `dev.hub.service`. The main PC pushes each new version to the PCs in
+  `~/.config/hub/backups` (`packaging/hub-mesh-update.sh`, over SSH on Tailscale, started when VERSION changes and every
+  15 minutes), checks their service runs it, and logs to `~/.local/share/hub/hub-mesh-update.log`. The installer also
+  keeps `.previous` for the start watchdog's rollback, leaves the 200 MB runtime alone when it hasn't changed, picks
+  the runtime per platform (Linux x86_64/aarch64, macOS arm64) and builds without node (only `--apk` uses it).
+- **Hub runs as a systemd user service (Linux).** `packaging/hub-install.sh` installs and enables `hub.service`: up
+  from boot with nobody logged in (lingering), started again within seconds whenever Hub dies (a crash, a kill, a
+  relaunch that went wrong), never given up on. Hub's own restarts hand the unit over to the new process (`MAINPID=`), so
+  updates and `hub restart` stay seamless; the tray's Quit and `hub quit` leave it stopped; opening Hub with no Hub
+  running starts the service; at login it takes the desktop session's display. `--no-service` keeps the old autostart
+  entry. Linux only: macOS (launchd) and Windows have no unit yet and start at login as before.
 - **Collector: the Partnership card is just the partner's link.** The link as found (`bloxcreator.com/x`; with no URL,
   the partner's domain or name), a tap or click opens it in the browser; no more "Possible partner: …", why, where,
   "checked <date>" or the expandable sources. Edit (the PC: the pencil) still sets it by hand. PC (Linux, macOS,
