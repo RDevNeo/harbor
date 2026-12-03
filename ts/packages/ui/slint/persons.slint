@@ -87,8 +87,8 @@ export struct PEmojiCat { icon: string, label: string }
 export struct PEmojiCell { e: string, name: string }
 export struct PEmojiRow { cells: [PEmojiCell] }
 
-// A Discord sticker in a message: its picture, or (`has-image` false: a Lottie one, or it couldn't be had) a chip with
-// its name.
+// A Discord sticker in a message: its picture (a Lottie one drawn as a still by the engine), or (`has-image` false: it
+// couldn't be had) a chip with its name.
 export struct PSticker { image: image, has-image: bool, name: string }
 
 export struct PMsg {

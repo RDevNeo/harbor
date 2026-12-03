@@ -237,6 +237,11 @@ export class PersonsService {
    *  counted in their row's unread, so the row, its section, its store and the tab show them. */
   aiUnread: ((ids: readonly string[], section: SectionId | null) => number) | null = null;
 
+  /** No network (the screenshot rigs): nothing is downloaded. */
+  get offline(): boolean {
+    return !!this.o.offline;
+  }
+
   constructor(private readonly o: ServiceOptions = {}) {
     this.dir = o.dir ?? personsDir();
     this.file = new DataFile(this.dir);

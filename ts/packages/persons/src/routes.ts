@@ -10,6 +10,7 @@ import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
 import { stickersOf, stickerUrl } from "./conn/discord-core.ts";
+import { lottieStickerFile, lottieStickerRoute } from "./stickers.ts";
 import { deleteMode } from "./model/deleteMsg.ts";
 import { initials } from "./model/format.ts";
 import { parsePlace, type Place } from "./model/move.ts";
@@ -194,6 +195,7 @@ export class PersonsRoutes {
       if (m === "GET" && rest[0] === "img") return await this.img(rest, c);
       if (m === "GET" && rest[0] === "file") return await this.file(c);
       if (m === "GET" && rest[0] === "embed-file") return await this.embedFile(c);
+      if (m === "GET" && rest[0] === "sticker") return await this.sticker(c);
       if (m === "GET" && rest[0] === "poster") return await this.poster(c);
     } catch (e) {
       return err(500, e instanceof Error ? e.message : String(e));
@@ -313,6 +315,17 @@ export class PersonsRoutes {
     const size = statSync(f).size;
     if (q(c, "path") === "1") return ok({ path: f, name, size });
     if (size > 20 << 20) return err(413, "too large for the phone");
+    const out = Avatars.read(f);
+    return out ? ok({ ...out, name, size }) : err(404, "gone");
+  }
+
+  /** `GET sticker?id=&name=`: a Lottie sticker drawn as a PNG (stickers.ts, once, then from disk); answers as `file` does. */
+  private async sticker(c: Call): Promise<Reply> {
+    const f = await lottieStickerFile(this.s.dir, q(c, "id") ?? "", { offline: this.s.offline });
+    if (!f) return err(404, "that sticker couldn't be drawn");
+    const name = `${q(c, "name") || "sticker"}.png`;
+    const size = statSync(f).size;
+    if (q(c, "path") === "1") return ok({ path: f, name, size });
     const out = Avatars.read(f);
     return out ? ok({ ...out, name, size }) : err(404, "gone");
   }
@@ -741,6 +754,8 @@ export class PersonsRoutes {
     // Discord's stickers: drawn as stickers (old copies kept them as a picture file or "[Sticker: name]")
     const st = conn.kind === "discord" ? stickersOf(m) : { stickers: [], attachments: m.attachments ?? [], content: m.content };
     const stickers = st.stickers.map((x) => {
+      // Lottie ones are drawn here from their animation (stickers.ts); old copies' "[Sticker: name]" have no id: a chip
+      if (x.format === 3) return { name: x.name, url: x.id ? lottieStickerRoute(x.id, x.name) : "" };
       const u = stickerUrl(x);
       const name = `${x.name}.${x.format === 4 ? "gif" : "png"}`;
       return { name: x.name, url: u ? `/v1/persons/file?account=${encodeURIComponent(conn.id)}&url=${encodeURIComponent(u)}&name=${encodeURIComponent(name)}` : "" };
@@ -801,7 +816,7 @@ export class PersonsRoutes {
         gif: f.gif,
       });
     }
-    // the phone (PersonsChat.java) draws stickers as the pictures they were, and a Lottie one as its name
+    // the phone (PersonsChat.java) draws stickers as pictures (Lottie ones drawn here too), and one with none as its name
     for (const x of stickers) if (x.url) files.push({ name: x.name, url: x.url, raw: x.url, type: null, size: null, width: 160, height: 160, kind: "image", image: true, video: false, duration: null, sticker: true });
     const lottieOnly = !st.content.trim() && stickers.length > 0 && stickers.every((x) => !x.url);
     const shown = richText(lottieOnly ? stickerText({ content: "", stickers: st.stickers }) : st.content, m.mentions);

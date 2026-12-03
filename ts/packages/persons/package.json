@@ -9,9 +9,10 @@
   },
   "dependencies": {
     "@harbor/connections": "workspace:*",
-    "@harbor/os": "workspace:*",
+    "@harbor/mcp": "workspace:*",
     "@harbor/net": "workspace:*",
+    "@harbor/os": "workspace:*",
     "@harbor/store": "workspace:*",
-    "@harbor/mcp": "workspace:*"
+    "@lottiefiles/dotlottie-web": "0.83.2"
   }
 }

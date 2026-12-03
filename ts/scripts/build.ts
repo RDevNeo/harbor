@@ -184,7 +184,7 @@ const assetName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
 const embedAssets: BunPlugin = {
   name: "embed-assets",
   setup(build) {
-    build.onLoad({ filter: /\.(slint|ttf|rgba|a8)$/ }, async (a) => {
+    build.onLoad({ filter: /\.(slint|ttf|rgba|a8|wasm)$/ }, async (a) => {
       const bytes = await Bun.file(a.path).bytes();
       const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16);
       return {

@@ -66,7 +66,7 @@ export function slimSticker(s: RawSticker): Sticker | null {
   return { id: String(s.id), name: String(s.name || "sticker"), format };
 }
 
-/** A sticker's picture (160px): PNG and APNG as .png, GIF as .gif; Lottie ones have none Hub can draw (null). */
+/** A sticker's picture (160px): PNG and APNG as .png, GIF as .gif; Lottie ones have none on Discord (null: stickers.ts draws them). */
 export function stickerUrl(s: Pick<Sticker, "id" | "format">): string | null {
   if (!s.id || s.format === 3) return null;
   return `https://media.discordapp.net/stickers/${s.id}.${s.format === 4 ? "gif" : "png"}?size=160`;

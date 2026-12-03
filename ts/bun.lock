@@ -83,6 +83,7 @@
         "@harbor/net": "workspace:*",
         "@harbor/os": "workspace:*",
         "@harbor/store": "workspace:*",
+        "@lottiefiles/dotlottie-web": "0.83.2",
       },
     },
     "packages/store": {
@@ -192,6 +193,8 @@
     "@img/sharp-win32-ia32": ["@img/sharp-win32-ia32@0.35.5", "", { "os": "win32", "cpu": "ia32" }, "sha512-5Zm82LoBc43nhwNybZlG7Y1KO//Zhsn306fQl29ZOuStHLGTo3BWL83q3cznX0poxSAMuYL1On/BHBxkBeKr6A=="],
 
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.5", "", { "os": "win32", "cpu": "x64" }, "sha512-x76eH0vEiHlcMQu8Y8IenntaACtddpT6W0wmXtWrnKcnKI7ME5DdgqhAD6SEWOEl1v2zDvkZDhFA9KnURwpfqg=="],
+
+    "@lottiefiles/dotlottie-web": ["@lottiefiles/dotlottie-web@0.83.2", "", {}, "sha512-MMI4RVcFtB5Vjv9mwbP8oWsSqy4N7GO2P+jwHVLo4GjbYAdR4Z7seK3rR7YefpcfayWrsQogaORMBzv6YFWntQ=="],
 
     "@slint-ui/slint-ui-binary-darwin-arm64": ["@slint-ui/slint-ui-binary-darwin-arm64@1.18.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-aEg0pStMoNN369TqmfBCAM2Ocqlj88PpnLkaETpdk+A1A8OvD+mCMfAlXJFTUGhmQYAtAxQdEWGE1pahe/c6Lw=="],
 

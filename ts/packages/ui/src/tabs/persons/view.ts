@@ -368,7 +368,7 @@ export function listRows(s: StateJson, q: string, open: UiState["open"]): Row[] 
 
 /** An attachment; audio ones carry their key (play, transcribe), bars 0..1, whether it was played and its transcript. */
 export interface FileJson { name: string; url: string; raw: string; type: string | null; size: number | null; width: number | null; height: number | null; kind: string; image: boolean; video?: boolean; poster?: string; duration: number | null; audio?: string; bars?: number[] | null; played?: boolean; transcript?: string | null; transcribing?: boolean; transcriptFailed?: boolean; embed?: boolean; gif?: boolean; sticker?: boolean }
-/** A Discord sticker of a message: its name and picture route ("" when Hub can't draw it, a Lottie one: a chip). */
+/** A Discord sticker of a message: its name and picture route (Lottie ones drawn by the engine; "" when there is none: a chip). */
 export interface StickerJson { name: string; url: string }
 /** A link preview or an embed under a message (the engine's model/embeds.ts Card): its pictures are routes. */
 export interface CardPicJson { src: string; w: number | null; h: number | null }
