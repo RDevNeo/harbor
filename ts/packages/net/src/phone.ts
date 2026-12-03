@@ -504,8 +504,12 @@ const NOT_PASSED_ON = "This PC doesn't change another PC's chats for someone els
 
 export class PhoneRoutes {
   private revs = new Map<string, [bigint, number][]>();
-  /** A phone's send repeated with the same client id (its retry) runs once (Once). */
-  private sends = new Once<Reply>();
+  /** A phone's send repeated with the same client id (its retry) runs once (Once), also after this Hub restarted
+   *  under it (kv `phone_sends`: the phone sends again what it got no answer for). */
+  private sends = new Once<Reply>(undefined, undefined, undefined, {
+    get: () => this.d.store.get("phone_sends"),
+    set: (v) => this.d.store.set("phone_sends", v),
+  });
 
 
   constructor(readonly d: PhoneDeps) {}

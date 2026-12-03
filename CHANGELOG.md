@@ -6,6 +6,15 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Changed
+- **Phone: a message that wasn't sent no longer stays stuck.** Its red bubble now says why and has a **✕ Discard**
+  beside Tap to retry (long press still offers Try again, Edit, Discard). A send that got no answer (Hub restarting, the
+  way dropped, the chat's PC off or syncing) waits up to 20 s instead of failing after a second, and goes again by itself
+  once the PC answers (the chat reconnects, another send goes, the screen comes back, the app reopens) within 5 minutes.
+  The PC answers a repeat of an accepted send with its first answer also after its Hub restarted (kv `phone_sends`,
+  10 minutes), so a resend never runs a message twice. A card whose text differs from the bubble's only in spacing
+  still takes its place, and a working line that stays up is checked with the PC every 20 s so a missed event can't
+  leave "Working…" on an idle chat. Phone app code (no new APK) and the PC's phone API; the PC's own composer sends in
+  process and has no unsent state to get stuck.
 - **Persons (phone): Edit on a site request's card.** The phone's card had only Open and Discard ("pick the store on
   the PC"); it now has Edit, as the PC's card: the store (its SpokPay slug), the subject and the details, saved to the
   proposal before Open. Open with no store picked opens Edit instead of a toast. Phone only (app code, no new APK): the

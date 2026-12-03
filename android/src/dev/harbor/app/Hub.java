@@ -764,8 +764,11 @@ final class Hub {
         }
     }
 
-    /** Tries a send makes before it says it failed. */
+    /** Tries a send makes before it says it failed, at least; and how long it keeps trying when the
+     *  PC doesn't answer (its Hub restarting takes a few seconds: a send then waits for it rather
+     *  than failing after a second). */
     static final int SEND_TRIES = 3;
+    static final long SEND_PATIENCE_MS = 20_000;
 
     /** POST /v1/chats/{chat}/send with a body that carries its `client_id`: the PC runs a
      *  repeat of it once (ts once.ts), so a send whose answer didn't come back is simply sent
@@ -774,9 +777,10 @@ final class Hub {
      *  answer means the way dropped it. An answer from the PC (an error) isn't tried again. */
     JSONObject send(String chat, JSONObject body) throws IOException {
         IOException last = null;
-        for (int i = 0; i < SEND_TRIES; i++) {
+        long start = System.currentTimeMillis();
+        for (int i = 0; i < SEND_TRIES || System.currentTimeMillis() - start < SEND_PATIENCE_MS; i++) {
             if (i > 0) {
-                try { Thread.sleep(400L * i); } catch (InterruptedException x) { break; }
+                try { Thread.sleep(Math.min(400L * i, 2_500)); } catch (InterruptedException x) { break; }
             }
             try {
                 return call1("POST", "/v1/chats/" + chat + "/send", body, 15_000);
@@ -784,6 +788,7 @@ final class Hub {
                 throw e;
             } catch (IOException e) {
                 last = e;
+                if (e instanceof Net.WrongKey) break; // a wrong PC answered: waiting won't change it
             }
         }
         throw last != null ? last : new IOException("not sent");
