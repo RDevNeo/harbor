@@ -1,6 +1,6 @@
-// Whose store chat with SpokPay Headquarters is whose (conn/spokpay-hq.ts): a person's chat there is their store's,
+// Whose SpokPay store chat is whose (conn/spokpay-chat.ts): a person's chat there is their store's,
 // found by its slug. Most people's store is known before any chat (Edit person's SpokPay store, which peerOf reads);
-// the others are found when Headquarters lists a chat of a store of theirs (the remembered links, an imported note,
+// the others are found when SpokPay's store chats list a chat of a store of theirs (the remembered links, an imported note,
 // the CRM by Discord handle: storecards.ts) and kept as an identity ("spokpay", the slug, section "spokpay"), so the
 // chat stays theirs. Pure, so it is unit tested.
 import { allPeers, peerOf } from "./accounts.ts";
@@ -11,7 +11,7 @@ import type { AppData, Person } from "./types.ts";
  * whose stores include it and whose own chat there isn't a listed one (none yet, or a store with no chat). Two people
  * with the same store: neither (it can't be told whose).
  */
-export function hqOwners(data: Pick<AppData, "people">, slugs: readonly string[], slugsOf: (p: Person) => string[]): { personId: string; slug: string }[] {
+export function storeChatOwners(data: Pick<AppData, "people">, slugs: readonly string[], slugsOf: (p: Person) => string[]): { personId: string; slug: string }[] {
   const listed = new Set(slugs);
   const taken = new Set(data.people.flatMap((p) => allPeers(p, "spokpay")));
   const out: { personId: string; slug: string }[] = [];
@@ -31,7 +31,7 @@ export function hqOwners(data: Pick<AppData, "people">, slugs: readonly string[]
 }
 
 /** The person with that identity added (replacing their SpokPay one, if any). */
-export function withHqStore(p: Person, slug: string): Person {
+export function withStoreChat(p: Person, slug: string): Person {
   const rest = (p.identities ?? []).filter((i) => !(i.kind === "spokpay" && i.section === "spokpay"));
   return { ...p, identities: [...rest, { kind: "spokpay", value: slug, section: "spokpay" }] };
 }
@@ -39,7 +39,7 @@ export function withHqStore(p: Person, slug: string): Person {
 /** "clara-bou-store" → "Clara Bou Store". */
 export const slugTitle = (slug: string): string => slug.split("-").filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ");
 
-/** The stores of the people in SpokPay, one per slug (the mock Headquarters' stores). */
+/** The stores of the people in SpokPay, one per slug (the mock's stores). */
 export function storesOfPeople(data: Pick<AppData, "people">, slugsOf: (p: Person) => string[]): { slug: string; name: string }[] {
   const out = new Set<string>();
   for (const p of data.people) {

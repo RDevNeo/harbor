@@ -25,7 +25,7 @@ import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
 import { sharedEngine, type TtEngine } from "./conn/tiktok-engine.ts";
-import { HQ_ID } from "./conn/spokpay-hq.ts";
+import { STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
 import { localRuntime, metasOf, openRegistry, regKind, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
@@ -149,7 +149,7 @@ export interface ServiceOptions {
   offline?: boolean;
   /** Offline, the connections drawn as connected (the screenshot rig's composer); nothing is sent. */
   offlineConnected?: boolean;
-  /** Kinds whose connections still run with `offline` (they need no network: the mock Headquarters). */
+  /** Kinds whose connections still run with `offline` (they need no network: the SpokPay chat's mock). */
   liveOffline?: ChannelKind[];
   /** Hub's connections registry's folder: <hub data>/connections, or one inside `dir` when that isn't Hub's own. */
   connections?: string;
@@ -268,7 +268,7 @@ export class PersonsService {
 
   async start(): Promise<void> {
     this.openConnections();
-    this.metas = this.withHq(this.metas);
+    this.metas = this.withStoreChats(this.metas);
     const load = (d: AppData): AppData => migrateAllSeen(renameSeen(d, (id) => this.registry.runtime(id)?.id ?? id), this.metas);
     this.data = load(this.file.load());
     const unsent = loadOutgoing(this.dir);
@@ -360,11 +360,11 @@ export class PersonsService {
     return this.syncing;
   }
 
-  /** SpokPay Headquarters' store chats (conn/spokpay-hq.ts): one connection of the SpokPay section, beside the registry's
+  /** SpokPay's store chats (conn/spokpay-chat.ts): one connection of the SpokPay section, beside the registry's
    *  sign-ins, while this engine gives the kind (the SpokPay API key is its account). */
-  private withHq(metas: ConnMeta[]): ConnMeta[] {
-    if (!this.o.factories?.spokpay || metas.some((m) => m.id === HQ_ID)) return metas;
-    return [...metas, { id: HQ_ID, kind: "spokpay", section: "spokpay" }];
+  private withStoreChats(metas: ConnMeta[]): ConnMeta[] {
+    if (!this.o.factories?.spokpay || metas.some((m) => m.id === STORE_CHAT_ID)) return metas;
+    return [...metas, { id: STORE_CHAT_ID, kind: "spokpay", section: "spokpay" }];
   }
 
   /** A connection that runs: any when online; offline, only those of `liveOffline`. */
@@ -375,7 +375,7 @@ export class PersonsService {
   /** Opens and stops what the registry changed, whoever changed it. Stopping signs nothing out and deletes nothing. */
   private async syncNow(): Promise<void> {
     if (this.stopped) return;
-    const metas = this.withHq(metasOf(this.registry));
+    const metas = this.withStoreChats(metasOf(this.registry));
     const moved = JSON.stringify(metas) !== JSON.stringify(this.metas);
     const gone = moved ? this.metas.filter((m) => !metas.some((x) => x.id === m.id)) : [];
     const added = moved ? metas.filter((m) => !this.metas.some((x) => x.id === m.id)) : [];
@@ -1075,7 +1075,7 @@ export class PersonsService {
       const s = this.slices.get(m.id) ?? emptySlice();
       const a = this.registry.accountOf(m.id);
       // a Discord account is named for itself: several sections may use it
-      const label = m.kind === "spokpay" ? "SpokPay Headquarters" : m.kind === "discord" && a?.identity?.username ? `${KIND_LABEL[m.kind]} (${accountLabel(a)})` : `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`;
+      const label = m.kind === "spokpay" ? "SpokPay chat" : m.kind === "discord" && a?.identity?.username ? `${KIND_LABEL[m.kind]} (${accountLabel(a)})` : `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`;
       return { ...m, ...s, account: a?.id ?? "", label, connected: s.state.status === "connected" };
     });
   }
@@ -1086,7 +1086,7 @@ export class PersonsService {
 
   /** "Discord · Ana · @ana": whose account a connection is, whatever its state. */
   accountName(id: string): string {
-    if (id === HQ_ID) return "SpokPay · Headquarters";
+    if (id === STORE_CHAT_ID) return "SpokPay chat";
     const a = this.registry.accountOf(id);
     return a ? `${KIND_LABEL[a.kind]} · ${accountLabel(a)}` : "";
   }
@@ -1100,7 +1100,7 @@ export class PersonsService {
 
   /** Hub's accounts of a kind, for a section's picker: each one, how it is, and whether the section uses it. */
   async accountsFor(section: SectionId, kind: ChannelKind): Promise<AccountInfo[]> {
-    // Headquarters is the SpokPay API key's, not a sign-in a section picks
+    // the SpokPay chat is the SpokPay API key's, not a sign-in a section picks
     if (kind === "spokpay") return [];
     const uses = this.registry.usesIn(placeOf(section), kind);
     return Promise.all(
@@ -1449,9 +1449,9 @@ export class PersonsService {
   /** The connection a section uses: its default, or exactly `account`; throws why there's none. Never another one. */
   connFor(section: SectionId, kind: ChannelKind, account?: string): ConnView {
     if (kind === "spokpay") {
-      const hq = this.views().find((v) => v.kind === "spokpay" && serves(v, section));
-      if (!hq) throw new Error("SpokPay Headquarters' store chats are SpokPay's");
-      return hq;
+      const chat = this.views().find((v) => v.kind === "spokpay" && serves(v, section));
+      if (!chat) throw new Error("SpokPay chats are in the SpokPay section only");
+      return chat;
     }
     const r: Runtime = this.registry.resolve(placeOf(section), kind, account ?? null).runtime;
     const v = this.view(r.id);
@@ -1462,7 +1462,7 @@ export class PersonsService {
   /** A new sign-in for a section (Gmail, WhatsApp, Instagram). Discord's accounts are chosen, not signed in to here. */
   async addConnection(section: SectionId, kind: ChannelKind): Promise<ConnMeta> {
     if (kind === "discord") throw new Error("Choose one of the Discord accounts on the MacBook");
-    if (kind === "spokpay") throw new Error("SpokPay Headquarters comes with the SpokPay API key (SpokPay › + › SpokPay API)");
+    if (kind === "spokpay") throw new Error("The SpokPay chat comes with the SpokPay API key (SpokPay › + › SpokPay API)");
     // one TikTok per PC: one browser profile holds its sign-in
     if (kind === "tiktok" && this.registry.data.accounts.some((a) => a.kind === "tiktok" && !a.removed)) throw new Error("Hub has a TikTok already: choose it under TikTok in this menu (Settings › Connections has it)");
     const id = `${section}-${kind}-${randomBytes(3).toString("hex")}`;

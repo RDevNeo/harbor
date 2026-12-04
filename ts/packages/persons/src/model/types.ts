@@ -5,7 +5,7 @@
 export const DATA_VERSION = 8;
 
 export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
-/** "spokpay": SpokPay Headquarters' chat with a store (conn/spokpay-hq.ts), the person's store slug as identifier. */
+/** "spokpay": a store's SpokPay chat (SpokPay's Store chats) (conn/spokpay-chat.ts), the person's store slug as identifier. */
 export type ChannelKind = "discord" | "gmail" | "whatsapp" | "instagram" | "tiktok" | "spokpay";
 /** SpokPay's two sub-categories (model/spokpay-group.ts): Clients (the people SpokPay works with) and Leads. */
 export type SpokpayGroup = "clients" | "leads";
@@ -99,7 +99,7 @@ export interface LinkAdded {
 export interface Identity {
   kind: ChannelKind;
   /** Discord id, email address, WhatsApp number (digits), Instagram user id, TikTok @username (lowercase, no @) or
-   *  SpokPay store slug (the store whose chat with Headquarters is theirs). */
+   *  SpokPay store slug (the store whose SpokPay chat is theirs). */
   value: string;
   section: SectionId;
   username?: string;

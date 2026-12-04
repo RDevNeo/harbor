@@ -1,4 +1,4 @@
-// SpokPay Headquarters for Persons: each SpokPay store's chat with Headquarters (spokpay.com/admin/store-chats), as
+// SpokPay chats for Persons: each SpokPay store's chat with SpokPay (spokpay.com/admin/store-chats, "Store chats"), as
 // one more connection of the SpokPay section. Who someone is on it is their store's slug; the account is SpokPay's admin
 // key (spokpay.ts, never seen here), so it's connected while that key is and may read store chats. Sending on it writes
 // to the store as SpokPay, exactly as a reply on the admin page.
@@ -20,16 +20,16 @@ import { SpokpayError, type StoreChatMessage, type StoreChatRow } from "../spokp
 import type { Spokpay } from "../spokpay.ts";
 import type { ConnContext, Connection } from "./types.ts";
 
-/** The one Headquarters connection: its id, in the SpokPay section (service.ts adds it while an engine gives the kind). */
-export const HQ_ID = "spokpay-hq";
-export const HQ_ME: ChannelUser = { id: "spokpay", username: "headquarters", globalName: "Headquarters", avatar: null, avatarUrl: "" };
+/** The one SpokPay chat connection: its id, in the SpokPay section (service.ts adds it while an engine gives the kind). */
+export const STORE_CHAT_ID = "spokpay-chat";
+export const SPOKPAY_ME: ChannelUser = { id: "spokpay", username: "spokpay", globalName: "SpokPay", avatar: null, avatarUrl: "" };
 /** A store's address on SpokPay ("clara-bou-store"). */
 export const STORE_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
-export type HqApi = Pick<Spokpay, "status" | "storeChats" | "chatOfStore" | "chatMessages" | "chatReply" | "chatRead">;
+export type StoreChatApi = Pick<Spokpay, "status" | "storeChats" | "chatOfStore" | "chatMessages" | "chatReply" | "chatRead">;
 
-export interface HqOptions {
-  api: HqApi;
+export interface StoreChatOptions {
+  api: StoreChatApi;
   pollMs?: number;
   /** The first look after start (ms). */
   firstMs?: number;
@@ -52,13 +52,13 @@ const KEEP = 500;
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-/** A store chat's message as Persons keeps messages: SpokPay's side is "me" (Headquarters). */
+/** A store chat's message as Persons keeps messages: SpokPay's side is "me" (the admin page's me="spokpay"). */
 export function toMessage(m: StoreChatMessage, chatId: string, slug: string): Message {
   const attachments: Attachment[] = m.attachments.filter((a) => a.url).map((a) => ({ name: a.name || "file", url: a.url!, ...(a.contentType ? { type: a.contentType } : {}) }));
   return {
     id: m.messageId,
     channelId: chatId,
-    authorId: m.side === "spokpay" ? HQ_ME.id : `store:${slug}`,
+    authorId: m.side === "spokpay" ? SPOKPAY_ME.id : `store:${slug}`,
     fromMe: m.side === "spokpay",
     content: m.text,
     timestamp: new Date(m.createdAt || Date.now()).toISOString(),
@@ -72,11 +72,11 @@ export function movedChats(rows: readonly StoreChatRow[], tracked: ReadonlySet<s
   return rows.filter((r) => r.storeSlug && tracked.has(r.storeSlug) && marks.get(r.storeSlug) !== r.lastMessageAt).sort((a, b) => b.lastMessageAt - a.lastMessageAt);
 }
 
-export function createSpokpayHq(ctx: ConnContext, opts: HqOptions): Connection {
+export function createSpokpayStoreChats(ctx: ConnContext, opts: StoreChatOptions): Connection {
   const { id, kind, section } = ctx;
   const api = opts.api;
   const pollEvery = opts.pollMs ?? POLL_MS;
-  const log = (...a: unknown[]): void => ctx.log(`spokpay-hq:`, ...a);
+  const log = (...a: unknown[]): void => ctx.log(`spokpay-chat:`, ...a);
   const CACHE_FILE = join(ctx.dir, `spokpay-cache-${id}.json`);
 
   let status: ConnStatus = "starting";
@@ -113,7 +113,7 @@ export function createSpokpayHq(ctx: ConnContext, opts: HqOptions): Connection {
     // none yet
   }
 
-  const state = (): ConnState => ({ status, me: status === "connected" ? HQ_ME : null, gateway: status === "connected" ? "up" : "down", error });
+  const state = (): ConnState => ({ status, me: status === "connected" ? SPOKPAY_ME : null, gateway: status === "connected" ? "up" : "down", error });
   let lastState = "";
   const setStatus = (s: ConnStatus, err: string | null = null): void => {
     status = s;
@@ -349,7 +349,7 @@ export function createSpokpayHq(ctx: ConnContext, opts: HqOptions): Connection {
         return { ok: false, error: msg(e) };
       }
       if (!chatId) return { ok: false, error: "This store has no chat with SpokPay yet: it starts when the store writes (or from spokpay.com/admin/store-chats)." };
-      let r: Awaited<ReturnType<HqApi["chatReply"]>>;
+      let r: Awaited<ReturnType<StoreChatApi["chatReply"]>>;
       try {
         r = await api.chatReply(chatId, text);
       } catch (e) {

@@ -32,7 +32,7 @@ const DESC: Record<string, string> = {
   discord: "Discord needs you, on a PC with an older Hub. This Hub sends none.",
   whatsapp: "This PC's WhatsApp link ended (unlinked from the phone, or by WhatsApp).",
   collector: "A Collector run ends (done, stopped or none found), with how many new leads it found.",
-  storechat: "A SpokPay store writes in its chat with Headquarters (Persons › SpokPay). Phones always get it.",
+  storechat: "A store writes in its SpokPay chat (Persons › SpokPay). Phones always get it.",
 };
 const DESC_PC = "Another PC of your mesh stops answering, or answers again.";
 

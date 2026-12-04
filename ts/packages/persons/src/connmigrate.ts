@@ -86,9 +86,9 @@ function sessionOf(kind: Kind, id: string): string | null {
   return kind === "instagram" || kind === "tiktok" ? `persons/${kind}-${id}.json` : null;
 }
 
-/** A connection's kind as the registry knows sign-ins: SpokPay Headquarters (the admin key's) is none. */
+/** A connection's kind as the registry knows sign-ins: the SpokPay chat (the admin key's) is none. */
 export function regKind(k: ChannelKind): Kind {
-  if (k === "spokpay") throw new Error("SpokPay Headquarters isn't a sign-in");
+  if (k === "spokpay") throw new Error("The SpokPay chat isn't a sign-in");
   return k;
 }
 

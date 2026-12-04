@@ -397,15 +397,15 @@ describe("notify", () => {
     expect(notes.ownSince(1)[0]).toEqual([]);
   });
 
-  test("a SpokPay store writing to Headquarters also pops up on this desktop, unless turned off", () => {
+  test("a store writing in its SpokPay chat also pops up on this desktop, unless turned off", () => {
     const notes = new Notes();
     const shown: string[][] = [];
     const desktop = new Desktop({ send: (args) => (shown.push(args), null), localMinute: () => 12 * 60 });
     const n = new Notifier({ notes, desktop });
-    const store = { id: "p_2", name: "Clara", section: "spokpay", account: "spokpay-hq:clara-bou-store", channel: "spokpay", pic: "", color: "#10b981" };
+    const store = { id: "p_2", name: "Clara", section: "spokpay", account: "spokpay-chat:clara-bou-store", channel: "spokpay", pic: "", color: "#10b981" };
     n.notePerson({ ...store, lines: [{ id: "s1", text: "O saque não caiu", at: 100 }] });
-    expect(shown.map((a) => a.slice(-2))).toEqual([["Clara · SpokPay store chat", "O saque não caiu"]]);
-    expect(notes.since(0)[0].map((x) => [x.kind, x.title, x.person?.channel])).toEqual([["person", "Clara · SpokPay store chat", "spokpay"]]);
+    expect(shown.map((a) => a.slice(-2))).toEqual([["Clara · SpokPay chat", "O saque não caiu"]]);
+    expect(notes.since(0)[0].map((x) => [x.kind, x.title, x.person?.channel])).toEqual([["person", "Clara · SpokPay chat", "spokpay"]]);
     desktop.prefs = { ...desktop.prefs, kinds: { storechat: false } };
     n.notePerson({ ...store, lines: [{ id: "s2", text: "oi?", at: 101 }] });
     expect(shown).toHaveLength(1);

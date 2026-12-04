@@ -9,7 +9,7 @@
 //                                            429 LIMIT_REACHED (+ Retry-After), else 400
 //   convex/assistant/api/http/rateLimits.ts  240 calls a minute per key
 //   convex/siteRequests/{validators,rules}.ts  categories, statuses, events, limits
-//   convex/spokpayThreads/*                  store chats: each store's one chat with SpokPay Headquarters
+//   convex/spokpayThreads/*                  store chats: each store's one chat with SpokPay
 // spokpay.ts does the I/O.
 
 import { isInviteCode } from "./storefields.ts";
@@ -539,7 +539,7 @@ export function readDraft(xv: unknown): ReplyDraft | null {
   };
 }
 
-// ---------- store chats (each store's chat with SpokPay Headquarters: spokpay.com/admin/store-chats) ----------
+// ---------- store chats (each store's chat with SpokPay: spokpay.com/admin/store-chats) ----------
 //
 // The contract Hub reads and writes them by (convex/assistant/api/admin/route.ts, "Store chats"):
 //   GET  /admin/store-chats?limit=            (store-chats:read) every chat, newest first: `{ storeChats: StoreChatRow[] }`
@@ -677,7 +677,7 @@ export function buildChatReply(text: unknown): { text: string } {
   return { text: t };
 }
 
-/** Headquarters' wording of a refusal of a store chat call. */
+/** SpokPay's wording of a refusal of a store chat call. */
 export function chatRefusal(e: SpokpayError): string {
   if (e.status === 403 && /store-chats:write/.test(e.message)) return "The SpokPay key lacks store-chats:write. Add it in Connect Claude on spokpay.com/admin.";
   if (e.status === 403 && /store-chats:read/.test(e.message)) return "The SpokPay key lacks store-chats:read. Add it in Connect Claude on spokpay.com/admin.";

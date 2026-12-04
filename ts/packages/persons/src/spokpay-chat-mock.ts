@@ -1,7 +1,7 @@
-// A mock SpokPay Headquarters: SpokPay's admin API for store chats (the contract in spokpay-core.ts), in memory, as a
+// A mock of SpokPay's store chats: SpokPay's admin API for store chats (the contract in spokpay-core.ts), in memory, as a
 // `fetch` for createSpokpay. For the tests, and for trying Hub without touching SpokPay: HUB_SPOKPAY_MOCK=1 (the Persons
-// engine) gives each SpokPay person's store a chat with Headquarters and has a store write now and then, so what
-// arrives, the unread marks, the notifications and the replies as Headquarters can all be seen. Nothing leaves the PC.
+// engine) gives each SpokPay person's store a SpokPay chat and has a store write now and then, so what
+// arrives, the unread marks, the notifications and the replies as SpokPay can all be seen. Nothing leaves the PC.
 //
 // `legacy`: answers as SpokPay did before the full list and the read mark (only /waiting; /read refused as a bad path).
 import { randomBytes } from "node:crypto";
@@ -23,11 +23,11 @@ export interface MockChat {
   chatId: string;
   store: MockStore;
   messages: MockMessage[];
-  /** Headquarters' read mark (the key owner's cursor). */
+  /** SpokPay's read mark (the key owner's cursor). */
   readAt: number;
 }
 
-export interface HqMockOptions {
+export interface StoreChatMockOptions {
   /** The stores there are, asked on every list (new ones get a chat with a few messages). */
   stores?: () => MockStore[];
   legacy?: boolean;
@@ -36,11 +36,11 @@ export interface HqMockOptions {
   seed?: boolean;
 }
 
-export interface HqMock {
+export interface StoreChatMock {
   base: string;
   key: string;
   fetch: (url: URL, init: { method: string; headers: Record<string, string>; body?: string | FormData }) => Promise<Response>;
-  /** The store writes to Headquarters (what a store owner does on spokpay.com/store/…/spokpay). */
+  /** The store writes to SpokPay (what a store owner does on spokpay.com/store/…/spokpay). */
   storeWrites(slug: string, text: string, at?: number): MockMessage | null;
   chat(slug: string): MockChat | undefined;
   chats(): MockChat[];
@@ -50,7 +50,7 @@ export interface HqMock {
   startWriter(everyMs?: number): () => void;
 }
 
-export const MOCK_BASE = "https://hq.mock.invalid/assistant/v1";
+export const MOCK_BASE = "https://spokpay.mock.invalid/assistant/v1";
 export const MOCK_KEY = `spk_admin_${"0".repeat(56)}5ec0a7d1`;
 
 const SEED: [ChatSide, string][] = [
@@ -72,7 +72,7 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
 const refuse = (status: number, code: string, message: string): Response => json(status, { error: { code, message } });
 const newId = (): string => randomBytes(12).toString("hex");
 
-export function createHqMock(o: HqMockOptions = {}): HqMock {
+export function createStoreChatMock(o: StoreChatMockOptions = {}): StoreChatMock {
   const now = o.now ?? Date.now;
   const bySlug = new Map<string, MockChat>();
   const byId = new Map<string, MockChat>();

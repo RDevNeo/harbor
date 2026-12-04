@@ -47,7 +47,7 @@ export interface SpokpayOptions {
   fetch?: (url: URL, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<Response>;
   /** SpokPay's API base (`PH_SPOKPAY_API` overrides the default). */
   base?: string;
-  /** A key held in memory only, never written (the mock Headquarters: spokpay-hq-mock.ts). */
+  /** A key held in memory only, never written (the store chats' mock: spokpay-chat-mock.ts). */
   memoryKey?: string;
 }
 
@@ -99,14 +99,14 @@ export interface Spokpay {
   sendDraft(id: string, text?: string, images?: ImageBytes[]): Promise<{ siteRequest: SrHeader; message: SrMessage | null }>;
   links(): SpLinks;
   setLink(kind: "people" | "stores", id: string, slug: string | null): SpLinks;
-  /** Store chats (each store's chat with Headquarters), newest first. `full`: every chat; false: this SpokPay lists
+  /** Store chats (each store's chat with SpokPay), newest first. `full`: every chat; false: this SpokPay lists
    *  only the ones waiting on SpokPay (no full list yet). */
   storeChats(): Promise<{ rows: StoreChatRow[]; full: boolean }>;
   /** A store's chat, by its slug; null while it has none. */
   chatOfStore(slug: string): Promise<{ chatId: string; waitingOn: ChatSide | null; lastMessageAt: number } | null>;
   /** A page of a chat, oldest first (the newest `limit`, or those before `before`). Never marks it read. */
   chatMessages(chatId: string, o?: { limit?: number; before?: string }): Promise<StoreChatPage>;
-  /** Writes to the store as SpokPay (Headquarters), text only. */
+  /** Writes to the store as SpokPay, text only. */
   chatReply(chatId: string, text: string, idempotencyKey?: string): Promise<{ chat: StoreChatHeader; message: StoreChatMessage | null }>;
   /** Marks the chat read for the key's owner on SpokPay; false when this SpokPay can't yet (Hub keeps its own mark). */
   chatRead(chatId: string): Promise<boolean>;
@@ -640,7 +640,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     return out;
   }
 
-  // ---------- store chats (Headquarters' chat with each store) ----------
+  // ---------- store chats (SpokPay's chat with each store) ----------
   /** When the full list (or the read) last turned out missing on this SpokPay: asked again only after this long. */
   const MISSING_RECHECK_MS = 30 * 60_000;
   let listMissingAt = 0;
@@ -698,7 +698,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
       const body = core.buildChatReply(text);
       try {
         const r = await request("POST", chatPath(chatId, "messages"), { json: body, idem: core.idempotencyKey(idem) ?? randomUUID() });
-        log("spokpay: wrote to a store as Headquarters");
+        log("spokpay: wrote in a store's chat");
         return core.readChatReplied(r.body);
       } catch (e) {
         return chatError(e);

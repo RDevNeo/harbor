@@ -42,7 +42,7 @@ Object.assign(process.env, {
   // Persons (`--screen persons`): made-up stores and people below, no connections, nothing read from the network.
   HUB_PERSONS_DIR: join(dir, "persons"),
   HUB_PERSONS_OFFLINE: "1",
-  // SpokPay's people's store chats with a mock Headquarters (spokpay-hq-mock.ts): nothing reaches SpokPay
+  // SpokPay's people's store chats with a mock (spokpay-chat-mock.ts): nothing reaches SpokPay
   HUB_SPOKPAY_MOCK: "1",
   // Settings › Connections' made-up registry (below), read only
   HUB_CONNECTIONS_DIR: join(dir, "persons", "connections"),

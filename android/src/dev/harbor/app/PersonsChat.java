@@ -1663,9 +1663,9 @@ final class PersonsChat {
         String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "tiktok".equals(k) ? "TikTok" : "Discord";
         String what = "gmail".equals(k) ? "email address" : "whatsapp".equals(k) ? "WhatsApp number" : "instagram".equals(k) ? "Instagram account" : "Discord account";
         if (ac == null) return noChannel("No channel to talk to " + name() + " here: choose an account in the section's +, and give them that identifier.");
-        // their store's chat with SpokPay Headquarters (the PC's SpokPay API key)
+        // their store's SpokPay chat (the PC's SpokPay API key)
         if ("spokpay".equals(k)) {
-            if (PersonsUi.s(data, "peer").isEmpty()) return "Set their SpokPay store on the PC (Edit) to write to it as Headquarters.";
+            if (PersonsUi.s(data, "peer").isEmpty()) return "Set their SpokPay store on the PC (Edit) to write in its SpokPay chat.";
             if (!ac.optBoolean("connected", true)) { String e = PersonsUi.s(ac, "error"); return (e.isEmpty() ? "SpokPay's API isn't connected" : e) + ". You can still read this chat."; }
             return null;
         }

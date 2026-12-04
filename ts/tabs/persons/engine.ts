@@ -1,12 +1,12 @@
 // Persons tab, engine side: @harbor/persons' service and routes (`v1/persons/…`), data in <data dir>/persons/.
 // Also the answer Hub's agents' Discord tools give (persons/src/agent): they're off.
 // HUB_PERSONS_OFFLINE=1 (or Hub's HARBOR_OFFLINE=1) starts it without connections or background reads, conversations from
-// the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data). HUB_SPOKPAY_MOCK=1 gives SpokPay Headquarters' store
-// chats from a mock Headquarters (spokpay-hq-mock.ts: in memory, offline too, a store writing now and then) instead of
+// the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data). HUB_SPOKPAY_MOCK=1 gives SpokPay's store
+// chats from a mock (spokpay-chat-mock.ts: in memory, offline too, a store writing now and then) instead of
 // SpokPay's API; the rest of SpokPay stays the real one.
 import { dirname } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
-import { AgentDiscord, AudioService, VoiceQueue, createHqMock, createSocials, createSpokpay, createSpokpayHq, hqOwners, storesOfPeople, withHqStore, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokpayStoreChats, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
 import { colorOf } from "../../packages/persons/src/routes.ts";
@@ -37,20 +37,20 @@ export const personsEngine: TabEngine = {
     const social = createSocials({ dir, log: (...a) => ctx.log(a.map(String).join(" ")) });
     socials = social;
     // SpokPay (the admin key in <dir>/spokpay.json): the message menu's Open Site Request, the proposals' cards, and
-    // Headquarters' chats with the stores
+    // SpokPay's chats with the stores
     let board: SiteRequestBoard | null = null;
     const spokpay = createSpokpay({ dir, log: (...a) => ctx.log(a.map(String).join(" ")), emit: (ev) => void (ev.type !== "spokpay-links" && board?.reload()) });
     const storeCards = new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() });
-    const mock = ctx.env.HUB_SPOKPAY_MOCK === "1" ? createHqMock({ stores: () => (service?.data ? storesOfPeople(service.data, (p) => storeCards.slugsOf(p, service!.data!)) : []) }) : null;
-    const hqApi = mock ? createSpokpay({ dir, base: mock.base, memoryKey: mock.key, fetch: mock.fetch, log: (...a) => ctx.log(["mock hq:", ...a].map(String).join(" ")) }) : spokpay;
+    const mock = ctx.env.HUB_SPOKPAY_MOCK === "1" ? createStoreChatMock({ stores: () => (service?.data ? storesOfPeople(service.data, (p) => storeCards.slugsOf(p, service!.data!)) : []) }) : null;
+    const storeChatApi = mock ? createSpokpay({ dir, base: mock.base, memoryKey: mock.key, fetch: mock.fetch, log: (...a) => ctx.log(["mock store chats:", ...a].map(String).join(" ")) }) : spokpay;
     mockStop = mock?.startWriter(Number(ctx.env.HUB_SPOKPAY_MOCK_EVERY_MS) || 60_000) ?? null;
-    if (mock) ctx.log("SpokPay Headquarters' store chats come from the mock (HUB_SPOKPAY_MOCK=1)");
-    // A chat Headquarters lists, of a store of someone in SpokPay whose chat there isn't known yet: theirs from now on.
+    if (mock) ctx.log("SpokPay's store chats come from the mock (HUB_SPOKPAY_MOCK=1)");
+    // A chat SpokPay's store chats list, of a store of someone in SpokPay whose chat there isn't known yet: theirs from now on.
     const adopt = (slugs: string[]): void => {
       const d = service?.data;
       if (!d || !slugs.length) return;
-      for (const o of hqOwners(d, slugs, (p) => storeCards.slugsOf(p, d))) {
-        service?.updatePerson(o.personId, (p) => withHqStore(p, o.slug));
+      for (const o of storeChatOwners(d, slugs, (p) => storeCards.slugsOf(p, d))) {
+        service?.updatePerson(o.personId, (p) => withStoreChat(p, o.slug));
         ctx.log(`spokpay: a store chat is ${o.personId}'s`);
       }
     };
@@ -60,7 +60,7 @@ export const personsEngine: TabEngine = {
         const r = await social.fetchSocial(url);
         return r === null ? null : r.error && !r.photo ? undefined : r.photo;
       },
-      factories: { ...FACTORIES, spokpay: (c) => createSpokpayHq(c, { api: hqApi, onChats: (rows) => adopt(rows.flatMap((r) => (r.storeSlug ? [r.storeSlug] : []))) }) },
+      factories: { ...FACTORIES, spokpay: (c) => createSpokpayStoreChats(c, { api: storeChatApi, onChats: (rows) => adopt(rows.flatMap((r) => (r.storeSlug ? [r.storeSlug] : []))) }) },
       offline,
       ...(mock ? { liveOffline: ["spokpay" as const] } : {}),
       // the screenshot rig's composer (HUB_PERSONS_SHOT_CONNECTED=1): offline connections drawn as connected

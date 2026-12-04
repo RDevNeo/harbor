@@ -1900,7 +1900,7 @@ class PersonsTab {
     if (path !== null && !this.noFiles()) this.addTo(to, [path]);
   }
 
-  /** The chat the composer sends on takes no files (Instagram's, TikTok's and SpokPay Headquarters' send text only):
+  /** The chat the composer sends on takes no files (Instagram's, TikTok's and the SpokPay chat send text only):
    *  said, true. */
   private noFiles(): boolean {
     const k = this.chat?.account?.kind;

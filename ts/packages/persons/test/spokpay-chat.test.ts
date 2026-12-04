@@ -1,19 +1,19 @@
-// SpokPay Headquarters' store chats in Persons: the admin API's store chat contract (spokpay-core.ts), its client
-// (spokpay.ts), the connection (conn/spokpay-hq.ts), whose store a chat is (model/spokpay-hq.ts) and the whole path in
-// the service (unread, notifications, Send on Headquarters). All against the mock Headquarters: nothing reaches SpokPay.
+// SpokPay's store chats in Persons: the admin API's store chat contract (spokpay-core.ts), its client
+// (spokpay.ts), the connection (conn/spokpay-chat.ts), whose store a chat is (model/spokpay-chat.ts) and the whole path in
+// the service (unread, notifications, Send on SpokPay chat). All against the mock: nothing reaches SpokPay.
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSpokpayHq, HQ_ID, movedChats, toMessage } from "../src/conn/spokpay-hq.ts";
+import { createSpokpayStoreChats, STORE_CHAT_ID, movedChats, toMessage } from "../src/conn/spokpay-chat.ts";
 import type { ConnContext, Connection } from "../src/conn/types.ts";
 import { peerOf, validPeer } from "../src/model/accounts.ts";
 import { normalizeData } from "../src/model/data.ts";
-import { hqOwners, slugTitle, storesOfPeople, withHqStore } from "../src/model/spokpay-hq.ts";
+import { storeChatOwners, slugTitle, storesOfPeople, withStoreChat } from "../src/model/spokpay-chat.ts";
 import type { ConnEvent, Person } from "../src/model/types.ts";
 import { PersonsService, type Incoming } from "../src/service.ts";
 import * as core from "../src/spokpay-core.ts";
-import { createHqMock, MOCK_KEY } from "../src/spokpay-hq-mock.ts";
+import { createStoreChatMock, MOCK_KEY } from "../src/spokpay-chat-mock.ts";
 import { createSpokpay } from "../src/spokpay.ts";
 
 const dirs: string[] = [];
@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const tmp = (): string => {
-  const d = mkdtempSync(join(tmpdir(), "hub-hq-"));
+  const d = mkdtempSync(join(tmpdir(), "hub-storechat-"));
   dirs.push(d);
   return d;
 };
@@ -33,7 +33,7 @@ const CLARA = { slug: "clara-bou-store", name: "Clara Bou Store" };
 const SHARK = { slug: "shark-store", name: "Shark Store" };
 
 function client(o: { legacy?: boolean; stores?: { slug: string; name: string }[] } = {}) {
-  const mock = createHqMock({ stores: () => o.stores ?? [CLARA, SHARK], ...(o.legacy ? { legacy: true } : {}) });
+  const mock = createStoreChatMock({ stores: () => o.stores ?? [CLARA, SHARK], ...(o.legacy ? { legacy: true } : {}) });
   const api = createSpokpay({ dir: tmp(), base: mock.base, memoryKey: mock.key, fetch: mock.fetch });
   return { mock, api };
 }
@@ -83,7 +83,7 @@ describe("the store chat contract (spokpay-core.ts)", () => {
   });
 });
 
-describe("the store chat client (spokpay.ts), on the mock Headquarters", () => {
+describe("the store chat client (spokpay.ts), on the mock", () => {
   it("lists every chat, reads pages, answers as SpokPay once per key, marks read", async () => {
     const { mock, api } = client();
     mock.storeWrites(CLARA.slug, "o saque não caiu");
@@ -110,7 +110,7 @@ describe("the store chat client (spokpay.ts), on the mock Headquarters", () => {
   it("works with a SpokPay without the full list or the read mark (only what's waiting)", async () => {
     const { mock, api } = client({ legacy: true });
     mock.storeWrites(SHARK.slug, "socorro");
-    mock.chat(CLARA.slug)!.messages.push({ messageId: "hq1", side: "spokpay", name: "SpokPay", text: "pronto", createdAt: Date.now() });
+    mock.chat(CLARA.slug)!.messages.push({ messageId: "sp1", side: "spokpay", name: "SpokPay", text: "pronto", createdAt: Date.now() });
     const first = await api.storeChats();
     expect(first.full).toBe(false);
     expect(first.rows.map((r) => r.storeSlug)).toEqual([SHARK.slug]);
@@ -122,7 +122,7 @@ describe("the store chat client (spokpay.ts), on the mock Headquarters", () => {
   });
 
   it("says a store has no chat yet, and a key that can't", async () => {
-    const empty = createHqMock({ stores: () => [CLARA], seed: false });
+    const empty = createStoreChatMock({ stores: () => [CLARA], seed: false });
     const api = createSpokpay({ dir: tmp(), base: empty.base, memoryKey: empty.key, fetch: empty.fetch });
     expect(await api.chatOfStore(CLARA.slug)).toBeNull();
     const other = createSpokpay({ dir: tmp(), base: empty.base, memoryKey: `spk_admin_${"1".repeat(64)}`, fetch: empty.fetch });
@@ -139,20 +139,20 @@ describe("the store chat client (spokpay.ts), on the mock Headquarters", () => {
   });
 });
 
-function hq(api: ReturnType<typeof client>["api"], dir = tmp()) {
+function storeChats(api: ReturnType<typeof client>["api"], dir = tmp()) {
   const events: ConnEvent[] = [];
-  const ctx: ConnContext = { id: HQ_ID, kind: "spokpay", section: "spokpay", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} };
-  const c = createSpokpayHq(ctx, { api, pollMs: 60_000, firstMs: 5 });
+  const ctx: ConnContext = { id: STORE_CHAT_ID, kind: "spokpay", section: "spokpay", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} };
+  const c = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5 });
   stops.push(() => c.stop());
   return { c, events, dir, look: async () => (c as Connection & { connect(): Promise<unknown> }).connect().then(() => tick(80)) };
 }
 
-describe("the Headquarters connection (conn/spokpay-hq.ts)", () => {
-  it("brings a followed store's chat, then only what's new, and sends as Headquarters", async () => {
+describe("the SpokPay chat connection (conn/spokpay-chat.ts)", () => {
+  it("brings a followed store's chat, then only what's new, and sends as SpokPay", async () => {
     const { mock, api } = client();
-    const { c, events, look } = hq(api);
+    const { c, events, look } = storeChats(api);
     await c.start();
-    expect(c.state()).toMatchObject({ status: "connected", me: { globalName: "Headquarters" } });
+    expect(c.state()).toMatchObject({ status: "connected", me: { globalName: "SpokPay" } });
     await c.track([CLARA.slug, "Not a slug"]);
     await look();
     const msgs = events.filter((e) => e.type === "messages");
@@ -182,8 +182,8 @@ describe("the Headquarters connection (conn/spokpay-hq.ts)", () => {
   it("finds a followed store's chat by its slug when SpokPay lists only what waits", async () => {
     const { mock, api } = client({ legacy: true });
     mock.chat(CLARA.slug) ?? (await api.storeChats());
-    mock.chat(CLARA.slug)!.messages.push({ messageId: "hq9", side: "spokpay", name: "SpokPay", text: "resolvido", createdAt: Date.now() });
-    const { c, events, look } = hq(api);
+    mock.chat(CLARA.slug)!.messages.push({ messageId: "sp9", side: "spokpay", name: "SpokPay", text: "resolvido", createdAt: Date.now() });
+    const { c, events, look } = storeChats(api);
     await c.start();
     await c.track([CLARA.slug]);
     await look();
@@ -194,7 +194,7 @@ describe("the Headquarters connection (conn/spokpay-hq.ts)", () => {
 
   it("is signed out while there's no key, saying where it's added", async () => {
     const api = createSpokpay({ dir: tmp(), fetch: async () => new Response("{}") });
-    const { c } = hq(api);
+    const { c } = storeChats(api);
     await c.start();
     expect(c.state()).toMatchObject({ status: "signed-out", me: null });
     expect(c.state().error).toMatch(/SpokPay API/);
@@ -204,25 +204,25 @@ describe("the Headquarters connection (conn/spokpay-hq.ts)", () => {
   it("keeps the chats it read for the next start", async () => {
     const { api } = client();
     const dir = tmp();
-    const one = hq(api, dir);
+    const one = storeChats(api, dir);
     await one.c.start();
     await one.c.track([CLARA.slug]);
     await one.look();
     await one.c.stop();
-    const two = hq(api, dir);
+    const two = storeChats(api, dir);
     const cached = await two.c.track([CLARA.slug]);
     expect(cached[CLARA.slug]?.messages).toHaveLength(3);
   });
 
   it("drops a store's old chat when SpokPay has a new one for the store", async () => {
     const dir = tmp();
-    const one = hq(client().api, dir);
+    const one = storeChats(client().api, dir);
     await one.c.start();
     await one.c.track([CLARA.slug]);
     await one.look();
     await one.c.stop();
     const { api } = client(); // the same stores, new chat and message ids
-    const two = hq(api, dir);
+    const two = storeChats(api, dir);
     await two.c.start();
     await two.c.track([CLARA.slug]);
     await two.look();
@@ -238,10 +238,10 @@ describe("the Headquarters connection (conn/spokpay-hq.ts)", () => {
 
 const person = (o: Partial<Person> & { id: string }): Person => ({ name: o.id, discordId: "", storeIds: [], listIds: ["spokpay"], createdAt: T0, updatedAt: T0, ...o });
 
-describe("whose store chat it is (model/spokpay-hq.ts)", () => {
-  it("is their store set in Edit person, else an identity Headquarters found", () => {
+describe("whose store chat it is (model/spokpay-chat.ts)", () => {
+  it("is their store set in Edit person, else an identity the store chats list found", () => {
     expect(peerOf(person({ id: "a", spokpayStores: ["https://shop.example", "clara-bou-store"] }), "spokpay", "spokpay")).toBe("clara-bou-store");
-    const found = withHqStore(person({ id: "a", spokpayStores: ["other"] }), "clara-bou-store");
+    const found = withStoreChat(person({ id: "a", spokpayStores: ["other"] }), "clara-bou-store");
     expect(peerOf(found, "spokpay", "spokpay")).toBe("clara-bou-store");
     expect(validPeer("spokpay", "clara-bou-store")).toBe(true);
     expect(validPeer("spokpay", "Clara Bou")).toBe(false);
@@ -259,7 +259,7 @@ describe("whose store chat it is (model/spokpay-hq.ts)", () => {
       person({ id: "out", listIds: ["creators"] }),
     ];
     const of: Record<string, string[]> = { ana: ["ana-store"], twin1: ["shared"], twin2: ["shared"], out: ["out-store"] };
-    const owners = hqOwners({ people }, ["clara-bou-store", "ana-store", "shared", "out-store"], (p) => of[p.id] ?? []);
+    const owners = storeChatOwners({ people }, ["clara-bou-store", "ana-store", "shared", "out-store"], (p) => of[p.id] ?? []);
     expect(owners).toEqual([{ personId: "ana", slug: "ana-store" }]);
     expect(storesOfPeople({ people }, (p) => of[p.id] ?? [])).toEqual([
       { slug: "clara-bou-store", name: "Clara Bou Store" },
@@ -278,7 +278,7 @@ describe("store chats in Persons (service)", () => {
     writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [] }));
     const { mock, api } = client({ stores: [CLARA] });
     let conn: Connection | null = null;
-    const s = new PersonsService({ dir, factories: { spokpay: (ctx) => (conn = createSpokpayHq(ctx, { api, pollMs: 60_000, firstMs: 5 })) } });
+    const s = new PersonsService({ dir, factories: { spokpay: (ctx) => (conn = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5 })) } });
     stops.push(() => s.stop());
     const got: Incoming[] = [];
     s.onIncoming((m) => got.push(m));
@@ -291,22 +291,22 @@ describe("store chats in Persons (service)", () => {
     return { s, mock, got, look };
   }
 
-  it("shows the store's chat under the person, counts and notifies what the store writes, and sends as Headquarters", async () => {
+  it("shows the store's chat under the person, counts and notifies what the store writes, and sends as SpokPay", async () => {
     const { s, mock, got, look } = await setup();
     await look();
     const p = s.person("clara")!;
     const { choices, current } = s.chatChoices(p, "spokpay");
-    expect(choices.map((c) => [c.conn.id, c.peer, c.conn.label])).toEqual([[HQ_ID, CLARA.slug, "SpokPay Headquarters"]]);
-    expect(current?.conn.id).toBe(HQ_ID);
-    expect(s.accountName(HQ_ID)).toBe("SpokPay · Headquarters");
+    expect(choices.map((c) => [c.conn.id, c.peer, c.conn.label])).toEqual([[STORE_CHAT_ID, CLARA.slug, "SpokPay chat"]]);
+    expect(current?.conn.id).toBe(STORE_CHAT_ID);
+    expect(s.accountName(STORE_CHAT_ID)).toBe("SpokPay chat");
     // the seeded history is older than read state: nothing unread, nothing told
     expect(s.rowInfo(p, "spokpay").unread).toBe(0);
     expect(got).toEqual([]);
     mock.storeWrites(CLARA.slug, "O cliente não recebeu o pedido");
     await look();
     expect(s.rowInfo(s.person("clara")!, "spokpay")).toMatchObject({ unread: 1, channel: "spokpay" });
-    expect(got.map((g) => [g.person.id, g.section, g.account, g.channel, g.lines.map((l) => l.text)])).toEqual([["clara", "spokpay", `${HQ_ID}:${CLARA.slug}`, "spokpay", ["O cliente não recebeu o pedido"]]]);
-    const r = await s.send("clara", HQ_ID, "Vou verificar agora");
+    expect(got.map((g) => [g.person.id, g.section, g.account, g.channel, g.lines.map((l) => l.text)])).toEqual([["clara", "spokpay", `${STORE_CHAT_ID}:${CLARA.slug}`, "spokpay", ["O cliente não recebeu o pedido"]]]);
+    const r = await s.send("clara", STORE_CHAT_ID, "Vou verificar agora");
     expect(r.ok).toBe(true);
     expect(mock.chat(CLARA.slug)!.messages.at(-1)).toMatchObject({ side: "spokpay", text: "Vou verificar agora" });
     // a reply reads the chat (here and on SpokPay)
@@ -318,7 +318,7 @@ describe("store chats in Persons (service)", () => {
   it("isn't one of Settings › Connections' sign-ins", async () => {
     const { s } = await setup();
     expect(await s.accountsFor("spokpay", "spokpay")).toEqual([]);
-    expect(s.registry.data.runtimes.some((r) => r.id === HQ_ID)).toBe(false);
+    expect(s.registry.data.runtimes.some((r) => r.id === STORE_CHAT_ID)).toBe(false);
     await expect(s.addConnection("spokpay", "spokpay")).rejects.toThrow(/SpokPay API key/);
   });
 });
