@@ -999,7 +999,8 @@ export class PersonsRoutes {
   }
 
   private connLabel(v: ConnView): string {
-    if (v.kind === "discord") return this.s.accountName(v.id);
+    // "SpokPay · Headquarters": who the store reads it from, whatever the key's state
+    if (v.kind === "discord" || v.kind === "spokpay") return this.s.accountName(v.id);
     const who = v.state.me?.globalName || v.state.me?.username || "";
     return who ? `${KIND_LABEL[v.kind]} · ${who}` : KIND_LABEL[v.kind];
   }

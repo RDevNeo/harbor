@@ -112,9 +112,10 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
     if (kind === 'gmail') value = value.toLowerCase()
     if (kind === 'whatsapp') value = value.replace(/\D/g, '')
     if (kind === 'tiktok') value = normTiktok(value)
+    if (kind === 'spokpay') value = value.toLowerCase()
     // Instagram: their @username (lowercase), or the user id (digits) older identities kept
     if (kind === 'instagram' && !/^\d{1,25}$/.test(value)) value = normInstagram(value)
-    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? !!value : kind === 'tiktok' ? !!value : false
+    const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? !!value : kind === 'tiktok' ? !!value : kind === 'spokpay' ? /^[a-z0-9][a-z0-9-]{0,99}$/.test(value) : false
     if (!ok || !section || !SETTLE_SECTIONS.includes(section)) return null
     const id: Identity = { kind: kind as Identity['kind'], value, section: section as Identity['section'] }
     if (str(i.username)) id.username = str(i.username)!

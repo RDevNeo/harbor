@@ -10,6 +10,9 @@ export { aiParts, aiPartsJson, type AiPart, type AiPartJson } from "./aiparts.ts
 export { FACTORIES } from "./conn/index.ts";
 export { createSocials, formatAge, formatCount, type Socials, type SocialResult } from "./socials.ts";
 export { createSpokpay } from "./spokpay.ts";
+export { createHqMock, type HqMock } from "./spokpay-hq-mock.ts";
+export { createSpokpayHq, HQ_ID } from "./conn/spokpay-hq.ts";
+export { hqOwners, storesOfPeople, withHqStore } from "./model/spokpay-hq.ts";
 export { SiteRequests } from "./siterequests.ts";
 export { PersonStores } from "./storecards.ts";
 export { siteWeb } from "./storesiteweb.ts";

@@ -173,7 +173,7 @@ describe('spokpay.ts', () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).key).toBe(KEY)
     // the only POSTs are the empty-body probes (refused before anything is written)
-    expect(f.calls.filter((c) => c.method === 'POST').map((c) => [c.url.pathname.replace('/assistant/v1', ''), c.body])).toEqual([['/admin/site-requests', '{}'], ['/admin/site-requests/SR-0/messages', '{}'], ['/admin/site-requests/SR-0/status', '{}']])
+    expect(f.calls.filter((c) => c.method === 'POST').map((c) => [c.url.pathname.replace('/assistant/v1', ''), c.body])).toEqual([['/admin/site-requests', '{}'], ['/admin/site-requests/SR-0/messages', '{}'], ['/admin/site-requests/SR-0/status', '{}'], ['/admin/store-chats/probe0000/messages', '{}']])
     expect(f.calls.every((c) => c.url.origin === 'https://spokpay.test')).toBe(true)
     expect(logs.join('\n')).not.toContain(KEY)
     expect(JSON.stringify(events)).not.toContain(KEY)

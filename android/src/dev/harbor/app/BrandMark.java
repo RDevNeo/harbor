@@ -17,7 +17,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** A brand's real logo, as the PC's BrandMark (brands.slint): YouTube, Instagram, TikTok, WhatsApp, Discord, Gmail,
- *  Twitch and X in their own colours, or in one colour (`ink`, not 0) where a row mutes it. Drawn centred in its
+ *  Twitch, X and SpokPay in their own colours, or in one colour (`ink`, not 0) where a row mutes it. Drawn centred in its
  *  bounds, its shape kept. Main thread only (the parsed paths are kept). */
 final class BrandMark extends Drawable {
     private static final Map<String, Path> PATHS = new HashMap<>();
@@ -94,7 +94,7 @@ final class BrandMark extends Drawable {
         } else {
             // white behind YouTube's play hole (a little larger, under the red, so no edge shows through)
             if ("youtube".equals(kind)) fill(c, path("play"), 0xffffffff);
-            fill(c, shape, "x".equals(kind) ? Ui.FG : CollectorCreator.brandColor(kind));
+            fill(c, shape, "x".equals(kind) || "spokpay".equals(kind) ? Ui.FG : CollectorCreator.brandColor(kind));
         }
         c.restore();
     }

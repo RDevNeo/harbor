@@ -1,5 +1,6 @@
 // The brands' real logos (DESIGN.md "Brand marks"), one component for every tab: simple-icons 16.39.0's paths exactly
-// (24×24; assets/logos/SIMPLE-ICONS-LICENSE.md), in each brand's own colours. The phone's are BrandMark.java, from the
+// (24×24; assets/logos/SIMPLE-ICONS-LICENSE.md), in each brand's own colours. SpokPay's is its own mark
+// (fagnersales/spokpay public/brand/spokpay-mark-1x1.svg) moved onto the same 24-unit grid. The phone's are BrandMark.java, from the
 // same strings (test/brandmarks.test.ts keeps the two equal).
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -14,8 +15,9 @@ global BrandPaths {
     out property <string> gmail: "M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z";
     out property <string> twitch: "M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z";
     out property <string> x: "M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z";
+    out property <string> spokpay: "M0.679 16.205C0.684 14.25 2.372 12.708 4.031 11.965C4.675 11.675 5.353 11.478 6.055 11.379C6.235 11.356 6.42 11.339 6.606 11.327C6.67 11.321 6.803 11.379 6.797 11.316C6.797 11.258 6.502 11.055 6.449 11.002C6.229 10.788 6.026 10.556 5.846 10.301C5.005 9.123 4.565 7.215 5.841 6.148C6.809 5.342 8.236 5.516 9.297 6.038C9.657 6.212 9.999 6.432 10.306 6.687C10.37 6.739 10.434 6.792 10.492 6.844C10.504 6.855 10.533 6.902 10.533 6.879C10.556 6.577 10.509 6.252 10.527 5.945C10.567 5.255 10.695 4.565 10.915 3.909C11.664 1.682 14.042 -0.974 16.623 0.325C18.728 1.38 19.169 4.222 18.774 6.31C18.687 6.763 18.56 7.209 18.397 7.638C18.316 7.847 18.194 8.044 18.13 8.253C18.125 8.271 18.165 8.242 18.183 8.236C18.264 8.207 18.351 8.184 18.432 8.16C18.832 8.044 19.238 7.975 19.656 7.946C20.903 7.876 22.382 8.259 23.037 9.431C23.809 10.799 22.915 12.354 21.79 13.206C21.291 13.589 20.717 13.879 20.12 14.071C19.963 14.123 19.801 14.163 19.638 14.204C19.592 14.216 19.488 14.192 19.505 14.233C19.54 14.32 19.911 14.465 20.004 14.523C20.329 14.726 20.636 14.964 20.926 15.225C22.144 16.333 23.124 18.02 22.915 19.72C22.718 21.274 21.419 22.243 19.894 22.26C18.937 22.266 17.991 21.953 17.168 21.477C16.605 21.152 16.089 20.746 15.642 20.271C15.492 20.114 15.347 19.952 15.213 19.778C15.161 19.714 15.097 19.58 15.028 19.534C14.993 19.517 15.022 19.621 15.016 19.662C14.999 19.807 14.981 19.957 14.952 20.102C14.83 20.752 14.604 21.384 14.279 21.958C13.525 23.275 11.983 24.47 10.411 23.826C9.123 23.298 8.532 21.837 8.445 20.537C8.416 20.033 8.45 19.534 8.543 19.041C8.566 18.913 8.595 18.786 8.624 18.658C8.636 18.618 8.7 18.548 8.659 18.536C8.624 18.525 8.474 18.641 8.439 18.658C8.276 18.745 8.102 18.832 7.934 18.908C7.453 19.116 6.954 19.279 6.444 19.383C5.58 19.563 4.681 19.598 3.816 19.43C2.204 19.111 0.679 17.974 0.679 16.205Z";
     public pure function known(kind: string) -> bool {
-        return kind == "youtube" || kind == "instagram" || kind == "tiktok" || kind == "whatsapp" || kind == "discord" || kind == "gmail" || kind == "twitch" || kind == "x";
+        return kind == "youtube" || kind == "instagram" || kind == "tiktok" || kind == "whatsapp" || kind == "discord" || kind == "gmail" || kind == "twitch" || kind == "x" || kind == "spokpay";
     }
 }
 
@@ -78,10 +80,10 @@ export component BrandMark inherits Rectangle {
             fill: c;
         }
     }
-    if root.kind == "whatsapp" || root.kind == "discord" || root.kind == "gmail" || root.kind == "twitch" || root.kind == "x": BrandShape {
+    if root.kind == "whatsapp" || root.kind == "discord" || root.kind == "gmail" || root.kind == "twitch" || root.kind == "x" || root.kind == "spokpay": BrandShape {
         width: root.size;
         height: root.size;
-        commands: root.kind == "whatsapp" ? BrandPaths.whatsapp : root.kind == "discord" ? BrandPaths.discord : root.kind == "gmail" ? BrandPaths.gmail : root.kind == "twitch" ? BrandPaths.twitch : BrandPaths.x;
+        commands: root.kind == "whatsapp" ? BrandPaths.whatsapp : root.kind == "discord" ? BrandPaths.discord : root.kind == "gmail" ? BrandPaths.gmail : root.kind == "twitch" ? BrandPaths.twitch : root.kind == "spokpay" ? BrandPaths.spokpay : BrandPaths.x;
         fill: root.mono ? root.ink : root.kind == "whatsapp" ? #25d366 : root.kind == "discord" ? #5865f2 : root.kind == "gmail" ? #ea4335 : root.kind == "twitch" ? #9146ff : Theme.fg;
     }
     if !BrandPaths.known(root.kind): Glyph {
@@ -93,11 +95,12 @@ export component BrandMark inherits Rectangle {
     }
 }
 
-/** Where a conversation runs: Discord's, Gmail's, WhatsApp's, Instagram's or TikTok's logo; nothing for any other kind. */
+/** Where a conversation runs: Discord's, Gmail's, WhatsApp's, Instagram's, TikTok's or SpokPay's (a store's chat with
+ *  Headquarters) logo; nothing for any other kind. */
 export component ChannelMark inherits Rectangle {
     in property <string> kind;
     in property <length> size: 12px;
-    property <bool> known: root.kind == "discord" || root.kind == "gmail" || root.kind == "whatsapp" || root.kind == "instagram" || root.kind == "tiktok";
+    property <bool> known: root.kind == "discord" || root.kind == "gmail" || root.kind == "whatsapp" || root.kind == "instagram" || root.kind == "tiktok" || root.kind == "spokpay";
     width: root.known ? root.size : 0px;
     height: root.size;
     if root.known: BrandMark {

@@ -4222,7 +4222,7 @@ component Menu inherits MenuPanel {
             text: it.label;
         }
         // A channel (Discord, Gmail, WhatsApp) is its mark in the icon's place.
-        property <bool> brand: it.icon == "discord" || it.icon == "gmail" || it.icon == "whatsapp" || it.icon == "instagram" || it.icon == "tiktok";
+        property <bool> brand: it.icon == "discord" || it.icon == "gmail" || it.icon == "whatsapp" || it.icon == "instagram" || it.icon == "tiktok" || it.icon == "spokpay";
         if !it.sep && !it.header: MenuItem {
             x: 0;
             y: 0;
@@ -4250,7 +4250,7 @@ component Menu inherits MenuPanel {
                 }
             }
         }
-        if !it.sep && !it.header && (it.icon == "discord" || it.icon == "gmail" || it.icon == "whatsapp" || it.icon == "instagram" || it.icon == "tiktok"): ChannelMark {
+        if !it.sep && !it.header && (it.icon == "discord" || it.icon == "gmail" || it.icon == "whatsapp" || it.icon == "instagram" || it.icon == "tiktok" || it.icon == "spokpay"): ChannelMark {
             x: 9px;
             y: 9px;
             kind: it.icon;

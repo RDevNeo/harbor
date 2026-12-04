@@ -42,6 +42,8 @@ Object.assign(process.env, {
   // Persons (`--screen persons`): made-up stores and people below, no connections, nothing read from the network.
   HUB_PERSONS_DIR: join(dir, "persons"),
   HUB_PERSONS_OFFLINE: "1",
+  // SpokPay's people's store chats with a mock Headquarters (spokpay-hq-mock.ts): nothing reaches SpokPay
+  HUB_SPOKPAY_MOCK: "1",
   // Settings › Connections' made-up registry (below), read only
   HUB_CONNECTIONS_DIR: join(dir, "persons", "connections"),
 });
@@ -66,7 +68,7 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       // a creator reached on Instagram: their Instagram profile among their socials is their Instagram chat (`--screen persons:rafa`)
       person("p11", "Rafa Melo", { listIds: ["creators"], socials: ["https://www.instagram.com/rafa.melo.art/"] }),
       // SpokPay: a Client and two Leads (none = a Lead)
-      person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients", notes: "C-7 · gabi-store, gabi-fruits, gabi-pets, gabi-games, gabi-gifts · active" }),
+      person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients", spokpayStores: ["gabi-store"], notes: "C-7 · gabi-store, gabi-fruits, gabi-pets, gabi-games, gabi-gifts · active" }),
       person("p8", "Hugo Martins", { email: "hugo@example.com", listIds: ["spokpay"], spokpayGroup: "leads" }),
       person("p9", "Iara Nunes", { email: "iara@example.com", listIds: ["spokpay"] }),
     ],

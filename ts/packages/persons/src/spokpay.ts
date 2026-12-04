@@ -9,7 +9,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivate } from "@harbor/store";
 import * as core from "./spokpay-core.ts";
-import type { Category, ImageBytes, OwnerStore, Permission, Proposal, ProposalFields, ReplyDraft, SpStore, SrHeader, SrMessage, SrRow, SrThread, StatusMove } from "./spokpay-core.ts";
+import type { Category, ChatSide, ImageBytes, OwnerStore, Permission, Proposal, ProposalFields, ReplyDraft, SpStore, SrHeader, SrMessage, SrRow, SrThread, StatusMove, StoreChatHeader, StoreChatMessage, StoreChatPage, StoreChatRow } from "./spokpay-core.ts";
 
 const TIMEOUT = 20_000;
 /** A key's permissions change on spokpay.com/admin (Connect Claude) without a new key: asked again this often. */
@@ -47,6 +47,8 @@ export interface SpokpayOptions {
   fetch?: (url: URL, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<Response>;
   /** SpokPay's API base (`PH_SPOKPAY_API` overrides the default). */
   base?: string;
+  /** A key held in memory only, never written (the mock Headquarters: spokpay-hq-mock.ts). */
+  memoryKey?: string;
 }
 
 export interface ProposeInput {
@@ -97,6 +99,17 @@ export interface Spokpay {
   sendDraft(id: string, text?: string, images?: ImageBytes[]): Promise<{ siteRequest: SrHeader; message: SrMessage | null }>;
   links(): SpLinks;
   setLink(kind: "people" | "stores", id: string, slug: string | null): SpLinks;
+  /** Store chats (each store's chat with Headquarters), newest first. `full`: every chat; false: this SpokPay lists
+   *  only the ones waiting on SpokPay (no full list yet). */
+  storeChats(): Promise<{ rows: StoreChatRow[]; full: boolean }>;
+  /** A store's chat, by its slug; null while it has none. */
+  chatOfStore(slug: string): Promise<{ chatId: string; waitingOn: ChatSide | null; lastMessageAt: number } | null>;
+  /** A page of a chat, oldest first (the newest `limit`, or those before `before`). Never marks it read. */
+  chatMessages(chatId: string, o?: { limit?: number; before?: string }): Promise<StoreChatPage>;
+  /** Writes to the store as SpokPay (Headquarters), text only. */
+  chatReply(chatId: string, text: string, idempotencyKey?: string): Promise<{ chat: StoreChatHeader; message: StoreChatMessage | null }>;
+  /** Marks the chat read for the key's owner on SpokPay; false when this SpokPay can't yet (Hub keeps its own mark). */
+  chatRead(chatId: string): Promise<boolean>;
   start(): void;
 }
 
@@ -136,10 +149,17 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     }
   };
   const writeJson = (f: string, v: unknown): void => writePrivate(f, JSON.stringify(v, null, 2));
-  let acct: Account | null = (() => {
-    const j = obj(readJson(FILE));
-    return j.version === 1 && core.isKey(j.key) ? (j as unknown as Account) : null;
-  })();
+  const memory = core.isKey(o.memoryKey) ? o.memoryKey : null;
+  let acct: Account | null = memory
+    ? { version: 1, key: memory, savedAt: Date.now(), checkedAt: 0, permissions: {} }
+    : (() => {
+        const j = obj(readJson(FILE));
+        return j.version === 1 && core.isKey(j.key) ? (j as unknown as Account) : null;
+      })();
+  // the mock's key is never written over the user's own
+  const writeAcct = (a: Account): void => {
+    if (!memory) writeJson(FILE, a);
+  };
   let error = "";
 
   const status = (): SpokpayStatus => ({
@@ -215,6 +235,9 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
       one("site-requests:status", () => request("POST", "/admin/site-requests/SR-0/status", { key, json: {} })),
       one("stores:read", () => request("GET", "/admin/stores", { key, query: { numItems: 1 } })),
       one("crm:read", () => request("GET", "/admin/crm/contacts", { key, query: { kind: "store_owner", numItems: 1 } })),
+      one("store-chats:read", () => request("GET", "/admin/store-chats/waiting", { key })),
+      // checked before the chat and the body: {} is 403 without it, 400 INVALID_INPUT with it, and writes nothing
+      one("store-chats:write", () => request("POST", "/admin/store-chats/probe0000/messages", { key, json: {} })),
     ]);
     return Object.fromEntries(results);
   }
@@ -225,7 +248,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     const permissions = await probe(key); // 401 (invalid, revoked, expired) throws
     if (permissions["site-requests:read"] === false) throw new core.SpokpayError(403, "NOT_AUTHORIZED", "This key lacks site-requests:read (tick “Read site requests” in Connect Claude on spokpay.com/admin)");
     acct = { version: 1, key, savedAt: Date.now(), checkedAt: Date.now(), permissions };
-    writeJson(FILE, acct);
+    writeAcct(acct);
     error = "";
     log("spokpay: key saved", core.keyHint(key));
     changed();
@@ -243,7 +266,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
         // a key replaced or removed meanwhile keeps its own
         if (acct === was && acct) {
           acct = { ...acct, permissions, checkedAt: Date.now() };
-          writeJson(FILE, acct);
+          writeAcct(acct);
           if (JSON.stringify(permissions) !== JSON.stringify(was!.permissions)) log("spokpay: permissions changed");
           error = "";
         }
@@ -273,7 +296,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     acct = null;
     error = "";
     try {
-      rmSync(FILE, { force: true });
+      if (!memory) rmSync(FILE, { force: true });
     } catch {
       // gone
     }
@@ -617,6 +640,84 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     return out;
   }
 
+  // ---------- store chats (Headquarters' chat with each store) ----------
+  /** When the full list (or the read) last turned out missing on this SpokPay: asked again only after this long. */
+  const MISSING_RECHECK_MS = 30 * 60_000;
+  let listMissingAt = 0;
+  let readMissingAt = 0;
+  const chatError = (e: unknown): never => {
+    if (isSpError(e) && e.status && e.code !== "NETWORK") throw new core.SpokpayError(e.status, e.code, core.chatRefusal(e), e.retryAfter);
+    throw e;
+  };
+  const chatPath = (chatId: string, tail: string): string => {
+    if (!core.CHAT_ID.test(chatId)) throw new core.SpokpayError(400, "INVALID_INPUT", "Not a store chat id");
+    return `/admin/store-chats/${encodeURIComponent(chatId)}/${tail}`;
+  };
+  const storeChats = (): Promise<{ rows: StoreChatRow[]; full: boolean }> =>
+    guarded(async () => {
+      await need("store-chats:read");
+      if (Date.now() - listMissingAt >= MISSING_RECHECK_MS) {
+        try {
+          return { rows: core.readChatRows((await request("GET", "/admin/store-chats", { query: { limit: core.CHAT_LIMITS.list } })).body), full: true };
+        } catch (e) {
+          if (!core.isMissingRoute(e)) return chatError(e);
+          listMissingAt = Date.now();
+          log("spokpay: no full store chat list here; the waiting ones only");
+        }
+      }
+      try {
+        return { rows: core.readChatRows((await request("GET", "/admin/store-chats/waiting")).body, true), full: false };
+      } catch (e) {
+        return chatError(e);
+      }
+    });
+  const chatOfStore = (slug: string): Promise<{ chatId: string; waitingOn: ChatSide | null; lastMessageAt: number } | null> =>
+    guarded(async () => {
+      await need("store-chats:read");
+      if (!SLUG.test(String(slug))) throw new core.SpokpayError(400, "INVALID_INPUT", "Not a store address");
+      try {
+        return core.readChatOfStore((await request("GET", `/admin/stores/${encodeURIComponent(slug)}/chat`)).body);
+      } catch (e) {
+        if (isSpError(e) && e.code === "SPOKPAY_THREAD_NOT_FOUND") return null;
+        return chatError(e);
+      }
+    });
+  const chatMessages = (chatId: string, opt: { limit?: number; before?: string } = {}): Promise<StoreChatPage> =>
+    guarded(async () => {
+      await need("store-chats:read");
+      const limit = Math.max(1, Math.min(core.CHAT_LIMITS.page, Number(opt.limit) || 50));
+      try {
+        return core.readChatPage((await request("GET", chatPath(chatId, "messages"), { query: { limit, before: opt.before } })).body);
+      } catch (e) {
+        return chatError(e);
+      }
+    });
+  const chatReply = (chatId: string, text: string, idem?: string): Promise<{ chat: StoreChatHeader; message: StoreChatMessage | null }> =>
+    guarded(async () => {
+      await need("store-chats:write");
+      const body = core.buildChatReply(text);
+      try {
+        const r = await request("POST", chatPath(chatId, "messages"), { json: body, idem: core.idempotencyKey(idem) ?? randomUUID() });
+        log("spokpay: wrote to a store as Headquarters");
+        return core.readChatReplied(r.body);
+      } catch (e) {
+        return chatError(e);
+      }
+    });
+  const chatRead = (chatId: string): Promise<boolean> =>
+    guarded(async () => {
+      if (Date.now() - readMissingAt < MISSING_RECHECK_MS) return false;
+      await need("store-chats:read");
+      try {
+        await request("POST", chatPath(chatId, "read"), { json: {} });
+        return true;
+      } catch (e) {
+        if (!core.isMissingRoute(e)) return chatError(e);
+        readMissingAt = Date.now();
+        return false;
+      }
+    });
+
   return {
     status,
     setKey,
@@ -643,6 +744,11 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     links: loadLinks,
     setLink,
     recheck,
+    storeChats,
+    chatOfStore,
+    chatMessages,
+    chatReply,
+    chatRead,
     start() {
       if (acct) void refresh();
       if (!recheckTimer) {

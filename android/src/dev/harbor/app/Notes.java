@@ -364,6 +364,8 @@ final class Notes {
             case "gmail": return "Gmail";
             case "whatsapp": return "WhatsApp";
             case "instagram": return "Instagram";
+            case "tiktok": return "TikTok";
+            case "spokpay": return "SpokPay store chat";
             default: return "Message";
         }
     }

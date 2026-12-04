@@ -1663,6 +1663,12 @@ final class PersonsChat {
         String app = "gmail".equals(k) ? "Gmail" : "whatsapp".equals(k) ? "WhatsApp" : "instagram".equals(k) ? "Instagram" : "tiktok".equals(k) ? "TikTok" : "Discord";
         String what = "gmail".equals(k) ? "email address" : "whatsapp".equals(k) ? "WhatsApp number" : "instagram".equals(k) ? "Instagram account" : "Discord account";
         if (ac == null) return noChannel("No channel to talk to " + name() + " here: choose an account in the section's +, and give them that identifier.");
+        // their store's chat with SpokPay Headquarters (the PC's SpokPay API key)
+        if ("spokpay".equals(k)) {
+            if (PersonsUi.s(data, "peer").isEmpty()) return "Set their SpokPay store on the PC (Edit) to write to it as Headquarters.";
+            if (!ac.optBoolean("connected", true)) { String e = PersonsUi.s(ac, "error"); return (e.isEmpty() ? "SpokPay's API isn't connected" : e) + ". You can still read this chat."; }
+            return null;
+        }
         if (PersonsUi.s(data, "peer").isEmpty()) return "tiktok".equals(k) ? "Add their TikTok profile (tiktok.com/@name) to their socials on the PC (Edit) to message them here." : "instagram".equals(k) ? "Add their Instagram profile (instagram.com/name) to their socials on the PC (Edit) to message them here." : "Add their " + what + " on the PC (Edit) to message them here.";
         if (!ac.optBoolean("connected", true) && "discord".equals(k)) {
             String e = PersonsUi.s(ac, "error");
@@ -1777,6 +1783,7 @@ final class PersonsChat {
         if (toAi) return "Photos and files go to " + name() + ", not to the AI";
         if ("instagram".equals(kind())) return "Pictures and files can't be sent to Instagram from here yet: send the text alone";
         if ("tiktok".equals(kind())) return "Pictures and files can't be sent to TikTok from here: send the text alone";
+        if ("spokpay".equals(kind())) return "SpokPay's API takes text only for store chats: send the text alone";
         return blockedNote();
     }
 

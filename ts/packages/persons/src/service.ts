@@ -25,7 +25,8 @@ import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
 import { sharedEngine, type TtEngine } from "./conn/tiktok-engine.ts";
-import { localRuntime, metasOf, openRegistry, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
+import { HQ_ID } from "./conn/spokpay-hq.ts";
+import { localRuntime, metasOf, openRegistry, regKind, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
 export interface Outgoing {
@@ -148,6 +149,8 @@ export interface ServiceOptions {
   offline?: boolean;
   /** Offline, the connections drawn as connected (the screenshot rig's composer); nothing is sent. */
   offlineConnected?: boolean;
+  /** Kinds whose connections still run with `offline` (they need no network: the mock Headquarters). */
+  liveOffline?: ChannelKind[];
   /** Hub's connections registry's folder: <hub data>/connections, or one inside `dir` when that isn't Hub's own. */
   connections?: string;
   /** Where Hub is installed (hub-machines, which knows the MacBook, is beside it). */
@@ -265,6 +268,7 @@ export class PersonsService {
 
   async start(): Promise<void> {
     this.openConnections();
+    this.metas = this.withHq(this.metas);
     const load = (d: AppData): AppData => migrateAllSeen(renameSeen(d, (id) => this.registry.runtime(id)?.id ?? id), this.metas);
     this.data = load(this.file.load());
     const unsent = loadOutgoing(this.dir);
@@ -278,6 +282,8 @@ export class PersonsService {
     if (this.o.offline) {
       const status = this.o.offlineConnected ? "connected" : "signed-out";
       for (const m of this.metas) this.patch(m.id, (s) => ({ ...s, state: { status, me: null, gateway: this.o.offlineConnected ? "up" : "down" }, convos: this.cachedConvos(m) }));
+      for (const m of this.metas) if (this.live(m)) this.open(m);
+      this.retrack();
       this.changed(false);
       return;
     }
@@ -309,8 +315,8 @@ export class PersonsService {
         this.metas = loadConnections(this.dir);
         this.registry.update((d) => {
           for (const m of this.metas) {
-            d.accounts.push({ id: `acc_${m.id}`, rev: 0, kind: m.kind, label: null, identity: null, owner: { who: "unknown" } });
-            d.runtimes.push({ ...localRuntime(m.kind, m.id), rev: 0, account: `acc_${m.id}`, aliases: [] });
+            d.accounts.push({ id: `acc_${m.id}`, rev: 0, kind: regKind(m.kind), label: null, identity: null, owner: { who: "unknown" } });
+            d.runtimes.push({ ...localRuntime(regKind(m.kind), m.id), rev: 0, account: `acc_${m.id}`, aliases: [] });
           }
           return d;
         });
@@ -334,7 +340,7 @@ export class PersonsService {
       this.metas = loadConnections(this.dir).filter((m) => m.kind !== "discord");
       this.registry = new Registry(null);
       for (const m of this.metas) {
-        this.registry.addRuntime(localRuntime(m.kind, m.id));
+        this.registry.addRuntime(localRuntime(regKind(m.kind), m.id));
         for (const x of [m.section, ...(m.also ?? [])]) this.registry.addUse(placeOf(x), this.registry.accountOf(m.id)!.id);
       }
     }
@@ -354,16 +360,28 @@ export class PersonsService {
     return this.syncing;
   }
 
+  /** SpokPay Headquarters' store chats (conn/spokpay-hq.ts): one connection of the SpokPay section, beside the registry's
+   *  sign-ins, while this engine gives the kind (the SpokPay API key is its account). */
+  private withHq(metas: ConnMeta[]): ConnMeta[] {
+    if (!this.o.factories?.spokpay || metas.some((m) => m.id === HQ_ID)) return metas;
+    return [...metas, { id: HQ_ID, kind: "spokpay", section: "spokpay" }];
+  }
+
+  /** A connection that runs: any when online; offline, only those of `liveOffline`. */
+  private live(m: ConnMeta): boolean {
+    return !this.o.offline || !!this.o.liveOffline?.includes(m.kind);
+  }
+
   /** Opens and stops what the registry changed, whoever changed it. Stopping signs nothing out and deletes nothing. */
   private async syncNow(): Promise<void> {
     if (this.stopped) return;
-    const metas = metasOf(this.registry);
+    const metas = this.withHq(metasOf(this.registry));
     const moved = JSON.stringify(metas) !== JSON.stringify(this.metas);
     const gone = moved ? this.metas.filter((m) => !metas.some((x) => x.id === m.id)) : [];
     const added = moved ? metas.filter((m) => !this.metas.some((x) => x.id === m.id)) : [];
     if (moved) {
       this.metas = metas;
-      writeMirror(this.dir, metas);
+      writeMirror(this.dir, metas.filter((m) => m.kind !== "spokpay"));
     }
     const spares = this.spareRuntimes();
     const sparesGone = [...this.spares.keys()].filter((id) => !spares.some((r) => r.id === id));
@@ -536,7 +554,7 @@ export class PersonsService {
 
   /** A connection's conversations from its cache file, without starting it (offline: the screenshot rig). */
   private cachedConvos(m: ConnMeta): Record<string, Conversation> {
-    const name = m.kind === "discord" ? discordCacheFile(m.id) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" || m.kind === "tiktok" ? `${m.kind}-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
+    const name = m.kind === "discord" ? discordCacheFile(m.id) : m.kind === "gmail" ? `gmail-cache-${m.id}.json` : m.kind === "instagram" || m.kind === "tiktok" || m.kind === "spokpay" ? `${m.kind}-cache-${m.id}.json` : join(`whatsapp-${m.id}`, "chats.json");
     try {
       const raw = JSON.parse(readFileSync(join(this.dir, name), "utf8")) as { conversations?: Record<string, Conversation>; chats?: Record<string, Message[]> };
       const out: Record<string, Conversation> = {};
@@ -765,7 +783,7 @@ export class PersonsService {
   /** Who a sign-in turns out to be is pinned the first time; someone else later blocks the account. */
   private pinned(id: string, st: ConnState): ConnState {
     const m = this.metas.find((x) => x.id === id);
-    if (st.status !== "connected" || !st.me || !m || m.kind === "discord" || this.registryBroken) return st;
+    if (st.status !== "connected" || !st.me || !m || m.kind === "discord" || m.kind === "spokpay" || this.registryBroken) return st;
     const value = m.kind === "whatsapp" ? (st.me.username.replace(/\D/g, "") || "") : m.kind === "gmail" ? st.me.id.toLowerCase() : st.me.id;
     if (!value) return st;
     try {
@@ -990,15 +1008,15 @@ export class PersonsService {
 
   /** Each connection follows the people with an identifier of its kind. */
   private retrack(): void {
-    if (!this.data || this.o.offline) return;
-    this.checkAwaited();
+    if (!this.data || !this.metas.some((m) => this.live(m))) return;
+    if (!this.o.offline) this.checkAwaited();
     const keyFor = (kind: ChannelKind): string[] => [...new Set((this.data?.people ?? []).flatMap((p) => allPeers(p, kind)))].sort();
-    const key = JSON.stringify([keyFor("discord"), keyFor("gmail"), keyFor("whatsapp"), keyFor("instagram"), keyFor("tiktok"), this.metas.map((m) => `${m.id}:${this.slices.get(m.id)?.state.status}`)]);
+    const key = JSON.stringify([keyFor("discord"), keyFor("gmail"), keyFor("whatsapp"), keyFor("instagram"), keyFor("tiktok"), keyFor("spokpay"), this.metas.map((m) => `${m.id}:${this.slices.get(m.id)?.state.status}`)]);
     if (key === this.trackedKey) return;
     this.trackedKey = key;
     for (const m of this.metas) {
       const c = this.conns.get(m.id);
-      if (!c) continue;
+      if (!c || !this.live(m)) continue;
       void c.track(keyFor(m.kind)).then(
         (cached) => {
           this.patch(m.id, (s) => {
@@ -1057,7 +1075,7 @@ export class PersonsService {
       const s = this.slices.get(m.id) ?? emptySlice();
       const a = this.registry.accountOf(m.id);
       // a Discord account is named for itself: several sections may use it
-      const label = m.kind === "discord" && a?.identity?.username ? `${KIND_LABEL[m.kind]} (${accountLabel(a)})` : `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`;
+      const label = m.kind === "spokpay" ? "SpokPay Headquarters" : m.kind === "discord" && a?.identity?.username ? `${KIND_LABEL[m.kind]} (${accountLabel(a)})` : `${SECTION_LABEL[m.section]} ${KIND_LABEL[m.kind]}`;
       return { ...m, ...s, account: a?.id ?? "", label, connected: s.state.status === "connected" };
     });
   }
@@ -1068,6 +1086,7 @@ export class PersonsService {
 
   /** "Discord · Ana · @ana": whose account a connection is, whatever its state. */
   accountName(id: string): string {
+    if (id === HQ_ID) return "SpokPay · Headquarters";
     const a = this.registry.accountOf(id);
     return a ? `${KIND_LABEL[a.kind]} · ${accountLabel(a)}` : "";
   }
@@ -1081,6 +1100,8 @@ export class PersonsService {
 
   /** Hub's accounts of a kind, for a section's picker: each one, how it is, and whether the section uses it. */
   async accountsFor(section: SectionId, kind: ChannelKind): Promise<AccountInfo[]> {
+    // Headquarters is the SpokPay API key's, not a sign-in a section picks
+    if (kind === "spokpay") return [];
     const uses = this.registry.usesIn(placeOf(section), kind);
     return Promise.all(
       this.registry.accounts(kind).map(async (a): Promise<AccountInfo> => {
@@ -1321,7 +1342,7 @@ export class PersonsService {
    * sign-in, Persons' own (Gmail: Google's page in the browser; WhatsApp: the code to scan; Instagram: the session,
    * pasted next). It runs as a spare until a section uses it. Returns its sign-in's id.
    */
-  async addAccount(kind: Exclude<ChannelKind, "discord">): Promise<string> {
+  async addAccount(kind: Exclude<ChannelKind, "discord" | "spokpay">): Promise<string> {
     if (!["gmail", "whatsapp", "instagram", "tiktok"].includes(kind)) throw new Error("Gmail, WhatsApp, Instagram or TikTok");
     if (!this.o.factories?.[kind]) throw new Error(`${KIND_LABEL[kind]} isn't available in this build`);
     const id = `added-${kind}-${randomBytes(3).toString("hex")}`;
@@ -1427,6 +1448,11 @@ export class PersonsService {
 
   /** The connection a section uses: its default, or exactly `account`; throws why there's none. Never another one. */
   connFor(section: SectionId, kind: ChannelKind, account?: string): ConnView {
+    if (kind === "spokpay") {
+      const hq = this.views().find((v) => v.kind === "spokpay" && serves(v, section));
+      if (!hq) throw new Error("SpokPay Headquarters' store chats are SpokPay's");
+      return hq;
+    }
     const r: Runtime = this.registry.resolve(placeOf(section), kind, account ?? null).runtime;
     const v = this.view(r.id);
     if (!v) throw new Error("That connection is gone");
@@ -1436,6 +1462,7 @@ export class PersonsService {
   /** A new sign-in for a section (Gmail, WhatsApp, Instagram). Discord's accounts are chosen, not signed in to here. */
   async addConnection(section: SectionId, kind: ChannelKind): Promise<ConnMeta> {
     if (kind === "discord") throw new Error("Choose one of the Discord accounts on the MacBook");
+    if (kind === "spokpay") throw new Error("SpokPay Headquarters comes with the SpokPay API key (SpokPay › + › SpokPay API)");
     // one TikTok per PC: one browser profile holds its sign-in
     if (kind === "tiktok" && this.registry.data.accounts.some((a) => a.kind === "tiktok" && !a.removed)) throw new Error("Hub has a TikTok already: choose it under TikTok in this menu (Settings › Connections has it)");
     const id = `${section}-${kind}-${randomBytes(3).toString("hex")}`;
@@ -1784,7 +1811,7 @@ export class PersonsService {
     const m = this.metas.find((x) => x.id === connId);
     if (!p || !m) return { ok: false, error: "Not found" };
     const pid = this.peerFor(p, m, opts.peer);
-    if (!validPeer(m.kind, pid)) return { ok: false, error: m.kind === "gmail" ? "No email address" : m.kind === "whatsapp" ? "No WhatsApp number" : m.kind === "instagram" ? "No Instagram account" : m.kind === "tiktok" ? "No TikTok @username: give them one (Edit), or a TikTok profile link" : "No Discord id yet" };
+    if (!validPeer(m.kind, pid)) return { ok: false, error: m.kind === "gmail" ? "No email address" : m.kind === "whatsapp" ? "No WhatsApp number" : m.kind === "instagram" ? "No Instagram account" : m.kind === "tiktok" ? "No TikTok @username: give them one (Edit), or a TikTok profile link" : m.kind === "spokpay" ? "No SpokPay store: set theirs in Edit person (SpokPay store)" : "No Discord id yet" };
     const key = `o${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
     const item: Outgoing = { key, text, status: "sending", at: new Date().toISOString() };
     if (opts.files?.length) item.files = opts.files;
@@ -2010,7 +2037,7 @@ export class PersonsService {
 
   /** A store's own accounts of a kind (Settings › Connections): their connections, its default's first. */
   private storeChoice(store: string, kind: ChannelKind): { ids: string[]; default: string | null } {
-    if (!/^[\w-]{1,60}$/.test(store)) return { ids: [], default: null };
+    if (kind === "spokpay" || !/^[\w-]{1,60}$/.test(store)) return { ids: [], default: null };
     const uses = this.registry.usesIn({ type: "store", id: store }, kind);
     return { ids: uses.map((u) => u.runtime), default: uses.find((u) => u.default)?.runtime ?? null };
   }

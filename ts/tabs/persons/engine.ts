@@ -1,10 +1,12 @@
 // Persons tab, engine side: @harbor/persons' service and routes (`v1/persons/…`), data in <data dir>/persons/.
 // Also the answer Hub's agents' Discord tools give (persons/src/agent): they're off.
 // HUB_PERSONS_OFFLINE=1 (or Hub's HARBOR_OFFLINE=1) starts it without connections or background reads, conversations from
-// the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data).
+// the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data). HUB_SPOKPAY_MOCK=1 gives SpokPay Headquarters' store
+// chats from a mock Headquarters (spokpay-hq-mock.ts: in memory, offline too, a store writing now and then) instead of
+// SpokPay's API; the rest of SpokPay stays the real one.
 import { dirname } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
-import { AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { AgentDiscord, AudioService, VoiceQueue, createHqMock, createSocials, createSpokpay, createSpokpayHq, hqOwners, storesOfPeople, withHqStore, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
 import { colorOf } from "../../packages/persons/src/routes.ts";
@@ -19,6 +21,7 @@ let routes: PersonsRoutes | null = null;
 let audio: AudioService | null = null;
 let voice: VoiceQueue | null = null;
 let boardRef: SiteRequestBoard | null = null;
+let mockStop: (() => void) | null = null;
 
 /** Persons' service, in-process, for Collector's Send message (Persons › Creators: find or add the creator, send, see
  * what was sent) and its "already in Persons" check; null while Persons isn't up. */
@@ -33,14 +36,33 @@ export const personsEngine: TabEngine = {
     const dir = ctx.env.HUB_PERSONS_DIR || ctx.env.HARBOR_PERSONS_DIR || ctx.dir;
     const social = createSocials({ dir, log: (...a) => ctx.log(a.map(String).join(" ")) });
     socials = social;
+    // SpokPay (the admin key in <dir>/spokpay.json): the message menu's Open Site Request, the proposals' cards, and
+    // Headquarters' chats with the stores
+    let board: SiteRequestBoard | null = null;
+    const spokpay = createSpokpay({ dir, log: (...a) => ctx.log(a.map(String).join(" ")), emit: (ev) => void (ev.type !== "spokpay-links" && board?.reload()) });
+    const storeCards = new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() });
+    const mock = ctx.env.HUB_SPOKPAY_MOCK === "1" ? createHqMock({ stores: () => (service?.data ? storesOfPeople(service.data, (p) => storeCards.slugsOf(p, service!.data!)) : []) }) : null;
+    const hqApi = mock ? createSpokpay({ dir, base: mock.base, memoryKey: mock.key, fetch: mock.fetch, log: (...a) => ctx.log(["mock hq:", ...a].map(String).join(" ")) }) : spokpay;
+    mockStop = mock?.startWriter(Number(ctx.env.HUB_SPOKPAY_MOCK_EVERY_MS) || 60_000) ?? null;
+    if (mock) ctx.log("SpokPay Headquarters' store chats come from the mock (HUB_SPOKPAY_MOCK=1)");
+    // A chat Headquarters lists, of a store of someone in SpokPay whose chat there isn't known yet: theirs from now on.
+    const adopt = (slugs: string[]): void => {
+      const d = service?.data;
+      if (!d || !slugs.length) return;
+      for (const o of hqOwners(d, slugs, (p) => storeCards.slugsOf(p, d))) {
+        service?.updatePerson(o.personId, (p) => withHqStore(p, o.slug));
+        ctx.log(`spokpay: a store chat is ${o.personId}'s`);
+      }
+    };
     service = new PersonsService({
       dir,
       socialPhoto: async (url) => {
         const r = await social.fetchSocial(url);
         return r === null ? null : r.error && !r.photo ? undefined : r.photo;
       },
-      factories: FACTORIES,
+      factories: { ...FACTORIES, spokpay: (c) => createSpokpayHq(c, { api: hqApi, onChats: (rows) => adopt(rows.flatMap((r) => (r.storeSlug ? [r.storeSlug] : []))) }) },
       offline,
+      ...(mock ? { liveOffline: ["spokpay" as const] } : {}),
       // the screenshot rig's composer (HUB_PERSONS_SHOT_CONNECTED=1): offline connections drawn as connected
       offlineConnected: offline && ctx.env.HUB_PERSONS_SHOT_CONNECTED === "1",
       openExternal: (url) => desktop.open(url),
@@ -64,11 +86,8 @@ export const personsEngine: TabEngine = {
     // the agents' Discord: every account of the registry, through Persons' own clients (one pace log per account)
     const own = service;
     const agent = new AgentDiscord({ accounts: () => own.registry.accounts("discord"), client: (id) => own.discordClient(id) });
-    // SpokPay (the admin key in <dir>/spokpay.json): the message menu's Open Site Request and the proposals' cards
     const svc = service;
     // the SpokPay section's Site requests list (Headquarters'): read again when the key changes or a proposal opens one
-    let board: SiteRequestBoard | null = null;
-    const spokpay = createSpokpay({ dir, log: (...a) => ctx.log(a.map(String).join(" ")), emit: (ev) => void (ev.type !== "spokpay-links" && board?.reload()) });
     board = new SiteRequestBoard(spokpay, dir, () => svc.touch());
     if (!offline) {
       spokpay.start();
@@ -98,7 +117,7 @@ export const personsEngine: TabEngine = {
         svc.touch();
       },
     });
-    routes = new PersonsRoutes(service, { agent, sites, board, storeCards: new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() }), audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
+    routes = new PersonsRoutes(service, { agent, sites, board, storeCards, audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
     // People the phones were told about (a notification each): once nothing of theirs is unread any more (read here
     // or on a phone, Mark as read, a reply), the phones take it away.
     const told = new Set<string>();
@@ -127,6 +146,7 @@ export const personsEngine: TabEngine = {
   },
   async stop() {
     boardRef?.stop();
+    mockStop?.();
     voice?.stop();
     audio?.close();
     await service?.stop();
