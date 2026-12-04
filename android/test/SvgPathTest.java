@@ -71,7 +71,7 @@ public class SvgPathTest {
         bad("M0 0z1 1", "numbers after z");
         bad("M0 0b1 1", "an unknown command");
         // Every logo parses, stays on its 24-unit grid and has its holes' subpaths.
-        int[] subpaths = {2, 5, 1, 3, 3, 1, 4, 2};
+        int[] subpaths = {2, 5, 1, 3, 3, 1, 4, 2, 1};
         for (int i = 0; i < BrandPaths.KINDS.length; i++) {
             String k = BrandPaths.KINDS[i];
             Rec r = new Rec(2);
