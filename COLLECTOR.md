@@ -89,7 +89,12 @@ the same content as a full-screen sheet:
   it). **← and →** (the arrow caps beside "3 of 12", too) go to the previous and next lead of the list the detail was
   opened from, in every list (Collector's run, Available, Approved, Sent, No Contact, Restricted, a History run), under review or
   not, through the list as it was when opened (a lead that left it since can be opened again); never while a text
-  field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same.
+  field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same. "3 of 12" counts
+  the leads of that list still in it (and the one shown): after an Approve or Reject the next lead keeps the number and
+  the count drops ("89 of 177" → "89 of 176"); after a Skip it's one further. The review bar acts on the lead shown,
+  once: R / S / A never act on the keyboard's auto-repeat, and a move within 0.4 s of a new lead showing is ignored (a
+  double click, or a key press delivered late while the window was busy, would review a lead nobody saw; that's what
+  made the detail "flick" one lead further, approving it too). The phone the same (taps).
 - Stat tiles, only those with data: YouTube Subscribers / Videos / Views, TikTok Followers / Videos / Likes, Instagram
   Followers / Posts (570K, 1K, 69M).
 - MOST RECENT: the 3 newest videos as the CRM's podium (#2, #1 wider and raised, #3): thumbnail, two lines of title,

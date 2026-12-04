@@ -163,6 +163,27 @@ export function stepLead(queue: string[], current: string, dir: number): string 
   return queue[at + Math.sign(dir)] ?? null;
 }
 
+/** The detail's "N of M" (pure: tested): where `current` is among the leads of the list it was opened from that are
+ *  still in it (plus `current` itself when it left, opened again with ← / →), so the count follows the list as leads
+ *  leave it (Approve, Reject, a send) and the next lead keeps its number; the whole list while it isn't read yet. Null
+ *  when not opened from a list, or alone in it. */
+export function leadPosition(queue: string[], current: string, live: Iterable<string>): { n: number; of: number } | null {
+  if (!queue.includes(current)) return null;
+  const now = new Set(live);
+  // the list not read yet (a restart's restore): as it was opened
+  const left = now.size ? queue.filter((x) => x === current || now.has(x)) : queue;
+  return left.length > 1 ? { n: left.indexOf(current) + 1, of: left.length } : null;
+}
+
+/** How long a lead's detail is up before the review bar acts on it: a move that comes sooner (a double click, a key's
+ *  press delivered late) can't have been meant for a lead the user hasn't seen yet. */
+export const REVIEW_SETTLE_MS = 400;
+
+/** The review bar takes a move now (pure: tested): `shownAt` is when the lead on screen was first shown. */
+export function reviewSettled(shownAt: number, now: number): boolean {
+  return now - shownAt >= REVIEW_SETTLE_MS;
+}
+
 /** After a send from the detail (pure: tested): the next lead of its list that is still in it (the one right after the
  *  lead sent to, which may itself have just left the list for Sent), "" at the end of the list (the detail closes), or
  *  null when the detail wasn't opened from a list (it stays on the lead). */
@@ -473,6 +494,10 @@ export function createCollectorUi(): TabUi {
   /** The lead ← / → asked for, still being read ("" none), and the newest read's number (older ones are dropped). */
   let stepping = "";
   let detailSeq = 0;
+  /** When the lead on screen was first shown (the review bar waits REVIEW_SETTLE_MS on a new one). */
+  let shownAt = 0;
+  /** The ids of the page's list as last drawn (the detail's "N of M"). */
+  let liveIds: string[] = [];
   /** The open detail is being read again (its pictures came in). */
   let redetail = false;
   /** The lists' Sort or platform menu, open ("" none). */
@@ -715,6 +740,7 @@ export function createCollectorUi(): TabUi {
     set("u_again", u?.again ?? "");
     renderHistory(v);
     const l = leadsOf(v, page, b.filter, historyRun);
+    liveIds = l.rows.map((x) => x.id);
     set("rows_head", l.head);
     renderListMenus(v);
     set("empty_title", l.emptyTitle);
@@ -864,8 +890,8 @@ export function createCollectorUi(): TabUi {
     set("d_marked", !!d.marked);
     set("d_marked_note", d.marked ? d.contacted : "");
     set("d_review", underReview(d, page));
-    const pos = queue.indexOf(d.id);
-    set("d_position", pos >= 0 && queue.length > 1 ? `${pos + 1} of ${queue.length}` : "");
+    const pos = leadPosition(queue, d.id, liveIds);
+    set("d_position", pos ? `${pos.n} of ${pos.of}` : "");
     set("d_has_prev", !!stepLead(queue, d.id, -1));
     set("d_has_next", !!stepLead(queue, d.id, 1));
     set("review_busy", reviewBusy);
@@ -901,7 +927,10 @@ export function createCollectorUi(): TabUi {
     const prev = detail;
     detail = d;
     // another lead: its popover closed, its name in the field
-    if (!prev || prev.id !== d.id) partOpen = false;
+    if (!prev || prev.id !== d.id) {
+      partOpen = false;
+      shownAt = Date.now();
+    }
     if (bus && !partOpen) bus.d_part_name = d.partnership.manualName;
     if (resetReach || !prev || prev.id !== d.id) {
       reachKind = d.reachKind;
@@ -935,6 +964,8 @@ export function createCollectorUi(): TabUi {
   const review = async (what: ReviewMove): Promise<void> => {
     const d = detail;
     if (!d || !detailOpen || reviewBusy || editOpen || sendOpen || partOpen || markOpen) return;
+    // A lead just shown (the one after the last move) isn't reviewed by a click or key meant for the one before.
+    if (!reviewSettled(shownAt, Date.now())) return;
     reviewBusy = true;
     render();
     try {

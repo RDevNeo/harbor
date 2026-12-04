@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, leadPosition, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -182,6 +182,33 @@ describe("collector review bar", () => {
     expect(nextLead(q, "c", ["a", "b", "c"])).toBeNull();
     expect(nextLead(q, "zz", q)).toBeNull();
     expect(nextLead([], "a", ["a"])).toBeNull();
+  });
+  it("after Approve / Reject the next lead keeps its number and the count drops: \"89 of 177\" → \"89 of 176\", stays there", () => {
+    const q = Array.from({ length: 177 }, (_, i) => `l${i + 1}`);
+    expect(leadPosition(q, "l89", q)).toEqual({ n: 89, of: 177 });
+    // l89 approved: it left Available; the review bar goes on to l90, which is now 89 of 176 (never one further)
+    const live = q.filter((x) => x !== "l89");
+    const next = nextLead(q, "l89", live)!;
+    expect(next).toBe("l90");
+    expect(leadPosition(q, next, live)).toEqual({ n: 89, of: 176 });
+    // the list read again (the same view, or a refresh) changes nothing: by id, not by index
+    expect(nextLead(q, "l89", live)).toBe("l90");
+    expect(leadPosition(q, next, [...live])).toEqual({ n: 89, of: 176 });
+    // Skip: the lead stays in the list; the next is one further along
+    expect(leadPosition(q, nextLead(q, "l89", q)!, q)).toEqual({ n: 90, of: 177 });
+    // ← back onto the approved lead: it counts again while it's shown
+    expect(leadPosition(q, "l89", live)).toEqual({ n: 89, of: 177 });
+    // not from a list, or alone in it: no count
+    expect(leadPosition([], "l1", q)).toBeNull();
+    expect(leadPosition(["a", "b"], "a", ["a"])).toBeNull();
+    // the list not read yet (a restart's restore): as it was opened
+    expect(leadPosition(["a", "b", "c"], "b", [])).toEqual({ n: 2, of: 3 });
+  });
+  it("the review bar ignores a move that comes right after the next lead shows (a double click, a late key)", () => {
+    expect(reviewSettled(1000, 1000)).toBe(false);
+    expect(reviewSettled(1000, 1000 + REVIEW_SETTLE_MS - 1)).toBe(false);
+    expect(reviewSettled(1000, 1000 + REVIEW_SETTLE_MS)).toBe(true);
+    expect(reviewSettled(0, Date.now())).toBe(true);
   });
   it("← / → step through the list as it was opened, in every list (leads that left it too); null at the ends", () => {
     const q = ["a", "b", "c"];

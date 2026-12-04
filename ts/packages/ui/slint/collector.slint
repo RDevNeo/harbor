@@ -2106,6 +2106,12 @@ component DetailDialog inherits Rectangle {
             if !CollectorBus.d-review {
                 return reject;
             }
+            // A review key acts once per press, never on the keyboard's auto-repeat: Approve can stall the window for a
+            // second (Persons › Creators), and the key repeat that starts meanwhile (250 ms on this PC) arrived after the
+            // next lead was shown and approved it too, unseen (the lead "flicked" one further).
+            if e.repeat {
+                return accept;
+            }
             if e.text == "r" || e.text == "R" {
                 CollectorBus.review("reject");
                 return accept;

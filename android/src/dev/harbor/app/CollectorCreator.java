@@ -659,6 +659,8 @@ final class CollectorCreator {
         private final java.util.Map<String, String> drafts = new java.util.HashMap<>();
         private EditText field, noteField;
         private boolean filling;
+        /** When its lead first showed (the review bar waits LeadNav.SETTLE_MS: a double tap doesn't review the next). */
+        private long shownAt;
         /** The note as typed (null: as saved), kept through redraws and a live restart (Collector.liveScreen). */
         String typedNote;
 
@@ -679,7 +681,9 @@ final class CollectorCreator {
             root.setBackgroundColor(Ui.BG);
             bar = Ds.topBar(a, Ds.backButton(a, v -> a.pop()), name);
             int pos = queue.indexOf(id);
-            if (pos >= 0 && queue.size() > 1) bar.sub((pos + 1) + " of " + queue.size(), Ui.G700);
+            // "N of M" among the leads still in the list (one approved or rejected leaves it: the next keeps its number)
+            int[] at = LeadNav.position(queue, id, a.rowIds());
+            if (at != null) bar.sub(at[0] + " of " + at[1], Ui.G700);
             prev = bar.action(Ui.I_UP_CHEVRON, "Previous lead", v -> step(-1));
             next = bar.action(Ui.I_DOWN, "Next lead", v -> step(1));
             boolean paged = pos >= 0 && queue.size() > 1;
@@ -757,7 +761,7 @@ final class CollectorCreator {
         }
 
         private void review(String what) {
-            if (busy || d == null) return;
+            if (busy || d == null || !LeadNav.settled(shownAt, android.os.SystemClock.uptimeMillis())) return;
             busy = true;
             a.review(id, d.optString("name", title), what, queue);
             // The next detail replaces this one; a refusal leaves it here, usable again.
@@ -790,6 +794,7 @@ final class CollectorCreator {
             String typed = field != null ? field.getText().toString() : null;
             JSONObject old = d;
             d = r;
+            if (old == null) shownAt = android.os.SystemClock.uptimeMillis();
             JSONObject dr = r.optJSONObject("drafts");
             if (reset || old == null) {
                 kind = r.optString("reachKind", "email");
