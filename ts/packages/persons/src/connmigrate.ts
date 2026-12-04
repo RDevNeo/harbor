@@ -20,6 +20,7 @@ import { carryOver } from "./conn/discord-inbox.ts";
 import { fileSuffix } from "./conn/gmail-core.ts";
 import { cmpId, discordCacheFile, isSnowflake, type StoredConversation } from "./conn/discord-core.ts";
 import type { ConnMeta } from "./conn/types.ts";
+import type { ChannelKind } from "./model/types.ts";
 import { neobuxShares } from "./model/neobux.ts";
 import { personalShares } from "./model/personal.ts";
 import { laterMark } from "./model/readState.ts";
@@ -85,6 +86,12 @@ function sessionOf(kind: Kind, id: string): string | null {
   return kind === "instagram" || kind === "tiktok" ? `persons/${kind}-${id}.json` : null;
 }
 
+/** A connection's kind as the registry knows sign-ins: the SpokPay chat (the admin key's) is none. */
+export function regKind(k: ChannelKind): Kind {
+  if (k === "spokpay") throw new Error("The SpokPay chat isn't a sign-in");
+  return k;
+}
+
 /** A Persons connection's runtime in the registry. */
 export const localRuntime = (kind: Kind, id: string): Omit<Runtime, "rev" | "account" | "aliases"> =>
   kind === "discord" ? { id, kind, type: "none", host: "", instance: null, secret: null } : { id, kind, type: "local", host: "", instance: null, secret: sessionOf(kind, id) };
@@ -99,13 +106,13 @@ export function registryFor(metas: readonly ConnMeta[], who: (m: ConnMeta) => Id
     const identity = who(m);
     // one Discord user, or one WhatsApp number, is one account; a Gmail address alone doesn't say it is
     const same = identity && (m.kind === "discord" || m.kind === "whatsapp") ? accounts.find((a) => a.kind === m.kind && a.identity?.value === identity.value) : undefined;
-    const account: Account = same ?? { id: newAccountId(), rev: 1, kind: m.kind, label: null, identity, owner: { who: "unknown" } };
+    const account: Account = same ?? { id: newAccountId(), rev: 1, kind: regKind(m.kind), label: null, identity, owner: { who: "unknown" } };
     if (!same) accounts.push(account);
     delete account.removed;
     // Discord's old sign-ins end here: its one runtime answers for all their ids. Each WhatsApp sign-in stays its own.
     const one = same && m.kind === "discord" ? runtimes.find((r) => r.account === same.id) : undefined;
     if (one) one.aliases.push(m.id);
-    else runtimes.push({ ...localRuntime(m.kind, m.id), rev: 1, account: account.id, aliases: [] });
+    else runtimes.push({ ...localRuntime(regKind(m.kind), m.id), rev: 1, account: account.id, aliases: [] });
     const runtime = one?.id ?? m.id;
     for (const s of [m.section, ...(m.also ?? [])]) {
       if (uses.some((u) => u.place.type === "persons" && u.place.id === s && u.runtime === runtime)) continue;
@@ -399,7 +406,7 @@ export function openRegistry(dir: string, connections: string, wrote: Wrote = ()
     registry,
     report: {
       already: false,
-      connections: metas.map((m) => ({ id: m.id, kind: m.kind, sections: [m.section, ...(m.also ?? [])], runtime: now(m.id), account: draft.accountOf(m.id)!.id, verified: !!draft.accountOf(m.id)!.identity })),
+      connections: metas.map((m) => ({ id: m.id, kind: regKind(m.kind), sections: [m.section, ...(m.also ?? [])], runtime: now(m.id), account: draft.accountOf(m.id)!.id, verified: !!draft.accountOf(m.id)!.identity })),
     },
   };
 }

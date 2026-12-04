@@ -233,6 +233,20 @@ Hub. Sends keep the pace shared with the agents' tool (`~/.local/share/tiktok-mc
 100 a day) and check the chat's @username before typing; a send that can't be confirmed is "may have gone", never
 resent. The profile is one browser's at a time: while the agents' tool has it, Hub's look waits for the next one.
 
+## SpokPay chat (store chats; `conn/spokpay-chat.ts`)
+Each store's chat with SpokPay, as SpokPay's admin Store chats page has it (spokpay.com/admin/store-chats), read and
+answered as SpokPay with the SpokPay API key (SpokPay › + › SpokPay API; `store-chats:read` to read,
+`store-chats:write` to answer). Not a sign-in: it's the account `spokpay-chat` ("SpokPay chat" in `accounts`/SEND ON)
+of channel `spokpay`, on the SpokPay section only, and `POST /v1/persons/accounts` refuses it. A person's chat there is
+their store's: their first SpokPay store (`spokpayStores`), else an identity `{ kind: "spokpay", value: <slug>,
+section: "spokpay" }` kept when SpokPay's list has a chat of a store of theirs that only their links, notes or CRM name
+(one such person, never two). SpokPay's list is read every 30 s or so (`GET /admin/store-chats`; a SpokPay without it:
+`/store-chats/waiting`, and each followed store's chat by slug every 10 minutes); a chat whose last message moved is
+read (at most five per look) and what the store wrote is unread in Hub, notified (kind `storechat`) and marked read on
+SpokPay when read here. Sends are text only and need the chat to exist (SpokPay's API can't start one).
+`HUB_SPOKPAY_MOCK=1` runs a mock of SpokPay's store chats instead (`spokpay-chat-mock.ts`, in memory; a store writes
+about every `HUB_SPOKPAY_MOCK_EVERY_MS`, 60 s by default): nothing reaches SpokPay.
+
 ## Instagram
 DMs of the Instagram account the user's browser is signed in to, through Instagram's app API (`conn/instagram.ts`, the
 same `i.instagram.com/api/v1` Collector reads with) on the session imported from Helium (else Chrome, Chromium or

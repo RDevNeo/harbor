@@ -194,6 +194,7 @@ final class PersonsUi {
             case "whatsapp": return "WhatsApp";
             case "instagram": return "Instagram";
             case "tiktok": return "TikTok";
+            case "spokpay": return "SpokPay";
             default: return k == null ? "" : k;
         }
     }

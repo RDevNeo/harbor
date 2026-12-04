@@ -103,7 +103,7 @@ const hash = (id: string): number => {
 };
 const shortAgoText = (iso: string): string => shortAgo(iso);
 const SECTION_LABEL: Record<string, string> = { stores: "Stores", creators: "Creators", spokpay: "SpokPay", neobux: "Neobux", personal: "Personal" };
-const KIND_LABEL: Record<string, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram", tiktok: "TikTok" };
+const KIND_LABEL: Record<string, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram", tiktok: "TikTok", spokpay: "SpokPay" };
 /** One entry of a Persons menu (showMenu): `children` makes it open a submenu. */
 type MenuIn = { id?: string; label: string; icon?: string; sub?: string; hint?: string; danger?: boolean; sep?: boolean; header?: boolean; disabled?: boolean; checked?: boolean; children?: MenuIn[]; run?: () => void };
 
@@ -1973,11 +1973,12 @@ class PersonsTab {
     if (path !== null && !this.noFiles()) this.addTo(to, [path]);
   }
 
-  /** The chat the composer sends on takes no files (Instagram's and TikTok's connectors send text only): said, true. */
+  /** The chat the composer sends on takes no files (Instagram's, TikTok's and the SpokPay chat send text only):
+   *  said, true. */
   private noFiles(): boolean {
     const k = this.chat?.account?.kind;
-    if (this.aiMode || this.sr || (k !== "instagram" && k !== "tiktok")) return false;
-    this.setToast(`Pictures and files can't be sent to ${k === "tiktok" ? "TikTok" : "Instagram"} from here: send the text alone`);
+    if (this.aiMode || this.sr || (k !== "instagram" && k !== "tiktok" && k !== "spokpay")) return false;
+    this.setToast(k === "spokpay" ? "SpokPay's API takes text only for store chats: send the text alone" : `Pictures and files can't be sent to ${k === "tiktok" ? "TikTok" : "Instagram"} from here: send the text alone`);
     return true;
   }
 

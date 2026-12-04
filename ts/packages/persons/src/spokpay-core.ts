@@ -9,6 +9,7 @@
 //                                            429 LIMIT_REACHED (+ Retry-After), else 400
 //   convex/assistant/api/http/rateLimits.ts  240 calls a minute per key
 //   convex/siteRequests/{validators,rules}.ts  categories, statuses, events, limits
+//   convex/spokpayThreads/*                  store chats: each store's one chat with SpokPay
 // spokpay.ts does the I/O.
 
 import { isInviteCode } from "./storefields.ts";
@@ -34,7 +35,7 @@ export type StoreState = (typeof STORE_STATES)[number];
 export const LIMITS = { subject: 120, summary: 600, briefPart: 600, message: 4000, why: 200, images: 5, imageBytes: 10 * 1024 * 1024, idempotencyKey: 200, threadMessages: 100, storesPage: 20, crmPage: 100 } as const;
 
 /** The permissions this app uses, each with the route that needs it. */
-export const PERMISSIONS = ["site-requests:read", "site-requests:open", "site-requests:write", "site-requests:status", "stores:read", "crm:read"] as const;
+export const PERMISSIONS = ["site-requests:read", "site-requests:open", "site-requests:write", "site-requests:status", "stores:read", "crm:read", "store-chats:read", "store-chats:write"] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const isKey = (s: unknown): s is string => typeof s === "string" && KEY_FORMAT.test(s);
@@ -537,3 +538,154 @@ export function readDraft(xv: unknown): ReplyDraft | null {
     createdAt: num(x.createdAt),
   };
 }
+
+// ---------- store chats (each store's chat with SpokPay: spokpay.com/admin/store-chats) ----------
+//
+// The contract Hub reads and writes them by (convex/assistant/api/admin/route.ts, "Store chats"):
+//   GET  /admin/store-chats?limit=            (store-chats:read) every chat, newest first: `{ storeChats: StoreChatRow[] }`
+//   GET  /admin/store-chats/waiting           (store-chats:read) only the ones waiting on SpokPay (rows without
+//                                             lastMessageSide / waitingOn: they are all the store's)
+//   GET  /admin/stores/<slug>/chat            (store-chats:read) `{ chatId, waitingOn, lastMessageAt }`; 404
+//                                             SPOKPAY_THREAD_NOT_FOUND while the store has none
+//   GET  /admin/store-chats/<chatId>/messages?limit=&before=<messageId>  (store-chats:read) oldest first, never marks read
+//   POST /admin/store-chats/<chatId>/messages `{ text }` + Idempotency-Key  (store-chats:write) as SpokPay ("SpokPay",
+//                                             the admin's name kept as adminName), text only
+//   POST /admin/store-chats/<chatId>/read     (store-chats:read) moves the key owner's read cursor, as opening the
+//                                             chat on the admin page does
+// The full list and the read are newer than the rest: an API without them answers 404 (not this JSON), and Hub then
+// lists from /waiting plus each followed store's /chat, and keeps its own read marks only.
+
+export type ChatSide = "store" | "spokpay";
+const chatSide = (v: unknown): ChatSide | null => (v === "store" || v === "spokpay" ? v : null);
+
+/** One store's chat in a list. */
+export interface StoreChatRow {
+  chatId: string;
+  storeName: string;
+  storeSlug: string | null;
+  storeIconUrl: string | null;
+  lastMessagePreview: string;
+  /** null: not said (the /waiting list, whose rows are all the store's). */
+  lastMessageSide: ChatSide | null;
+  lastMessageAt: number;
+  waitingOn: ChatSide | null;
+  unread: boolean;
+}
+export interface StoreChatHeader {
+  chatId: string;
+  store: { name: string; slug: string | null };
+  waitingOn: ChatSide | null;
+  lastMessageAt: number;
+}
+export interface StoreChatMessage {
+  messageId: string;
+  side: ChatSide;
+  /** The store member's name, or "SpokPay". */
+  name: string;
+  /** SpokPay's side: which admin wrote it. */
+  adminName: string | null;
+  text: string;
+  attachments: SrAttachment[];
+  createdAt: number;
+}
+export interface StoreChatPage {
+  chat: StoreChatHeader;
+  messages: StoreChatMessage[];
+  hasMore: boolean;
+}
+
+export const CHAT_LIMITS = { message: 4000, page: 100, list: 100 } as const;
+/** A chat id as SpokPay makes them (a Convex id): letters and digits. */
+export const CHAT_ID = /^[a-z0-9]{8,64}$/i;
+
+export function readChatRow(xv: unknown, waiting = false): StoreChatRow | null {
+  const x = obj(xv);
+  if (typeof x.chatId !== "string" || !CHAT_ID.test(x.chatId)) return null;
+  const side = chatSide(x.lastMessageSide);
+  return {
+    chatId: x.chatId,
+    storeName: str(x.storeName),
+    storeSlug: strOrNull(x.storeSlug) || null,
+    storeIconUrl: strOrNull(x.storeIconUrl),
+    lastMessagePreview: str(x.lastMessagePreview),
+    lastMessageSide: side ?? (waiting ? "store" : null),
+    lastMessageAt: num(x.lastMessageAt),
+    waitingOn: "waitingOn" in x ? chatSide(x.waitingOn) : waiting ? "spokpay" : side === "store" ? "spokpay" : side === "spokpay" ? "store" : null,
+    unread: x.unread === true,
+  };
+}
+/** `{ storeChats: [...] }` (the full list, or /waiting with `waiting`). */
+export function readChatRows(body: unknown, waiting = false): StoreChatRow[] {
+  const b = obj(body);
+  if (!Array.isArray(b.storeChats)) throw bad("store chat list");
+  return b.storeChats.map((r) => readChatRow(r, waiting)).filter((r): r is StoreChatRow => r !== null);
+}
+
+export function readChatHeader(xv: unknown): StoreChatHeader {
+  const x = obj(xv);
+  if (typeof x.chatId !== "string" || !CHAT_ID.test(x.chatId)) throw bad("store chat");
+  const store = obj(x.store);
+  return { chatId: x.chatId, store: { name: str(store.name), slug: strOrNull(store.slug) }, waitingOn: chatSide(x.waitingOn), lastMessageAt: num(x.lastMessageAt) };
+}
+
+export function readChatMessage(mv: unknown): StoreChatMessage | null {
+  const m = obj(mv);
+  const a = obj(m.author);
+  const side = chatSide(a.kind);
+  if (typeof m.messageId !== "string" || !m.messageId || !side) return null;
+  return {
+    messageId: m.messageId,
+    side,
+    name: str(a.name) || (side === "spokpay" ? "SpokPay" : ""),
+    adminName: side === "spokpay" ? strOrNull(a.adminName) : null,
+    text: str(m.text),
+    attachments: arr(m.attachments).map(readAttachment),
+    createdAt: num(m.createdAt),
+  };
+}
+
+export function readChatPage(body: unknown): StoreChatPage {
+  if (!isObj(body)) throw bad("store chat");
+  return {
+    chat: readChatHeader(body.chat),
+    messages: arr(body.messages)
+      .map(readChatMessage)
+      .filter((m): m is StoreChatMessage => m !== null)
+      .sort((a, b) => a.createdAt - b.createdAt),
+    hasMore: body.hasMore === true,
+  };
+}
+
+/** `{ chat, message }`: what a reply answers. */
+export function readChatReplied(body: unknown): { chat: StoreChatHeader; message: StoreChatMessage | null } {
+  if (!isObj(body)) throw bad("answer to the reply");
+  return { chat: readChatHeader(body.chat), message: readChatMessage(body.message) };
+}
+
+/** `GET /admin/stores/<slug>/chat` */
+export function readChatOfStore(body: unknown): { chatId: string; waitingOn: ChatSide | null; lastMessageAt: number } {
+  const b = obj(body);
+  if (typeof b.chatId !== "string" || !CHAT_ID.test(b.chatId)) throw bad("store chat");
+  return { chatId: b.chatId, waitingOn: chatSide(b.waitingOn), lastMessageAt: num(b.lastMessageAt) };
+}
+
+/** The reply as SpokPay takes it: text only (the API refuses attachments), at most 4000 characters. */
+export function buildChatReply(text: unknown): { text: string } {
+  const t = String(text ?? "").trim();
+  if (!t) throw new SpokpayError(400, "SPOKPAY_THREAD_MESSAGE_EMPTY", "Write the message");
+  if (t.length > CHAT_LIMITS.message) throw new SpokpayError(400, "INVALID_INPUT", `The message has ${t.length} characters; SpokPay takes ${CHAT_LIMITS.message}`);
+  return { text: t };
+}
+
+/** SpokPay's wording of a refusal of a store chat call. */
+export function chatRefusal(e: SpokpayError): string {
+  if (e.status === 403 && /store-chats:write/.test(e.message)) return "The SpokPay key lacks store-chats:write. Add it in Connect Claude on spokpay.com/admin.";
+  if (e.status === 403 && /store-chats:read/.test(e.message)) return "The SpokPay key lacks store-chats:read. Add it in Connect Claude on spokpay.com/admin.";
+  if (e.code === "SPOKPAY_THREAD_NOT_FOUND") return "This store has no chat with SpokPay yet: it starts when the store writes (or from spokpay.com/admin/store-chats).";
+  if (e.code === "STORE_NOT_FOUND") return "SpokPay has no store with this address.";
+  return e.message;
+}
+
+/** A route this SpokPay doesn't have yet: Convex answers an unknown path 404 with no `{ error }` body, and a POST under
+ *  /store-chats/<chatId>/ other than /messages was refused by the reply route as a bad path (400). */
+export const isMissingRoute = (e: unknown): boolean => e instanceof SpokpayError && ((e.status === 404 && e.code === "HTTP_404") || (e.status === 400 && e.code === "INVALID_INPUT" && /path must be/i.test(e.message)));

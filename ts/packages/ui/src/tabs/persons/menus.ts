@@ -195,6 +195,7 @@ export function blockedNote(o: { noDiscord?: NoDiscord | null | undefined; hasAc
   const what = o.kind === "gmail" ? "email address" : o.kind === "whatsapp" ? "WhatsApp number" : o.kind === "instagram" ? "Instagram account" : "Discord account";
   const app = o.kind === "gmail" ? "Gmail" : o.kind === "whatsapp" ? "WhatsApp" : o.kind === "instagram" ? "Instagram" : o.kind === "tiktok" ? "TikTok" : "Discord";
   if (!o.hasAccount) return noChannelNote(o.noDiscord);
+  if (o.kind === "spokpay") return !o.hasPeer ? "Set their SpokPay store (Edit) to write in its SpokPay chat." : !o.connected ? `${o.error || "SpokPay's API isn't connected"}. You can still read this chat.` : null;
   if (!o.hasPeer) return o.kind === "tiktok" ? "Add their TikTok profile (tiktok.com/@name) to their socials (Edit) to message them here." : o.kind === "instagram" ? "Add their Instagram profile (instagram.com/name) to their socials (Edit) to message them here." : `Add their ${what} (Edit) to message them here.`;
   if (!o.connected && o.kind === "discord") return `${o.error || "Discord isn’t connected"}. You can still read this chat.`;
   if (!o.connected && o.kind === "instagram") return `${o.error || "Instagram isn’t connected"}. Settings › Connections › Instagram has its Import again.`;

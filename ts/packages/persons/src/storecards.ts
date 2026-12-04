@@ -238,6 +238,11 @@ export class PersonStores {
     return !isPlatformInvite(code) && look !== null && look?.id !== SPOKPAY_SERVER;
   }
 
+  /** Their SpokPay store slugs from what's known here (the CRM as last read): no call. Sites set by hand aren't slugs. */
+  slugsOf(p: Person, data: Pick<AppData, "stores">): string[] {
+    return storeSlugs(p, data, this.sp.links(), this.ties(p)).filter(isSlug);
+  }
+
   private spokpay(p: Person, data: Pick<AppData, "stores">): StoreCard[] {
     const crm = this.ties(p);
     return storeCards(storeSlugs(p, data, this.sp.links(), crm), crm, (s) => this.info[s]?.v ?? null, (url) => this.sites[siteHost(url)]?.v ?? null, (url) => this.looks[siteHost(url)]?.v ?? null);

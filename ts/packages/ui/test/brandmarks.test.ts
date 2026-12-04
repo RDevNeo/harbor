@@ -12,6 +12,8 @@ const SHA256: Record<string, string> = {
   gmail: "46333fca9d75b04ea5935c77a61dba9666aff8d2b26a2daecbcbf84c44da0e51",
   twitch: "fb470c10d602efbd8714448382e0c4e39d1d0f646cc702dabcf408e2cf86a80e",
   x: "a0a8e4521f2dc70e9a6fb8b860dedf3cd0e67bdf279c607ed45b341811025cab",
+  // not simple-icons': SpokPay's own mark (fagnersales/spokpay public/brand/spokpay-mark-1x1.svg) on the 24-unit grid
+  spokpay: "c14d2a3d6d0d729eda3c31282bbdf977843e5acdd911337e92db0b879f40a2f4",
 };
 
 const root = join(import.meta.dir, "../../../..");

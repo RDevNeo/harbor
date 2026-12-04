@@ -28,6 +28,7 @@ export const NOTE_KINDS: readonly (readonly [string, string])[] = [
   ["discord", "Discord needs you"],
   ["whatsapp", "WhatsApp: the link ended"],
   ["collector", "Collector: a run finished"],
+  ["storechat", "SpokPay chat: a store wrote"],
 ];
 
 export interface Note {
@@ -78,7 +79,7 @@ export interface NotePerson {
   /** Their section ("stores", "spokpay", …) and the chat's key (`<connection id>:<peer>`): the API's `section` and `account`. */
   section: string;
   account: string;
-  /** "discord", "gmail", "whatsapp", "instagram". */
+  /** "discord", "gmail", "whatsapp", "instagram", "tiktok", "spokpay" (a store's SpokPay chat). */
   channel: string;
   /** Their picture on the PC (`/v1/persons/img/person/<id>?v=…`), "" when there is none (a letter avatar then). */
   pic: string;
@@ -769,14 +770,16 @@ export class Notifier {
     this.notes.seenPerson(id);
   }
 
-  /** A person wrote (Persons got new messages from them): the phones' conversation notification, never this
-   *  desktop's (the Persons tab has its own unread marks). Keyed per message, so the 90 s merge never drops a line. */
+  /** A person wrote (Persons got new messages from them): the phones' conversation notification. This desktop's only
+   *  for a store writing in its SpokPay chat (kind "storechat" in the settings; the Persons tab has its own unread
+   *  marks for the rest). Keyed per message, so the 90 s merge never drops a line. */
   notePerson(p: NotePerson): void {
     const lines = p.lines.slice(-10).map((l) => ({ ...l, text: [...l.text].slice(0, 500).join("") }));
     const first = lines[0];
     const last = lines[lines.length - 1];
     if (first === undefined || last === undefined || p.id === "") return;
-    this.push(newNote({ kind: "person", key: `person:${p.id}:${first.id}`, title: p.name, body: last.text, person: { ...p, lines } }), false);
+    const desk = p.channel === "spokpay" && this.desktop !== undefined && prefsOn(this.desktop.prefs, "storechat");
+    this.push(newNote({ kind: "person", key: `person:${p.id}:${first.id}`, title: p.channel === "spokpay" ? `${p.name} · SpokPay chat` : p.name, body: last.text, person: { ...p, lines } }), desk);
   }
 
   /** A turn ended: the lead (needs you when it asks something, failed, or finished), or a sub-agent. Copies of another PC's chats are that PC's to notify. */

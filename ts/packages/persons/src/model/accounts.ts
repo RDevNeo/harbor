@@ -8,13 +8,15 @@ export { INSTAGRAM_USER, instagramFromSocials, normInstagram, normTiktok, TIKTOK
  * Discord, Gmail, WhatsApp — each its own account (a "connection", id from the shell). A person has
  * an identifier per kind (Discord id, email, WhatsApp number); their chat uses one connection.
  */
-export type ChannelKind = 'discord' | 'gmail' | 'whatsapp' | 'instagram' | 'tiktok'
+export type ChannelKind = 'discord' | 'gmail' | 'whatsapp' | 'instagram' | 'tiktok' | 'spokpay'
 export type SectionId = 'stores' | 'creators' | 'spokpay' | 'neobux' | 'personal'
 /** A connection's id (the shell's: "stores", "spokpay", "gmail" for the original three, else generated). */
 export type AccountId = string
 
-export const KINDS: ChannelKind[] = ['discord', 'gmail', 'whatsapp', 'instagram', 'tiktok']
-export const KIND_LABEL: Record<ChannelKind, string> = { discord: 'Discord', gmail: 'Gmail', whatsapp: 'WhatsApp', instagram: 'Instagram', tiktok: 'TikTok' }
+export const KINDS: ChannelKind[] = ['discord', 'gmail', 'whatsapp', 'instagram', 'tiktok', 'spokpay']
+export const KIND_LABEL: Record<ChannelKind, string> = { discord: 'Discord', gmail: 'Gmail', whatsapp: 'WhatsApp', instagram: 'Instagram', tiktok: 'TikTok', spokpay: 'SpokPay' }
+/** A SpokPay store's slug ("clara-bou-store"): who a store owner is in SpokPay's store chats. */
+export const STORE_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/
 export const SECTIONS: SectionId[] = ['stores', 'creators', 'spokpay', 'neobux', 'personal']
 export const SECTION_LABEL: Record<SectionId, string> = { stores: 'Stores', creators: 'Creators', spokpay: 'SpokPay', neobux: 'Neobux', personal: 'Personal' }
 export const isSection = (s: string): s is SectionId => (SECTIONS as string[]).includes(s)
@@ -64,6 +66,9 @@ export function peerOf(p: Person, kind: ChannelKind, section?: SectionId): strin
   // their @username (set, or the one of the Instagram profile among their socials); a user id alone (older contacts)
   if (kind === 'instagram') return normInstagram(p.instagramUsername) || instagramFromSocials(p.socials) || (p.instagram ?? '')
   if (kind === 'tiktok') return normTiktok(p.tiktok) || tiktokFromSocials(p.socials)
+  // their store's SpokPay chat: the first SpokPay store set in Edit person (an identity, below, wins: the one
+  // SpokPay's store chats list found their chat by)
+  if (kind === 'spokpay') return (p.spokpayStores ?? []).find((s) => STORE_SLUG.test(s)) ?? ''
   return p.discordId
 }
 
@@ -125,7 +130,7 @@ export function pickChat<T extends ConnMeta>(chats: ChatRef<T>[], account: strin
 /** Read-state key of a chat: the connection and who the person is on it. */
 export const seenKey = (connId: string, peer: string) => `${connId}:${peer}`
 export function validPeer(kind: ChannelKind, s: string): boolean {
-  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) || INSTAGRAM_USER.test(s) : kind === 'tiktok' ? TIKTOK_USER.test(s) : isDiscordId(s)
+  return kind === 'gmail' ? isEmail(s) : kind === 'whatsapp' ? !!normPhone(s) && normPhone(s) === s : kind === 'instagram' ? isInstagramId(s) || INSTAGRAM_USER.test(s) : kind === 'tiktok' ? TIKTOK_USER.test(s) : kind === 'spokpay' ? STORE_SLUG.test(s) : isDiscordId(s)
 }
 /** An Instagram user id (the app API's pk). */
 export const isInstagramId = (s: string) => /^\d{1,25}$/.test(s)

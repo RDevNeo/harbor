@@ -6,6 +6,19 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons › SpokPay: the store's SpokPay chat.** A SpokPay person's conversation now shows their store's chat
+  with SpokPay, the one SpokPay's admin Store chats page has (spokpay.com/admin/store-chats), and the composer's SEND
+  ON has "SpokPay chat" (the SpokPay mark), which answers it as SpokPay, as a reply on that page does; it's only in the
+  SpokPay section. What a store writes arrives within about 30 s: unread in the person's row, a desktop pop-up
+  "<name> · SpokPay chat" and the phone's notification (Settings › Notifications › "SpokPay chat: a store wrote"),
+  and reading it here marks it read on SpokPay for the key's owner. It uses the SpokPay API key Hub already has, which
+  needs SpokPay's store chats permissions (read and write; Connect Claude on spokpay.com/admin). A person's chat is
+  their first SpokPay store's (Edit person), else the store their links, notes or CRM name when SpokPay's Store chats
+  list has its chat. Text only, and only chats that exist (a store writes first, or SpokPay's admin page opens it).
+  The full list and the read mark need SpokPay's new `GET /admin/store-chats` and `POST /admin/store-chats/<id>/read`
+  (fagnersales/spokpay#1167); without them Hub reads the waiting list and each followed store's chat by slug.
+  `HUB_SPOKPAY_MOCK=1` tries it all against a mock of SpokPay's store chats, nothing sent to SpokPay. PC (Linux) and
+  phone (app code; no new APK).
 - **Persons: who's typing, on Discord too.** A person typing to you in a Discord DM (either account: Stores' or
   SpokPay's) now shows like WhatsApp's: "typing…" in their row and the chat header, and over the composer of their open
   chat a small line with three dots rising in turn, "Ana is typing…" (WhatsApp: "Ana is recording audio…" while they
