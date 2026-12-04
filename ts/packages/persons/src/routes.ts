@@ -1489,6 +1489,9 @@ export class PersonsRoutes {
         const slugs = Array.isArray(b.spokpayStores) ? storeList(b.spokpayStores) : null;
         if (slugs) n.spokpayStores = slugs;
         else delete n.spokpayStores;
+        // their store chat follows the stores: found again from these (Persons' engine), not an older store's
+        const chat = (i: { kind: string; section: string }) => i.kind === "spokpay" && i.section === "spokpay";
+        if (JSON.stringify(slugs) !== JSON.stringify(p.spokpayStores ?? null) && n.identities?.some(chat)) n.identities = n.identities.filter((i) => !chat(i));
         changed = true;
       }
       if (typeof b.bloxSurvivors === "string") {

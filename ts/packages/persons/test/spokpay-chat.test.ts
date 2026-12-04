@@ -9,8 +9,9 @@ import { createSpokpayStoreChats, STORE_CHAT_ID, movedChats, toMessage } from ".
 import type { ConnContext, Connection } from "../src/conn/types.ts";
 import { peerOf, validPeer } from "../src/model/accounts.ts";
 import { normalizeData } from "../src/model/data.ts";
-import { storeChatOwners, slugTitle, storesOfPeople, withStoreChat } from "../src/model/spokpay-chat.ts";
+import { storeChatGuesses, storeChatOwners, slugTitle, storesOfPeople, withStoreChat } from "../src/model/spokpay-chat.ts";
 import type { ConnEvent, Person } from "../src/model/types.ts";
+import { PersonsRoutes } from "../src/routes.ts";
 import { PersonsService, type Incoming } from "../src/service.ts";
 import * as core from "../src/spokpay-core.ts";
 import { createStoreChatMock, MOCK_KEY } from "../src/spokpay-chat-mock.ts";
@@ -268,6 +269,30 @@ describe("whose store chat it is (model/spokpay-chat.ts)", () => {
     ]);
     expect(slugTitle("shark-store")).toBe("Shark Store");
   });
+
+  it("gives someone with no store chat yet their first store's, a site set in Edit person as its store (SEND ON)", () => {
+    const people = [
+      // Edit person set their store by its site: the store cards found its slug
+      person({ id: "ufloop", spokpayStores: ["https://larpbux.com/"] }),
+      // a slug set by hand, or a chat found already: theirs as it is
+      person({ id: "has", spokpayStores: ["clara-bou-store"] }),
+      withStoreChat(person({ id: "found" }), "shark-store"),
+      // their first store is someone's chat already: the next one
+      person({ id: "second" }),
+      person({ id: "twin1" }),
+      person({ id: "twin2" }),
+      person({ id: "none" }),
+      person({ id: "out", listIds: ["creators"] }),
+    ];
+    const of: Record<string, string[]> = { ufloop: ["larpstore"], has: ["clara-bou-store"], found: ["x"], second: ["shark-store", "second-store"], twin1: ["shared"], twin2: ["shared"], out: ["out-store"] };
+    expect(storeChatGuesses({ people }, (p) => of[p.id] ?? [])).toEqual([
+      { personId: "ufloop", slug: "larpstore" },
+      { personId: "second", slug: "second-store" },
+    ]);
+    const ufloop = withStoreChat(people[0]!, "larpstore");
+    expect(peerOf(ufloop, "spokpay", "spokpay")).toBe("larpstore");
+    expect(storeChatGuesses({ people: [ufloop] }, () => ["larpstore"])).toEqual([]);
+  });
 });
 
 describe("store chats in Persons (service)", () => {
@@ -313,6 +338,32 @@ describe("store chats in Persons (service)", () => {
     expect(s.rowInfo(s.person("clara")!, "spokpay").unread).toBe(0);
     await tick(20);
     expect(mock.calls).toContain(`POST /admin/store-chats/${mock.chat(CLARA.slug)!.chatId}/read`);
+  });
+
+  it("is in SEND ON for someone whose store was set by its site once their chat is known; Edit person's stores reset it", async () => {
+    const dir = tmp();
+    const now = new Date().toISOString();
+    writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: now, readSince: now, stores: [], lists: [{ id: "spokpay", name: "SpokPay", accountId: "spokpay" }], people: [{ id: "uf", name: "ufloop", discordId: "", spokpayStores: ["https://larpbux.com/"], spokpayGroup: "clients", storeIds: [], listIds: ["spokpay"], createdAt: T0, updatedAt: T0 }] }));
+    writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [] }));
+    const { api } = client({ stores: [{ slug: "larpstore", name: "Larp Store" }] });
+    const s = new PersonsService({ dir, factories: { spokpay: (ctx) => createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5 }) } });
+    stops.push(() => s.stop());
+    await s.start();
+    const sendOn = (section: "spokpay" | null) => s.chatChoices(s.person("uf")!, section).choices.map((c) => [c.conn.id, c.peer, c.conn.label]);
+    // a site alone isn't a store's slug: no chat to offer
+    expect(sendOn(null)).toEqual([]);
+    // the engine's storeChatGuesses, with the store its card found
+    s.updatePerson("uf", (p) => withStoreChat(p, "larpstore"));
+    for (const section of [null, "spokpay"] as const) expect(sendOn(section)).toEqual([[STORE_CHAT_ID, "larpstore", "SpokPay chat"]]);
+    const r = new PersonsRoutes(s);
+    const patch = (body: unknown) => r.route({ method: "PATCH", path: ["v1", "persons", "person", "uf"], query: [["section", "spokpay"]], body });
+    // other fields, or the same stores: the chat stays
+    await patch({ notes: "x", spokpayStores: ["https://larpbux.com/"] });
+    expect(peerOf(s.person("uf")!, "spokpay", "spokpay")).toBe("larpstore");
+    // other stores: found again from those
+    await patch({ spokpayStores: ["clara-bou-store"] });
+    expect(s.person("uf")!.identities ?? []).toEqual([]);
+    expect(sendOn(null)).toEqual([[STORE_CHAT_ID, "clara-bou-store", "SpokPay chat"]]);
   });
 
   it("isn't one of Settings › Connections' sign-ins", async () => {

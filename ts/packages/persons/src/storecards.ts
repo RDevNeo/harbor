@@ -238,9 +238,15 @@ export class PersonStores {
     return !isPlatformInvite(code) && look !== null && look?.id !== SPOKPAY_SERVER;
   }
 
-  /** Their SpokPay store slugs from what's known here (the CRM as last read): no call. Sites set by hand aren't slugs. */
+  /** Their SpokPay store slugs from what's known here (the CRM as last read): no call. A site set by hand counts as
+   *  the store its card shows (once a `read` found it), as the panel's STORES does. */
   slugsOf(p: Person, data: Pick<AppData, "stores">): string[] {
-    return storeSlugs(p, data, this.sp.links(), this.ties(p)).filter(isSlug);
+    return [...new Set(this.spokpay(p, data).map((c) => c.slug).filter(isSlug))];
+  }
+
+  /** Whether one of their stores is a site whose store isn't known here yet (a `read` may find it). */
+  unknownSites(p: Person, data: Pick<AppData, "stores">): boolean {
+    return this.spokpay(p, data).some((c) => !c.slug);
   }
 
   private spokpay(p: Person, data: Pick<AppData, "stores">): StoreCard[] {

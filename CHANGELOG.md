@@ -57,6 +57,17 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   import) and phone (app code; no new APK; Add is on the PC). Rollback: an older Hub still reads the connection (its
   session file is the same), but its Add asks for a pasted session again.
 
+### Fixed
+- **Persons › SpokPay: the SpokPay chat in SEND ON for people whose store is set by its site.** Most SpokPay people's
+  store in Edit person is their store's own site (robuxparadise.com, not a SpokPay slug), and only a slug made a SpokPay
+  chat, so the composer's SEND ON (the PC's and the phone's sheet) had their Discord accounts and no "SpokPay chat".
+  Now a site counts as the store its card shows (STORES in the panel), and someone in SpokPay with no store chat yet
+  gets their first store's (Edit person's, else the remembered links, imported notes or the CRM; their stores are read
+  once a run for that, as the panel reads them), before SpokPay's store chats list it; a store two people share is
+  neither's. Changing the stores in Edit person finds it again. Sending on a store that has no chat yet says so (it
+  starts when the store writes). Still only where the SpokPay section's chats are (SpokPay, All people), not in Stores.
+  Every platform (the engine's change; the phone gets the list from it, no app change).
+
 ### Changed
 - **The tab row makes room for window controls drawn inside the window (Linux, Hyprland).** When Hyprland's hyprbars
   plugin draws macOS-style dots over the window's own top-left corner ("overlay" mode, no title strip), the tab switcher

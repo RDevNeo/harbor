@@ -137,7 +137,12 @@ describe("PersonStores", () => {
     const q = person({ spokpayStores: ["https://claraboustore.com/", "https://nothere.com/"] });
     const s = new PersonStores(f.sp, dir);
     expect(s.now(q, data).map((c) => c.name)).toEqual(["claraboustore.com", "nothere.com"]);
+    // no slug yet: the store chat's owner can't be told from a site alone
+    expect(s.slugsOf(q, data)).toEqual([]);
+    expect(s.unknownSites(q, data)).toBe(true);
     const cards = await s.read(q, data);
+    // once found, the site is its store (whose SpokPay chat is theirs); the other site is still unknown
+    expect(s.slugsOf(q, data)).toEqual(["claraboustore"]);
     expect(cards).toMatchObject([
       { slug: "claraboustore", name: "Clara Bou Store", url: "https://claraboustore.com/", sub: "claraboustore.com", iconUrl: "https://x/c.png" },
       { slug: "", name: "nothere.com", url: "https://nothere.com/", iconUrl: null },

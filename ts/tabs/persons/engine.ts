@@ -6,13 +6,15 @@
 // SpokPay's API; the rest of SpokPay stays the real one.
 import { dirname } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
-import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokpayStoreChats, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokpayStoreChats, storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { statSync } from "node:fs";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { fileSize } from "../../packages/media/src/imagesize.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
 import { colorOf } from "../../packages/persons/src/routes.ts";
 import { personLabel } from "../../packages/persons/src/model/data.ts";
+import { peerOf } from "../../packages/persons/src/model/accounts.ts";
+import type { AppData, Person } from "../../packages/persons/src/model/types.ts";
 import type { Call, Reply } from "../../packages/net/src/index.ts";
 import type { TabEngine } from "../api.ts";
 import { qrRows } from "../../packages/ui/src/qr.ts";
@@ -68,13 +70,28 @@ export const personsEngine: TabEngine = {
     const storeChatApi = mock ? createSpokpay({ dir, base: mock.base, memoryKey: mock.key, fetch: mock.fetch, log: (...a) => ctx.log(["mock store chats:", ...a].map(String).join(" ")) }) : spokpay;
     mockStop = mock?.startWriter(Number(ctx.env.HUB_SPOKPAY_MOCK_EVERY_MS) || 60_000) ?? null;
     if (mock) ctx.log("SpokPay's store chats come from the mock (HUB_SPOKPAY_MOCK=1)");
-    // A chat SpokPay's store chats list, of a store of someone in SpokPay whose chat there isn't known yet: theirs from now on.
-    const adopt = (slugs: string[]): void => {
+    // Whose store chat is whose (model/spokpay-chat.ts): a chat SpokPay's store chats list, of a store of someone in
+    // SpokPay whose chat there isn't known yet, is theirs from now on; someone with no store chat at all gets their first
+    // store's (a site set in Edit person is the store its card found), so SEND ON has it before SpokPay lists it. Their
+    // stores, while none or a site's isn't known, are read once a run as the panel's STORES reads them (CRM, sites).
+    const looked = new Set<string>();
+    const settle = (slugs: string[]): void => {
+      const give = (find: (d: AppData, slugsOf: (p: Person) => string[]) => { personId: string; slug: string }[]): void => {
+        const d = service?.data;
+        if (!d) return;
+        for (const o of find(d, (p) => storeCards.slugsOf(p, d))) {
+          service?.updatePerson(o.personId, (p) => withStoreChat(p, o.slug));
+          ctx.log(`spokpay: a store chat is ${o.personId}'s`);
+        }
+      };
+      if (slugs.length) give((d, slugsOf) => storeChatOwners(d, slugs, slugsOf));
+      give(storeChatGuesses);
       const d = service?.data;
-      if (!d || !slugs.length) return;
-      for (const o of storeChatOwners(d, slugs, (p) => storeCards.slugsOf(p, d))) {
-        service?.updatePerson(o.personId, (p) => withStoreChat(p, o.slug));
-        ctx.log(`spokpay: a store chat is ${o.personId}'s`);
+      if (!d || offline) return;
+      for (const p of d.people) {
+        if (!p.listIds.includes("spokpay") || looked.has(p.id) || peerOf(p, "spokpay", "spokpay") || (storeCards.slugsOf(p, d).length && !storeCards.unknownSites(p, d))) continue;
+        looked.add(p.id);
+        void storeCards.read(p, d).then(() => settle([]), () => {});
       }
     };
     service = new PersonsService({
@@ -83,7 +100,7 @@ export const personsEngine: TabEngine = {
         const r = await social.fetchSocial(url);
         return r === null ? null : r.error && !r.photo ? undefined : r.photo;
       },
-      factories: { ...FACTORIES, spokpay: (c) => createSpokpayStoreChats(c, { api: storeChatApi, onChats: (rows) => adopt(rows.flatMap((r) => (r.storeSlug ? [r.storeSlug] : []))) }) },
+      factories: { ...FACTORIES, spokpay: (c) => createSpokpayStoreChats(c, { api: storeChatApi, onChats: (rows) => settle(rows.flatMap((r) => (r.storeSlug ? [r.storeSlug] : []))) }) },
       offline,
       ...(mock ? { liveOffline: ["spokpay" as const] } : {}),
       // the screenshot rig's composer (HUB_PERSONS_SHOT_CONNECTED=1): offline connections drawn as connected
@@ -161,6 +178,7 @@ export const personsEngine: TabEngine = {
       ctx.notePerson?.({ id: m.person.id, name: personLabel(m.person), section: m.section, account: m.account, channel: m.channel, pic: rt.pictureRef(m.person) ?? "", color: colorOf(m.person.id), lines: m.lines });
     });
     await service.start();
+    settle([]);
   },
   async route(call: Call): Promise<Reply | null> {
     if (call.path[0] !== "v1" || call.path[1] !== "persons") return null;

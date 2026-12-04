@@ -12,7 +12,7 @@ export { createSocials, formatAge, formatCount, type Socials, type SocialResult 
 export { createSpokpay } from "./spokpay.ts";
 export { createStoreChatMock, type StoreChatMock } from "./spokpay-chat-mock.ts";
 export { createSpokpayStoreChats, STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
-export { storeChatOwners, storesOfPeople, withStoreChat } from "./model/spokpay-chat.ts";
+export { storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat } from "./model/spokpay-chat.ts";
 export { SiteRequests } from "./siterequests.ts";
 export { PersonStores } from "./storecards.ts";
 export { siteWeb } from "./storesiteweb.ts";
