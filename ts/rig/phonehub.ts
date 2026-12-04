@@ -71,8 +71,13 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       person("p7", "Gabi Torres", { discordId: "100000000000000007", listIds: ["spokpay"], spokpayGroup: "clients", spokpayStores: ["gabi-store"], notes: "C-7 · gabi-store, gabi-fruits, gabi-pets, gabi-games, gabi-gifts · active" }),
       person("p8", "Hugo Martins", { email: "hugo@example.com", listIds: ["spokpay"], spokpayGroup: "leads" }),
       person("p9", "Iara Nunes", { email: "iara@example.com", listIds: ["spokpay"] }),
+      // a Client whose store is set by its own site (Edit person), also in a store: SEND ON has their Discord chats and
+      // their store's SpokPay chat (the site's store is known: spokpay-stores.json below) (`--screen persons:ulisses`)
+      person("p12", "Ulisses Freitas", { discordId: "100000000000000012", storeIds: ["s3"], listIds: ["spokpay"], spokpayGroup: "clients", spokpayStores: ["https://larpbux.example/"] }),
     ],
   }));
+  // the store cards' kept answers: Ulisses's site is SpokPay's store larp-store
+  writeFileSync(join(dir, "persons", "spokpay-stores.json"), JSON.stringify({ sites: { "larpbux.example": { at: Date.now(), v: "larp-store" } } }));
   // Ana's Discord chat (from the Stores connection's cache, offline): replies to a message further up (a tap on the
   // quote scrolls there and flashes it) and to one that isn't in the chat ("Original message not available").
   writeFileSync(join(dir, "persons", "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "stores", kind: "discord", section: "stores" }] }));
@@ -95,7 +100,7 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       acc("acc_rig_t1", "tiktok", "7000000000000000001", "mara.studio"),
     ],
     runtimes: [rt("stores", "acc_rig_d1", "discord"), rt("rig-discord-rui", "acc_rig_d2", "discord"), rt("rig-discord-shop", "acc_rig_d3", "discord"), rt("rig-gmail-1", "acc_rig_g1", "gmail"), rt("rig-gmail-2", "acc_rig_g2", "gmail"), rt("rig-whatsapp-1", "acc_rig_w1", "whatsapp"), rt("rig-instagram-1", "acc_rig_i1", "instagram"), rt("rig-tiktok-1", "acc_rig_t1", "tiktok")],
-    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_i1", runtime: "rig-instagram-1", default: true }],
+    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_i1", runtime: "rig-instagram-1", default: true }, { rev: 1, place: { type: "persons", id: "spokpay" }, account: "acc_rig_d3", runtime: "rig-discord-shop", default: true }],
     ai: [],
   }));
   // Lia's TikTok chat, as the TikTok connection keeps it (made up; ids carry their time as TikTok's do)
