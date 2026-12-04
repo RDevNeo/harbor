@@ -221,6 +221,7 @@ export global PersonsBus {
     in property <string> c-presence;
     in property <string> c-status;
     in property <string> c-tone;
+    in property <string> c-typing; // "Ana is typing…" / "Ana is recording audio…" over the composer; "" none
     in property <string> c-channel;
     in property <string> c-account;
     in property <bool> c-accounts; // more than one: the account chip opens a menu
@@ -2598,6 +2599,55 @@ component MentionList inherits PopoverFrame {
     }
 }
 
+// Who is typing in the open chat, over the composer at the messages' left edge: three dots that rise in turn (as
+// Discord's and WhatsApp's) and "Ana is typing…" / "Ana is recording audio…". Built only while someone types, so its
+// timer runs only then.
+component TypingLine inherits Rectangle {
+    in property <string> text;
+    property <float> phase;
+    height: 26px;
+    width: tl.preferred-width + 20px;
+    border-radius: 13px;
+    background: Theme.bg100;
+    border-width: 1px;
+    border-color: Theme.border;
+    Timer {
+        interval: 60ms;
+        running: true;
+        triggered => {
+            root.phase = Math.mod(root.phase + 0.05, 1.0);
+        }
+    }
+    tl := HorizontalLayout {
+        x: 10px;
+        width: self.preferred-width;
+        spacing: 7px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 3px;
+            for i in 3: Rectangle {
+                property <float> p: Math.mod(root.phase - i * 0.18 + 1.0, 1.0);
+                // up and back in the first half of its turn, still in the second
+                property <float> lift: p < 0.5 ? (1 - Math.abs(p * 4 - 1)) : 0;
+                width: 5px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2 - 3px * parent.lift;
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.subtle.with-alpha(0.55 + 0.45 * parent.lift);
+                }
+            }
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.text;
+            font-size: Ds.t-xs;
+            color: Theme.subtle;
+        }
+    }
+}
+
 component ChatPane inherits Rectangle {
     property <bool> at-bottom: true;
     // WhatsApp's flow: new messages fade in once the chat has settled (`live`), the view glides to the end (Timer
@@ -3057,6 +3107,11 @@ component ChatPane inherits Rectangle {
             changed height => {
                 root.composer-h = self.height;
             }
+        }
+        if PersonsBus.c-typing != "" && PersonsBus.mention-rows.length == 0: TypingLine {
+            x: 24px;
+            y: composer.y - self.height - 2px;
+            text: PersonsBus.c-typing;
         }
         if PersonsBus.mention-rows.length > 0: MentionList {
             x: 24px;

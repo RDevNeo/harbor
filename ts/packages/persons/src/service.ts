@@ -18,6 +18,7 @@ import { groupOf, setGroup, tidyGroups } from "./model/spokpay-group.ts";
 import { DEFAULT_LISTS, SEEN_KEY } from "./model/data.ts";
 import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, matchDiscordUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
 import { mergePresence, PRESENCE_RANK, rowStatus, type RowStatus } from "./model/presence.ts";
+import { applyTyping, expireTyping, typingAfterMessages, type TypingState } from "./model/typing.ts";
 import { badgeChats, chatUnread, composerChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
 import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, Message, OutgoingFile, Person, PresenceStatus, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
@@ -42,7 +43,7 @@ export interface Outgoing {
   at: string;
 }
 
-export type Typing = Record<string, { kind: "typing" | "recording"; until: number }>;
+export type Typing = TypingState;
 
 export interface Slice {
   state: ConnState;
@@ -795,15 +796,22 @@ export class PersonsService {
     } else if (ev.type === "messages") {
       const before = this.slices.get(id)?.convos[ev.peerId];
       this.patch(id, (s) => {
-        const t = ev.messages.some((x) => !x.fromMe) && s.typing[ev.peerId] ? without(s.typing, ev.peerId) : s.typing;
+        const t = typingAfterMessages(s.typing, ev.peerId, ev.messages);
         return { ...s, typing: t, convos: { ...s.convos, [ev.peerId]: mergeMessages(s.convos[ev.peerId], ev.messages) } };
       });
       this.arrived(id, ev.peerId, ev.messages);
       this.wake();
       if (this.ready.has(id) && this.incoming.size > 0) this.announce(id, ev.peerId, before, ev.messages);
     } else if (ev.type === "typing") {
-      this.patch(id, (s) => ({ ...s, typing: ev.until > Date.now() ? { ...s.typing, [ev.peerId]: { kind: ev.kind, until: ev.until } } : without(s.typing, ev.peerId) }));
-      if (ev.until > Date.now()) setTimeout(() => this.patch(id, (s) => (s.typing[ev.peerId]?.until === ev.until ? { ...s, typing: without(s.typing, ev.peerId) } : s)), ev.until - Date.now() + 50);
+      this.patch(id, (s) => {
+        const typing = applyTyping(s.typing, ev.peerId, ev.kind, ev.until);
+        return typing === s.typing ? s : { ...s, typing };
+      });
+      if (ev.until > Date.now())
+        setTimeout(() => this.patch(id, (s) => {
+          const typing = expireTyping(s.typing, ev.peerId, ev.until);
+          return typing === s.typing ? s : { ...s, typing };
+        }), ev.until - Date.now() + 50);
     } else if (ev.type === "delete") {
       this.dropMessage(id, ev.peerId, ev.messageId);
     } else if (ev.type === "presence") {

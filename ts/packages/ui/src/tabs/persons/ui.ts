@@ -26,6 +26,7 @@ import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jum
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, discordUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
 import { splitCards } from "../../../../persons/src/storecards.ts";
+import { typingLine } from "../../../../persons/src/model/typing.ts";
 import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
@@ -775,6 +776,7 @@ class PersonsTab {
     const c = this.chat;
     if (!c) {
       b.c_loading = true;
+      b.c_typing = "";
       syncKeyed(this.msgModel, this.msgKeys, [], []);
       this.gifs.keep(new Set());
       return;
@@ -789,6 +791,7 @@ class PersonsTab {
     b.c_presence = pp.presence ?? "";
     b.c_status = c.typing ? (c.typing === "recording" ? "recording audio…" : "typing…") : pp.status?.text ?? "";
     b.c_tone = c.typing ? "green" : pp.status?.tone ?? "";
+    b.c_typing = c.typing === "typing" || c.typing === "recording" ? typingLine(pp.name, c.typing) : "";
     b.c_channel = c.account?.kind ?? "";
     // the chat the composer sends on; with two of a kind (a linked person's other number) it says which
     b.c_account = c.account ? (c.account.to && c.account.to.includes(" · ") && c.account.to !== c.account.label ? `${c.account.label} → ${c.account.to.split(" · ").slice(1).join(" · ")}` : c.account.label) : "No channel";

@@ -492,3 +492,29 @@ export function attachmentFileName(url: string, name?: string | null): string {
 
 /** A connection's cache of conversations (the original two keep Person Hub's names). */
 export const discordCacheFile = (id: string): string => (id === "stores" ? "discord-cache.json" : `discord-cache-${id}.json`);
+
+// ---------- typing (Discord Host's discord_waitForTyping) ----------
+
+export interface TypingSeen {
+  /** The one typing: in a one-to-one DM, the person the chat is with. */
+  peer: string;
+  /** Typing until then; 0: they stopped. */
+  until: number;
+}
+
+/**
+ * The typing in one answer of `discord_waitForTyping` ({ events: [{ channelId, guildId, userId, typing }] }), last word
+ * per person: a start lasts `ms` from `now`, a stop ends it. A server's channel, the account's own typing and anything
+ * that isn't a user id are left out.
+ */
+export function typingSeen(result: unknown, me: string | null | undefined, now: number, ms: number): TypingSeen[] {
+  const events = result && typeof result === "object" ? (result as { events?: unknown }).events : undefined;
+  const last = new Map<string, number>();
+  for (const e of Array.isArray(events) ? events : []) {
+    if (!e || typeof e !== "object") continue;
+    const ev = e as { userId?: unknown; channelId?: unknown; guildId?: unknown; typing?: unknown };
+    if (!isSnowflake(ev.userId) || !isSnowflake(ev.channelId) || ev.guildId || ev.userId === me) continue;
+    last.set(ev.userId, ev.typing === false ? 0 : now + ms);
+  }
+  return [...last].map(([peer, until]) => ({ peer, until }));
+}

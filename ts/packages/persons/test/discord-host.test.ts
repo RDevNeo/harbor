@@ -24,6 +24,7 @@ class World {
   unread = new Map<string, string>();
   listed = [CP, CQ];
   waits: ((m: unknown) => void)[] = [];
+  typers: ((m: unknown) => void)[] = [];
   onSend: ((m: Msg, cid: string) => unknown) | null = null;
   constructor(readonly host: FakeHost, readonly me: typeof ANA) {
     host.answer = (name, a) => this.answer(name, a);
@@ -33,6 +34,10 @@ class World {
     this.chats.get(cid)!.messages.push(m);
     for (const w of this.waits.splice(0)) w({ matches: [{ id: m.id, channelId: cid, guildId: null, author }] });
     return m;
+  }
+  /** Someone starts (or stops) typing in a chat: what a typing wait answers with. */
+  type(cid: string, who: { id: string }, typing = true): void {
+    for (const w of this.typers.splice(0)) w({ timedOut: false, events: [{ channelId: cid, guildId: null, userId: who.id, typing, at: Date.now() }] });
   }
   private answer(name: string, a: Record<string, unknown>): unknown {
     const chat = this.chats.get(String(a.channelId));
@@ -60,6 +65,8 @@ class World {
       }
       case "discord_waitForMessage":
         return new Promise((r) => this.waits.push(r));
+      case "discord_waitForTyping":
+        return new Promise((r) => this.typers.push(r));
       case "discord_member":
         return { id: a.userId, username: "pat.test", globalName: "Pat", avatarUrl: `https://cdn.discordapp.com/avatars/${String(a.userId)}/abc123.png?size=256` };
       case "discord_find_user":
@@ -185,6 +192,34 @@ test("one listener and one poll per account, however many sections use it", asyn
   await until(() => texts(r, ANA, P).includes("hi"), "the cache");
 });
 
+test("someone typing in a DM shows in their row and chat until their message comes; the account's own and strangers' don't", async () => {
+  const r = await rig();
+  await r.s.addUse("creators", r.id(BOB));
+  const id = r.s.metas.find((m) => m.kind === "discord")!.id;
+  const typing = (): string | undefined => r.s.view(id)?.typing[P.id]?.kind;
+  await until(() => r.bob.typers.length > 0 && r.bob.count("discord_history") > 0, "the typing wait");
+  expect(r.bob.host.calls.find((c) => c.name === "discord_waitForTyping")!.args).toEqual({ dmsOnly: true, timeoutMs: 120_000 });
+  r.bob.type(CQ, Q);
+  await until(() => r.bob.typers.length > 0, "waiting again");
+  r.bob.type(CP, BOB);
+  await until(() => r.bob.typers.length > 0, "waiting again");
+  expect(Object.keys(r.s.view(id)!.typing)).toEqual([]);
+  r.bob.type(CP, P);
+  await until(() => typing() === "typing", "typing shown");
+  expect((await r.call("GET", "chat/p_pat?section=creators")).body.typing).toBe("typing");
+  expect(r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "creators").typing).toBe("typing");
+  // a stop ends it; a start again, then their message ends it too
+  await until(() => r.bob.typers.length > 0, "waiting again");
+  r.bob.type(CP, P, false);
+  await until(() => typing() === undefined, "stopped");
+  await until(() => r.bob.typers.length > 0, "waiting again");
+  r.bob.type(CP, P);
+  await until(() => typing() === "typing", "typing again");
+  r.bob.add(CP, P, "done typing");
+  await until(() => texts(r, BOB, P).includes("done typing"), "the message");
+  expect(typing()).toBeUndefined();
+});
+
 test("a change made in the registry by another part of Hub is followed, and an account taken off the list stops", async () => {
   const r = await rig();
   r.s.registry.addUse({ type: "persons", id: "creators" }, r.id(ANA));
@@ -216,7 +251,7 @@ test("a new message is heard and read; people who aren't in Persons aren't; noth
   await r.call("GET", `chat/p_pat?section=creators`);
   r.s.markSeen("p_pat", r.s.metas.find((m) => m.kind === "discord")!.id);
   await Bun.sleep(300);
-  expect(r.bob.host.calls.map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage"].includes(x))).toEqual([]);
+  expect(r.bob.host.calls.map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage", "discord_waitForTyping"].includes(x))).toEqual([]);
   // history on open reads nothing that's already here
   const before = r.bob.count("discord_history");
   await r.s.loadHistory(r.s.metas.find((m) => m.kind === "discord")!.id, P.id);
@@ -350,7 +385,7 @@ test("a username being saved: Discord Host's local find_user once when not known
   expect(friend.body.open).toBe(`/users/${P.id}`);
   // saved again: the miss isn't asked again
   await r.call("PATCH", `person/${(unknown.body.person as Person).id}`, { discordUsername: "@Nobody.test" });
-  expect(r.ana.host.calls.slice(before).map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage"].includes(x))).toEqual(["discord_find_user"]);
+  expect(r.ana.host.calls.slice(before).map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage", "discord_waitForTyping"].includes(x))).toEqual(["discord_find_user"]);
   expect(r.ana.host.calls.slice(before).find((c) => c.name === "discord_find_user")?.args).toMatchObject({ query: "nobody.test" });
 });
 

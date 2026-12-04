@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { hostFailure, Paced, type HostClient, type HostState, type HostStatus } from "@harbor/connections";
 import { matchDiscordUser } from "../model/data.ts";
 import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, OutgoingFile, SendResult } from "../model/types.ts";
+import { DISCORD_TYPING_MS } from "../model/typing.ts";
 import * as core from "./discord-core.ts";
 import * as inbox from "./discord-inbox.ts";
 import type { Connection, ConnContext } from "./types.ts";
@@ -356,6 +357,31 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
     }
   }
 
+  // Who's typing to the account in a DM: Discord's own TYPING_START / TYPING_STOP, which the MacBook's page already gets
+  // (discord_waitForTyping, a wait beside the listener's; nothing is read, opened or marked). A Discord Host without
+  // that tool yet is asked again every 10 minutes, quietly.
+  async function listenTyping(): Promise<void> {
+    while (!stopped) {
+      if (!held || !ready() || !trackedOnce) {
+        await pause(retryMs);
+        continue;
+      }
+      try {
+        const asked = Date.now();
+        const r = (await hc().read("discord_waitForTyping", { dmsOnly: true, timeoutMs: inbox.LISTEN_MS }, { ms: inbox.LISTEN_MS + 90_000, signal: stopping.signal })).result;
+        const seen = core.typingSeen(r, me?.id, Date.now(), DISCORD_TYPING_MS);
+        for (const t of seen) if (tracked.has(t.peer)) ctx.emit({ type: "typing", peerId: t.peer, kind: "typing", until: t.until });
+        // (an answer at once with nothing in it isn't asked again at once)
+        if (!seen.length && Date.now() - asked < 1000) await pause(retryMs);
+      } catch (e) {
+        if (stopped) return;
+        const missing = /no such tool|doesn't use that tool/i.test(errMsg(e));
+        if (!missing) log("typing wait failed:", errMsg(e));
+        await pause(missing ? 10 * 60_000 : retryMs);
+      }
+    }
+  }
+
   // ---------- writing ----------
   /** The DM to write in, open in Discord; else opened (the user's own account only), never just to look. */
   async function channelFor(peer: string): Promise<string> {
@@ -419,6 +445,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
       if (!client) return;
       void tick();
       void listen();
+      void listenTyping();
     },
 
     /** Looks at the MacBook again now. Signing in is done in Discord itself, there. */

@@ -10,6 +10,7 @@ import { copyFile, link, mkdir, rename, rm, stat, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import type { ChannelUser, ConnState, ConnStatus, Conversation, Message, MessageStatus, OutgoingFile, PresenceStatus, SendResult } from "../model/types.ts";
 import type { ConnContext, Connection } from "./types.ts";
+import { WHATSAPP_TYPING_MS } from "../model/typing.ts";
 import * as wa from "./whatsapp-core.ts";
 import { childEngine, type WaEngine, type WaEngineFactory } from "./whatsapp-engine.ts";
 import { AgentWaStore } from "./whatsapp-history.ts";
@@ -356,7 +357,7 @@ export function createWhatsapp(ctx: ConnContext, opts: WhatsappOptions = {}): Co
         const p = wa.parsePresence(data);
         if (!p) break;
         const kind = p.activity;
-        ctx.emit({ type: "typing", peerId: digits, kind: kind ?? "typing", until: kind ? Date.now() + 10_000 : 0 });
+        ctx.emit({ type: "typing", peerId: digits, kind: kind ?? "typing", until: kind ? Date.now() + WHATSAPP_TYPING_MS : 0 });
         const st: PresenceStatus = p.online ? "online" : "offline";
         const seenChanged = p.lastSeen !== undefined && lastSeen.get(digits) !== p.lastSeen;
         if (seenChanged && p.lastSeen !== undefined) {

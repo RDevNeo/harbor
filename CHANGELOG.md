@@ -6,6 +6,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: who's typing, on Discord too.** A person typing to you in a Discord DM (either account: Stores' or
+  SpokPay's) now shows like WhatsApp's: "typing…" in their row and the chat header, and over the composer of their open
+  chat a small line with three dots rising in turn, "Ana is typing…" (WhatsApp: "Ana is recording audio…" while they
+  record). It ends with their message, when they stop, or after 10 s (Discord, as Discord's own) or 25 s (WhatsApp)
+  without being said again. Discord's comes from Discord Host's new `discord_waitForTyping` (Discord's own typing
+  events, which its page gets anyway: nothing is asked of Discord); a Discord Host without it is asked again every 10
+  minutes. WhatsApp's needs nothing new: its presence is still asked only for the open chat and the 12 people written
+  with most recently, while a WhatsApp chat is open here. The phone already showed typing and shows Discord's now too.
 - **TikTok DMs in Persons, and TikTok in Settings › Connections.** Connections has a TikTok section like Discord's
   (title, + Add, one card per account with the TikTok mark and @username, an amber status line when it isn't signed in,
   Import again, Remove in red; the same on the phone, whose Add and Import again run on the PC). Add imports the
