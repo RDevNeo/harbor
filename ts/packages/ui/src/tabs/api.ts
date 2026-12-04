@@ -18,6 +18,8 @@ export interface TabCtx {
    *  `pictures`: those known to be pictures whatever their file's name; the others go by extension, then content, and
    *  a `path` that is neither a picture nor a video opens in the system's app. */
   openImage?(path: string, group?: string[], pictures?: string[]): void;
+  /** The main chat's Download for a file a reply attached (its kept copy's path): saved into Downloads. */
+  downloadFile?(path: string): void;
   /** Whether the tab is the one on screen. */
   shown(): boolean;
   /** Whether the window has the OS focus (shown, not minimized and, where the compositor says, focused). */

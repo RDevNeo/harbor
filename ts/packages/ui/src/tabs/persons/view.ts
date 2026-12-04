@@ -382,7 +382,9 @@ export interface OutJson { key: string; text: string; status: string; error: str
 /** An answer's pieces (the engine's persons aiparts.ts): markdown, and the messages it drafted for the person (```reply). */
 /** One picture or video of an AI answer (persons aiparts.ts AiMediaJson): `path` is the file on this PC. */
 export interface AiMediaJson { name: string; caption: string; kind: "image" | "video"; url: string; poster?: string; path: string; w?: number; h?: number }
-export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string } | { type: "media"; text: string; media: AiMediaJson[] };
+/** A file an AI answer attached (persons aiparts.ts AiFileJson): `path` is its kept copy on this PC. */
+export interface AiFileJson { name: string; path: string; size?: number; url: string }
+export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string } | { type: "media"; text: string; media: AiMediaJson[] } | { type: "file"; text: string; files: AiFileJson[] };
 export interface AiJson { id: string; role: "user" | "assistant"; text: string; at: string; streaming?: boolean; queued?: boolean; parts?: AiPartJson[]; forwarded?: { from: string; text: string } }
 export type ProposalStateJson = { kind: "waiting" } | { kind: "opening"; startedAt: number } | { kind: "opened"; at: number; ref: string } | { kind: "failed"; at: number; reason: string; fix: string } | { kind: "discarded"; at: number };
 /** A SpokPay site request proposed from a message (the engine's routes.ts proposalJson). */

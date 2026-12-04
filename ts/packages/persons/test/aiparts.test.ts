@@ -76,4 +76,20 @@ describe("aiParts", () => {
     // without the port (an engine that has none), the answer is markdown as before
     expect(aiPartsJson("![x](/up/a.png)").map((p) => p.type)).toEqual(["text"]);
   });
+
+  it("shows the files it attached as the main chat's cards with Download, each after the paragraph that links it", () => {
+    const port: AiMediaPort = { linked: (md) => media.linkedMedia(md), parts: (md) => media.parts(md), strip: (md) => media.stripRefs(md), find: (md) => media.find(md, null) };
+    const pdf = "/d/hub/uploads/1277/files/0123456789abcdef0123/proposta.pdf";
+    const zip = "/d/hub/uploads/1277/files/abcdefabcdefabcdef01/kit.zip";
+    const text = [`Here is the proposal: [proposta.pdf](${pdf} "65536 bytes")`, "", "Then the rest.", "", `[kit.zip](${zip} "2048 bytes")`, "", "[not kept](/tmp/x.pdf)"].join("\n");
+    const parts = aiPartsJson(text, port);
+    expect(parts.map((p) => p.type)).toEqual(["text", "file", "text", "file", "text"]);
+    const first = parts[1];
+    if (first?.type !== "file") throw new Error("no file");
+    expect(first.files).toEqual([{ name: "proposta.pdf", kind: "PDF", meta: expect.any(String), glyph: expect.any(String), url: `/v1/file?path=${encodeURIComponent(pdf)}&chat=1277`, size: 65536, path: pdf }]);
+    // a paragraph of nothing but the link goes (the card stands for it); one with words keeps them, its link too
+    expect(parts[0]).toMatchObject({ text: `Here is the proposal: [proposta.pdf](${pdf} "65536 bytes")` });
+    expect(parts[2]).toMatchObject({ text: "Then the rest." });
+    expect(parts[4]).toMatchObject({ text: "[not kept](/tmp/x.pdf)" });
+  });
 });

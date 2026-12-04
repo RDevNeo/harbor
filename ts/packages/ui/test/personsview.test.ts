@@ -307,6 +307,22 @@ describe("the Person AI's answer", () => {
     expect(aiPreview(ps)).toBe("Here it is:");
   });
 
+  test("the files it attached are the main chat's cards with Download, numbered for the answer", async () => {
+    const { aiFiles, aiSlintParts } = await import("../src/tabs/persons/aiparts.ts");
+    const pdf = { name: "proposta.pdf", path: "/up/1277/files/0123456789abcdef0123/proposta.pdf", size: 65536, url: "/v1/file?path=x" };
+    const zip = { name: "kit.zip", path: "/up/1277/files/abcdefabcdefabcdef01/kit.zip", url: "/v1/file?path=y" };
+    const ps = [
+      { type: "text" as const, text: "The proposal:" },
+      { type: "file" as const, text: "[proposta.pdf](x)", files: [pdf] },
+      { type: "file" as const, text: "[kit.zip](y)", files: [zip] },
+    ];
+    const parts = aiSlintParts(ps);
+    expect(parts.map((p) => (p.has_file ? `file:${p.pic.at}:${p.file.name}:${p.file.download}` : p.block.kind))).toEqual(["p", "file:0:proposta.pdf:true", "file:1:kit.zip:true"]);
+    expect(parts[1]?.file.path).toBe(pdf.path);
+    expect(aiFiles(ps).map((f) => f.name)).toEqual(["proposta.pdf", "kit.zip"]);
+    expect(aiPreview(ps)).toBe("The proposal:");
+  });
+
   test("chat rows carry the parts; an answer without them is all markdown; a question is to the AI", () => {
     const c: ChatJson = { person: { id: "p", name: "Ana", initials: "AN", color: "#000", avatar: null, avatarPath: null, presence: null, status: null }, account: null, accounts: [], peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: [
       { id: "q", role: "user", text: "Has it been resolved?", at: "2026-11-25T10:33:00" },

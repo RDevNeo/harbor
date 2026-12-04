@@ -33,8 +33,9 @@ export struct PRow {
 }
 
 // One piece of the Person AI's answer: a markdown block (markdown.slint, as Projects' chat draws it), a message it
-// drafted for the person (a ```reply block: `draft`, its text in `text`) or one of its pictures or videos (`has-pic`:
-// its tile, `pic.at` its place among the answer's, and its caption under it).
+// drafted for the person (a ```reply block: `draft`, its text in `text`), one of its pictures or videos (`has-pic`:
+// its tile, `pic.at` its place among the answer's, and its caption under it) or a file it attached (`has-file`: the
+// main chat's card with Download).
 export struct PPart {
     draft: bool,
     text: string,
@@ -43,6 +44,8 @@ export struct PPart {
     has-pic: bool,
     pic: PicData,
     caption: string,
+    has-file: bool,
+    file: FileCardData,
 }
 
 // A word of a mention in a message's text (UTF-8 offsets; `next`: the mention's next word), `me`: the account itself.
@@ -451,6 +454,9 @@ export global PersonsBus {
     callback open-image(string, int);
     // A picture or video of an AI answer (the answer's id, its index): Hub's lightbox, browsing that answer's.
     callback ai-image(string, int);
+    // A file an AI answer attached: open it (its card's key), or Download it (its kept copy's path), as the main chat's.
+    callback ai-file(string);
+    callback ai-download(string);
     callback cancel-reply();
     callback attach();
     callback open-card(string, int); // a card's large picture: the lightbox, or a video's page
@@ -1910,7 +1916,20 @@ component Bubble {
                                 wrap: word-wrap;
                             }
                         }
-                        if !p.draft && !p.has-pic: MdBlockView {
+                        if p.has-file: HorizontalLayout {
+                            alignment: start;
+                            FileCard {
+                                width: min(root.max-w - 2 * root.pad-x, 440px);
+                                f: p.file;
+                                open => {
+                                    PersonsBus.ai-file(p.file.key);
+                                }
+                                download => {
+                                    PersonsBus.ai-download(p.file.path);
+                                }
+                            }
+                        }
+                        if !p.draft && !p.has-pic && !p.has-file: MdBlockView {
                             block: p.block;
                             size: Ds.t-body;
                             select: false;

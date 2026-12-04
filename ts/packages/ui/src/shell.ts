@@ -5934,6 +5934,7 @@ export class Shell {
       toast: (t) => this.toast(t),
       openExternal: (url) => this.openExternal(url),
       openImage: (path, group, pictures) => void this.openImageIn(path, group, pictures),
+      downloadFile: (path) => void this.downloadFile(path),
       shown: () => tabs.current === id,
       focused: () => this.windowFocused(),
       onChanged: (f) => void this.tabChanged.add(f),

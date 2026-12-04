@@ -1,7 +1,7 @@
 // The Person AI's answer split into its markdown and the messages it drafted for the person, fenced as ```reply
 // (ai.ts tells it to). Person Hub's personAi.ts `aiParts`, the same rule: an unclosed fence (a streaming answer)
 // is a draft up to the end; other fences (```js…) stay markdown.
-import { blocks, imageUrl, mediaUrl, type Block } from "@harbor/net";
+import { attachJson, attachments, blocks, imageUrl, mediaUrl, stripAttachments, type Block, type Json } from "@harbor/net";
 
 export type AiPart = { type: "text"; text: string } | { type: "draft"; text: string };
 
@@ -53,7 +53,21 @@ export interface AiMediaJson {
 
 /** What a chat's `ai[].parts` carries: the text parts' markdown also as the phone's block model (PROTOCOL.md); pictures
  *  and videos (hubs from December 2026) as their own part where they were, `blocks` the link as an older app drew it. */
-export type AiPartJson = { type: "text"; text: string; blocks: Block[] } | { type: "draft"; text: string } | { type: "media"; text: string; blocks: Block[]; media: AiMediaJson[] };
+/** A file the answer attached (a PDF, a zip…: the chat's PC kept a copy, media's files.ts `adoptFiles`): the main chat's
+ *  file card fields (phone.ts `attachJson`, drawn with FilePreview.cards and Download) plus `path`, the kept copy here. */
+export type AiFileJson = { [k: string]: Json } & { name: string; url: string; path: string; size?: number };
+
+export type AiPartJson =
+  | { type: "text"; text: string; blocks: Block[] }
+  | { type: "draft"; text: string }
+  | { type: "media"; text: string; blocks: Block[]; media: AiMediaJson[] }
+  | { type: "file"; text: string; blocks: Block[]; files: AiFileJson[] };
+
+/** A kept file's card. The chat is in the kept copy's path (uploads/<chat>/files/…): `/v1/file` serves it to a phone. */
+function fileCard(a: { path: string; name: string; size: number | null }): AiFileJson {
+  const j = attachJson(a, /[\\/]uploads[\\/](-?\d+)[\\/]files[\\/]/.exec(a.path)?.[1] ?? "");
+  return { ...j, name: a.name, url: String(j.url), path: a.path };
+}
 
 const fileName = (p: string): string => p.split(/[\\/]/).reverse().find((s) => s !== "") ?? p;
 
@@ -96,6 +110,30 @@ export function aiPartsJson(text: string, port: AiMediaPort | null = null): AiPa
   const media = (md: string, list: AiMediaJson[]): void => {
     if (list.length) out.push({ type: "media", text: md.trim(), blocks: blocks(md.trim()), media: list });
   };
+  // Its text with the files it attached as cards, each after the paragraph that links it (a paragraph of nothing but
+  // their links goes: the cards stand for it, as in the main chat, net's attach.ts).
+  const kept = new Set<string>();
+  const words = (md: string): void => {
+    const files = attachments(md).filter((a) => !kept.has(a.path));
+    const lines = md.split(/(?<=\n)/);
+    let from = 0;
+    const say = (to: number): string => {
+      const seg = lines.slice(from, to).join("");
+      const rest = stripAttachments(seg).trim();
+      if (rest) out.push({ type: "text", text: rest, blocks: blocks(rest) });
+      from = to;
+      return seg;
+    };
+    for (let i = 0; i < files.length; ) {
+      const end = files[i]?.end ?? lines.length;
+      const here = files.slice(i).filter((a) => (a.end ?? lines.length) === end);
+      i += here.length;
+      const seg = say(Math.max(end, from));
+      for (const a of here) kept.add(a.path);
+      out.push({ type: "file", text: seg.trim(), blocks: blocks(seg.trim()), files: here.map(fileCard) });
+    }
+    say(lines.length);
+  };
   for (const p of aiParts(text)) {
     if (p.type === "draft") {
       out.push(p);
@@ -107,13 +145,12 @@ export function aiPartsJson(text: string, port: AiMediaPort | null = null): AiPa
         const list = items(q.text);
         if (list.length) media(q.text, list);
         // none it can show (not a picture after all), and not one shown already: the link as it was
-        else if (twice === was) out.push({ type: "text", text: q.text.trim(), blocks: blocks(q.text.trim()) });
+        else if (twice === was) words(q.text);
         continue;
       }
       // pictures inside a paragraph: after its text
       const inline = items(q.text);
-      const rest = (inline.length ? port.strip(q.text) : q.text).trim();
-      if (rest) out.push({ type: "text", text: rest, blocks: blocks(rest) });
+      words(inline.length ? port.strip(q.text) : q.text);
       media(q.text, inline);
     }
   }

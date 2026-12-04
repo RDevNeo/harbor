@@ -21,7 +21,8 @@ import java.util.Map;
 /**
  * The Person AI's card (the PC's persons.slint Bubble): the user's note "To the AI" (a forwarded message quoted over it)
  * or the AI's answer (its markdown as the hub's blocks, its ```reply drafts as cards with Copy and "Use as reply", its
- * pictures and videos large where they were, as the main chat's, a tap opening the viewer),
+ * pictures and videos large where they were, as the main chat's, a tap opening the viewer, and the files it attached as
+ * the main chat's cards with Download),
  * older answers folded to two lines and their first draft. Drawn in a person's chat (PersonsChat) and in a site
  * request's pane (PersonsSr) at the point each note was sent.
  */
@@ -138,7 +139,10 @@ final class PersonsAiCard {
                 if (p == null) continue;
                 View v;
                 View pics = hub != null && "media".equals(PersonsUi.s(p, "type")) ? FilePreview.large(a, hub, p.optJSONArray("media"), all, -1) : null;
+                // Files it attached (a PDF, a zip…): the main chat's cards, with Download.
+                View files = hub != null && "file".equals(PersonsUi.s(p, "type")) ? fileCards(a, hub, p.optJSONArray("files")) : null;
                 if (pics != null) v = pics;
+                else if (files != null) v = files;
                 else if ("draft".equals(PersonsUi.s(p, "type"))) v = draftCard(a, PersonsUi.s(p, "text"), done, host);
                 else {
                     LinearLayout col = Ui.col(a);
@@ -162,13 +166,21 @@ final class PersonsAiCard {
         return wrap;
     }
 
+    /** An answer's attached files as the main chat's cards (Chat's `attached`): Download on each. */
+    static View fileCards(Activity a, Hub hub, JSONArray fs) {
+        java.util.List<FilePreview.Item> items = FilePreview.Item.list(hub, fs);
+        for (FilePreview.Item f : items) f.download = true;
+        return FilePreview.cards(a, items);
+    }
+
     /** A folded answer's text as one plain paragraph (markdown marks, links' urls and fences dropped; the PC's
      *  view.ts aiPreview): the bubble shows its first two lines. */
     static String preview(JSONArray parts) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.length(); i++) {
             JSONObject p = parts.optJSONObject(i);
-            if (p == null || "draft".equals(PersonsUi.s(p, "type")) || "media".equals(PersonsUi.s(p, "type"))) continue;
+            String type = p == null ? "" : PersonsUi.s(p, "type");
+            if (p == null || "draft".equals(type) || "media".equals(type) || "file".equals(type)) continue;
             sb.append(PersonsUi.s(p, "text")).append('\n');
         }
         String t = sb.toString()
