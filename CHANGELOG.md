@@ -15,7 +15,7 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   (read and write; Connect Claude on spokpay.com/admin). A person's chat is their first SpokPay store's (Edit person),
   else the store their links, notes or CRM name when Headquarters lists its chat. Text only, and only chats that exist
   (a store writes first, or SpokPay's admin page opens it). The full list and the read mark need SpokPay's new
-  `GET /admin/store-chats` and `POST /admin/store-chats/<id>/read` (fagnersales/spokpay PR); without them Hub reads
+  `GET /admin/store-chats` and `POST /admin/store-chats/<id>/read` (fagnersales/spokpay#1167); without them Hub reads
   the waiting list and each followed store's chat by slug. `HUB_SPOKPAY_MOCK=1` tries it all against a mock
   Headquarters, nothing sent to SpokPay. PC (Linux) and phone (app code; no new APK).
 - **Persons: who's typing, on Discord too.** A person typing to you in a Discord DM (either account: Stores' or
