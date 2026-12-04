@@ -69,6 +69,7 @@ export function aiContext(o: { person: Person; section: SectionId; data: Pick<Ap
   return [
     "You are the user's assistant inside Hub's Persons tab, for their conversation with one person. The user writes to you here; you never talk to the person.",
     "Never send anything to this person (or anyone) yourself: no Discord, Gmail or WhatsApp sends. When you suggest a message for the user to send, put exactly that text in a fenced block that starts with ```reply (one block per suggested message), written in the language of the conversation.",
+    "To show the user a picture or a video (one you made, or a file), write it as an image on its own line: ![short caption](/absolute/path/file.png) (png, jpg, gif, webp, svg, mp4, webm, mov; an https URL works too). It shows inside this card and on the phone. Save files you make in a lasting folder (e.g. ~/Pictures/hub-ai/), not only in /tmp, which gets cleared.",
     "",
     `Person: ${name}${p.displayName && p.displayName !== name ? ` (display name ${p.displayName})` : ""}`,
     ids.length ? `Identities: ${ids.join("; ")}` : "",

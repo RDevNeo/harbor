@@ -213,3 +213,47 @@ test("a_replys_own_images_are_kept_in_its_chats_uploads_by_their_contents_and_na
   // A plain reply is returned as it is.
   expect(m.adopt("no images here", proj, 42)).toBe("no images here");
 });
+
+test("a_plain_link_to_a_picture_or_video_is_kept_too_and_stays_a_link", () => {
+  const scratch = tmp("scratch");
+  const card = join(scratch, "card.png");
+  writeFileSync(card, PNG);
+  const doc = join(scratch, "notes.pdf");
+  writeFileSync(doc, "%PDF-1.4");
+  // The same picture as an image and as a link (the Persons AI wrote both): one copy, both name it.
+  const md = `![Card](${card})\n\n[card.png](${card}) and [the notes](${doc}) and [site](https://example.com/a.png)`;
+  const out = m.adopt(md, null, 7);
+  const [kept] = m.find(out, null).filter((x) => x.shown).map((x) => x.path);
+  expect(kept?.startsWith(join(m.uploadsDir(), "7") + sep)).toBe(true);
+  expect(out).toBe(`![Card](${kept})\n\n[card.png](${kept}) and [the notes](${doc}) and [site](https://example.com/a.png)`);
+  rmSync(card);
+  expect(m.check(kept ?? "")).toEqual({ ok: true, video: false });
+});
+
+test("linked_media_writes_links_to_pictures_and_videos_as_pictures", () => {
+  const md = [
+    "Here: [Cartão](/tmp/neobux-card/discord-igorcosta.png)",
+    "",
+    "[discord-igorcosta.png](/tmp/neobux-card/discord-igorcosta.png)",
+    "",
+    "[clip](<out/a clip.mp4>) [web](https://example.com/x.webp) [http](http://example.com/x.png)",
+    "",
+    "[doc](/tmp/a.pdf) [page](https://example.com/) <https://example.com/y.png> ![already](/tmp/b.png)",
+    "",
+    "[![thumb](/tmp/t.png)](/tmp/big.png) `[code](/tmp/c.png)`",
+  ].join("\n");
+  expect(m.linkedMedia(md)).toBe(
+    [
+      "Here: ![Cartão](/tmp/neobux-card/discord-igorcosta.png)",
+      "",
+      "![discord-igorcosta.png](/tmp/neobux-card/discord-igorcosta.png)",
+      "",
+      "![clip](<out/a clip.mp4>) ![web](https://example.com/x.webp) [http](http://example.com/x.png)",
+      "",
+      "[doc](/tmp/a.pdf) [page](https://example.com/) <https://example.com/y.png> ![already](/tmp/b.png)",
+      "",
+      "[![thumb](/tmp/t.png)](/tmp/big.png) `[code](/tmp/c.png)`",
+    ].join("\n"),
+  );
+  expect(m.linkedMedia("no links")).toBe("no links");
+});

@@ -3,7 +3,7 @@
 import * as slint from "slint-ui";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { clipboard, images, preview, sharpLib } from "@harbor/media";
+import { clipboard, images, media, preview, sharpLib } from "@harbor/media";
 import { desktop as osDesktop } from "@harbor/os";
 import { filekind, GLYPHS, type GlyphName } from "@harbor/net";
 import { dataDir } from "@harbor/store";
@@ -19,7 +19,7 @@ import type { FileItem } from "../../window.ts";
 import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
-import { aiSlintParts, type PPartData } from "./aiparts.ts";
+import { aiMedia, aiSlintParts, picTile, type PPartData } from "./aiparts.ts";
 import { messageLinks, type TextStyle } from "./links.ts";
 import { drawnSpans, drawnStyles, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
 import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
@@ -31,7 +31,7 @@ import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" wi
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
 import { aiMenu, blockedNote, chatPlace, composerHint, CONTACT_FIELD, deleteWords, failedMenu, forwardedStem, forwardInto, groupMove, messageMenu, moveEntries, noChannelNote, pictureExt, placeOfRow, quoteInto, spokpayFields, type MenuEntry, type MoveEntry } from "./menus.ts";
 import { fwdSubtitle, pickable, pickerRows, quoteMeta, stepPick, type FwdProject } from "./fwdproject.ts";
-import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextAudio, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srTimeline, restFiles, type AiJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
+import { aiFolds, LIST_SECTIONS, audioRow, blankRow, byRecent, cardRows, CHAT_PAGE, chatRows, discordLinks, friendButton, groupOfPerson, hhmm, shortAgo, listRows, matches, moveSection, nextAudio, nextSpeed, personSections, sectionOrder, servesSection, sideRows, srTimeline, restFiles, type AiJson, type AiMediaJson, type AudioRow, type AudioStateJson, type ChatJson, type ImgTile, type MsgRow, type PersonJson, type Row, type SrFileJson, type SrPaneJson, type StateJson, type UiState } from "./view.ts";
 
 interface Pixels {
   width: number;
@@ -386,6 +386,7 @@ class PersonsTab {
     on("mention_pick", ((id: string) => this.mentionPick(id)) as Cb);
     on("mention_nav", ((k: string) => this.mentionNav(k)) as Cb);
     on("open_image", ((id: string, i: number) => void this.openImage(id, i)) as Cb);
+    on("ai_image", ((id: string, i: number) => this.openAiImage(id, i)) as Cb);
     on("attach", () => void this.attach());
     // the composer's emoji picker: the smiley button, a tab, the search, a pick (into the draft at its cursor)
     b.emoji_cats = [{ icon: "🕘", label: "Recent" }, ...emojiCategories().map((c) => ({ icon: c.icon, label: c.label }))];
@@ -891,18 +892,74 @@ class PersonsTab {
   /** The answers folded on screen now (what a chevron click turns around). */
   private foldedNow = new Set<string>();
   /** Each AI answer's parts for its bubble, by row id, while its text stays the same (a streaming one is redone). */
-  private aiParts = new Map<string, { key: string; parts: PPartData[] }>();
+  private aiParts = new Map<string, { key: string; parts: PPartData[]; media: AiMediaJson[] }>();
 
   private partsOf(r: MsgRow): PPartData[] {
     if (r.kind !== "ai") return [];
     const key = JSON.stringify(r.parts);
     const had = this.aiParts.get(r.id);
-    if (had?.key === key) return had.parts;
+    if (had?.key === key) return this.withPics(had.parts, had.media);
     const owner = `persons-${r.id}`;
     releaseBlocks(owner);
     const parts = aiSlintParts(r.parts, owner);
-    this.aiParts.set(r.id, { key, parts });
-    return parts;
+    const list = aiMedia(r.parts);
+    this.aiParts.set(r.id, { key, parts, media: list });
+    return this.withPics(parts, list);
+  }
+
+  /** An answer's picture tiles with their pixels once they're read (and their own shape when the file didn't say). */
+  private withPics(parts: PPartData[], list: readonly AiMediaJson[]): PPartData[] {
+    if (!list.length) return parts;
+    return parts.map((p) => {
+      const m = p.has_pic ? list[p.pic.at] : undefined;
+      const px = m ? this.aiPic(m) : null;
+      return m && px ? { ...p, pic: picTile(m, p.pic.at, px) } : p;
+    });
+  }
+
+  /** Video posters of AI answers by the video's path (null: being made, or none). */
+  private aiPosters = new Map<string, string | null>();
+  /** Pictures of AI answers still downloading (an https one into Hub's media cache): drawn again once they're here. */
+  private aiWaits = new Set<string>();
+
+  /** An AI answer's picture (a video's poster) here: the file it names, else Hub's kept copy of it (`located`). */
+  private aiPic(m: AiMediaJson): ReturnType<Pictures["get"]> {
+    let src: string | null = media.located(m.path);
+    if (m.kind === "video") {
+      const known = this.aiPosters.get(src);
+      if (known === undefined) {
+        this.aiPosters.set(src, null);
+        const video = src;
+        void media
+          .poster(video)
+          .catch(() => null)
+          .then((p) => {
+            this.aiPosters.set(video, p);
+            if (p) this.render();
+          });
+      }
+      src = known ?? null;
+    } else if (!existsSync(src) && !this.aiWaits.has(src)) {
+      const path = src;
+      this.aiWaits.add(path);
+      void media.waitFor(path, 120_000).then(() => {
+        if (existsSync(path)) this.render();
+      });
+    }
+    return src ? this.pics.get(src, 640) : null;
+  }
+
+  /** A picture or video of an AI answer was clicked: Hub's viewer, browsing every picture and video of that answer. */
+  private openAiImage(id: string, i: number): void {
+    const list = this.aiParts.get(id)?.media ?? [];
+    const paths = list.map((m) => media.located(m.path));
+    const path = paths[i];
+    if (!path || !existsSync(path)) {
+      this.setToast(list[i]?.kind === "video" ? "Couldn't open that video" : "Couldn't open that picture");
+      return;
+    }
+    const here = paths.filter((p) => existsSync(p));
+    this.ctx.openImage?.(path, here, here.filter((p) => !media.isVideo(p)));
   }
 
   /** Forgets the parts of answers no longer shown (another chat open). */

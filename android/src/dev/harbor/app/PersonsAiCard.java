@@ -20,7 +20,8 @@ import java.util.Map;
 
 /**
  * The Person AI's card (the PC's persons.slint Bubble): the user's note "To the AI" (a forwarded message quoted over it)
- * or the AI's answer (its markdown as the hub's blocks, its ```reply drafts as cards with Copy and "Use as reply"),
+ * or the AI's answer (its markdown as the hub's blocks, its ```reply drafts as cards with Copy and "Use as reply", its
+ * pictures and videos large where they were, as the main chat's, a tap opening the viewer),
  * older answers folded to two lines and their first draft. Drawn in a person's chat (PersonsChat) and in a site
  * request's pane (PersonsSr) at the point each note was sent.
  */
@@ -35,6 +36,8 @@ final class PersonsAiCard {
         void menu(String text, String use, boolean mine);
         /** Draw again (an answer folded or opened). */
         void rerender();
+        /** The hub the answer's pictures and videos come from (null: they show as their links). */
+        Hub hub();
     }
 
     /** The answers the user folded (true) or opened (false), by id: kept while the app runs. */
@@ -122,11 +125,21 @@ final class PersonsAiCard {
             // (the engine's persons aiparts.ts splits them).
             boolean done = !e.optBoolean("streaming");
             Render r = new Render(a, lp);
+            // Its pictures and videos (hubs from December 2026): the viewer browses all of the answer's.
+            JSONArray all = new JSONArray();
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject p = parts.optJSONObject(i);
+                JSONArray ms = p != null && "media".equals(PersonsUi.s(p, "type")) ? p.optJSONArray("media") : null;
+                for (int k = 0; ms != null && k < ms.length(); k++) all.put(ms.opt(k));
+            }
+            Hub hub = host.hub();
             for (int i = 0; i < parts.length(); i++) {
                 JSONObject p = parts.optJSONObject(i);
                 if (p == null) continue;
                 View v;
-                if ("draft".equals(PersonsUi.s(p, "type"))) v = draftCard(a, PersonsUi.s(p, "text"), done, host);
+                View pics = hub != null && "media".equals(PersonsUi.s(p, "type")) ? FilePreview.large(a, hub, p.optJSONArray("media"), all, -1) : null;
+                if (pics != null) v = pics;
+                else if ("draft".equals(PersonsUi.s(p, "type"))) v = draftCard(a, PersonsUi.s(p, "text"), done, host);
                 else {
                     LinearLayout col = Ui.col(a);
                     JSONArray bs = p.optJSONArray("blocks");
@@ -155,7 +168,7 @@ final class PersonsAiCard {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.length(); i++) {
             JSONObject p = parts.optJSONObject(i);
-            if (p == null || "draft".equals(PersonsUi.s(p, "type"))) continue;
+            if (p == null || "draft".equals(PersonsUi.s(p, "type")) || "media".equals(PersonsUi.s(p, "type"))) continue;
             sb.append(PersonsUi.s(p, "text")).append('\n');
         }
         String t = sb.toString()

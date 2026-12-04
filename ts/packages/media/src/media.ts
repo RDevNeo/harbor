@@ -5,7 +5,7 @@ import { basename, dirname, extname, join, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataDir, home } from "@harbor/store";
 import { sharpLib } from "./sharplib.ts";
-import type { Image, Paragraph, Parent, PhrasingContent, Root, RootContent } from "mdast";
+import type { Image, Link, Paragraph, Parent, PhrasingContent, Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
@@ -84,6 +84,42 @@ function images(node: Root | RootContent, out: Image[] = []): Image[] {
 }
 
 const span = (n: { position?: { start: { offset?: number | undefined }; end: { offset?: number | undefined } } | undefined }): [number, number] => [n.position?.start.offset ?? 0, n.position?.end.offset ?? 0];
+
+/** A link's target names a picture or a video Hub can show: a local path (absolute, `~/`, `file://`, relative) or an
+ *  https address, not another scheme (`http:`, `mailto:`…). */
+function mediaTarget(url: string): boolean {
+  const t = url.trim().replace(/^<+/, "").replace(/>+$/, "").trim();
+  if (t === "" || kind(t) === null) return false;
+  return !/^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith("https://") || t.startsWith("file://") || winPath(t);
+}
+
+/** Links (`[label](target)`, not autolinks, not around a picture) whose target is a picture or a video. */
+function mediaLinks(md: string, node: Root | RootContent, out: Link[] = []): Link[] {
+  if (node.type === "link") {
+    const [start] = span(node);
+    if (md[start] === "[" && mediaTarget(node.url) && !node.children.some((c) => c.type === "image")) out.push(node);
+    return out;
+  }
+  if ("children" in node) for (const c of (node as Parent).children) mediaLinks(md, c as RootContent, out);
+  return out;
+}
+
+/**
+ * The text with each plain link to a picture or a video (`[name](/tmp/card.png)`) written as that picture
+ * (`![name](/tmp/card.png)`), so it shows where it's named as `![…]` does. Other links stay as written.
+ */
+export function linkedMedia(md: string): string {
+  if (!md.includes("](")) return md;
+  const starts = mediaLinks(md, parse(md)).map((l) => span(l)[0]);
+  if (starts.length === 0) return md;
+  let out = "";
+  let at = 0;
+  for (const s of starts) {
+    out += `${md.slice(at, s)}!`;
+    at = s;
+  }
+  return out + md.slice(at);
+}
 
 export function refs(md: string): [string, string][] {
   if (!md.includes("![")) return [];
@@ -469,16 +505,21 @@ const target = (p: string): string => (/[\s()<>]/.test(p) ? `<${p}>` : p);
 
 /**
  * A reply as its chat keeps it, on the PC the chat runs on: each image or video it draws from a file
- * here (`![caption](path)`, a temp file, a project's file) is copied into the chat's uploads by its
+ * here (`![caption](path)`, or a plain link to one, `[name](path)`; a temp file, a project's file) is copied into
+ * the chat's uploads by its
  * contents (`adoptOne`) and the reply names that copy. Other PCs and phones then fetch it as they
  * fetch any upload, and it still shows once the file it came from is gone. Others are left as written.
  */
 export function adopt(md: string, cwd: string | null, chat: number): string {
-  if (!md.includes("![")) return md;
+  if (!md.includes("](")) return md;
   const up = uploadsDir();
   let out = "";
   let at = 0;
-  for (const node of images(parse(md))) {
+  const tree = parse(md);
+  // A plain link to a picture or a video (`[card.png](/tmp/card.png)`) too: views that draw it (the Persons AI's
+  // bubble) still find it once the file it named is gone.
+  const nodes: (Image | Link)[] = [...images(tree), ...mediaLinks(md, tree)].sort((a, b) => span(a)[0] - span(b)[0]);
+  for (const node of nodes) {
     const r = resolve(node.url, cwd);
     if (!r || r[1] !== null || startsWithPath(r[0], up)) continue;
     const [start, end] = span(node);

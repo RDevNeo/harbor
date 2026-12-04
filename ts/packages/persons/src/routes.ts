@@ -7,7 +7,7 @@ import { join, resolve, sep } from "node:path";
 import { paths } from "@harbor/os";
 import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normInstagram, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
-import { aiPartsJson } from "./aiparts.ts";
+import { aiPartsJson, type AiMediaPort } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
 import { hasNameOnlySticker, stickersOf, stickerUrl } from "./conn/discord-core.ts";
 import { loadStickerPacks, standardSticker } from "./stickerpacks.ts";
@@ -66,9 +66,9 @@ const mdJson = (text: string, marks: Parameters<typeof discordMarkdown>[1]): { m
   return md ? { md: json(md) } : {};
 };
 /** The AI thread for a chat: each answer also split into its markdown (with the phone's blocks) and its ```reply drafts. */
-const aiJson = (items: readonly { role: string; text: string }[]): Json =>
+const aiJson = (items: readonly { role: string; text: string }[], media: AiMediaPort | null = null): Json =>
   json(items.map((a) => {
-    if (a.role !== "user") return { ...a, parts: aiPartsJson(a.text) };
+    if (a.role !== "user") return { ...a, parts: aiPartsJson(a.text, media) };
     // a forwarded message (Forward to AI) shows as its quote and the question
     const f = splitForwarded(a.text);
     return f.forwarded ? { ...a, text: f.question, forwarded: { from: f.forwarded.from, text: f.forwarded.text || f.forwarded.attachment || "" } } : a;
@@ -117,7 +117,7 @@ export class PersonsRoutes {
   /** WhatsApp photos by number: file or null (asked once per run per number). */
   private waPhotos = new Map<string, string | null>();
 
-  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; storeCards?: PersonStores; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
+  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; aiMedia?: AiMediaPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; storeCards?: PersonStores; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
     this.avatars = new Avatars(s.dir, () => s.touch());
   }
 
@@ -587,7 +587,7 @@ export class PersonsRoutes {
         if (!r) return err(400, "Not a site request ref (SR-…)");
         const v = { ref: r, storeSlug: board.slugOf(r) };
         const chat = this.srAiChat(v);
-        return ok({ ok: true, ai: aiJson(await this.srAiItems(r, chat)), aiChat: chat });
+        return ok({ ok: true, ai: aiJson(await this.srAiItems(r, chat), this.extra.aiMedia ?? null), aiChat: chat });
       } else if (!(m === "GET" && act === "")) return err(404, "no such call");
       return ok({ ok: true, pane: await this.paneJson(await board.pane(ref, (u) => `/v1/persons/img/url?u=${encodeURIComponent(u)}`)) });
     } catch (e) {
@@ -662,12 +662,12 @@ export class PersonsRoutes {
       const msgs = this.timeline(choices).map((x) => x.m);
       const chatId = String(await ai.ask(who.p, who.section, text, msgs, chat?.conn.kind ?? null, this.s.data, undefined, c.context));
       ai.noteSr?.(c.ref, chatId, text);
-      return ok({ ok: true, chat: chatId, ai: aiJson(await this.srAiItems(c.ref, chatId)) });
+      return ok({ ok: true, chat: chatId, ai: aiJson(await this.srAiItems(c.ref, chatId), this.extra.aiMedia ?? null) });
     }
     if (!ai.askAbout) return err(503, "Person AI can't take notes about a store here");
     const chatId = String(await ai.askAbout(srAiKey(c), `${c.store} · SpokPay`, text, c.context));
     ai.noteSr?.(c.ref, chatId, text);
-    return ok({ ok: true, chat: chatId, ai: aiJson(await this.srAiItems(c.ref, chatId)) });
+    return ok({ ok: true, chat: chatId, ai: aiJson(await this.srAiItems(c.ref, chatId), this.extra.aiMedia ?? null) });
   }
 
   private async paneJson(v: PaneView): Promise<Json> {
@@ -676,7 +676,7 @@ export class PersonsRoutes {
     const pic = who ? this.picture(who.p) : null;
     const aiChat = this.srAiChat(v);
     // the request's notes to the AI and its answers, drawn in the timeline at the point each was sent
-    const ai = aiJson(await this.srAiItems(v.ref, aiChat));
+    const ai = aiJson(await this.srAiItems(v.ref, aiChat), this.extra.aiMedia ?? null);
     return json({
       ...v,
       // "To <avatar> <name>": the linked person as their chat shows them, else the owner with the store's icon
@@ -910,7 +910,7 @@ export class PersonsRoutes {
       proposing: sites ? json(sites.proposing(p.id).map((x) => ({ ...x, at: new Date(x.at).toISOString() }))) : [],
       linked: (p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person) })),
     };
-    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], noDiscord: this.noDiscord(p, section), peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai), ...extras });
+    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], noDiscord: this.noDiscord(p, section), peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai, this.extra.aiMedia ?? null), ...extras });
     const before = q(c, "before");
     if (before) {
       // an older page of the timeline: each chat that may still have messages before that one loads its page
@@ -977,7 +977,7 @@ export class PersonsRoutes {
       unreadFrom: firstUnread?.m.id ?? null,
       messages: all.map((x) => this.msgJson(x.m, x.chat, byId, choices)),
       outgoing: json(outgoing),
-      ai: aiJson(ai),
+      ai: aiJson(ai, this.extra.aiMedia ?? null),
       ...extras,
     });
   }

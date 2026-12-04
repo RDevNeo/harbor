@@ -308,6 +308,7 @@ final class PersonsSr {
             Ds.menu(a, items);
         }
         @Override public void rerender() { render(); }
+        @Override public Hub hub() { return p.hub; }
     };
 
     // ---- drawing ----

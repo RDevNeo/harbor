@@ -288,6 +288,25 @@ describe("the Person AI's answer", () => {
     expect(parts.map((p) => p.gap)).toEqual([0, 0, 0, 0, DRAFT_GAP, DRAFT_GAP]);
   });
 
+  test("its pictures and videos are tiles where they were, at their own shape, numbered for the viewer", async () => {
+    const { aiMedia, aiSlintParts, PIC_W, PIC_H } = await import("../src/tabs/persons/aiparts.ts");
+    const card = { name: "card.png", caption: "Cartão", kind: "image" as const, url: "/v1/image?path=x", path: "/up/card.png", w: 1080, h: 1350 };
+    const clip = { name: "clip.mp4", caption: "", kind: "video" as const, url: "/v1/media?path=y", path: "/up/clip.mp4" };
+    const ps = [
+      { type: "text" as const, text: "Here it is:" },
+      { type: "media" as const, text: "![Cartão](/up/card.png)", media: [card, clip] },
+      { type: "draft" as const, text: "Me chama lá" },
+    ];
+    const parts = aiSlintParts(ps);
+    expect(parts.map((p) => (p.has_pic ? `pic:${p.pic.at}:${p.caption}` : p.draft ? "draft" : p.block.kind))).toEqual(["p", "pic:0:Cartão", "pic:1:", "draft"]);
+    // portrait 1080×1350 fits PIC_H; a video of unknown size is 16:9
+    expect([parts[1]?.pic.w, parts[1]?.pic.h]).toEqual([Math.round((1080 * PIC_H) / 1350), PIC_H]);
+    expect([parts[2]?.pic.w, parts[2]?.pic.h, parts[2]?.pic.video]).toEqual([PIC_W, Math.round((PIC_W * 9) / 16), true]);
+    expect(aiMedia(ps).map((m) => m.path)).toEqual(["/up/card.png", "/up/clip.mp4"]);
+    // a folded answer's preview is its text only
+    expect(aiPreview(ps)).toBe("Here it is:");
+  });
+
   test("chat rows carry the parts; an answer without them is all markdown; a question is to the AI", () => {
     const c: ChatJson = { person: { id: "p", name: "Ana", initials: "AN", color: "#000", avatar: null, avatarPath: null, presence: null, status: null }, account: null, accounts: [], peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: [
       { id: "q", role: "user", text: "Has it been resolved?", at: "2026-11-25T10:33:00" },

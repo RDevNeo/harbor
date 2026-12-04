@@ -4,8 +4,10 @@
 // the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data).
 import { dirname } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
-import { AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createSocials, createSpokpay, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { statSync } from "node:fs";
 import { dictate, media } from "../../packages/media/src/index.ts";
+import { fileSize } from "../../packages/media/src/imagesize.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
 import { colorOf } from "../../packages/persons/src/routes.ts";
 import { personLabel } from "../../packages/persons/src/model/data.ts";
@@ -19,6 +21,27 @@ let routes: PersonsRoutes | null = null;
 let audio: AudioService | null = null;
 let voice: VoiceQueue | null = null;
 let boardRef: SiteRequestBoard | null = null;
+
+/** The Person AI's pictures and videos, found as the main chat finds a reply's (media.ts): plain links to one too, its
+ *  kept copy once the file it named is gone (`located`). Its answers' paths are already absolute: the chat's PC adopted
+ *  them into the chat's uploads when the answer came. */
+const aiMedia: AiMediaPort = {
+  linked: (md) => media.linkedMedia(md),
+  parts: (md) => media.parts(md),
+  strip: (md) => media.stripRefs(md),
+  find: (md) => media.find(md, null),
+  facts: (path) => {
+    const here = media.located(path);
+    let size: number | null = null;
+    try {
+      size = statSync(here).size;
+    } catch {
+      // not here (yet: an https picture still downloading)
+    }
+    const d = size !== null && !media.isVideo(here) ? fileSize(here) : null;
+    return { w: d?.[0] ?? null, h: d?.[1] ?? null, size };
+  },
+};
 
 /** Persons' service, in-process, for Collector's Send message (Persons › Creators: find or add the creator, send, see
  * what was sent) and its "already in Persons" check; null while Persons isn't up. */
@@ -98,7 +121,7 @@ export const personsEngine: TabEngine = {
         svc.touch();
       },
     });
-    routes = new PersonsRoutes(service, { agent, sites, board, storeCards: new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() }), audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
+    routes = new PersonsRoutes(service, { agent, sites, board, storeCards: new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() }), audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, aiMedia, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
     // People the phones were told about (a notification each): once nothing of theirs is unread any more (read here
     // or on a phone, Mark as read, a reply), the phones take it away.
     const told = new Set<string>();

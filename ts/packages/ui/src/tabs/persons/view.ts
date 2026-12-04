@@ -380,7 +380,9 @@ export interface MdJson { text: string; marks: MarkJson[]; styles: { from: numbe
 export interface MsgJson { id: string; fromMe: boolean; text: string; at: string; edited: boolean; subject: string | null; threadId: string | null; status: string | null; voice: boolean; embed: boolean; forwarded?: boolean; reply: { id: string; text: string; fromMe: boolean } | null; files: FileJson[]; stickers?: StickerJson[]; stickerText?: boolean; channel?: ChannelJson; marks?: MarkJson[]; cards?: CardJson[]; hideText?: boolean; preview?: boolean; del?: "everyone" | "me" | null; md?: MdJson }
 export interface OutJson { key: string; text: string; status: string; error: string | null; unsure?: boolean; at: string; subject: string | null; files: { name: string; type: string; size: number }[]; channel?: ChannelJson; md?: MdJson }
 /** An answer's pieces (the engine's persons aiparts.ts): markdown, and the messages it drafted for the person (```reply). */
-export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string };
+/** One picture or video of an AI answer (persons aiparts.ts AiMediaJson): `path` is the file on this PC. */
+export interface AiMediaJson { name: string; caption: string; kind: "image" | "video"; url: string; poster?: string; path: string; w?: number; h?: number }
+export type AiPartJson = { type: "text"; text: string } | { type: "draft"; text: string } | { type: "media"; text: string; media: AiMediaJson[] };
 export interface AiJson { id: string; role: "user" | "assistant"; text: string; at: string; streaming?: boolean; queued?: boolean; parts?: AiPartJson[]; forwarded?: { from: string; text: string } }
 export type ProposalStateJson = { kind: "waiting" } | { kind: "opening"; startedAt: number } | { kind: "opened"; at: number; ref: string } | { kind: "failed"; at: number; reason: string; fix: string } | { kind: "discarded"; at: number };
 /** A SpokPay site request proposed from a message (the engine's routes.ts proposalJson). */
@@ -816,7 +818,7 @@ export const nextSpeed = (s: number): number => (s < 1.25 ? 1.5 : s < 1.75 ? 2 :
  *  code fences and line breaks dropped (the bubble elides it after two lines). */
 export function aiPreview(parts: readonly AiPartJson[], max = 400): string {
   const text = parts
-    .filter((p) => p.type !== "draft")
+    .filter((p) => p.type === "text")
     .map((p) => p.text)
     .join("\n")
     .replace(/^```.*$/gm, "")

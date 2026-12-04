@@ -32,13 +32,17 @@ export struct PRow {
     tip: string, // a site request: who spoke last
 }
 
-// One piece of the Person AI's answer: a markdown block (markdown.slint, as Projects' chat draws it) or a message it
-// drafted for the person (a ```reply block: `draft`, its text in `text`).
+// One piece of the Person AI's answer: a markdown block (markdown.slint, as Projects' chat draws it), a message it
+// drafted for the person (a ```reply block: `draft`, its text in `text`) or one of its pictures or videos (`has-pic`:
+// its tile, `pic.at` its place among the answer's, and its caption under it).
 export struct PPart {
     draft: bool,
     text: string,
     block: MdBlock,
     gap: length,
+    has-pic: bool,
+    pic: PicData,
+    caption: string,
 }
 
 // A word of a mention in a message's text (UTF-8 offsets; `next`: the mention's next word), `me`: the account itself.
@@ -445,6 +449,8 @@ export global PersonsBus {
     callback open-file(string, int);
     // A picture of a message (its index): Hub's lightbox, browsing that message's pictures.
     callback open-image(string, int);
+    // A picture or video of an AI answer (the answer's id, its index): Hub's lightbox, browsing that answer's.
+    callback ai-image(string, int);
     callback cancel-reply();
     callback attach();
     callback open-card(string, int); // a card's large picture: the lightbox, or a video's page
@@ -1883,7 +1889,28 @@ component Bubble {
                 if root.ai && !root.m.folded: VerticalLayout {
                     for p in root.m.parts: VerticalLayout {
                         padding-top: p.gap;
-                        if !p.draft: MdBlockView {
+                        if p.has-pic: VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                alignment: start;
+                                PicGrid {
+                                    pics: [p.pic];
+                                    box-w: p.pic.w;
+                                    box-h: p.pic.h;
+                                    avail: root.max-w - 2 * root.pad-x;
+                                    open(at) => {
+                                        PersonsBus.ai-image(root.m.id, at);
+                                    }
+                                }
+                            }
+                            if p.caption != "": Text {
+                                text: p.caption;
+                                font-size: 12px;
+                                color: Ds.muted-fg;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if !p.draft && !p.has-pic: MdBlockView {
                             block: p.block;
                             size: Ds.t-body;
                             select: false;

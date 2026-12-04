@@ -1327,6 +1327,7 @@ final class PersonsChat {
         @Override public void useReply(String text) { PersonsChat.this.useReply(text); }
         @Override public void menu(String text, String use, boolean mine) { aiMenu(text, use, mine); }
         @Override public void rerender() { dropAi = true; render(); }
+        @Override public Hub hub() { return p.hub; }
     };
 
     /** A draft into the composer, to send to the person. */
