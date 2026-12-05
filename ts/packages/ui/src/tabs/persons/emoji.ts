@@ -41,6 +41,12 @@ export function plainEmoji(text: string): string {
   return text.includes("<") ? text.replace(CUSTOM, (all: string, _a?: string, name?: string) => (name ? `:${name}:` : all)) : text;
 }
 
+/** A quote's preview on one line (the composer's reply/forward bar, a bubble's quote): custom emoji as `:name:`, and
+ * line breaks and runs of spaces as one space, since a Slint Text draws "\n" as a new line even with `overflow: elide`. */
+export function oneLine(text: string): string {
+  return plainEmoji(text).replace(/\s+/g, " ").trim();
+}
+
 const PICTO = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]️?⃣)/u;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

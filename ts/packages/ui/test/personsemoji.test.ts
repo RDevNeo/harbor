@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { customEmojiUrl, EMOJI_GAP, emojiCategories, emojiRows, inlineLayout, insertAt, isEmoji, jumboEmoji, parseCustom, plainEmoji, searchEmoji } from "../src/tabs/persons/emoji.ts";
+import { customEmojiUrl, EMOJI_GAP, emojiCategories, emojiRows, inlineLayout, insertAt, isEmoji, jumboEmoji, oneLine, parseCustom, plainEmoji, searchEmoji } from "../src/tabs/persons/emoji.ts";
 
 const CAT = "<:CatSou:1296274311606435873>";
 
@@ -29,6 +29,12 @@ describe("Discord custom emoji", () => {
 
   test("one-line text shows :name:", () => {
     expect(plainEmoji(`ok ${CAT}<a:x_y:123456789012345678>`)).toBe("ok :CatSou::x_y:");
+  });
+
+  test("a quote's preview: one line, whitespace collapsed", () => {
+    expect(oneLine("opa bom dia amigo! tudo bem?\no sistema  ta pronto\r\n\n ")).toBe("opa bom dia amigo! tudo bem? o sistema ta pronto");
+    expect(oneLine(`\t${CAT}\nok`)).toBe(":CatSou: ok");
+    expect(oneLine("")).toBe("");
   });
 
   test("inline layout: gaps in the text, at UTF-8 byte offsets", () => {

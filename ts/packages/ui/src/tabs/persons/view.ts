@@ -1,7 +1,7 @@
 // Pure parts of the Persons tab: the v1/persons JSON (API.md) turned into the sidebar's, the list's and the chat's
 // rows (Sidebar.tsx, App.tsx, Chat.tsx in Person Hub). No Slint here, so it is unit tested.
 
-import { plainEmoji } from "./emoji.ts";
+import { oneLine } from "./emoji.ts";
 import { filekind } from "@harbor/net";
 import { pictureGrid, fitImage } from "../../filecards.ts";
 import type { MarkJson, MentionableJson } from "./marks.ts";
@@ -617,7 +617,7 @@ export function aiRow(a: AiJson): MsgRow {
   r.text = a.text || (a.streaming ? "…" : "");
   // Forward to AI: the forwarded message quoted over the question (empty: the default one)
   if (a.forwarded) {
-    r.reply = `${a.forwarded.from}: ${a.forwarded.text || "…"}`;
+    r.reply = `${a.forwarded.from}: ${oneLine(a.forwarded.text) || "…"}`;
     r.text = a.text || "What should I reply to this?";
   }
   if (a.role !== "user") {
@@ -678,7 +678,7 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
     r.time = hhmm(m.at);
     r.meta = [m.edited ? "edited" : "", m.fromMe && m.status ? TICKS[m.status] ?? "" : ""].filter(Boolean).join(" · ");
     if (m.reply) {
-      r.reply = `${m.reply.fromMe ? "You" : c.person.name}: ${plainEmoji(m.reply.text) || "…"}`;
+      r.reply = `${m.reply.fromMe ? "You" : c.person.name}: ${oneLine(m.reply.text) || "…"}`;
       r.replyId = m.reply.id;
     } else if (m.forwarded) r.reply = "Forwarded";
     // every picture and video shown in the bubble (none of them again as a file below it)

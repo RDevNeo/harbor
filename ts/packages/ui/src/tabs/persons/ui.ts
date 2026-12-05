@@ -22,7 +22,7 @@ import { releaseBlocks } from "../../markdown.ts";
 import { aiFiles, aiMedia, aiSlintParts, picTile, type PPartData } from "./aiparts.ts";
 import { messageLinks, type TextStyle } from "./links.ts";
 import { drawnSpans, drawnStyles, findMentionable, mentionInsert, mentionQuery, pillWords, type MentionableJson, type PillWord } from "./marks.ts";
-import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
+import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jumboEmoji, oneLine, plainEmoji, searchEmoji, type EmojiEntry } from "./emoji.ts";
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, discordUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
 import { splitCards } from "../../../../persons/src/storecards.ts";
@@ -822,9 +822,9 @@ class PersonsTab {
     b.c_hint = composerHint({ toAi: this.aiMode, forwarded: !!this.forwarded, name: pp.name, kind, me: kind === "gmail" ? c.account?.label.replace(/^Gmail · /, "").replace(/^Gmail$/, "") ?? "" : kind === "discord" ? (c.from ?? "").replace(/^Discord( · )?/, "") : kind === "whatsapp" || kind === "instagram" || kind === "tiktok" ? (c.account?.label ?? "").replace(/^(WhatsApp|Instagram|TikTok)( · )?/, "") : "" });
     b.has_ai_chat = !!c.aiChat;
     b.reply_name = this.aiMode ? "" : this.replyTo?.name ?? "";
-    b.reply_text = this.aiMode ? "" : this.replyTo?.text ?? "";
+    b.reply_text = this.aiMode ? "" : oneLine(this.replyTo?.text ?? "");
     b.fwd_name = this.aiMode && this.forwarded ? this.forwarded.name : "";
-    b.fwd_text = this.aiMode && this.forwarded ? this.forwarded.text : "";
+    b.fwd_text = this.aiMode && this.forwarded ? oneLine(this.forwarded.text) : "";
     this.paintAttached(b);
     b.ai_mode = this.aiMode;
     b.panel = this.panelOpen;
@@ -2719,7 +2719,7 @@ class PersonsTab {
     b.reply_name = "";
     b.reply_text = "";
     b.fwd_name = this.aiMode && this.forwarded ? this.forwarded.name : "";
-    b.fwd_text = this.aiMode && this.forwarded ? this.forwarded.text : "";
+    b.fwd_text = this.aiMode && this.forwarded ? oneLine(this.forwarded.text) : "";
     this.paintAttached(b);
     b.ai_mode = this.aiMode;
     if (!p) {

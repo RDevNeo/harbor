@@ -1722,6 +1722,7 @@ component Bubble {
                         width: parent.width - 12px;
                         text: root.m.reply;
                         font-size: 11.5px;
+                        wrap: no-wrap;
                         color: quote-ta.has-hover ? Theme.fg : Theme.subtle;
                         overflow: elide;
                         vertical-alignment: center;
@@ -2280,6 +2281,7 @@ component QuoteChip inherits Rectangle {
     in property <bool> dashed;
     callback close();
     height: 32px;
+    clip: true; // nothing drawn outside the bar (a quote is one line, oneLine in emoji.ts)
     border-radius: Ds.radius-md;
     border-width: 1px;
     border-color: root.dashed ? Theme.gray-600 : Theme.border;
@@ -2310,6 +2312,7 @@ component QuoteChip inherits Rectangle {
             text: root.text;
             font-size: 12.5px;
             color: Theme.subtle;
+            wrap: no-wrap;
             overflow: elide;
             vertical-alignment: center;
             horizontal-stretch: 1;
