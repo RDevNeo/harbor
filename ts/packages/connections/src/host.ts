@@ -137,10 +137,10 @@ export class HostClient {
     }
   }
 
-  /** A tool that only reads. One at a time with a gap between them, but a wait for messages or typing, which reads nothing. */
+  /** A tool that only reads. One at a time with a gap between them, but a wait (for messages, typing or presence), which reads nothing. */
   async read(tool: (typeof READS)[number], args: Record<string, unknown>, o: HostCall = {}): Promise<{ result: unknown; images?: unknown }> {
     if (!(READS as readonly string[]).includes(tool)) throw new Error(`${tool} isn't a read`);
-    if (tool === "discord_waitForMessage" || tool === "discord_waitForTyping") return (await this.call(tool, args, o)) as { result: unknown };
+    if (tool.startsWith("discord_waitFor")) return (await this.call(tool, args, o)) as { result: unknown };
     const run = this.reads.then(async () => {
       const wait = this.readAt + READ_GAP_MS - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));

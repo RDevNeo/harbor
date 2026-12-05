@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: Discord status on avatars.** People reached on Discord (Stores on account #1, SpokPay on Fagner's account,
+  Creators with a Discord id) get Discord's own status mark on their avatar in the list, the chat header and the person
+  panel (online green, idle moon, do not disturb red, offline grey ring), with the status words under the name, live.
+  It comes from Discord Host's new `discord_waitForPresence`, which reads the presences Discord already sends its page
+  (READY, PRESENCE_UPDATE) and asks Discord nothing. A friend without a presence is offline; someone who isn't a
+  friend and whose presence the page never got (no shared server it has seen) shows no mark. A Discord Host without
+  the tool is asked again every 10 minutes. PC and phone alike (the phone draws the rows' mark already).
 - **Persons › SpokPay: the store's SpokPay chat.** A SpokPay person's conversation now shows their store's chat
   with SpokPay, the one SpokPay's admin Store chats page has (spokpay.com/admin/store-chats), and the composer's SEND
   ON has "SpokPay chat" (the SpokPay mark), which answers it as SpokPay, as a reply on that page does; it's only in the

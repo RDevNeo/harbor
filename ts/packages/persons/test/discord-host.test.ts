@@ -25,6 +25,9 @@ class World {
   listed = [CP, CQ];
   waits: ((m: unknown) => void)[] = [];
   typers: ((m: unknown) => void)[] = [];
+  /** Presence waits: each with what it was given. */
+  watchers: { known: Record<string, string | null>; answer: (m: unknown) => void }[] = [];
+  presences: Record<string, string | null> = {};
   onSend: ((m: Msg, cid: string) => unknown) | null = null;
   constructor(readonly host: FakeHost, readonly me: typeof ANA) {
     host.answer = (name, a) => this.answer(name, a);
@@ -38,6 +41,18 @@ class World {
   /** Someone starts (or stops) typing in a chat: what a typing wait answers with. */
   type(cid: string, who: { id: string }, typing = true): void {
     for (const w of this.typers.splice(0)) w({ timedOut: false, events: [{ channelId: cid, guildId: null, userId: who.id, typing, at: Date.now() }] });
+  }
+  /** Someone's status changes in Discord: a presence wait that has it otherwise answers with it. */
+  presence(who: { id: string }, status: string | null): void {
+    this.presences[who.id] = status;
+    for (const w of this.watchers.splice(0)) this.watch(w.known, w.answer);
+  }
+  private watch(known: Record<string, string | null>, answer: (m: unknown) => void): boolean {
+    const differ: Record<string, string | null> = {};
+    for (const id of Object.keys(known)) if ((this.presences[id] ?? null) !== known[id]) differ[id] = this.presences[id] ?? null;
+    if (Object.keys(differ).length) answer({ timedOut: false, presences: differ });
+    else this.watchers.push({ known, answer });
+    return true;
   }
   private answer(name: string, a: Record<string, unknown>): unknown {
     const chat = this.chats.get(String(a.channelId));
@@ -67,6 +82,8 @@ class World {
         return new Promise((r) => this.waits.push(r));
       case "discord_waitForTyping":
         return new Promise((r) => this.typers.push(r));
+      case "discord_waitForPresence":
+        return new Promise((r) => this.watch(a.known as Record<string, string | null>, r));
       case "discord_member":
         return { id: a.userId, username: "pat.test", globalName: "Pat", avatarUrl: `https://cdn.discordapp.com/avatars/${String(a.userId)}/abc123.png?size=256` };
       case "discord_find_user":
@@ -192,6 +209,24 @@ test("one listener and one poll per account, however many sections use it", asyn
   await until(() => texts(r, ANA, P).includes("hi"), "the cache");
 });
 
+test("a person's Discord status shows on their row and chat and follows Discord; what Discord doesn't know shows nothing", async () => {
+  const r = await rig();
+  r.bob.presences[P.id] = "online";
+  await r.s.addUse("creators", r.id(BOB));
+  const pat = () => r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "creators");
+  await until(() => pat().presence === "online", "online from the first answer");
+  expect(pat().status).toEqual({ dot: "online", text: "Online", tone: "online" });
+  expect((await r.call("GET", "chat/p_pat?section=creators")).body.person).toMatchObject({ presence: "online" });
+  await until(() => r.bob.watchers.length > 0, "waiting");
+  // only tracked people are asked about, never the account itself
+  expect(Object.keys(r.bob.watchers[0]!.known)).toEqual([P.id]);
+  r.bob.presence(P, "dnd");
+  await until(() => pat().presence === "dnd", "do not disturb");
+  r.bob.presence(P, null);
+  await until(() => pat().presence === undefined, "not known any more");
+  expect(pat().status).toBeUndefined();
+});
+
 test("someone typing in a DM shows in their row and chat until their message comes; the account's own and strangers' don't", async () => {
   const r = await rig();
   await r.s.addUse("creators", r.id(BOB));
@@ -251,7 +286,7 @@ test("a new message is heard and read; people who aren't in Persons aren't; noth
   await r.call("GET", `chat/p_pat?section=creators`);
   r.s.markSeen("p_pat", r.s.metas.find((m) => m.kind === "discord")!.id);
   await Bun.sleep(300);
-  expect(r.bob.host.calls.map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage", "discord_waitForTyping"].includes(x))).toEqual([]);
+  expect(r.bob.host.calls.map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage", "discord_waitForTyping", "discord_waitForPresence"].includes(x))).toEqual([]);
   // history on open reads nothing that's already here
   const before = r.bob.count("discord_history");
   await r.s.loadHistory(r.s.metas.find((m) => m.kind === "discord")!.id, P.id);

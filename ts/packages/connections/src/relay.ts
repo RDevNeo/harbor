@@ -6,13 +6,13 @@
 // temporary folder and removed after their one call, on any error, and when the connection ends.
 
 /** Tools that only read. */
-export const READS = ["discord_dms", "discord_unread", "discord_history", "discord_search", "discord_user_messages", "discord_stats", "discord_pins", "discord_threads", "discord_find_user", "discord_member", "discord_resolveMessage", "discord_attachment", "discord_emoji", "discord_guilds", "discord_waitForMessage", "discord_waitForTyping"] as const;
+export const READS = ["discord_dms", "discord_unread", "discord_history", "discord_search", "discord_user_messages", "discord_stats", "discord_pins", "discord_threads", "discord_find_user", "discord_member", "discord_resolveMessage", "discord_attachment", "discord_emoji", "discord_guilds", "discord_waitForMessage", "discord_waitForTyping", "discord_waitForPresence"] as const;
 /** Tools that change something. */
 export const WRITES = ["discord_send", "discord_edit", "discord_delete", "discord_react", "discord_ack", "discord_dm_open", "discord_organize", "discord_join", "discord_leave", "discord_mute_guild"] as const;
 /** All another person's instance is used for: its own program shares the page, so nothing here opens a channel in it
  *  for good (dm_open) or marks anything read (ack). Each send there must say who it goes to, and so must each delete
  *  (Persons' Delete message: the account's own message, in the DM with that person). */
-export const SHARED = ["discord_dms", "discord_unread", "discord_history", "discord_find_user", "discord_member", "discord_waitForMessage", "discord_waitForTyping", "discord_send", "discord_delete"] as const;
+export const SHARED = ["discord_dms", "discord_unread", "discord_history", "discord_find_user", "discord_member", "discord_waitForMessage", "discord_waitForTyping", "discord_waitForPresence", "discord_send", "discord_delete"] as const;
 /** Without a channelId these take whichever channel the page has open: never. */
 export const NEED_CHANNEL = ["discord_history", "discord_search", "discord_stats", "discord_pins", "discord_threads", "discord_resolveMessage", "discord_attachment", "discord_send", "discord_edit", "discord_delete", "discord_react", "discord_ack"] as const;
 

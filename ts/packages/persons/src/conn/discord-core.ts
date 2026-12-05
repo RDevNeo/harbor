@@ -2,7 +2,7 @@
 // upload/attachment rules of its shell/files.cjs): no network, so the unit tests load it.
 import { embedTexts, slimEmbeds } from "../model/embeds.ts";
 import { cleanName, mentionTokens } from "../model/richtext.ts";
-import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, ReplyRef, Sticker } from "../model/types.ts";
+import type { Attachment, ChannelUser, MentionRef, Message, OutgoingFile, PresenceStatus, ReplyRef, Sticker } from "../model/types.ts";
 
 const CDN = "https://cdn.discordapp.com";
 
@@ -517,4 +517,41 @@ export function typingSeen(result: unknown, me: string | null | undefined, now: 
     last.set(ev.userId, ev.typing === false ? 0 : now + ms);
   }
   return [...last].map(([peer, until]) => ({ peer, until }));
+}
+
+// ---------- presence (Discord Host's discord_waitForPresence) ----------
+
+/** The most people one presence wait asks about (Discord Host's own limit). */
+export const PRESENCE_MAX = 2000;
+
+/** What a presence wait is given: every tracked person (but the account itself), with the status Persons has (null:
+ *  none). The ones it answers about are those whose status differs. */
+export function presenceKnown(tracked: Iterable<string>, have: ReadonlyMap<string, PresenceStatus>, me?: string | null): Record<string, PresenceStatus | null> {
+  const out: Record<string, PresenceStatus | null> = {};
+  let n = 0;
+  for (const id of tracked) {
+    if (!isSnowflake(id) || id === me) continue;
+    if (++n > PRESENCE_MAX) break;
+    out[id] = have.get(id) ?? null;
+  }
+  return out;
+}
+
+const STATUS: Record<string, PresenceStatus> = { online: "online", idle: "idle", dnd: "dnd", offline: "offline", invisible: "offline" };
+
+/**
+ * The changes in one answer of `discord_waitForPresence` ({ presences: { userId: status | null } }): only people asked
+ * about, and only where it differs from what was sent. A status Discord Host doesn't know (or null) is null: not known,
+ * so no dot (Discord's store says offline for anyone it has nothing on; Host says offline only for friends).
+ */
+export function presenceSeen(result: unknown, known: Readonly<Record<string, PresenceStatus | null>>): Record<string, PresenceStatus | null> {
+  const got = result && typeof result === "object" ? (result as { presences?: unknown }).presences : undefined;
+  const out: Record<string, PresenceStatus | null> = {};
+  if (!got || typeof got !== "object" || Array.isArray(got)) return out;
+  for (const [id, v] of Object.entries(got as Record<string, unknown>)) {
+    if (!Object.hasOwn(known, id)) continue;
+    const st = typeof v === "string" ? (STATUS[v] ?? null) : null;
+    if (st !== known[id]) out[id] = st;
+  }
+  return out;
 }

@@ -8,7 +8,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostFailure, Paced, type HostClient, type HostState, type HostStatus } from "@harbor/connections";
 import { matchDiscordUser } from "../model/data.ts";
-import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, OutgoingFile, SendResult } from "../model/types.ts";
+import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, OutgoingFile, PresenceStatus, SendResult } from "../model/types.ts";
 import { DISCORD_TYPING_MS } from "../model/typing.ts";
 import * as core from "./discord-core.ts";
 import * as inbox from "./discord-inbox.ts";
@@ -382,6 +382,47 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
     }
   }
 
+  // Who's online, idle, in do not disturb or offline: Discord's own presences, which the MacBook's page already gets
+  // (READY for friends and DM recipients, PRESENCE_UPDATE after; discord_waitForPresence reads its store and waits on it,
+  // nothing is asked of Discord). The wait is given what Persons has and answers with what differs. Not known (not a
+  // friend and no presence the page got): no dot. A Discord Host without that tool yet is asked again every 10 minutes.
+  const presence = new Map<string, PresenceStatus>(); // what Persons was told
+  function forgetPresence(keep: (id: string) => boolean): void {
+    const gone: Record<string, null> = {};
+    for (const id of presence.keys()) if (!keep(id)) gone[id] = null;
+    for (const id of Object.keys(gone)) presence.delete(id);
+    if (Object.keys(gone).length) ctx.emit({ type: "presence", presence: gone });
+  }
+  async function listenPresence(): Promise<void> {
+    while (!stopped) {
+      if (!held || !ready() || !trackedOnce || !tracked.size) {
+        // (a Discord that's gone says nothing true any more)
+        forgetPresence(() => false);
+        await pause(retryMs);
+        continue;
+      }
+      forgetPresence((id) => tracked.has(id));
+      try {
+        const known = core.presenceKnown(tracked, presence, me?.id);
+        const asked = Date.now();
+        const r = (await hc().read("discord_waitForPresence", { known, timeoutMs: inbox.LISTEN_MS }, { ms: inbox.LISTEN_MS + 90_000, signal: stopping.signal })).result;
+        const seen = core.presenceSeen(r, known);
+        for (const [id, st] of Object.entries(seen)) {
+          if (st) presence.set(id, st);
+          else presence.delete(id);
+        }
+        if (Object.keys(seen).length) ctx.emit({ type: "presence", presence: seen });
+        // (an answer at once with nothing in it isn't asked again at once)
+        else if (Date.now() - asked < 1000) await pause(retryMs);
+      } catch (e) {
+        if (stopped) return;
+        const missing = /no such tool|doesn't use that tool/i.test(errMsg(e));
+        if (!missing) log("presence wait failed:", errMsg(e));
+        await pause(missing ? 10 * 60_000 : retryMs);
+      }
+    }
+  }
+
   // ---------- writing ----------
   /** The DM to write in, open in Discord; else opened (the user's own account only), never just to look. */
   async function channelFor(peer: string): Promise<string> {
@@ -446,6 +487,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
       void tick();
       void listen();
       void listenTyping();
+      void listenPresence();
     },
 
     /** Looks at the MacBook again now. Signing in is done in Discord itself, there. */

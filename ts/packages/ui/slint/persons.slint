@@ -3990,6 +3990,8 @@ component Panel inherits PanelSurface {
                             color: PersonsBus.p-color;
                             photo: PersonsBus.p-avatar;
                             has-photo: PersonsBus.p-has-avatar;
+                            // the panel is the open chat's person: the header's status
+                            presence: PersonsBus.c-presence;
                         }
                     }
                     Text {
