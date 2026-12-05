@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, triageCard, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -302,6 +302,25 @@ describe("collector detail header", () => {
     const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
     expect(java).not.toMatch(/"neobux"/);
     expect(java).toMatch(/nocontact \? "To Available" : "No Contact"/);
+  });
+});
+
+describe("triage card", () => {
+  it("is a lead under review (the review bar shows) that isn't Restricted; Approved, Sent and Restricted aren't", () => {
+    expect([triageCard({}, "available"), triageCard({}, "collector"), triageCard({}, "nocontact"), triageCard({}, "history")]).toEqual([true, true, true, true]);
+    expect([triageCard({ approved: true }, "approved"), triageCard({ sent: true }, "sent"), triageCard({ restricted: true }, "restricted"), triageCard({}, "approved")]).toEqual([false, false, false, false]);
+  });
+  it("has no header buttons, only × (PC) / ← (phone); the keys still work", async () => {
+    const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
+    // Open channel, No Contact / To Available and Edit are each behind !d-triage; × isn't.
+    expect(slint).toMatch(/if !CollectorBus\.d-triage: VerticalLayout \{\s*alignment: center;\s*if CollectorBus\.d-url != "": Btn/);
+    expect(slint).toMatch(/if !CollectorBus\.d-sent && !CollectorBus\.d-triage: VerticalLayout \{\s*alignment: center;\s*Btn \{\s*icon: CollectorBus\.d-nocontact/);
+    expect(slint).toMatch(/if !CollectorBus\.d-triage: VerticalLayout \{\s*alignment: center;\s*Btn \{\s*icon: Icons\.pencil;/);
+    expect(slint).toMatch(/VerticalLayout \{\s*alignment: center;\s*TouchArea \{\s*width: 28px;\s*height: 28px;\s*mouse-cursor: pointer;\s*clicked => \{\s*CollectorBus\.detail-close\(\);/);
+    expect(slint).toMatch(/if e\.text == "r" \|\| e\.text == "R" \{\s*CollectorBus\.review\("reject"\);/);
+    const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
+    expect(java).toMatch(/boolean triage = !approved && !sent && !restricted;\s*if \(!triage\) \{\s*LinearLayout acts = Ui\.row\(a\);/);
+    expect(java).toMatch(/body\.addView\(acts, [^;]*\);\s*\}/);
   });
 });
 

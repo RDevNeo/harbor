@@ -31,8 +31,9 @@ Seven views, picked in the sidebar (the phone: the drawer's rows), in this order
   **No Contact**, `POST nocontact {id, nocontact}`; `nocontact` in the record is when). Like Restricted: kept with all
   their data, never in Available, never collected again. Moving a lead there takes it out of Approved and Restricted,
   and Approve or Restrict takes it out of No Contact (one list at a time); a Sent lead stays Sent (it has no No Contact
-  button). Newest moved first (Sort doesn't apply), its own filter box and platforms, Update; no Copy JSONL. In their
-  detail the header's button is **To Available** (back to Available).
+  button). Newest moved first (Sort doesn't apply), its own filter box and platforms, Update; no Copy JSONL. Their
+  detail is a triage card (the review bar, no header buttons: no To Available there since 2026-12-05, the user's
+  choice); Approve or Reject in the bar moves them out.
 - **Restricted**: leads the user keeps out of Available (Reject in the review bar). They stay remembered, so no run
   collects them again. In their detail the review bar's Reject is **To Available**.
 - **History**: every search run, newest first, grouped by day ("Today", "Yesterday", "Wed, Nov 25", the PC's time
@@ -146,6 +147,11 @@ the same content as a full-screen sheet:
   header's actions (Open channel / Open profile, Reject, No Contact / To Available, Edit) are icons only, same-size square
   outlined buttons, each naming itself in its tip (phone: content description and long-press tip), so the name takes the
   rest of the row. The PC header always fits, × included: the name column gives way (a very long name elides).
+- The **triage card** (the review bar shows and the lead isn't Restricted: a run's, Available's and No Contact's leads;
+  `triageCard` in the PC's ui.ts, `d-triage`) has **no header buttons**, the user's choice (2026-12-05): no Open channel,
+  Edit or No Contact / To Available (Reject is the bar's); only × on the PC, ← back on the phone (no empty row under the
+  name there). The keys (R / S / A, ↓, ← →, Esc) work as before. Approved, Sent and Restricted leads keep the buttons as
+  above. On a triage card the partnership's ✎ stays (PC and phone), and the phone's Links card keeps its Edit.
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
 tags, Open channel, Edit, Reject (Approved only) and No Contact as a row of icon buttons, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,

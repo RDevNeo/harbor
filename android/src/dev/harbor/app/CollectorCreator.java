@@ -861,17 +861,21 @@ final class CollectorCreator {
             boolean restricted = d.optBoolean("restricted"), approved = !restricted && d.optBoolean("approved"), nocontact = d.optBoolean("nocontact"), sent = d.optBoolean("sent");
             body.addView(head, Ui.fill());
             // The PC dialog's header actions, as same-size square icon buttons (no labels; each says its name to TalkBack and on a
-            // long press): Open channel, Edit, Reject, No Contact / To Available. Send message is Reach's.
-            LinearLayout acts = Ui.row(a);
-            acts.setGravity(Gravity.CENTER);
-            if (!url.isEmpty()) acts.addView(headIcon(Ui.I_EXTERNAL, d.optString("openLabel", "Open profile"), v -> Ui.openUrl(a, url)));
-            acts.addView(headIcon(I_PENCIL, "Edit", v -> edit()));
-            // Reject (to Restricted) in one click, only where there's no review bar (whose Reject does it): an Approved lead;
-            // then the next lead. Never on a Restricted or Sent one.
-            if (approved && !sent) acts.addView(headIcon(Ui.I_CIRCLE_SLASH, "Reject", v -> review("reject")));
-            // To No Contact (no way to reach them), or back to Available; then the next lead. Not for a Sent lead.
-            if (!sent) acts.addView(headIcon(nocontact ? Ui.I_ROTATE : Collector.I_PHONE_OFF, nocontact ? "To Available" : "No Contact", v -> review(nocontact ? "nocontact-off" : "nocontact")));
-            body.addView(acts, Ui.margins(Ui.fill(), 0, 16, 0, 0));
+            // long press): Open channel, Edit, Reject, No Contact / To Available. Send message is Reach's. None on the triage card
+            // (the review bar shows, not a Restricted lead): no row, no gap; ← back stays.
+            boolean triage = !approved && !sent && !restricted;
+            if (!triage) {
+                LinearLayout acts = Ui.row(a);
+                acts.setGravity(Gravity.CENTER);
+                if (!url.isEmpty()) acts.addView(headIcon(Ui.I_EXTERNAL, d.optString("openLabel", "Open profile"), v -> Ui.openUrl(a, url)));
+                acts.addView(headIcon(I_PENCIL, "Edit", v -> edit()));
+                // Reject (to Restricted) in one click, only where there's no review bar (whose Reject does it): an Approved lead;
+                // then the next lead. Never on a Restricted or Sent one.
+                if (approved && !sent) acts.addView(headIcon(Ui.I_CIRCLE_SLASH, "Reject", v -> review("reject")));
+                // To No Contact (no way to reach them), or back to Available; then the next lead. Not for a Sent lead.
+                if (!sent) acts.addView(headIcon(nocontact ? Ui.I_ROTATE : Collector.I_PHONE_OFF, nocontact ? "To Available" : "No Contact", v -> review(nocontact ? "nocontact-off" : "nocontact")));
+                body.addView(acts, Ui.margins(Ui.fill(), 0, 16, 0, 0));
+            }
             // The stat tiles (only those with data): followers, videos, views.
             JSONArray st = d.optJSONArray("stats");
             if (st != null && st.length() > 0) {

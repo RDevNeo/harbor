@@ -206,6 +206,8 @@ export global CollectorBus {
     /** The lead is still under review (a run's leads, Available, No Contact, Restricted): the review bar shows. Not for Approved
      *  (nor Sent) leads. */
     in property <bool> d-review: true;
+    /** The triage card: under review (the review bar shows), not a Restricted lead. Its header has no action buttons, only ×. */
+    in property <bool> d-triage;
     in property <bool> review-busy;
     // The lists' Sort and "Show only — platforms" (beside the filter box)
     in property <string> sort-label;
@@ -2153,6 +2155,7 @@ component DetailDialog inherits Rectangle {
                 alignment: start;
                 // Header: picture, name, PLATFORM; Open channel, Reject (no review bar), No Contact, Edit as same-size square icon buttons
                 // with tips (no labels: the name keeps the room), × on the right. No handle, pills or pager (← → stay keys).
+                // The triage card (the review bar shows, not a Restricted lead) has none of the buttons: only ×.
                 HorizontalLayout {
                     spacing: 12px;
                     Rectangle {
@@ -2202,7 +2205,8 @@ component DetailDialog inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;
-                        VerticalLayout {
+                        // The triage card (the review bar shows, not a Restricted lead) has no action buttons, only ×.
+                        if !CollectorBus.d-triage: VerticalLayout {
                             alignment: center;
                             if CollectorBus.d-url != "": Btn {
                                 icon: Icons.external;
@@ -2230,7 +2234,7 @@ component DetailDialog inherits Rectangle {
                             }
                         }
                         // To No Contact (no way to reach them), or back to Available: any lead but a Sent one.
-                        if !CollectorBus.d-sent: VerticalLayout {
+                        if !CollectorBus.d-sent && !CollectorBus.d-triage: VerticalLayout {
                             alignment: center;
                             Btn {
                                 icon: CollectorBus.d-nocontact ? Icons.rotate-cw : Icons.phone-off;
@@ -2243,7 +2247,7 @@ component DetailDialog inherits Rectangle {
                                 }
                             }
                         }
-                        VerticalLayout {
+                        if !CollectorBus.d-triage: VerticalLayout {
                             alignment: center;
                             Btn {
                                 icon: Icons.pencil;

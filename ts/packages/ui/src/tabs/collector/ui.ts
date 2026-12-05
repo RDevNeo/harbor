@@ -144,6 +144,12 @@ export function underReview(d: { approved?: boolean; sent?: boolean }, page: str
   return !d.approved && !d.sent && page !== "approved" && page !== "sent";
 }
 
+/** The triage card: a lead under review (the review bar shows) that isn't a Restricted one (whose bar has To Available).
+ *  Its header has no action buttons (Open channel, Edit, No Contact / To Available), only ×: the user's choice (pure: tested). */
+export function triageCard(d: { approved?: boolean; sent?: boolean; restricted?: boolean }, page: string): boolean {
+  return underReview(d, page) && !d.restricted;
+}
+
 /** The lead the review bar goes on to: the first one after `current` in the list the detail was opened from that is
  *  still in that list now (pure: tested). Null at the end. */
 export function nextLead(queue: string[], current: string, live: Iterable<string>): string | null {
@@ -873,6 +879,7 @@ export function createCollectorUi(): TabUi {
     set("d_marked", !!d.marked);
     set("d_marked_note", d.marked ? d.contacted : "");
     set("d_review", underReview(d, page));
+    set("d_triage", triageCard(d, page));
     set("review_busy", reviewBusy);
   }
 
