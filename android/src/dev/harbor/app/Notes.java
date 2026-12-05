@@ -302,7 +302,9 @@ final class Notes {
 
         Bitmap face = face(h, p.optString("pic"), name, p.optString("color"));
         Icon icon = Icon.createWithBitmap(face);
-        Intent open = new Intent(c, Persons.class).setAction(Intent.ACTION_VIEW).putExtra("hub", h.id).putExtra("person", pid).putExtra("section", section)
+        // opened on the chat (account) the newest message came on: its timeline is that account's (another one of the same
+        // service is a separate conversation)
+        Intent open = new Intent(c, Persons.class).setAction(Intent.ACTION_VIEW).putExtra("hub", h.id).putExtra("person", pid).putExtra("section", section).putExtra("account", account)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, code, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String channelName = channelLabel(p.optString("channel"));

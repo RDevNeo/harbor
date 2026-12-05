@@ -116,10 +116,13 @@ final class PersonsChat {
     private long aiUntil, aiAsked;
     private String aiSig = "";
 
-    PersonsChat(PersonsState p, String pid, String section) {
+    PersonsChat(PersonsState p, String pid, String section) { this(p, pid, section, null); }
+
+    PersonsChat(PersonsState p, String pid, String section, String account) {
         this.p = p;
         this.pid = pid;
         this.section = section;
+        if (account != null && !account.isEmpty()) this.account = account;
         a = p.a;
         view = Ui.col(a);
         view.setBackgroundColor(Ui.BG);
@@ -450,6 +453,10 @@ final class PersonsChat {
 
     private void loaded(JSONObject r) {
         boolean wasFirst = first;
+        // Another set of chats in the timeline (another account of a service, picked here or on the PC): a chat of its
+        // own, placed anew (its unread line, else its end); nothing of the one before stays.
+        String sh = shownSig(r);
+        if (!wasFirst && data != null && !sh.equals(shownSig(data))) newTimeline();
         data = r;
         ai = PersonsUi.arr(r, "ai");
         List<JSONObject> page = PersonsHome.objs(PersonsUi.arr(r, "messages"));
@@ -474,7 +481,41 @@ final class PersonsChat {
         askPreviews();
         first = false;
         JSONObject q = p.person(pid);
-        if (!holdUnread && (wasFirst || PersonsUi.info(q, section).optInt("unread") > 0 || !PersonsUi.s(r, "unreadFrom").isEmpty())) markRead();
+        // unread here: in the timeline shown (another account's chat of the same service stays unread: it isn't shown)
+        boolean unreadHere = r.has("unread") ? r.optInt("unread") > 0 : PersonsUi.info(q, section).optInt("unread") > 0;
+        if (!holdUnread && (wasFirst || unreadHere || !PersonsUi.s(r, "unreadFrom").isEmpty())) markRead();
+    }
+
+    /** The chats the timeline is made of (the engine's `shown`; "" from an engine without it). */
+    private static String shownSig(JSONObject r) {
+        JSONArray s = r == null ? null : r.optJSONArray("shown");
+        return s == null ? "" : s.toString();
+    }
+
+    /** How many chats the timeline shows (an engine without `shown`: all of them, as it did). */
+    private int shownCount() {
+        JSONArray s = data == null ? null : data.optJSONArray("shown");
+        return s != null ? s.length() : PersonsUi.arr(data, "accounts").length();
+    }
+
+    /** Their unread messages on the chats the timeline doesn't show (another account's chat with them). */
+    private int unreadElsewhere() {
+        JSONArray s = data == null ? null : data.optJSONArray("shown");
+        if (s == null) return 0;
+        java.util.Set<String> shown = new java.util.HashSet<>();
+        for (int i = 0; i < s.length(); i++) shown.add(s.optString(i));
+        int n = 0;
+        for (JSONObject o : PersonsHome.objs(PersonsUi.arr(data, "accounts"))) if (!shown.contains(PersonsUi.s(o, "id"))) n += o.optInt("unread");
+        return n;
+    }
+
+    /** The timeline is another one: its messages go, and the next draw places it as a chat just opened. */
+    private void newTimeline() {
+        msgs.clear();
+        replyTo = null;
+        first = true;
+        positioned = false;
+        keptUnread = "";
     }
 
     private void loadOlder() { loadOlder(null); }
@@ -670,6 +711,9 @@ final class PersonsChat {
             sw.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
             sw.setBackground(Ui.press(Ui.CARD, Ui.LINE, 16));
             sw.addView(PersonsUi.channel(a, PersonsUi.s(ac, "kind"), 16), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+            // their unread messages on another account's chat (not in this timeline): the list says which
+            int elsewhere = unreadElsewhere();
+            if (elsewhere > 0) sw.addView(Ds.pill(a, elsewhere, true), Ui.margins(Ui.wrap(), 4, 0, 0, 0));
             sw.addView(Ui.icon(a, Ui.I_DOWN, 13, Ui.G700), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14)), 3, 0, 0, 0));
             sw.setContentDescription("Switch channel: " + PersonsUi.s(ac, "label"));
             sw.setOnClickListener(v -> switchAccount(accounts));
@@ -712,9 +756,11 @@ final class PersonsChat {
         for (int i = 0; i < labels.length; i++) {
             JSONObject o = accounts.optJSONObject(i);
             String to = o == null ? "" : PersonsUi.s(o, "to");
-            labels[i] = o == null ? "" : PersonsUi.s(o, "label") + (to.contains(" · ") ? " → " + to.substring(to.indexOf(" · ") + 3) : "");
+            int n = o == null ? 0 : o.optInt("unread");
+            labels[i] = o == null ? "" : PersonsUi.s(o, "label") + (to.contains(" · ") ? " → " + to.substring(to.indexOf(" · ") + 3) : "") + (n > 0 && !PersonsUi.s(o, "id").equals(acctId()) ? " · " + n + " unread" : "");
         }
-        // every chat shows in the one timeline: this picks where the next message goes
+        // this picks where the next message goes, and the timeline: one account per service (two Discord accounts with
+        // the same person are two conversations, the one picked shows)
         Ui.dialog(a).setTitle("Send on").setItems(labels, (d, w) -> {
             JSONObject o = accounts.optJSONObject(w);
             if (o == null) return;
@@ -725,6 +771,9 @@ final class PersonsChat {
             replyTo = null;
             first = true;
             render();
+            // placed anew once its messages come (its unread line, else its end)
+            positioned = false;
+            keptUnread = "";
             load(false);
         }).show();
     }
@@ -796,7 +845,7 @@ final class PersonsChat {
                 break;
             }
         }
-        String all = name() + "|" + maxW() + "|" + PersonsUi.arr(data, "accounts").length() + "|" + Ui.dark;
+        String all = name() + "|" + maxW() + "|" + shownCount() + "|" + Ui.dark;
         if (!all.equals(drawnAll)) { drawn.clear(); drawnSig.clear(); drawnAll = all; }
         Map<String, View> next = new java.util.HashMap<>();
         Map<String, String> nextSig = new java.util.HashMap<>();
@@ -1253,9 +1302,9 @@ final class PersonsChat {
         }
     }
 
-    /** A message's channel kind when the page shows more than one chat ("" otherwise: no marks). */
+    /** A message's channel kind when the timeline shows more than one chat ("" otherwise: no marks). */
     private String chanOf(JSONObject m) {
-        if (PersonsUi.arr(data, "accounts").length() < 2) return "";
+        if (shownCount() < 2) return "";
         JSONObject c = PersonsUi.obj(m, "channel");
         return c == null ? "" : PersonsUi.s(c, "kind");
     }

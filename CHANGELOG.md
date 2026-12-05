@@ -65,6 +65,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: two of Hub's Discord accounts with the same person are two conversations.** Someone in both Igor's and
+  Fagner's Discord DMs showed both DMs mixed in one timeline, whichever account the header's picker had (Igor's
+  messages as "You" while sending as Fagner). The timeline now shows one account per service: of the picked chat's
+  service only that account's DM, so switching the picker switches the conversation (it opens at its own unread line,
+  else its end; older pages and the reply being written don't carry over). Their other services still merge in by time, as before (Discord plus
+  WhatsApp, Gmail…); a service they have on several of Hub's accounts but isn't the picked one shows its first account
+  (the section's own). Opening a page marks only the chats it shows as read, on Discord too: the other account's DM
+  stays unread, and the picker says how many ("2 unread", a blue count on the account pill). On the phone the same,
+  and its notification opens the person on the account the newest message came on. PC (Linux, macOS, Windows: the
+  engine and the Slint pane) and phone (app code; no new APK).
 - **Persons › SpokPay: the SpokPay chat in SEND ON for people whose store is set by its site.** Most SpokPay people's
   store in Edit person is their store's own site (robuxparadise.com, not a SpokPay slug), and only a slug made a SpokPay
   chat, so the composer's SEND ON (the PC's and the phone's sheet) had their Discord accounts and no "SpokPay chat".

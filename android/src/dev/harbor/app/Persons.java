@@ -69,7 +69,7 @@ public class Persons extends Base {
         PersonsState ps = PersonsState.cur;
         if (pid == null || pid.isEmpty() || ps == null) return;
         i.removeExtra("person");
-        ps.openChat(pid, i.getStringExtra("section"));
+        ps.openChat(pid, i.getStringExtra("section"), i.getStringExtra("account"));
     }
 
     // A person's chat: their details are the right-side drawer (PersonsState.side), a swipe to the left away.

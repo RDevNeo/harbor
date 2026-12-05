@@ -404,7 +404,12 @@ export interface ChatJson {
   account: { id: string; conn?: string; kind: string; section: string; label: string; to?: string; connected: boolean; error?: string | null } | null;
   /** Discord: whose account a message goes from ("Discord · Ana · @ana"). */
   from?: string | null;
-  accounts: { id: string; conn?: string; kind: string; label: string; to?: string; connected?: boolean }[];
+  /** Every chat of theirs (the header's picker), each with its unread messages. */
+  accounts: { id: string; conn?: string; kind: string; label: string; to?: string; connected?: boolean; unread?: number }[];
+  /** The chats the timeline is made of (keys of `accounts`): one account per service, the picked one for its service. */
+  shown?: string[];
+  /** Their unread messages in the timeline shown. */
+  unread?: number;
   /** No chat because their Discord username's id isn't known (menus.ts noChannelNote). */
   noDiscord?: { username: string; owner: string | null; accounts?: string[] } | null;
   peer: string | null;
@@ -667,8 +672,8 @@ export function chatRows(c: ChatJson, now = Date.now(), gone: ReadonlySet<string
   type Item = { at: string; row: MsgRow };
   const items: Item[] = [];
   const blank = blankRow;
-  // every message marked with its channel once the page shows more than one chat
-  const marks = c.accounts.length > 1;
+  // every message marked with its channel once the timeline shows more than one chat
+  const marks = (c.shown?.length ?? c.accounts.length) > 1;
   let lastThread: string | null = null;
   for (const m of c.messages) {
     const r = blank("msg", m.id);

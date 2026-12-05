@@ -127,6 +127,20 @@ export function pickChat<T extends ConnMeta>(chats: ChatRef<T>[], account: strin
   return chats.find((c) => chatKey(c) === account) ?? chats.find((c) => c.conn.id === account)
 }
 
+/**
+ * The chats a person's page shows in its one timeline, given the chat its composer uses (`picked`, the header's account
+ * picker). Every service they have shows (Discord, WhatsApp, Gmail… merged by time), but one account of Hub's per
+ * service: two of Hub's Discord accounts that both talk to them are two separate conversations, never mixed. Of the
+ * picked chat's service, only the picked account's chats (a linked person's two numbers on that same account both
+ * show); of another service with chats on several accounts, the first one's (the section's own, as `choices` rank them).
+ */
+export function shownChats<T extends ConnMeta>(choices: ChatRef<T>[], picked: ChatRef<T> | undefined): ChatRef<T>[] {
+  const accountOf = new Map<ChannelKind, string>()
+  if (picked) accountOf.set(picked.conn.kind, picked.conn.id)
+  for (const c of choices) if (!accountOf.has(c.conn.kind)) accountOf.set(c.conn.kind, c.conn.id)
+  return choices.filter((c) => accountOf.get(c.conn.kind) === c.conn.id)
+}
+
 /** Read-state key of a chat: the connection and who the person is on it. */
 export const seenKey = (connId: string, peer: string) => `${connId}:${peer}`
 export function validPeer(kind: ChannelKind, s: string): boolean {

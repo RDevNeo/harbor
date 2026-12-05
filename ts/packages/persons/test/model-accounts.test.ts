@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { allPeers, channelsFor, normPhone, normWhatsApp, phoneVariants, peerOf, personSections, sectionOfScope, seenKey, storeChats, validPeer, type ConnMeta } from '../src/model/accounts.ts'
+import { allPeers, channelsFor, normPhone, normWhatsApp, phoneVariants, peerOf, personSections, sectionOfScope, seenKey, shownChats, storeChats, validPeer, type ConnMeta } from '../src/model/accounts.ts'
 import type { Person } from '../src/model/types.ts'
 
 const p = (over: Partial<Person> = {}): Person => ({ id: 'p', name: 'P', discordId: '', storeIds: [], listIds: [], createdAt: '', updatedAt: '', ...over })
@@ -90,6 +90,28 @@ describe('storeChats: what a person\'s stores chose', () => {
   })
   it('an account a store chose that the person has no chat on is never put in place of one', () => {
     expect(storeChats(p({ storeIds: ['s1'] }), all, choice({ s1: { discord: { ids: ['d9'], default: 'd9' } } })).chats.map((c) => c.conn.id)).toEqual(['w1'])
+  })
+})
+
+describe('shownChats: one account per service in the timeline', () => {
+  const chat = (id: string, kind: ConnMeta['kind'], peer = 'x') => ({ conn: { id, kind, section: 'stores' as const }, peer })
+  const igor = chat('d1', 'discord'), fagner = chat('d2', 'discord'), wa = chat('w1', 'whatsapp'), wa2 = chat('w2', 'whatsapp')
+  const ids = (cs: { conn: { id: string }; peer: string }[]) => cs.map((c) => `${c.conn.id}:${c.peer}`)
+  it('two Discord accounts with the same person: only the picked one\'s DM, the other services still merged', () => {
+    expect(ids(shownChats([igor, fagner, wa], fagner))).toEqual(['d2:x', 'w1:x'])
+    expect(ids(shownChats([igor, fagner, wa], igor))).toEqual(['d1:x', 'w1:x'])
+  })
+  it('another service on two accounts: the first one\'s; picking it switches that service', () => {
+    expect(ids(shownChats([igor, wa, wa2], igor))).toEqual(['d1:x', 'w1:x'])
+    expect(ids(shownChats([igor, wa, wa2], wa2))).toEqual(['d1:x', 'w2:x'])
+  })
+  it('one account with two of their identities (a linked person\'s two numbers): both, it\'s one account', () => {
+    const other = chat('w1', 'whatsapp', 'y')
+    expect(ids(shownChats([wa, other, igor], wa))).toEqual(['w1:x', 'w1:y', 'd1:x'])
+  })
+  it('every chat on its own account: all of them, as before; none picked: the first account of each service', () => {
+    expect(ids(shownChats([igor, wa], wa))).toEqual(['d1:x', 'w1:x'])
+    expect(ids(shownChats([igor, fagner, wa], undefined))).toEqual(['d1:x', 'w1:x'])
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Rows, syncKeyed, syncRows } from "../src/modelsync.ts";
-import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "../src/tabs/persons/chatwindow.ts";
+import { drawFrom, drawnIds, refreshed, settled, timelineKey, unreadAt, unreadElsewhere, windowStart, withOlder } from "../src/tabs/persons/chatwindow.ts";
 import { CHAT_PAGE, chatRows, type ChatJson, type MsgJson, type OutJson } from "../src/tabs/persons/view.ts";
 
 const T = Date.parse("2026-11-28T12:00:00Z");
@@ -154,6 +154,22 @@ describe("a live refresh over older pages", () => {
     expect(ids(refreshed(prev, chat(span(20, 60)), false))[0]).toBe("m20");
     expect(ids(refreshed(prev, chat(span(20, 60), { accounts: [] }), true))[0]).toBe("m20");
     expect(ids(refreshed(null, chat(span(20, 60)), true))[0]).toBe("m20");
+  });
+
+  test("another account of a service picked: another timeline, nothing of the one before stays", () => {
+    const accounts = [{ id: "igor:1", kind: "discord", label: "Discord · Igor" }, { id: "fagner:1", kind: "discord", label: "Discord · Fagner", unread: 2 }, { id: "wa:55", kind: "whatsapp", label: "WhatsApp" }];
+    const igor = chat(span(0, 60), { accounts, shown: ["igor:1", "wa:55"] });
+    const fagner = chat([...span(30, 40), ...span(100, 110)], { accounts, shown: ["fagner:1", "wa:55"] });
+    expect(timelineKey(igor)).not.toBe(timelineKey(fagner));
+    // the same chats in another order, or an engine without `shown` (every chat): the same timeline as before
+    expect(timelineKey(igor)).toBe(timelineKey({ ...igor, shown: ["wa:55", "igor:1"] }));
+    expect(timelineKey(chat([], { accounts }))).toBe(timelineKey(chat([], { accounts: [...accounts].reverse() })));
+    // older pages of the other timeline aren't kept, even with messages in common (their WhatsApp shows in both)
+    expect(ids(refreshed(igor, fagner, true))).toEqual(ids(fagner));
+    // the picker's count: unread on the chats not shown
+    expect(unreadElsewhere(igor)).toBe(2);
+    expect(unreadElsewhere(fagner)).toBe(0);
+    expect(unreadElsewhere(chat([], { accounts }))).toBe(0);
   });
 
   test("an older page lands on the chat as it is now, with it or without it", () => {

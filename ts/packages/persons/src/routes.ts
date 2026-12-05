@@ -5,7 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { paths } from "@harbor/os";
-import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normInstagram, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, validPeer, type ChatRef } from "./model/accounts.ts";
+import { allPeers, chatKey, KIND_LABEL, isSection, SECTION_LABEL, normInstagram, normTiktok, normWhatsApp, peerOf, personSections, pickChat, SECTIONS, serves, shownChats, validPeer, type ChatRef } from "./model/accounts.ts";
 import { ContactConflict, isAddKind } from "./model/personal.ts";
 import { aiPartsJson, type AiMediaPort } from "./aiparts.ts";
 import { attachmentKind, stickerText } from "./model/conversation.ts";
@@ -720,7 +720,8 @@ export class PersonsRoutes {
     return i < 0 ? this.s.idNow(account) : this.s.idNow(account.slice(0, i)) + account.slice(i);
   }
 
-  /** Every message of a person's chats (oldest first), each with the chat it is in: their page's one timeline. */
+  /** Every message of the chats given (oldest first), each with the chat it is in: their page's one timeline is that of
+   *  the chats it shows (`shownChats`: one account per service). */
   private timeline(choices: ChatRef<ConnView>[]): { m: Message; chat: ChatRef<ConnView> }[] {
     const out: { m: Message; chat: ChatRef<ConnView> }[] = [];
     for (const ch of choices) {
@@ -910,12 +911,15 @@ export class PersonsRoutes {
       proposing: sites ? json(sites.proposing(p.id).map((x) => ({ ...x, at: new Date(x.at).toISOString() }))) : [],
       linked: (p.links ?? []).map((l) => ({ id: l.person.id, name: personLabel(l.person) })),
     };
-    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], noDiscord: this.noDiscord(p, section), peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai, this.extra.aiMedia ?? null), ...extras });
+    if (!picked || !conn) return ok({ person: { ...personJson, status: null }, account: null, accounts: [], shown: [], noDiscord: this.noDiscord(p, section), peer: null, typing: null, more: false, unreadFrom: null, messages: [], outgoing: [], ai: aiJson(ai, this.extra.aiMedia ?? null), ...extras });
+    // the timeline: one account per service, the picked one for its service (two of Hub's Discord accounts with them are
+    // two conversations: the one chosen in the header shows, never both mixed)
+    const shown = shownChats(choices, picked);
     const before = q(c, "before");
     if (before) {
       // an older page of the timeline: each chat that may still have messages before that one loads its page
-      const at = this.timeline(choices).find((x) => x.m.id === before)?.m.timestamp ?? "";
-      await Promise.all(choices.map(async (ch) => {
+      const at = this.timeline(shown).find((x) => x.m.id === before)?.m.timestamp ?? "";
+      await Promise.all(shown.map(async (ch) => {
         const cur = this.s.view(ch.conn.id) ?? ch.conn;
         const first = cur.convos[ch.peer]?.messages[0];
         const k = chatKey(ch);
@@ -923,13 +927,13 @@ export class PersonsRoutes {
         const n = await this.s.loadHistory(ch.conn.id, ch.peer, first.id).catch(() => 0);
         if (!n) this.exhausted.add(k);
       }));
-      const older = this.timeline(choices).filter((x) => at && Date.parse(x.m.timestamp) < Date.parse(at));
+      const older = this.timeline(shown).filter((x) => at && Date.parse(x.m.timestamp) < Date.parse(at));
       const byId = new Map(older.map((x) => [x.m.id, x.m]));
       return ok({ messages: older.map((x) => this.msgJson(x.m, x.chat, byId, choices)), more: older.length > 0 });
     }
     // each chat's newest page, read once per run when it first opens (connected): its past shows even when a few live
     // messages came in first; never again on the reloads every change brings (that looped while a chat stayed empty)
-    await Promise.all(choices.map(async (ch) => {
+    await Promise.all(shown.map(async (ch) => {
       const cur = this.s.view(ch.conn.id) ?? ch.conn;
       const k = chatKey(ch);
       if (!cur.connected || this.historyRead.has(k)) return;
@@ -939,24 +943,27 @@ export class PersonsRoutes {
         return 0;
       });
     }));
-    await this.oldStickers(choices);
+    await this.oldStickers(shown);
     this.s.watch(conn.id, picked.peer);
     const cur = this.s.view(conn.id) ?? conn;
-    const all = this.timeline(choices);
+    const all = this.timeline(shown);
     const byId = new Map(all.map((x) => [x.m.id, x.m]));
-    // the first unread message over every chat
-    const firstUnread = all.find((x) => {
+    const isUnread = (x: { m: Message; chat: ChatRef<ConnView> }): boolean => {
       if (x.m.fromMe) return false;
       const seen = seenOf(p, x.chat.conn.id, x.chat.peer);
       return seen ? Date.parse(x.m.timestamp) > Date.parse(seen) : x.m.unread === true;
-    });
+    };
+    // the first unread message over the chats shown
+    const firstUnread = all.find(isUnread);
+    // each chat's unread messages: the picker says them for the accounts not shown
+    const unreadOf = (ch: ChatRef<ConnView>): number => this.timeline([ch]).filter(isUnread).length;
     const typingOf = (ch: ChatRef<ConnView>) => {
       const t = (this.s.view(ch.conn.id) ?? ch.conn).typing[ch.peer];
       return t && t.until > Date.now() ? t.kind : undefined;
     };
-    const typing = typingOf(picked) ?? choices.map(typingOf).find(Boolean);
+    const typing = typingOf(picked) ?? shown.map(typingOf).find(Boolean);
     const status = headerStatus(conn.kind, this.s.presenceOf(picked.peer), cur.lastSeen[picked.peer], typing);
-    const outgoing = choices.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => {
+    const outgoing = shown.flatMap((ch) => ((this.s.view(ch.conn.id) ?? ch.conn).outgoing[ch.peer] ?? []).map((o) => {
       const rich = ch.conn.kind === "discord" ? richText(o.text, this.mentionables(p, ch).map((x) => ({ kind: "user" as const, id: x.id, name: x.name }))) : null;
       return { key: o.key, text: rich ? rich.text : o.text, ...(rich ? mdJson(rich.text, rich.marks) : {}), status: o.status, error: o.error ?? null, unsure: !!o.unsure, at: o.at, subject: o.subject ?? null, files: (o.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.data.length })), channel: this.channelJson(ch, choices) };
     }));
@@ -964,7 +971,10 @@ export class PersonsRoutes {
       person: { ...personJson, status: status ? { text: status.text, tone: TONE[status.tone] ?? "muted" } : null },
       // `id` is the chat's key ("<connection>:<who>"): what `account` takes back; `conn` the connection
       account: { id: chatKey(picked), conn: conn.id, kind: conn.kind, section: conn.section, label: this.connLabel(cur), to: this.chatLabel(picked, choices), connected: cur.connected, error: cur.state.error ?? null },
-      accounts: choices.map((x) => ({ id: chatKey(x), conn: x.conn.id, kind: x.conn.kind, label: this.connLabel(x.conn), to: this.chatLabel(x, choices), connected: x.conn.connected })),
+      // every chat of theirs (the header's picker), each with its unread messages
+      accounts: choices.map((x) => ({ id: chatKey(x), conn: x.conn.id, kind: x.conn.kind, label: this.connLabel(x.conn), to: this.chatLabel(x, choices), connected: x.conn.connected, unread: unreadOf(x) })),
+      // the chats the timeline is made of (their keys): it changes when another account of a service is picked
+      shown: shown.map(chatKey),
       peer: picked.peer,
       // Discord: who the composer's @ offers (`send` turns "@Name" into the mention)
       mentionables: json(this.mentionables(p, picked)),
@@ -975,6 +985,8 @@ export class PersonsRoutes {
       typing: typing ?? null,
       more: all.length > 0,
       unreadFrom: firstUnread?.m.id ?? null,
+      // their unread messages in the timeline shown (what `read` clears; another account's stay unread)
+      unread: all.filter(isUnread).length,
       messages: all.map((x) => this.msgJson(x.m, x.chat, byId, choices)),
       outgoing: json(outgoing),
       ai: aiJson(ai, this.extra.aiMedia ?? null),
@@ -1040,10 +1052,11 @@ export class PersonsRoutes {
     return ok(json(res));
   }
 
-  /** Seen: every chat on the page (one timeline shows them all), and the Person AI's answers shown on it. */
+  /** Seen: every chat the page shows (its one timeline; another account's chats of the same service aren't on it, so
+   *  they stay unread, there and on Discord), and the Person AI's answers shown on it. */
   private read(personId: string, b: Record<string, unknown>): Reply {
     const r = this.resolve(personId, b);
-    if (r) for (const ch of r.choices) this.s.markSeen(r.p.id, ch.conn.id, str(b.upTo), ch.peer);
+    if (r) for (const ch of shownChats(r.choices, r.choices.find((x) => x.conn.id === r.conn.id && x.peer === r.peer))) this.s.markSeen(r.p.id, ch.conn.id, str(b.upTo), ch.peer);
     this.aiSeen(personId, b);
     return ok({ ok: !!r });
   }

@@ -283,12 +283,15 @@ final class PersonsState {
     }
 
     /** A person's chat, from the row of a section ("" = All people). */
-    void openChat(String id, String section) {
+    void openChat(String id, String section) { openChat(id, section, null); }
+
+    /** A person's chat on that chat key (`account`: a notification's, the chat its message came on), else the engine's. */
+    void openChat(String id, String section, String account) {
         navigated();
         // Their notification goes once their chat is open (read here).
         if (hub != null && id != null) Notes.clearPerson(a, hub.id, id);
         if (chat != null) closeChat();
-        chat = new PersonsChat(this, id, section == null ? "" : section);
+        chat = new PersonsChat(this, id, section == null ? "" : section, account);
         push(chat.view);
     }
 

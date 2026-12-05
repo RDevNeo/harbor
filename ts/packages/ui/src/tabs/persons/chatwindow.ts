@@ -41,8 +41,20 @@ export function drawFrom(rows: readonly RowId[], drawn: readonly string[], to: n
 }
 
 const at = (m: { at: string }): number => Date.parse(m.at) || 0;
-const sameChats = (a: ChatJson, b: ChatJson): boolean =>
-  a.person.id === b.person.id && a.accounts.map((x) => x.id).sort().join("\n") === b.accounts.map((x) => x.id).sort().join("\n");
+
+/** The chats a page's timeline is made of (the engine's `shown`; one without it showed every chat). */
+const shownIds = (c: Pick<ChatJson, "accounts" | "shown">): string[] => c.shown ?? c.accounts.map((x) => x.id);
+
+/** Which timeline a page shows: another account of a service picked (here or on the phone) makes it another one. */
+export const timelineKey = (c: Pick<ChatJson, "person" | "accounts" | "shown">): string => `${c.person.id}\n${[...shownIds(c)].sort().join("\n")}`;
+
+/** Their unread messages on the chats the timeline doesn't show (another account's DM with them): the picker's count. */
+export function unreadElsewhere(c: Pick<ChatJson, "accounts" | "shown">): number {
+  const shown = new Set(shownIds(c));
+  return c.accounts.reduce((n, a) => n + (shown.has(a.id) ? 0 : a.unread ?? 0), 0);
+}
+
+const sameChats = (a: ChatJson, b: ChatJson): boolean => timelineKey(a) === timelineKey(b);
 
 /**
  * A live refresh (`next`) over the open chat, whose older pages were read (`older`): those it doesn't have stay above

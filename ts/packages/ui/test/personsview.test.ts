@@ -145,6 +145,10 @@ describe("Persons chat rows", () => {
     expect(rows.map((r) => [r.id, r.chan])).toEqual([["a", "discord"], ["b", "whatsapp"], ["oo1", "whatsapp"]]);
     // one chat only: no marks
     expect(chatRows({ ...c, accounts: [c.accounts[0]!] }).filter((r) => r.kind === "msg").map((r) => r.chan)).toEqual(["", ""]);
+    // two Discord accounts with them, one shown: its timeline is one chat, no marks (the picker has the others)
+    const two = { ...c, accounts: [...c.accounts, { id: "dc2:678", kind: "discord", label: "Discord · fagner" }], shown: [dc.key], messages: [c.messages[0]!], outgoing: [] };
+    expect(chatRows(two).filter((r) => r.kind === "msg").map((r) => r.chan)).toEqual([""]);
+    expect(chatRows({ ...two, shown: [dc.key, wa.key] }).filter((r) => r.kind === "msg").map((r) => r.chan)).toEqual(["discord"]);
   });
 
   test("a GIF link (Discord's GIF picker): the GIF alone, up to 300px wide, its link hidden also while it's coming", () => {

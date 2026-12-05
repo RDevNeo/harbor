@@ -16,7 +16,7 @@ import { type CardFile, type FileFrom, FileCards, type FileHost, pictureGrid } f
 import { Pictures } from "../../pictures.ts";
 import { Gifs, sharpAnim } from "./gifs.ts";
 import type { FileItem } from "../../window.ts";
-import { drawFrom, drawnIds, refreshed, settled, unreadAt, windowStart, withOlder } from "./chatwindow.ts";
+import { drawFrom, drawnIds, refreshed, settled, timelineKey, unreadAt, unreadElsewhere, windowStart, withOlder } from "./chatwindow.ts";
 import { loadQr } from "../../qr.ts";
 import { releaseBlocks } from "../../markdown.ts";
 import { aiFiles, aiMedia, aiSlintParts, picTile, type PPartData } from "./aiparts.ts";
@@ -800,6 +800,7 @@ class PersonsTab {
     // the chat the composer sends on; with two of a kind (a linked person's other number) it says which
     b.c_account = c.account ? (c.account.to && c.account.to.includes(" · ") && c.account.to !== c.account.label ? `${c.account.label} → ${c.account.to.split(" · ").slice(1).join(" · ")}` : c.account.label) : "No channel";
     b.c_accounts = c.accounts.length > 1;
+    b.c_elsewhere = unreadElsewhere(c);
     b.c_friend = friendButton(c.relation ?? null);
     b.c_gmail = c.account?.kind === "gmail";
     b.c_connected = !!c.account?.connected;
@@ -1636,13 +1637,20 @@ class PersonsTab {
     if (account) q.account = account;
     const r = await this.ctx.call("GET", `v1/persons/chat/${encodeURIComponent(open.id)}`, q).catch(() => null);
     if (this.ui.open !== open) return;
-    const opening = this.opening;
+    let opening = this.opening;
     if (first) this.opening = false;
     // answers may cross: one asked for before what's drawn, or for another account, is let go
     if (seq < this.chatDrawn || this.account !== account || !r || r.status !== 200) return;
     this.chatDrawn = seq;
-    const was = this.chat;
-    const c = refreshed(was, r.body as ChatJson, this.olderRead);
+    let was = this.chat;
+    const next = r.body as ChatJson;
+    // another timeline (another account of a service picked, here or on the phone): drawn as a chat just opened
+    if (was && timelineKey(was) !== timelineKey(next)) {
+      this.newTimeline();
+      was = null;
+      opening = true;
+    }
+    const c = refreshed(was, next, this.olderRead);
     this.sentAs = settled(was, c, this.sentAs);
     this.unreadLine = unreadAt(this.unreadLine, c.unreadFrom, opening || !this.ctx.shown() || this.holdUnread === this.chatKey());
     c.unreadFrom = this.unreadLine;
@@ -1655,6 +1663,26 @@ class PersonsTab {
   }
 
   /**
+   * The open page's timeline is another one (two of Hub's Discord accounts with the same person are two conversations:
+   * the one picked shows): nothing of the one before stays (older pages, rows drawn, the unread line, the reply, its
+   * place), and the pane starts as a chat just opened: at the new one's unread line, else its end.
+   */
+  private newTimeline(): void {
+    this.drawn = [];
+    this.olderRead = false;
+    this.olderBusy = null;
+    this.sentAs = new Map();
+    this.unreadLine = null;
+    this.replyTo = null;
+    this.places.delete(this.chatKey());
+    this.arrivedOf = { key: this.chatKey(), ids: null };
+    this.bus.place_id = "";
+    this.bus.jump_id = "";
+    this.bus.c_arrived = 0;
+    this.bus.c_open_rev = (Number(this.bus.c_open_rev) || 0) + 1;
+  }
+
+  /**
    * The open page is on screen: its unread messages are seen (the newest, as opening it in the official client does,
    * unless it was just marked unread), and so are the Person AI's answers on it (ai-seen: nothing goes to Discord).
    */
@@ -1664,7 +1692,8 @@ class PersonsTab {
     if (!open || !c || !this.ctx.shown()) return;
     const row = this.person(open.id)?.rows[open.section];
     const ai = row?.aiUnread ?? 0;
-    const unread = (row?.unread ?? 0) - ai;
+    // the timeline's own (another account's chat with them isn't on it: it stays unread), else the row's
+    const unread = c.unread ?? (row?.unread ?? 0) - ai;
     const q = { section: open.section, account: c.account?.id };
     if (unread > 0 && this.holdUnread !== this.chatKey()) void this.api("POST", `chat/${encodeURIComponent(open.id)}/read`, q);
     else if (ai > 0) void this.api("POST", `chat/${encodeURIComponent(open.id)}/ai-seen`, q);
@@ -2933,10 +2962,11 @@ class PersonsTab {
   private accountMenu(x: number, y: number): void {
     const c = this.chat;
     if (!c) return;
-    // every chat shows in the one timeline; this picks where the next message goes
+    // this picks where the next message goes, and the timeline: one account per service (two of Hub's Discord accounts
+    // with the same person are two conversations: the one picked shows), so another one's unread messages are said here
     this.showMenu(x, y, [
       { header: true, label: "SEND ON" },
-      ...c.accounts.map((a) => ({ label: a.to && a.to.includes(" · ") ? `${a.label} → ${a.to.split(" · ").slice(1).join(" · ")}` : a.label, icon: a.kind, sub: a.id === c.account?.id ? "In use" : a.connected === false ? "Not connected" : "", run: () => {
+      ...c.accounts.map((a) => ({ label: a.to && a.to.includes(" · ") ? `${a.label} → ${a.to.split(" · ").slice(1).join(" · ")}` : a.label, icon: a.kind, sub: a.id === c.account?.id ? "In use" : a.connected === false ? "Not connected" : a.unread ? `${a.unread} unread` : "", run: () => {
         this.account = a.id;
         void this.loadChat(false);
         // kept on the person (engine: Person.via): reopening them, after a restart or on the phone, it's this one again

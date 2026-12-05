@@ -74,6 +74,9 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       // a Client whose store is set by its own site (Edit person), also in a store: SEND ON has their Discord chats and
       // their store's SpokPay chat (the site's store is known: spokpay-stores.json below) (`--screen persons:ulisses`)
       person("p12", "Ulisses Freitas", { discordId: "100000000000000012", storeIds: ["s3"], listIds: ["spokpay"], spokpayGroup: "clients", spokpayStores: ["https://larpbux.example/"] }),
+      // in Personal, a DM with each of two Discord accounts (mara_lind's and mara_shop's): two conversations, the one
+      // picked shows; mara_shop's is picked, mara_lind's has one unread (`--screen persons:yago`, `persons:yago-lind`)
+      person("p13", "Yago Alves", { discordId: "100000000000000013", listIds: ["personal"], via: "rig-discord-shop:100000000000000013", seen: { "stores:100000000000000013": "2026-12-04T10:00:00.000Z", "rig-discord-shop:100000000000000013": "2026-12-05T12:00:00.000Z" } }),
     ],
   }));
   // the store cards' kept answers: Ulisses's site is SpokPay's store larp-store
@@ -100,7 +103,7 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       acc("acc_rig_t1", "tiktok", "7000000000000000001", "mara.studio"),
     ],
     runtimes: [rt("stores", "acc_rig_d1", "discord"), rt("rig-discord-rui", "acc_rig_d2", "discord"), rt("rig-discord-shop", "acc_rig_d3", "discord"), rt("rig-gmail-1", "acc_rig_g1", "gmail"), rt("rig-gmail-2", "acc_rig_g2", "gmail"), rt("rig-whatsapp-1", "acc_rig_w1", "whatsapp"), rt("rig-instagram-1", "acc_rig_i1", "instagram"), rt("rig-tiktok-1", "acc_rig_t1", "tiktok")],
-    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_i1", runtime: "rig-instagram-1", default: true }, { rev: 1, place: { type: "persons", id: "spokpay" }, account: "acc_rig_d3", runtime: "rig-discord-shop", default: true }],
+    uses: [{ rev: 1, place: { type: "persons", id: "stores" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_t1", runtime: "rig-tiktok-1", default: true }, { rev: 1, place: { type: "persons", id: "creators" }, account: "acc_rig_i1", runtime: "rig-instagram-1", default: true }, { rev: 1, place: { type: "persons", id: "spokpay" }, account: "acc_rig_d3", runtime: "rig-discord-shop", default: true }, { rev: 1, place: { type: "persons", id: "personal" }, account: "acc_rig_d1", runtime: "stores", default: true }, { rev: 1, place: { type: "persons", id: "personal" }, account: "acc_rig_d3", runtime: "rig-discord-shop", default: false }],
     ai: [],
   }));
   // Lia's TikTok chat, as the TikTok connection keeps it (made up; ids carry their time as TikTok's do)
@@ -197,7 +200,13 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
       return { name, url: `https://cdn.discordapp.com/attachments/300000000000000002/${aid}/${name}`, type, size: statSync(path).size, ...(type.startsWith("image/") ? { width: 1000, height: 700 } : {}) };
     }),
   }));
-  writeFileSync(join(dir, "persons", "discord-cache.json"), JSON.stringify({ conversations: { [bruno]: { channelId: "300000000000000002", messages: brunos }, [ana]: { channelId: "300000000000000001", messages: msgs } } }));
+  // Yago's two DMs: mara_lind's (Stores' account) and mara_shop's (SpokPay's), each its own conversation
+  const yago = "100000000000000013";
+  const ym = (id: string, at: string, fromMe: boolean, content: string) => ({ id, channelId: "c", authorId: fromMe ? "me" : yago, fromMe, content, timestamp: at });
+  const lind = [ym("500000000000000001", "2026-12-04T09:00:00.000Z", true, "From mara_lind: did the order go through?"), ym("500000000000000002", "2026-12-04T09:05:00.000Z", false, "To mara_lind: yes, all good"), ym("500000000000000003", "2026-12-05T11:00:00.000Z", false, "To mara_lind: one more question")];
+  const shop = [ym("500000000000000011", "2026-12-05T10:00:00.000Z", false, "To mara_shop: the codes are ready"), ym("500000000000000012", "2026-12-05T10:10:00.000Z", true, "From mara_shop: great, send them over"), ym("500000000000000013", "2026-12-05T10:12:00.000Z", false, "To mara_shop: sent!")];
+  writeFileSync(join(dir, "persons", "discord-cache.json"), JSON.stringify({ conversations: { [bruno]: { channelId: "300000000000000002", messages: brunos }, [ana]: { channelId: "300000000000000001", messages: msgs }, [yago]: { channelId: "300000000000000013", messages: lind } } }));
+  writeFileSync(join(dir, "persons", "discord-cache-rig-discord-shop.json"), JSON.stringify({ conversations: { [yago]: { channelId: "300000000000000014", messages: shop } } }));
 }
 // OpenCode as its installer puts it (~/.opencode/bin), so the Account sheet lists it: a stub that only lists models.
 mkdirSync(join(dir, "home", ".opencode", "bin"), { recursive: true });

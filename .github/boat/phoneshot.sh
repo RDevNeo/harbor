@@ -5,7 +5,7 @@
 # both while a hub with made-up data starts (ts/rig/phonehub.ts); then plays the steps given and
 # leaves the PNGs in ~/out/shots, packed as ~/out/shots.tgz.
 #
-# Steps, one argument each: screen:<chats|chat|chat:lead|chat:files|chat:composer|chat:<gid>|settings|new|palette|collector|collector-available|collector-restricted|collector-history|collector-history-run|collector-send|collector-detail|collector-detail:<id>[@Their_name]|collector-sent|persons|persons:ana|persons:files|persons:lia|persons:rafa|persons:ulisses|routine|home>,
+# Steps, one argument each: screen:<chats|chat|chat:lead|chat:files|chat:composer|chat:<gid>|settings|new|palette|collector|collector-available|collector-restricted|collector-history|collector-history-run|collector-send|collector-detail|collector-detail:<id>[@Their_name]|collector-sent|persons|persons:ana|persons:files|persons:lia|persons:rafa|persons:ulisses|persons:yago|persons:yago-lind|routine|home>,
 # tap:<x>,<y>, press:<x>,<y> (long), swipe:<x1>,<y1>,<x2>,<y2>, text:<words>, key:<BACK|ENTER|…>,
 # broadcast:<action> (to the app; a test build's Rig hooks), wait:<seconds>, front:now (prints the
 # activity in front), cold:now (Harbor's process restarted by its service Listen alone, the test caller in front), view:/via-plain:/via-shared:<chat>[~<base64 query>] (a chat link; via-*: opened by
@@ -265,6 +265,9 @@ open() {
     persons:lia) a+=("$pkg/$cls.Persons" --es person p10 --es section creators) ;;
     persons:rafa) a+=("$pkg/$cls.Persons" --es person p11 --es section creators) ;;
     persons:ulisses) a+=("$pkg/$cls.Persons" --es person p12 --es section spokpay) ;;
+    # Yago: two Discord accounts' DMs; yago-lind opens on mara_lind's chat, as its notification does
+    persons:yago) a+=("$pkg/$cls.Persons" --es person p13 --es section personal) ;;
+    persons:yago-lind) a+=("$pkg/$cls.Persons" --es person p13 --es section personal --es account stores:100000000000000013) ;;
     routine) a+=("$pkg/$cls.Routine") ;;
     routine:*) a+=("$pkg/$cls.Routine" --es section "${what#routine:}") ;;
     *) echo "unknown screen: $what"; return 2 ;;

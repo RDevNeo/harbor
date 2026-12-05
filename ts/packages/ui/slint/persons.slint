@@ -2,7 +2,7 @@
 // everyone, a person's chat (Discord, Gmail, WhatsApp) with the Person AI's bubbles, and the person panel. Driven by
 // packages/ui/src/tabs/persons/ui.ts through PersonsBus; data from the engine's v1/persons routes.
 // Built on Hub's design system (ds.slint, DESIGN.md): rows, heads, panels, dialogs and menus are the shared ones.
-import { Theme, Icons, Ds, FileItem, AttachStrip, AttachButton, FileCardData, FileCard, PicData, PicGrid, PlayDisc, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
+import { Theme, Icons, Ds, CountPill, FileItem, AttachStrip, AttachButton, FileCardData, FileCard, PicData, PicGrid, PlayDisc, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
 import { MdBlock, MdBlockView, MdLink, Linked } from "markdown.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -232,6 +232,7 @@ export global PersonsBus {
     in property <string> c-channel;
     in property <string> c-account;
     in property <bool> c-accounts; // more than one: the account chip opens a menu
+    in property <int> c-elsewhere; // their unread messages on the chats the timeline doesn't show (another account's)
     in property <string> c-friend; // Discord: "add", "" hidden
     in property <bool> c-gmail;
     in property <bool> c-connected: true;
@@ -2932,6 +2933,14 @@ component ChatPane inherits Rectangle {
                         font-weight: 500;
                         color: Theme.fg;
                         vertical-alignment: center;
+                    }
+                    // unread on another account of theirs (not in this timeline): the menu says which
+                    if PersonsBus.c-elsewhere > 0: VerticalLayout {
+                        alignment: center;
+                        CountPill {
+                            n: PersonsBus.c-elsewhere;
+                            blue: true;
+                        }
                     }
                     if PersonsBus.c-accounts: Glyph {
                         width: Ds.icon-xs;

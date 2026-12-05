@@ -18,7 +18,8 @@ Screens and steps run in the order given; each --screen opens a screen and shoot
   --screen NAME    chats (the chat list), chat (the chat with every card kind), chat:lead (a lead
                    with its team), chat:files (files of every kind), chat:composer (two images in its
                    shared draft), chat:GID,
-                   settings, new (new chat), palette, collector, collector-history (History), collector-history-run (its newest run with leads), persons, routine (those tabs), routine:sleep (a Routine page), persons:lia (Lia's TikTok chat in Creators), persons:rafa (Rafa's Instagram chat in Creators), persons:ulisses (Ulisses's chat in SpokPay: Discord and the
+                   settings, new (new chat), palette, collector, collector-history (History), collector-history-run (its newest run with leads), persons, routine (those tabs), routine:sleep (a Routine page), persons:lia (Lia's TikTok chat in Creators), persons:rafa (Rafa's Instagram chat in Creators), persons:yago, persons:yago-lind (Yago's chat in Personal, on two Discord
+                   accounts: the picked one's, mara_lind's as its notification opens it), persons:ulisses (Ulisses's chat in SpokPay: Discord and the
                    SpokPay chat), persons:ana (Ana's
                    chat in Persons › Stores), persons:files (Bruno's, files of every kind), home (the app's first screen). Several:
                    --screen chats,chat,settings. Default: chats.
