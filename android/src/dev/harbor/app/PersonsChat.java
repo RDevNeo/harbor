@@ -111,7 +111,10 @@ final class PersonsChat {
     private JSONObject replyTo;
     private final Runnable keepDraft = this::keepDraft;
     /** Sent from here, not in the chat yet: {text, files, error?}. */
-    private final List<JSONObject> pending = new ArrayList<>();
+    /** My messages on their way in this chat (PersonsOutbox: kept on the phone until the PC took them). */
+    private List<JSONObject> pending() { return p.hub == null ? new ArrayList<>() : PersonsOutbox.of(outboxKey()); }
+
+    private String outboxKey() { return PersonsOutbox.chat(p.hub, pid, section); }
     private long lastTyping;
     private long aiUntil, aiAsked;
     private String aiSig = "";
@@ -430,6 +433,10 @@ final class PersonsChat {
 
     void load(boolean ignoredOlder) {
         if (loading || p.hub == null) return;
+        if (!closed) {
+            PersonsOutbox.listen(outboxKey(), this::outboxChanged);
+            PersonsOutbox.kick(p.hub); // what waited to go (the app closed, the network dropped) goes on
+        }
         loading = true;
         String path = base() + query();
         if (first && data == null && msgs.isEmpty()) {
@@ -697,6 +704,7 @@ final class PersonsChat {
     }
 
     void close() {
+        if (p.hub != null) PersonsOutbox.listen(outboxKey(), null);
         savePlace();
         keepDraft();
         closed = true;
@@ -893,7 +901,7 @@ final class PersonsChat {
                 return older;
             }, fresh));
         }
-        if (msgs.isEmpty() && ai.length() == 0 && pending.isEmpty()) {
+        if (msgs.isEmpty() && ai.length() == 0 && pending().isEmpty()) {
             String s = loadError != null ? loadError : data == null ? "" : acctId() == null
                     ? noChannel("No channel to talk to them here: choose an account in the section's +, and give them that identifier.")
                     : "No messages yet.";
@@ -988,9 +996,9 @@ final class PersonsChat {
             prev = o;
             prevAt = t;
         }
-        for (JSONObject o : pending) {
-            String key = "p:" + System.identityHashCode(o);
-            want.add(keep(next, nextSig, key, PersonsUi.s(o, "error") + "|" + o.optBoolean("retrying"), () -> pendingView(o), fresh));
+        for (JSONObject o : pending()) {
+            String key = "p:" + PersonsUi.s(o, "cid");
+            want.add(keep(next, nextSig, key, PersonsUi.s(o, "error") + "|" + o.optInt("retrying"), () -> pendingView(o), fresh));
         }
         // Put the views in order touching only what changed: kept ones stay, new ones go in, gone ones go.
         int lastKept = -1;
@@ -1430,16 +1438,19 @@ final class PersonsChat {
         String err = PersonsUi.s(o, "error");
         // not sent: why (Discord's "not friends, no shared server…"), then Tap to retry
         boolean why = !err.isEmpty() && !"not sent".equalsIgnoreCase(err);
-        TextView st = err.isEmpty() ? ticks("pending") : Ui.text(a, "⚠ " + (why ? err : "Not sent") + " · Tap to retry", 11.5f, Ui.RED);
+        boolean upload = o.optBoolean("upload");
+        TextView st = !err.isEmpty() ? Ui.text(a, "⚠ " + (why ? err : "Not sent") + (upload ? " · Tap to put it back" : " · Tap to retry"), 11.5f, Ui.RED)
+                : o.optInt("retrying") > 0 ? Ui.text(a, "🕓 No answer from the PC yet, trying again…", 11.5f, Ui.G700) : ticks("pending");
         if (why) { st.setMaxWidth(maxW() - Ui.dp(24)); st.setGravity(Gravity.END); }
         b.addView(st, Ui.margins(endWrap(), 0, 2, 0, 0));
         if (!err.isEmpty()) {
             b.setBackground(Ui.round(Ui.G100, Ui.RED, 18));
             // nobody knows whether it went: sending it again is asked first
-            if (!o.optBoolean("unsure")) b.setOnClickListener(v -> retry(o));
+            if (upload) b.setOnClickListener(v -> putBack(o));
+            else if (!o.optBoolean("unsure")) b.setOnClickListener(v -> retry(o));
             else b.setOnClickListener(v -> Ui.dialog(a).setTitle("Send it again?").setMessage("It may have been sent already. Check the chat first.")
                     .setPositiveButton("Send again", (d, w) -> retry(o)).setNegativeButton("Cancel", null).show());
-            b.setOnLongClickListener(v -> { pending.remove(o); render(); return true; });
+            b.setOnLongClickListener(v -> { PersonsOutbox.drop(o); render(); return true; });
             b.setContentDescription("Not sent: " + err + ". Tap to retry, long-press to remove.");
         }
         wrap.addView(b, Ui.wrap());
@@ -1962,8 +1973,10 @@ final class PersonsChat {
         String ac = acctId();
         if (ac == null || data == null || blockedNote() != null) return;
         if (text.isEmpty() && !attach.any()) return;
-        String waits = attach.waits();
+        // Files still uploading don't hold the message: it shows at once and goes once they're up (PersonsOutbox).
+        String waits = attach.waits(true);
         if (waits != null) { Ui.toast(a, waits); return; }
+        boolean uploading = attach.busy();
         boolean subj = needSubject();
         String su = subject.getText().toString().trim();
         if (subj && su.isEmpty()) { Ui.toast(a, "Add a subject for the first email"); return; }
@@ -1972,10 +1985,10 @@ final class PersonsChat {
         PersonsUi.put(b, "text", text);
         if (replyTo != null) PersonsUi.put(b, "replyTo", PersonsUi.s(replyTo, "id"));
         if (subj) PersonsUi.put(b, "subject", su);
-        if (attach.any()) PersonsUi.put(b, "files", attach.outs());
-        JSONObject pend = PersonsUi.put(new JSONObject(), "text", text);
-        PersonsUi.put(pend, "files", attach.count());
-        pending.add(pend);
+        if (attach.any() && !uploading) PersonsUi.put(b, "files", attach.outs());
+        int files = attach.count();
+        List<Attach.Up> ups = uploading ? attach.take() : null;
+        PersonsOutbox.add(p.hub, outboxKey(), base() + "/send", b, text, files, subj, ups);
         typingOff();
         edit.setText("");
         replyTo = null;
@@ -1983,60 +1996,40 @@ final class PersonsChat {
         composer();
         toBottom = true;
         render();
-        PersonsUi.put(pend, "body", b);
-        PersonsUi.put(pend, "subj", subj);
-        deliver(pend);
     }
 
-    /** Sends a message on its way (`pending`): once it's in, the chat is read again (its bubble takes the clock's
-     *  place, with the channel's ticks); not sent, it turns red with Tap to retry. */
-    private void deliver(JSONObject pend) {
-        JSONObject b = pend.optJSONObject("body");
-        boolean subj = pend.optBoolean("subj");
-        if (b == null) return;
-        String path = base() + "/send", sendKind = kind();
-        Ui.pool.execute(() -> {
-            String err = null;
-            boolean lost = false;
-            try {
-                JSONObject r = p.hub.call("POST", path, b, 90_000);
-                if (!r.optBoolean("ok", true)) {
-                    err = r.optString("error", "not sent");
-                    lost = r.optBoolean("unsure");
-                }
-            } catch (Exception e) {
-                err = Hub.why(e);
-                // the PC may have sent it
-                lost = "discord".equals(sendKind);
-            }
-            String fe = err;
-            boolean unsure = lost;
-            Ui.main.post(() -> {
-                if (closed || a.isDestroyed()) {
-                    if (fe != null) Ui.toast(a, "Not sent: " + fe);
-                    return;
-                }
-                if (fe == null) {
-                    pending.remove(pend);
-                    if (subj) subject.setText("");
-                    load(false);
-                } else {
-                    PersonsUi.put(pend, "error", fe);
-                    if (unsure) PersonsUi.put(pend, "unsure", true);
-                    render();
-                    Ui.toast(a, "Not sent: " + fe);
-                }
-            });
-        });
+    /** The outbox says a message of this chat moved on: sent (the chat is read again: its bubble takes the clock's
+     *  place, with the channel's ticks), or not (red, Tap to retry). */
+    private void outboxChanged(JSONObject e, boolean sent) {
+        if (closed || a.isDestroyed()) return;
+        if (sent) {
+            if (e.optBoolean("subj")) subject.setText("");
+            load(false);
+        } else if (e.has("error")) {
+            Ui.toast(a, "Not sent: " + PersonsUi.s(e, "error"));
+        }
+        render();
+    }
+
+    /** A message whose files didn't upload: its text and files back in the composer, as before Send. */
+    private void putBack(JSONObject e) {
+        List<Attach.Up> ups = PersonsOutbox.takeBack(e);
+        String t = PersonsUi.s(e, "text");
+        if (!t.isEmpty()) {
+            String now = edit.getText().toString();
+            edit.setText(now.trim().isEmpty() ? t : t + "\n\n" + now);
+            edit.setSelection(edit.length());
+        }
+        if (ups != null) attach.putBack(ups);
+        composer();
+        render();
     }
 
     private void retry(JSONObject pend) {
-        if (pend.optJSONObject("body") == null) return;
-        pend.remove("error");
-        pend.remove("unsure");
+        if (pend.optJSONObject("body") == null || p.hub == null) return;
         toBottom = true;
+        PersonsOutbox.retry(p.hub, pend);
         render();
-        deliver(pend);
     }
 
     /** "Ask AI": the note goes to the Person AI of this person and section; its answer shows in

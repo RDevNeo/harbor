@@ -92,7 +92,8 @@ final class Attach {
     java.util.function.IntConsumer onImage, onImageGone;
 
     static final class Up {
-        String name, id; boolean failed;
+        String name;
+        volatile String id; volatile boolean failed; // set by its upload (another thread), read by an outbox waiting on it
         Uri uri;          // on this phone (null: already on the hub)
         String url;       // an image on the hub (a shared draft's), for its thumbnail
         View chip;        // the chip or the thumbnail tile
@@ -101,7 +102,7 @@ final class Attach {
         TextView badge;   // a tile's number
         int number;       // its place among the message's images; 0: none
         boolean dropped;  // its upload failed: it won't be sent, so it isn't numbered
-        JSONObject out;   // ready: what its screen sends for it (Opts.ready)
+        volatile JSONObject out; // ready: what its screen sends for it (Opts.ready)
         String type;      // its MIME type, when known
         boolean file;     // picked under Files: goes as it is
         String key;       // a file fetched from the PC (fetch): where from
@@ -625,8 +626,27 @@ final class Attach {
 
     /** Why a message to a person waits (null: it can go): a file still on its way, or one that failed, which is
      *  never left out without a word. */
-    String waits() {
-        if (busy()) return "Still uploading…";
+    /** Off the UI thread: waits for files taken out of the strip while they upload (a message sent
+     *  meanwhile, its outbox); null once all are up, else why not. */
+    static String waitUploads(List<Up> list, long maxMs) throws InterruptedException {
+        long until = System.currentTimeMillis() + maxMs;
+        for (;;) {
+            boolean busy = false;
+            for (Up u : list) {
+                if (u.failed) return u.name + " didn't upload";
+                if (!u.ready()) busy = true;
+            }
+            if (!busy) return null;
+            if (System.currentTimeMillis() > until) return "The files took too long to upload";
+            Thread.sleep(300);
+        }
+    }
+
+    String waits() { return waits(false); }
+
+    /** As waits(); uploading: files still on their way may go with the message (its outbox waits for them). */
+    String waits(boolean uploading) {
+        if (busy() && !uploading) return "Still uploading…";
         for (Up u : ups) if (u.failed) return u.name + " wasn't attached: remove it, or add it again";
         if (room() < 0) return o.full; // put back beside newer ones
         return null;

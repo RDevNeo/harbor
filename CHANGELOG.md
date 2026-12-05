@@ -6,6 +6,15 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Phone: messages go at once, on any network.** A message to a person (Persons) now waits in an outbox kept on the
+  phone: it shows at once with a clock, goes in the background (one chat's in order), and is kept until the PC took it,
+  so leaving the chat, the app closing or the network dropping loses nothing (it goes on the next time Persons opens).
+  No answer from the PC (3G/4G) is tried again by itself a few times ("trying again…"), then Tap to retry; each send
+  carries a `client_id` the PC now runs once (`POST /v1/persons/chat/{id}/send`, routes.ts `sendOnce`, 10 minutes), so a
+  repeat never reaches the person twice; one first tried more than 9 minutes ago asks first. In Persons and in a
+  project's chat, Send no longer waits for photos and files still uploading: the message shows at once and goes when
+  they're up (one that fails puts the message and its files back in the composer: Tap in Persons, Edit in a chat).
+  Project chats already sent this way (Echo, `client_id`). Phone (app code; no new APK) and PC (Linux, macOS, Windows).
 - **Phone: fast away from home (3G/4G).** Hub for Android was slow on mobile data: every call opened a new connection
   and a full TLS handshake with the phone's key (three round trips and a Keystore signature before the request went
   out), the chat list re-downloaded the whole `/v1/state` (1.3 MB with ~600 chats) at every change, Persons' state

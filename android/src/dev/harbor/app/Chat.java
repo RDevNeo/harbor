@@ -2763,19 +2763,25 @@ public class Chat extends Base implements Images.Gallery {
         if (text.isEmpty() && !attach.any() && mentions.length() == 0) return;
         // Syncing: nothing goes out (the PC would refuse it too); the draft stays, the note above says why.
         if (comp.syncing()) { Ui.toast(this, "Syncing… try again in a moment"); return; }
-        if (attach.busy()) { Ui.toast(this, "Still uploading…"); return; }
+        // Files still uploading don't hold the message: it shows at once and goes once they're up (deliver).
+        boolean uploading = attach.busy();
+        List<Attach.Up> ups = uploading ? attach.take() : null;
+        if (ups != null) ups.removeIf(u -> u.failed); // as before: a file that failed isn't sent
         typing(false, false);
-        JSONArray files = attach.ids();
+        JSONArray files = uploading ? new JSONArray() : attach.ids();
         JSONArray ms = kept(text);
         String cid = java.util.UUID.randomUUID().toString();
         JSONObject body;
         try {
             body = new JSONObject().put("text", text).put("files", files).put("mentions", ms).put("mode", mode).put("client_id", cid);
+            // Never sent without them: after a restart (the uploads gone with the app) it waits for Retry or Discard.
+            if (uploading) body.put(WAIT_UPS, true);
         } catch (org.json.JSONException e) {
             return;
         }
+        if (uploading) synchronized (waitingUps) { waitingUps.put(cid, ups); }
         long now = System.currentTimeMillis();
-        Echo.Msg m = echo.add(cid, text.isEmpty() && files.length() > 0 ? "" : text, body.toString(), now, items.isEmpty() ? 0 : items.lastKey() + 1);
+        Echo.Msg m = echo.add(cid, text.isEmpty() && (files.length() > 0 || uploading) ? "" : text, body.toString(), now, items.isEmpty() ? 0 : items.lastKey() + 1);
         saveEcho(echoKey, echo);
         // The hub empties the draft everywhere once it has the message; this composer now.
         applying = true;
@@ -2847,6 +2853,11 @@ public class Chat extends Base implements Images.Gallery {
 
     /** Sends m in the background (Hub.send: tried again on a dropped way); the answer lands on
      *  the main thread, in the chat's Echo and on the screen showing it. */
+    /** A message sent while its files uploaded: the body says so until they're in it. */
+    private static final String WAIT_UPS = "_wait_uploads";
+    /** Those files, per message (client id), while this process runs. */
+    private static final Map<String, List<Attach.Up>> waitingUps = new java.util.HashMap<>();
+
     private static void deliver(Hub hub, String chat, String key, Echo.Msg m) {
         java.util.concurrent.ExecutorService lane;
         synchronized (lanes) {
@@ -2862,7 +2873,21 @@ public class Chat extends Base implements Images.Gallery {
             String err = null;
             boolean dropped = false;
             try {
-                hub.send(chat, new JSONObject(m.body));
+                JSONObject body = new JSONObject(m.body);
+                if (body.optBoolean(WAIT_UPS)) {
+                    List<Attach.Up> ups;
+                    synchronized (waitingUps) { ups = waitingUps.get(m.cid); }
+                    String why = ups == null ? "Its files were still uploading when Hub closed: discard it and attach them again"
+                            : Attach.waitUploads(ups, 15 * 60_000);
+                    if (why != null) throw new Hub.ApiError(400, why);
+                    JSONArray ids = new JSONArray();
+                    for (Attach.Up u : ups) if (u.id != null && !u.id.isEmpty()) ids.put(u.id);
+                    body.put("files", ids);
+                    body.remove(WAIT_UPS);
+                    m.body = body.toString(); // kept with the echo from now on (saved below)
+                    synchronized (waitingUps) { waitingUps.remove(m.cid); }
+                }
+                hub.send(chat, body);
             } catch (Exception x) {
                 err = Hub.why(x);
                 // No answer from the PC (the way, its Hub restarting), or one that passes (the chat's PC off, the chat
@@ -2986,7 +3011,14 @@ public class Chat extends Base implements Images.Gallery {
 
     private static String filesOf(Echo.Msg m) {
         try {
-            int n = new JSONObject(m.body).optJSONArray("files") == null ? 0 : new JSONObject(m.body).optJSONArray("files").length();
+            JSONObject b = new JSONObject(m.body);
+            if (b.optBoolean(WAIT_UPS)) {
+                List<Attach.Up> ups;
+                synchronized (waitingUps) { ups = waitingUps.get(m.cid); }
+                int n = ups == null ? 0 : ups.size();
+                return n == 1 ? "1 file (uploading…)" : n > 1 ? n + " files (uploading…)" : "files";
+            }
+            int n = b.optJSONArray("files") == null ? 0 : b.optJSONArray("files").length();
             return n == 1 ? "1 file" : n + " files";
         } catch (org.json.JSONException e) {
             return "files";
@@ -3013,6 +3045,10 @@ public class Chat extends Base implements Images.Gallery {
                 String now = composer.getText().toString();
                 composer.setText(now.trim().isEmpty() ? m.text : now + "\n" + m.text);
                 composer.setSelection(composer.length());
+                // Its files, when it went while they uploaded: back in the strip too.
+                List<Attach.Up> ups;
+                synchronized (waitingUps) { ups = waitingUps.remove(m.cid); }
+                if (ups != null) attach.putBack(ups);
             }
             discardEcho(m);
         });

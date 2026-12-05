@@ -28,7 +28,9 @@ final class Echo {
     static final long RESEND_WITHIN = 5 * 60_000;
 
     static final class Msg {
-        final String cid, text, body;
+        final String cid, text;
+        /** The send's JSON; its files' upload ids go in once they're up (a message sent while they uploaded). */
+        volatile String body;
         final long at;
         /** The chat's next card when it was sent: only cards from there on can be its own. */
         final int seq;

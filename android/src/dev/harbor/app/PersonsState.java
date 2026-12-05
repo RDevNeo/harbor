@@ -105,6 +105,8 @@ final class PersonsState {
             });
         }
         looping = true;
+        // Messages to people that were on their way when the app closed (PersonsOutbox) go on.
+        PersonsOutbox.kick(hub);
         int g = ++gen;
         Ui.pool.execute(() -> loop(g));
     }

@@ -50,3 +50,4 @@ export * from "./projectfold.ts";
 export * from "./chatcloud.ts";
 export * from "./syncing.ts";
 export * from "./hubpair.ts";
+export { Once, sendKey, type OnceKeep } from "./once.ts";

@@ -1,5 +1,6 @@
 // `v1/persons/…`: the Persons tab's API (API.md). The Slint window calls it in-process and Hub for Android over the
 // phone API, so both see and change the same state. JSON only (pictures and files as base64).
+import { Once, sendKey } from "@harbor/net";
 import type { AgentDiscord } from "./agent/index.ts";
 import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -140,7 +141,7 @@ export class PersonsRoutes {
       }
       if (rest[0] === "chat" && rest[1]) {
         if (m === "GET" && rest.length === 2) return await this.chat(rest[1], c);
-        if (m === "POST" && rest[2] === "send") return await this.send(rest[1], obj(c.body));
+        if (m === "POST" && rest[2] === "send") return await this.sendOnce(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "previews") return this.askPreviews(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "read") return this.read(rest[1], obj(c.body));
         if (m === "POST" && rest[2] === "ai-seen") return this.aiSeen(rest[1], obj(c.body));
@@ -1031,6 +1032,22 @@ export class PersonsRoutes {
     // the account named, or none: never another one in its place
     if (named && !pickChat(choices, named)) return null;
     return chat ? { p, conn: chat.conn, peer: chat.peer, choices } : null;
+  }
+
+  /** Sends the phone may repeat (its outbox): one with a `client_id` runs once; a copy (the answer was lost on 3G/4G, the
+   *  app restarted) gets the first one's answer, also while it still runs. One that didn't go (an error, `ok: false`) may
+   *  be tried again with the same id. 10 minutes, in memory (once.ts). */
+  private readonly sends = new Once<{ status: number; reply: Reply }>();
+
+  private async sendOnce(personId: string, b: Record<string, unknown>): Promise<Reply> {
+    const key = sendKey(`persons/${personId}`, b);
+    if (key === null) return await this.send(personId, b);
+    const r = await this.sends.run(key, async () => {
+      const reply = await this.send(personId, b);
+      const went = reply.status >= 200 && reply.status < 300 && (reply.body as { ok?: unknown } | null)?.ok !== false;
+      return { status: went ? 200 : 500, reply };
+    });
+    return r.reply;
   }
 
   private async send(personId: string, b: Record<string, unknown>): Promise<Reply> {
