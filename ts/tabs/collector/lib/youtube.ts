@@ -265,6 +265,30 @@ export function ytParseAbout(data: Node): ChannelAbout {
   };
 }
 
+/** The channel part of a YouTube link ("/@operlas", "/channel/UC…", "/c/x", "/user/x"), without its tab
+ *  (/videos, /about…); null for anything else. */
+export function ytChannelPath(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);
+  } catch {
+    return null;
+  }
+  if (!/^(www\.|m\.)?youtube\.com$/i.test(u.hostname)) return null;
+  const m = u.pathname.match(/^\/(@[^/]+|channel\/UC[\w-]{22}|c\/[^/]+|user\/[^/]+)/);
+  return m ? `/${m[1]}` : null;
+}
+
+/** The channel id (UC…) a channel page's ytInitialData is about. */
+export function ytChannelIdOf(data: Node): string | null {
+  const meta = ytFind(data, "channelMetadataRenderer");
+  const ext = isObj(meta) && typeof meta.externalId === "string" ? meta.externalId : "";
+  if (/^UC[\w-]{22}$/.test(ext)) return ext;
+  const micro = ytFind(data, "microformatDataRenderer");
+  const canon = isObj(micro) && typeof micro.urlCanonical === "string" ? micro.urlCanonical : "";
+  return canon.match(/\/channel\/(UC[\w-]{22})/)?.[1] ?? null;
+}
+
 const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 export function decodeXmlText(raw: string): string {
   return raw.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, e: string) => {
@@ -378,6 +402,17 @@ export class YouTube {
     // A page that isn't the feed (a block, a consent page) is a failed read, not a channel with no videos.
     if (!/<feed[\s>]/.test(xml)) throw new Error("feed: not a feed");
     return ytParseFeed(xml);
+  }
+
+  /** A channel's id (UC…) from a link to it: /channel/UC… as is, else (/@handle, /c/x, /user/x, a video's tabs) its page read
+   *  once. Throws when the link isn't a YouTube channel's or its page has no channel. */
+  async channelId(url: string): Promise<string> {
+    const path = ytChannelPath(url);
+    if (!path) throw new Error("That isn't a link to a YouTube channel.");
+    if (/^\/channel\/UC[\w-]{22}$/.test(path)) return path.slice("/channel/".length);
+    const id = ytChannelIdOf(ytExtractInitialData(await this.html(`${path}?hl=en&gl=${YT_GL}`, true)));
+    if (!id) throw new Error("could not find that channel");
+    return id;
   }
 
   async about(channelId: string): Promise<ChannelAbout> {

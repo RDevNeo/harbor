@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { YouTube, handleOf, ytParseCount, ytSearchParam, ytParseFeed, ytUnwrapRedirect, ytUploadersFromSearch, ytParseAbout } from "../lib/youtube.ts";
+import { YouTube, handleOf, ytChannelPath, ytChannelIdOf, ytParseCount, ytSearchParam, ytParseFeed, ytUnwrapRedirect, ytUploadersFromSearch, ytParseAbout } from "../lib/youtube.ts";
 import { discoveryAppetite, sweepYouTube, type SweepCtx } from "../lib/sweep.ts";
 import { exportRecord, exportText, listOf, migrate, defaultData, type CreatorRecord } from "../lib/types.ts";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
@@ -347,7 +347,8 @@ describe("collector", () => {
     const call = caller(c);
     expect((await call("POST", "start", { query: "" }))!.status).toBe(409);
     expect(((await call("POST", "start", { platform: "instagram", query: "x" }))!.body as { error: string }).error).toContain("signed-in");
-    await call("POST", "settings", { platform: "youtube", query: "blox", target: 0, gapDays: 7 });
+    // no last-upload window: the fake feed's ages count from a fixed day, the run from today
+    await call("POST", "settings", { platform: "youtube", query: "blox", target: 0, gapDays: 0 });
     expect((await call("POST", "start"))!.status).toBe(200);
     await c.settled();
     const v = (await call("GET", ""))!.body as { counts: { available: number }; run: { running: boolean; found: number; ids: string[] }; creators: { id: string; videos: unknown[] }[] };
@@ -356,6 +357,26 @@ describe("collector", () => {
     expect(((await call("GET", "export"))!.body as { count: number }).count).toBe(2);
     await c.flush();
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).creators.length).toBe(2);
+  });
+  it("adds a YouTube channel by its link (POST add): read as a run reads one, into Available with the typed email", async () => {
+    expect(ytChannelPath("https://www.youtube.com/@operlas/videos")).toBe("/@operlas");
+    expect(ytChannelPath("youtube.com/channel/UCvt43UnlLe_nmKspB47Pjqw/about")).toBe("/channel/UCvt43UnlLe_nmKspB47Pjqw");
+    expect([ytChannelPath("https://www.youtube.com/watch?v=x"), ytChannelPath("https://evil.com/@x")]).toEqual([null, null]);
+    expect(ytChannelIdOf({ metadata: { channelMetadataRenderer: { externalId: "UCaaaaaaaaaaaaaaaaaaaaaa" } } })).toBe("UCaaaaaaaaaaaaaaaaaaaaaa");
+    const dir = mkdtempSync(join(tmpdir(), "collector-"));
+    const yt = { ...fakeYt({ UCa: 3 }), channelId: async (url: string) => (url.includes("@a") ? "UCa" : Promise.reject(new Error("That isn't a link to a YouTube channel."))) };
+    const c = new Collector(dir, deps({ youtube: yt as never }));
+    const call = caller(c);
+    const r = (await call("POST", "add", { url: "https://www.youtube.com/@a/videos", email: "Me@Mail.com" }))!;
+    expect(r.status).toBe(200);
+    const d = r.body as { id: string; email: string; existed: boolean };
+    expect([d.id, d.email, d.existed]).toEqual(["youtube:UCa", "me@mail.com", false]);
+    const v = (await call("GET", ""))!.body as { counts: { available: number }; creators: { id: string; name: string; videos: unknown[] }[] };
+    expect([v.counts.available, v.creators[0]!.name, v.creators[0]!.videos.length]).toEqual([1, "N UCa", 1]);
+    const again = (await call("POST", "add", { url: "https://www.youtube.com/@a" }))!;
+    expect([again.status, (again.body as { existed: boolean }).existed]).toEqual([200, true]);
+    expect((await call("POST", "add", { url: "https://x.com/y" }))!.status).toBe(400);
+    expect((await call("POST", "add", { url: "https://www.youtube.com/@a", email: "nope" }))!.status).toBe(400);
   });
   it("a finished run notifies and counts on the tab until it's seen (GET unread, POST seen), kept across a restart", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));

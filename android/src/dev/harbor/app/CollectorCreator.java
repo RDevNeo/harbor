@@ -637,8 +637,8 @@ final class CollectorCreator {
     /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
      *  phone's design system). The top bar: back, the name, "3 of 121" and the previous / next lead of the list it was
      *  opened from. Then the profile as the PC's dialog has it: the picture, name, platform and handle, Approved /
-     *  Restricted / No Contact / Has contact / No contact info, Open channel, Edit and No Contact (To Available on a No
-     *  Contact lead; none on a Sent one), the stat tiles (followers, videos, views), then cards: Most
+     *  Restricted / No Contact / Has contact / No contact info, Open channel, Edit, Reject (none on a Restricted or Sent
+     *  lead) and No Contact (To Available on a No Contact lead; none on a Sent one), the stat tiles (followers, videos, views), then cards: Most
      *  recent (3, a tap opens one), Bio, Reach (Email, Discord, WhatsApp, Instagram, one value, Save / Clear, Send
      *  message). At the bottom, while the lead is under review (not Approved), the review bar: Reject / Skip /
      *  Approve, each going on to the next lead. GET /v1/collector/creator, then POST fill (an older lead's missing data,
@@ -894,6 +894,9 @@ final class CollectorCreator {
             LinearLayout acts = Ui.row(a);
             if (!url.isEmpty()) acts.addView(Ui.button(a, d.optString("openLabel", "Open profile"), false, v -> Ui.openUrl(a, url)), new LinearLayout.LayoutParams(0, -2, 1));
             acts.addView(Ui.button(a, "Edit", false, v -> edit()), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), url.isEmpty() ? 0 : 8, 0, 0, 0));
+            // Reject (to Restricted) in one click, as the review bar's; then the next lead. Not for a Restricted lead (its
+            // review bar has To Available) or a Sent one.
+            if (!sent && !restricted) acts.addView(Ui.button(a, "Reject", false, v -> review("reject")), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 0, 0));
             // To No Contact (no way to reach them), or back to Available; then the next lead. Not for a Sent lead.
             if (!sent) acts.addView(Ui.button(a, nocontact ? "To Available" : "No Contact", false, v -> review(nocontact ? "nocontact-off" : "nocontact")), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 0, 0));
             body.addView(acts, Ui.margins(Ui.fill(), 0, 16, 0, 0));

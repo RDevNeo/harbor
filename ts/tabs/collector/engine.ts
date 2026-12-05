@@ -20,6 +20,8 @@
 //                                     finished one goes). GET updates?since=<seq>: the updates going and ended, and the
 //                                     leads updated since (cheap, read every second while one goes)
 //   POST v1/collector/reach           {id, kind, value}: the one way to contact them ("" clears it); never auto-found
+//   POST v1/collector/add             {url, email?}: a YouTube channel by its link, read as a run reads one, into
+//                                     Available (email typed); answers its detail (+ existed), 400/409 with why not
 //   POST v1/collector/import-crm      {status?: "Has Contact"}: the SpokPay CRM's creators in that status (read-only, lib/crm.ts)
 //                                     into Available, once each (idempotent), then their missing data read one at a time
 //   POST v1/collector/edit            {id, name?, handle?, description?, links? (text, a link a line)}: typed by hand
@@ -169,7 +171,7 @@ export interface CollectorDeps {
   /** Hub's notification (this PC's popup, the phones' note), as a Persons event would get: a run that ended. */
   notify?: (key: string, title: string, body: string) => void;
   persons: PersonsBridge;
-  youtube?: Pick<YouTube, "search" | "continuation" | "feed" | "about">;
+  youtube?: Pick<YouTube, "search" | "continuation" | "feed" | "about"> & Partial<Pick<YouTube, "channelId">>;
   tiktok?: SocialClient;
   instagram?: (session: { cookie: string } | null) => InstagramClient;
   fetch?: Fetch;
@@ -1353,6 +1355,76 @@ export class Collector {
     this.touch();
   }
 
+  // ---------- added by hand ----------
+
+  /**
+   * A YouTube channel added by its link (`/@handle`, `/channel/UC…`, any of its tabs), read as a run reads one: its About
+   * (name, handle, picture, counts, bio, links), its 3 newest videos, the links' pages for contacts, the partnership
+   * check. No last-upload window. Into Available, `discovered_via` "Added by hand". `email` is kept as typed. A channel
+   * that's already a lead isn't read again (its id comes back, `existed`); one in the ledger or Persons is refused as a
+   * run would skip it.
+   */
+  async addByUrl(url: string, email?: string): Promise<{ id?: string; existed?: boolean; error?: string }> {
+    if (this.o.offline) return { error: "Collector is offline here." };
+    const e = (email ?? "").trim();
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) return { error: "That isn't an email address." };
+    const yt = this.youtube();
+    if (!yt.channelId) return { error: "Adding by link isn't available here." };
+    let channelId: string;
+    try {
+      channelId = await yt.channelId(url);
+    } catch (x) {
+      return { error: errText(x) };
+    }
+    const id = recordId({ platform: "youtube", platform_id: channelId } as CreatorRecord);
+    if (this.find(id)) {
+      if (e && this.find(id)!.email !== e.toLowerCase()) this.setEmail(id, e);
+      return { id, existed: true };
+    }
+    let feed: Awaited<ReturnType<typeof yt.feed>> | null = null;
+    try {
+      feed = await yt.feed(channelId);
+    } catch {
+      // the lead stands without its videos (the detail's fill tries again)
+    }
+    let d: Awaited<ReturnType<typeof yt.about>>;
+    try {
+      d = await yt.about(channelId);
+    } catch (x) {
+      return { error: `Couldn't read the channel: ${errText(x)}` };
+    }
+    const at = new Date().toISOString();
+    const recent = feed?.videos ?? [];
+    let rec: CreatorRecord = {
+      platform: "youtube",
+      platform_id: channelId,
+      name: d.name || d.handle || channelId,
+      handle: d.handle,
+      profile_url: d.profileUrl || `https://www.youtube.com/channel/${channelId}`,
+      avatar_url: d.avatarUrl,
+      subscriber_count: d.subscribers ?? null,
+      video_count: d.videos,
+      view_count: d.views,
+      description: d.description || null,
+      links: d.links,
+      country: d.country,
+      discovered_via: "Added by hand",
+      captured_at: at,
+      ...(recent.length ? { recent_videos: recent } : {}),
+      last_upload_at: recent[0]?.published_at ?? null,
+      updated_at: at,
+      ...(e ? { email: e.toLowerCase(), email_source: "typed", email_manual: true } : {}),
+    } as CreatorRecord;
+    rec = await this.enrichRec(rec, "YouTube About", { texts: feed?.texts ?? null, linksRead: true }, () => false);
+    const why = this.add(rec);
+    if (why) return { error: `Not added: ${why}` };
+    this.logLine(`ADDED ${rec.name} by hand (YouTube)${rec.email ? `, email ${rec.email_source === "typed" ? "typed" : `(${rec.email_source})`}` : ""}.`, "ok");
+    this.touch();
+    void this.flush();
+    await this.picsNow(id).catch(() => undefined);
+    return { id };
+  }
+
   // ---------- email ----------
 
   setEmail(id: string, email: string): string | null {
@@ -2012,6 +2084,12 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       const why = c.setReach(String(b.id ?? ""), String(b.kind ?? ""), String(b.value ?? ""));
       if (why) return err(400, why);
       return ok((c.detail(String(b.id)) ?? {}) as never);
+    }
+    case "POST add": {
+      const b = bodyOf(call);
+      const r = await c.addByUrl(String(b.url ?? ""), typeof b.email === "string" ? b.email : undefined);
+      if (r.error || !r.id) return err(r.error?.startsWith("Not added") ? 409 : 400, r.error ?? "Not added.");
+      return ok({ ...(c.detail(r.id) ?? {}), existed: !!r.existed } as never);
     }
     case "POST import-crm": {
       const b = bodyOf(call);

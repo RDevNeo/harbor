@@ -2261,6 +2261,22 @@ component DetailDialog inherits Rectangle {
                                 }
                             }
                         }
+                        // Reject (to Restricted) in one click, as the review bar's Reject: any lead but a Restricted one (its
+                        // review bar has To Available) or a Sent one.
+                        if !CollectorBus.d-sent && !CollectorBus.d-restricted: VerticalLayout {
+                            alignment: center;
+                            Btn {
+                                text: "Reject";
+                                icon: Icons.circle-slash;
+                                size: sm;
+                                variant: outline;
+                                enabled: !CollectorBus.review-busy;
+                                tip: "To Restricted: out of Available and Approved, never collected again (as Reject in the review bar), then the next lead";
+                                clicked => {
+                                    CollectorBus.review("reject");
+                                }
+                            }
+                        }
                         // To No Contact (no way to reach them), or back to Available: any lead but a Sent one.
                         if !CollectorBus.d-sent: VerticalLayout {
                             alignment: center;

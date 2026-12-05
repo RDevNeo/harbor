@@ -82,7 +82,9 @@ the same content as a full-screen sheet:
 
 - Header: the picture (rounded square), the name, PLATFORM @handle, "Has Contact" when there's an email, a WhatsApp or a
   Reach, "No contact info" (light, muted red) when there's none (not on a No Contact lead), and the list's pill:
-  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **No Contact**
+  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **Reject** (to
+  Restricted in one click, as the review bar's Reject, `POST restrict {id, restricted: true}`, also on an Approved or No
+  Contact lead; none on a Restricted lead, whose review bar has To Available, or a Sent one), **No Contact**
   (To Available on a No Contact lead; none on a Sent one: it moves the lead and goes on to the next one, as the review
   bar does), Edit (name, handle, bio, links typed by hand; a later read never
   replaces them), "← 3 of 12 →" and × (the phone: Open channel, Edit and "3 of 12" under its bar, previous / next on
@@ -140,11 +142,11 @@ the same content as a full-screen sheet:
   of the list the detail was opened from (its filter and order at that moment; a lead that left that list meanwhile
   is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, No Contact, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
   has the focus. Approved, rejected and No Contact leads stay in the ledger: never collected again. Phone: the same bar
-  at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; No Contact / To Available is
-  the third button beside Open channel and Edit.
+  at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; Reject (not on a Restricted
+  or Sent lead) and No Contact / To Available are the buttons beside Open channel and Edit.
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
-tags, Open channel, Edit and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
+tags, Open channel, Edit, Reject and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 
@@ -262,6 +264,14 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   person within 2 minutes (no daily cap: sends go out however many went in the last 24 h).
   `HUB_COLLECTOR_SEND=fake` records instead of sending (its fake Persons has Gmail, WhatsApp, Discord and a signed-out
   Instagram).
+
+**Add by link** (`POST v1/collector/add {url, email?}`, `addByUrl` in engine.ts; no button, for agents and `hub api`): a
+YouTube channel by its link (`/@handle`, `/channel/UC…`, `/c/x`, `/user/x`, any of its tabs; `ytChannelPath`, then the
+page read once for its id, `YouTube.channelId`) is read as a run reads one (About, the 3 newest videos, the links' pages
+for contacts, the partnership check; no last-upload window) and goes into Available, `discovered_via` "Added by hand",
+`email` kept as typed. Answers the lead's detail with `existed` (a channel already a lead isn't read again; a typed email
+is set on it). 400 for a link that isn't a channel's, a bad email or a failed read; 409 when the never-twice ledger or
+Persons already has them, as a run would skip them. TikTok and Instagram links aren't taken.
 
 **SpokPay CRM import** (`POST v1/collector/import-crm {status?}`, default "Has Contact"; `lib/crm.ts`): the CRM's
 creators in that status, read-only through its board's public Convex queries (`creators:listCreatorStatuses`,
