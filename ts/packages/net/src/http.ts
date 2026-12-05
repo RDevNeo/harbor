@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { Duplex } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { wire, type Json } from "./wire.ts";
 
 export interface Request {
@@ -71,6 +73,8 @@ export class HttpError extends Error {
 /** A buffered reader over a stream: lines, exact byte counts, what's left. */
 export class Reader {
   private buf: Buffer = Buffer.alloc(0);
+  /** Bytes handed out so far (lines and bodies): whether a request's body was read whole (Keep). */
+  consumed = 0;
   private ended = false;
   private failed: Error | null = null;
   private wake: (() => void) | null = null;
@@ -130,6 +134,7 @@ export class Reader {
         if (i + 1 > max) throw new HttpError(431, "request header too long");
         const l = this.buf.subarray(0, i + 1);
         this.buf = this.buf.subarray(i + 1);
+        this.consumed += l.length;
         return new TextDecoder().decode(l).replace(/[\r\n]+$/, "");
       }
       if (this.buf.length > max) throw new HttpError(431, "request header too long");
@@ -137,6 +142,7 @@ export class Reader {
         if (this.buf.length === 0) throw new HttpError(400, "empty request");
         const l = this.buf;
         this.buf = Buffer.alloc(0);
+        this.consumed += l.length;
         return new TextDecoder().decode(l).replace(/[\r\n]+$/, "");
       }
       await this.more().catch(() => {
@@ -150,6 +156,7 @@ export class Reader {
     while (this.buf.length < n && !this.ended && !this.failed) await this.more();
     const out = this.buf.subarray(0, n);
     this.buf = this.buf.subarray(out.length);
+    this.consumed += out.length;
     return out;
   }
 
@@ -244,6 +251,7 @@ const STATUS: Record<number, string> = {
   201: "Created",
   204: "No Content",
   206: "Partial Content",
+  304: "Not Modified",
   400: "Bad Request",
   401: "Unauthorized",
   403: "Forbidden",
@@ -259,18 +267,95 @@ const STATUS: Record<number, string> = {
   503: "Service Unavailable",
 };
 
-export function response(status: number, ctype: string, len: number, extra = ""): string {
-  return `HTTP/1.1 ${status} ${STATUS[status] ?? "Status"}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len}\r\nCache-Control: no-store\r\nConnection: close\r\n${extra}\r\n`;
+export function response(status: number, ctype: string, len: number, extra = "", conn = "close"): string {
+  return `HTTP/1.1 ${status} ${STATUS[status] ?? "Status"}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len}\r\nCache-Control: no-store\r\nConnection: ${conn}\r\n${extra}\r\n`;
 }
 
-/** Writes a JSON answer and closes the write side. */
+/**
+ * What a request lets its answer do beyond `Connection: close` (Hub for Android on a slow network, PROTOCOL.md
+ * "Transport"): each opt-in by the client's own headers, so every other client gets the answers it always got.
+ * - `Connection: keep-alive`: the connection stays open for the next request once the answer is written whole and the
+ *   request's body was read whole (`clean`); a TLS handshake per request costs a phone on 3G/4G seconds.
+ * - `Accept-Encoding: gzip`: a JSON answer of 1 KB or more goes gzipped (`/v1/state` 1.3 MB → 60 KB).
+ * - GET: a 200 JSON answer carries an `ETag`; `If-None-Match` with the same one gets a 304 with no body.
+ */
+export interface Keep {
+  want: boolean;
+  gzip: boolean;
+  get: boolean;
+  etag: string | null;
+  /** The request's body was read whole: another request may follow on the connection. */
+  clean: () => boolean;
+  /** Set once an answer went out with the connection kept open. */
+  kept: boolean;
+}
+
+const keeps = new WeakMap<Duplex, Keep>();
+
+/** The opt-ins of the request being answered on `w` (null: none, the answer closes the connection). */
+export function keepFor(w: Duplex, k: Keep | null): void {
+  if (k === null) keeps.delete(w);
+  else keeps.set(w, k);
+}
+
+/** What a request's head opts into (Keep); `clean` and `kept` are the caller's. */
+export function keepOf(req: Request, clean: () => boolean): Keep {
+  const tokens = (k: string) =>
+    req.headers
+      .filter(([h]) => h === k)
+      .flatMap(([, v]) => v.split(","))
+      .map((t) => t.trim().toLowerCase().split(";")[0]?.trim() ?? "");
+  return {
+    want: tokens("connection").includes("keep-alive") && !req.chunked,
+    gzip: tokens("accept-encoding").includes("gzip"),
+    get: req.method === "GET",
+    etag: header(req, "if-none-match"),
+    clean,
+    kept: false,
+  };
+}
+
+const GZIP_MIN = 1024;
+
+/** A strong ETag of an answer's bytes. */
+export function etagOf(body: Uint8Array): string {
+  return `"${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`;
+}
+
+/** Writes a JSON answer and closes the write side (or keeps the connection, Keep). */
 export function sendJson(w: Duplex, status: number, v: Json): void {
-  const body = Buffer.from(wire(v));
-  w.end(Buffer.concat([Buffer.from(response(status, "application/json; charset=utf-8", body.length)), body]));
+  sendBytes(w, status, "application/json; charset=utf-8", Buffer.from(wire(v)));
 }
 
 export function sendBytes(w: Duplex, status: number, ctype: string, body: Uint8Array, extra = ""): void {
-  w.end(Buffer.concat([Buffer.from(response(status, ctype, body.length, extra)), body]));
+  const k = keeps.get(w);
+  if (k === undefined) {
+    w.end(Buffer.concat([Buffer.from(response(status, ctype, body.length, extra)), body]));
+    return;
+  }
+  keeps.delete(w); // one answer per request
+  const json = ctype.startsWith("application/json");
+  let out: Uint8Array = body;
+  let x = extra;
+  let st = status;
+  if (k.get && json && status === 200 && extra === "") {
+    const tag = etagOf(body);
+    x += `ETag: ${tag}\r\n`;
+    if (k.etag === tag) {
+      st = 304;
+      out = new Uint8Array(0);
+    }
+  }
+  if (k.gzip && json && out.length >= GZIP_MIN) {
+    out = gzipSync(out, { level: 5 });
+    x += "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+  }
+  const keep = k.want && k.clean();
+  const bytes = Buffer.concat([Buffer.from(response(st, ctype, out.length, x, keep ? "keep-alive" : "close")), out]);
+  if (keep) {
+    k.kept = true;
+    w.write(bytes);
+  } else w.end(bytes);
 }
 
 export interface Reply {

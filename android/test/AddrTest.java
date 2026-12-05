@@ -70,6 +70,18 @@ public class AddrTest {
         check("2001:db8::5".equals(Addr.hostPort("[2001:db8::5]:47931", 1)[0]) && (Integer) Addr.hostPort("[2001:db8::5]:47931", 1)[1] == 47931, "IPv6 with a port");
         check((Integer) Addr.hostPort("desk.local", 5)[1] == 5, "a name");
 
+        // The order a PC's addresses are tried in: on mobile data its home network's go last.
+        java.util.List<String> pc = Arrays.asList("192.168.15.10", "203.0.113.7:47930", "2001:db8::5", "fd00::7", "10.0.0.2", "fe80::1");
+        check(Addr.order(pc, false, true).equals(pc), "on Wi-Fi the order stays");
+        check(Addr.order(pc, true, true).equals(Arrays.asList("203.0.113.7:47930", "2001:db8::5", "192.168.15.10", "fd00::7", "10.0.0.2", "fe80::1")),
+                "on mobile data the public ones first: " + Addr.order(pc, true, true));
+        String ts4 = v4(100, 100, 1, 2).getHostAddress();
+        java.util.List<String> withTs = Arrays.asList(ts4, "192.168.1.5", "203.0.113.7:47930");
+        check(Addr.order(withTs, false, false).equals(Arrays.asList("192.168.1.5", "203.0.113.7:47930", ts4)), "Tailscale down: its address last");
+        check(Addr.order(withTs, true, true).equals(Arrays.asList(ts4, "203.0.113.7:47930", "192.168.1.5")), "Tailscale up on mobile data: its address stays first");
+        check(Addr.order(Arrays.asList("desk.local", "192.168.1.5"), true, true).equals(Arrays.asList("desk.local", "192.168.1.5")), "names aren't looked up");
+        check(Addr.home(ip("172.20.1.1")) && !Addr.home(ip("172.32.1.1")) && Addr.home(ip("fd12::1")) && !Addr.home(ip("2804:7f0::1")), "home ranges");
+
         if (failed > 0) { System.err.println(failed + " AddrTest check(s) failed"); System.exit(1); }
         System.out.println("AddrTest ok");
     }

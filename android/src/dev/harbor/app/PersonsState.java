@@ -90,8 +90,20 @@ final class PersonsState {
 
     private boolean front() { return a instanceof Base ? ((Base) a).front : a.hasWindowFocus(); }
 
+    private boolean triedCache;
+
     private void start() {
         if (looping || hub == null) return;
+        if (!haveState && !triedCache) {
+            // The people list as it was last time (NetCache, also after the app was closed) at once, while the
+            // PC is asked: on 3G/4G its answer takes a while. haveState stays false: the first answer is drawn.
+            triedCache = true;
+            Hub h = hub;
+            Ui.pool.execute(() -> {
+                JSONObject s = NetCache.last(h.id, "/v1/persons/state");
+                if (s != null) Ui.main.post(() -> { if (!haveState && st == null && !a.isDestroyed()) apply(s); });
+            });
+        }
         looping = true;
         int g = ++gen;
         Ui.pool.execute(() -> loop(g));

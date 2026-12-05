@@ -90,6 +90,52 @@ export class Avatars {
       return null;
     }
   }
+
+  /**
+   * As read, a picture at most `max` px on its longer side when the phone asks for one that size (`max=`: a chat's
+   * thumbnail, an avatar): a 3 MB screenshot goes as a ~60 KB JPEG (WebP when it has transparency, a sticker's), not
+   * whole in base64 to a phone on 3G/4G. Turned upright by its EXIF. A picture already that small, or anything that
+   * isn't one, goes as is. max null: as read.
+   */
+  static async readSized(f: string, max: number | null): Promise<{ type: string; data: string } | null> {
+    if (max === null) return Avatars.read(f);
+    let b: Buffer;
+    try {
+      b = readFileSync(f);
+    } catch {
+      return null;
+    }
+    const out = await shrink(b, max);
+    return out ?? { type: sniff(b), data: b.toString("base64") };
+  }
+}
+
+/** The `max=` a phone asked for (16..2048), null when none. */
+export function maxPx(v: string | null | undefined): number | null {
+  if (v === null || v === undefined || !/^\d+$/.test(v)) return null;
+  return Math.min(2048, Math.max(16, Number(v)));
+}
+
+/** `b` (a picture) at most `max` px on its longer side, as JPEG or (transparent) WebP; null: keep it as it is
+ *  (not a picture, already small, or unreadable). */
+export async function shrink(b: Uint8Array, max: number): Promise<{ type: string; data: string } | null> {
+  const t = sniff(b);
+  if (!t.startsWith("image/")) return null;
+  try {
+    const sharp = (await import("sharp")).default;
+    const img = sharp(b, { limitInputPixels: 16384 * 16384 });
+    const meta = await img.metadata();
+    const w = meta.width ?? 0;
+    const h = meta.height ?? 0;
+    const turned = (meta.orientation ?? 1) > 1;
+    if (w <= max && h <= max && b.length <= 192 << 10 && !turned) return null;
+    const sized = img.rotate().resize(max, max, { fit: "inside", withoutEnlargement: true });
+    const out = meta.hasAlpha ? await sized.webp({ quality: 82, alphaQuality: 90 }).toBuffer() : await sized.jpeg({ quality: 80 }).toBuffer();
+    if (out.length >= b.length && !turned) return null;
+    return { type: meta.hasAlpha ? "image/webp" : "image/jpeg", data: out.toString("base64") };
+  } catch {
+    return null;
+  }
 }
 
 export function sniff(b: Uint8Array): string {

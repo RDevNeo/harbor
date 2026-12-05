@@ -9,12 +9,7 @@ import android.net.NetworkCapabilities;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.FilterOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -197,8 +192,14 @@ final class Net {
     // ---- connecting ----
 
     /** A connection to host:port, TLS pinned to pin (a fingerprint, or null for a pairing from
-     *  before 0.13). Its seen() is the hub's fingerprint. */
+     *  before 0.13), for one request that closes it. Its seen() is the hub's fingerprint. */
     static Http open(String host, int port, String pin, String method, String path, int readTimeout, int connectTimeout) throws IOException {
+        return new Http(conn(host, port, pin, readTimeout, connectTimeout), method, path, false, false, null);
+    }
+
+    /** A connection to host:port as open's, for requests in turn (Wire: kept between them by
+     *  the PC's key). */
+    static Wire.Conn conn(String host, int port, String pin, int readTimeout, int connectTimeout) throws IOException {
         String h = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
         boolean hasPin = pin != null && !pin.isEmpty();
         // One lookup decides where it goes (a name could resolve differently twice).
@@ -222,9 +223,10 @@ final class Net {
         Socket s = how == Addr.How.TLS_FIRST_USE && n != null ? bound(n) : null;
         if (s == null) s = new Socket();
         try {
+            s.setTcpNoDelay(true); // a request's head and body go as written, not 40 ms later
             s.connect(new InetSocketAddress(to, port), connectTimeout);
             s.setSoTimeout(readTimeout);
-            if (how == Addr.How.PLAIN_LOOPBACK) return new Http(s, host, port, method, path, null);
+            if (how == Addr.How.PLAIN_LOOPBACK) return new Wire.Conn(s, "", host, port, null);
             Pin trust = new Pin(hasPin ? pin : null);
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(new X509ExtendedKeyManager[] { new Keys(identity()) }, new TrustManager[] { trust }, null);
@@ -241,9 +243,8 @@ final class Net {
                 throw e;
             }
             ss.setSoTimeout(readTimeout);
-            Http c = new Http(ss, host, port, method, path, trust.seen);
-            c.ssl = ss;
-            return c;
+            // Kept between requests by the key it showed: only a pinned one (Wire).
+            return new Wire.Conn(ss, hasPin ? pin : "", host, port, trust.seen);
         } catch (IOException | RuntimeException | java.security.GeneralSecurityException e) {
             try { s.close(); } catch (IOException ignored) { }
             if (e instanceof IOException) throw (IOException) e;
@@ -251,126 +252,66 @@ final class Net {
         }
     }
 
-    /** One request: head, optional body, then the answer. The hub always answers with
-     *  Content-Length and Connection: close. close() may be called from any thread. */
-    static final class Http {
-        private final Socket s;
-        final String method, path;
-        SSLSocket ssl; // null: plain loopback
-        private final StringBuilder head;
-        /** The hub's fingerprint as its TLS handshake showed it (null: plain loopback). */
-        final String seen;
-        /** Which PC of the workspace took it (Hub.open: "" the first one, else its mesh id). */
-        volatile String pc = "";
-        private OutputStream out;
-        private InputStream in;
-        private int code = -1;
-        private long length = -1;
-        private String range;
-
-        Http(Socket s, String host, int port, String method, String path, String seen) {
-            this.s = s;
-            this.method = method;
-            this.path = path;
-            this.seen = seen;
-            String hp = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-            head = new StringBuilder(method).append(' ').append(path).append(" HTTP/1.1\r\n");
-            header("Host", hp + ":" + port);
-            header("Connection", "close");
+    /** One request (Wire.Http): head, optional body, then the answer. Through Hub the connection
+     *  may stay open for the next request to the same PC; Net.open's closes. close() may be
+     *  called from any thread. */
+    static final class Http extends Wire.Http {
+        Http(Wire.Conn c, String method, String path, boolean keep, boolean reused, Wire.Opener reopen) {
+            super(c, method, path, keep, reused, reopen);
         }
+    }
 
-        void header(String k, String v) {
-            head.append(k).append(": ").append(v.replace("\r", "").replace("\n", "")).append("\r\n");
-        }
+    // ---- the phone's network ----
 
-        /** Sends the head with this Content-Length; write the body to the stream returned. */
-        OutputStream body(long len) throws IOException {
-            header("Content-Length", String.valueOf(len));
-            send();
-            return out;
-        }
+    private static boolean watching;
+    private static volatile long netHandle = -1;
+    private static volatile boolean cellular;
+    private static volatile String links;
 
-        private void send() throws IOException {
-            if (out != null) return;
-            if (!method.equals("GET") && !method.equals("HEAD") && head.indexOf("\r\nContent-Length:") < 0)
-                header("Content-Length", "0");
-            OutputStream raw = new BufferedOutputStream(s.getOutputStream(), 1 << 16);
-            raw.write(head.append("\r\n").toString().getBytes(StandardCharsets.UTF_8));
-            // Closing the body only flushes: the socket stays open for the answer.
-            out = new FilterOutputStream(raw) {
-                @Override public void write(byte[] b, int off, int len) throws IOException { raw.write(b, off, len); }
-                @Override public void close() throws IOException { raw.flush(); }
-            };
-        }
-
-        /** The status code; reads the answer's head the first time. */
-        int code() throws IOException {
-            if (code >= 0) return code;
-            send();
-            out.flush();
-            InputStream r = new BufferedInputStream(s.getInputStream(), 1 << 14);
-            String status = line(r);
-            String[] p = status.split(" ", 3);
-            if (p.length < 2 || !p[0].startsWith("HTTP/")) throw new IOException("bad reply from the PC");
-            try { code = Integer.parseInt(p[1]); } catch (NumberFormatException e) { throw new IOException("bad reply from the PC"); }
-            for (String l; !(l = line(r)).isEmpty(); ) {
-                int i = l.indexOf(':');
-                String name = i > 0 ? l.substring(0, i).trim().toLowerCase(Locale.ROOT) : "";
-                if (name.equals("content-length")) {
-                    try { length = Long.parseLong(l.substring(i + 1).trim()); } catch (NumberFormatException ignored) { }
-                } else if (name.equals("content-range")) {
-                    range = l.substring(i + 1).trim();
+    /** Follows the phone's default network: a change drops the kept connections (they lead
+     *  nowhere on the new one) and says whether it's mobile data (Hub.candidates). Once per process. */
+    static synchronized void watch(Context c) {
+        if (watching || c == null) return;
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        try {
+            Network now = cm.getActiveNetwork();
+            netHandle = now == null ? -1 : now.getNetworkHandle();
+            NetworkCapabilities nc = now == null ? null : cm.getNetworkCapabilities(now);
+            cellular = nc != null && mobile(nc);
+            cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { moved(n.getNetworkHandle()); }
+                @Override public void onLost(Network n) { moved(-1); }
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities nc) {
+                    cellular = mobile(nc);
+                    moved(n.getNetworkHandle());
                 }
-            }
-            in = length < 0 ? r : new Limited(r, length);
-            return code;
-        }
-
-        /** Content-Length of the answer, -1 if none. */
-        long length() throws IOException { code(); return length; }
-
-        /** The answer's Content-Range, null if none. */
-        String range() throws IOException { code(); return range; }
-
-        /** The answer's body (for errors too). */
-        InputStream in() throws IOException { code(); return in; }
-
-        void close() {
-            try { s.close(); } catch (IOException ignored) { }
-        }
-
-        private static String line(InputStream r) throws IOException {
-            StringBuilder b = new StringBuilder();
-            for (int c; (c = r.read()) != '\n'; ) {
-                if (c < 0) throw new java.io.EOFException("unexpected end of stream");
-                if (b.length() > 16_384) throw new IOException("bad reply from the PC");
-                if (c != '\r') b.append((char) c);
-            }
-            return b.toString();
-        }
+                @Override public void onLinkPropertiesChanged(Network n, LinkProperties lp) {
+                    // Its addresses changed (a new IPv6 prefix, Wi-Fi roamed): kept connections may be dead.
+                    String now = n.getNetworkHandle() + " " + lp.getLinkAddresses();
+                    String was = links;
+                    links = now;
+                    if (was != null && !was.equals(now)) Wire.flush();
+                }
+            });
+            watching = true;
+        } catch (RuntimeException ignored) { }
     }
 
-    /** At most n bytes of in. */
-    private static final class Limited extends InputStream {
-        private final InputStream in;
-        private long left;
-
-        Limited(InputStream in, long n) { this.in = in; left = n; }
-
-        @Override public int read() throws IOException {
-            if (left <= 0) return -1;
-            int c = in.read();
-            if (c >= 0) left--;
-            return c;
-        }
-
-        @Override public int read(byte[] b, int off, int len) throws IOException {
-            if (left <= 0) return -1;
-            int n = in.read(b, off, (int) Math.min(len, left));
-            if (n > 0) left -= n;
-            return n;
-        }
-
-        @Override public void close() throws IOException { in.close(); }
+    private static boolean mobile(NetworkCapabilities nc) {
+        return nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
     }
+
+    private static void moved(long handle) {
+        if (handle == netHandle) return;
+        netHandle = handle;
+        Wire.flush();
+    }
+
+    /** The phone's default network now (-1: none known): addresses that answered are kept per network. */
+    static long network() { return netHandle; }
+
+    /** The phone is on mobile data (no Wi-Fi): the PC's addresses on its home network can't answer. */
+    static boolean onMobileData() { return cellular; }
 }

@@ -43,6 +43,14 @@ public class Chats extends Base {
         installDrawer(null);
         JSONObject cached = Hub.states.get(hub.id);
         if (cached != null) list.render(cached);
+        else {
+            // After the app was closed: the list as it was last time (NetCache), until the PC answers.
+            Hub h = hub;
+            Ui.pool.execute(() -> {
+                JSONObject d = NetCache.last(h.id, "/v1/state");
+                if (d != null) Ui.main.post(() -> { if (!isFinishing() && !Hub.states.containsKey(h.id)) list.render(d); });
+            });
+        }
     }
 
     /** Back on the tab's first page leaves the app (Hub's start screen, Hubs, only shows for a sign-in or a pairing). */

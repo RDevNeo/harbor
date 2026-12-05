@@ -6,6 +6,24 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Phone: fast away from home (3G/4G).** Hub for Android was slow on mobile data: every call opened a new connection
+  and a full TLS handshake with the phone's key (three round trips and a Keystore signature before the request went
+  out), the chat list re-downloaded the whole `/v1/state` (1.3 MB with ~600 chats) at every change, Persons' state
+  344 KB and a person's chat ~80 KB, and Persons' pictures came whole in base64 (a Discord screenshot 1.15 MB) to be
+  shrunk on the phone, again after every restart of the app. Now:
+  - connections to a PC stay open between calls (keep-alive, up to 3 per PC, dropped when the phone's network
+    changes; a kept one found dead is replaced and the request written again, never after a timeout);
+  - JSON answers come gzipped (`/v1/state` 61 KB, Persons' state 33 KB, a chat ~9 KB) and with an ETag: an unchanged
+    answer is a 304 with no body;
+  - Persons' pictures come at the size they're shown (`max=`: that screenshot 35 KB at 512 px) and stay on the phone's
+    disk (96 MB at most); the full-screen viewer asks for 2048 px, saving or sharing still takes the original;
+  - the chat list, the people list and a person's chat show what they showed last time at once (kept on the phone,
+    after a restart too) while the PC is asked, and are replaced as soon as it answers;
+  - on mobile data the PC's home-network addresses are tried after its public ones (they can't answer there), and the
+    address that answered is remembered per network.
+  Opt-in per request (`Connection: keep-alive`, `Accept-Encoding: gzip`, `If-None-Match`, `max=`): other clients and
+  phones running older code get the answers they always got. PC (Linux; macOS and Windows run the same TypeScript) and
+  phone (app code; no new APK).
 - **Persons: Discord status on avatars.** People reached on Discord (Stores on account #1, SpokPay on Fagner's account,
   Creators with a Discord id) get Discord's own status mark on their avatar in the list, the chat header and the person
   panel (online green, idle moon, do not disturb red, offline grey ring), with the status words under the name, live.

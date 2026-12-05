@@ -368,6 +368,7 @@ final class Hub {
         hubs.removeIf(h -> h.id.equals(id));
         save(c, hubs);
         states.remove(id);
+        NetCache.forget(id);
         if (id.equals(last(c))) prefs(c).edit().remove("last").apply();
         Chat.forget(c, id, null);
         c.deleteSharedPreferences("newchat-" + id);
@@ -395,15 +396,20 @@ final class Hub {
     private List<String> candidates(String v, Ep e) {
         List<String> out = new ArrayList<>();
         String last;
-        synchronized (goodAddr) { last = goodAddr.get(id + "/" + v); }
+        synchronized (goodAddr) { last = goodAddr.get(goodKey(v)); }
         List<String> all = new ArrayList<>();
         all.add(last);
         all.addAll(e == null ? addrs : e.addrs);
         all.add(e == null ? host : e.host);
         all.add(e == null ? ip : e.ip);
         for (String a : all) if (a != null && !a.isEmpty() && !"null".equals(a) && !out.contains(a)) out.add(a);
-        return out;
+        // On mobile data the PC's home-network addresses can't answer (and Tailscale's only with it
+        // up): the public ones first, so they don't wait behind them (Addr.order).
+        return Addr.order(out, Net.onMobileData(), Net.localUp());
     }
+
+    /** goodAddr's key: per PC and per network of the phone (the home Wi-Fi's address is no use on 4G). */
+    private String goodKey(String v) { return id + "/" + v + "@" + Net.network(); }
 
     /** No address of a PC could be reached because this phone's network has no IPv6. */
     private static final class NoV6 extends IOException {
@@ -417,14 +423,32 @@ final class Hub {
     }
 
     /** As above; first: the connect timeout for the address that answered last (a lost SYN on
-     *  a mobile network is resent after 1 s, then 3: 3 s gave up on the second loss). */
+     *  a mobile network is resent after 1 s, then 3: 3 s gave up on the second loss). A connection
+     *  kept from an earlier call to the same PC is used when there is one (Wire): no new TCP and
+     *  TLS handshakes, which cost a second or more on 3G/4G. */
     private Net.Http connect(String v, String method, String path, int readTimeout, int first, int connect) throws IOException {
+        Net.watch(Ui.app);
         Ep e = ep(v);
         String pin = e == null ? fp : e.fp;
-        int p = e == null ? port : e.port;
         // Only ever pinned: a PC without a key in the directory isn't reached.
         // (A screenshot build's hub is plain HTTP on loopback: Rig.)
         if ((pin == null || pin.isEmpty()) && !Rig.on()) throw new IOException("This PC has no key in your account's list of PCs.");
+        Wire.Opener fresh = () -> dial(v, e, pin, readTimeout, first, connect);
+        Wire.Conn kept = Wire.take(pin);
+        if (kept != null) {
+            try {
+                kept.s.setSoTimeout(readTimeout);
+                return new Net.Http(kept, method, path, true, true, fresh);
+            } catch (IOException x) {
+                kept.close();
+            }
+        }
+        return new Net.Http(fresh.open(), method, path, true, false, fresh);
+    }
+
+    /** A new connection to PC v: its addresses staggered, each pinned to its key. */
+    private Wire.Conn dial(String v, Ep e, String pin, int readTimeout, int first, int connect) throws IOException {
+        int p = e == null ? port : e.port;
         List<String> all = candidates(v, e);
         final boolean[] noV6 = { false };
         Object[] got;
@@ -434,7 +458,7 @@ final class Hub {
                 String addr = all.get(i);
                 Object[] hp = Addr.hostPort(addr, p);
                 try {
-                    return new Object[] { Net.open((String) hp[0], (Integer) hp[1], pin, method, path, readTimeout, i == 0 ? first : connect), addr };
+                    return new Object[] { Net.conn((String) hp[0], (Integer) hp[1], pin, readTimeout, i == 0 ? first : connect), addr };
                 } catch (Net.Refused | Net.WrongKey x) {
                     // Refused: no other address can change it. WrongKey: another device answers
                     // there now (a stale address): nothing was sent to it.
@@ -446,7 +470,7 @@ final class Hub {
                     }
                     throw x;
                 }
-            }, w -> ((Net.Http) w[0]).close());
+            }, w -> ((Wire.Conn) w[0]).close());
         } catch (Race.Lost lost) {
             IOException last = lost.errors.isEmpty() ? new IOException("no address") : lost.errors.get(lost.errors.size() - 1);
             for (IOException x : lost.errors) if (x instanceof Net.Refused) throw x;
@@ -455,8 +479,8 @@ final class Hub {
             if (v6 && !(last instanceof Net.WrongKey)) throw new NoV6(last);
             throw last;
         }
-        synchronized (goodAddr) { goodAddr.put(id + "/" + v, (String) got[1]); }
-        return (Net.Http) got[0];
+        synchronized (goodAddr) { goodAddr.put(goodKey(v), (String) got[1]); }
+        return (Wire.Conn) got[0];
     }
 
     /** How long an address gets to connect before the next one is tried beside it: a PC on the
@@ -817,7 +841,7 @@ final class Hub {
                 c.header("Content-Type", "application/json");
                 try (OutputStream o = c.body(b.length)) { o.write(b); }
             }
-            JSONObject r = reply(c);
+            JSONObject r = "GET".equals(method) && body == null && NetCache.wanted(path) ? cached(c, path) : reply(c);
             good(v);
             return r;
         } catch (IOException e) {
@@ -894,6 +918,35 @@ final class Hub {
         if (v == null || (!v.isEmpty() && ep(v) == null)) return;
         route().reset(v);
         saveVia(v);
+    }
+
+    /** A GET's answer through NetCache: the last one's ETag goes with it, a 304 is that answer
+     *  again, a new one is kept for next time. */
+    private JSONObject cached(Net.Http c, String path) throws IOException {
+        NetCache.Hit was = NetCache.get(id, path);
+        if (was != null && !was.tag.isEmpty()) c.header("If-None-Match", was.tag);
+        int code = c.code();
+        if (code == 304 && was != null) {
+            read(c.in());
+            try {
+                return new JSONObject(was.body);
+            } catch (JSONException e) {
+                throw new IOException("bad reply from the PC");
+            }
+        }
+        if (c.length() > MAX_REPLY) throw new IOException(TOO_BIG);
+        String text = read(c.in());
+        if (code >= 400) throw error(c, code, text);
+        if (text.trim().isEmpty()) return new JSONObject();
+        JSONObject r;
+        try {
+            r = new JSONObject(text);
+        } catch (JSONException e) {
+            throw new IOException("bad reply from the PC");
+        }
+        String tag = c.etag();
+        if (code == 200 && (tag != null || NetCache.disk(path) != null)) NetCache.put(id, path, tag, text);
+        return r;
     }
 
     private static JSONObject reply(Net.Http c) throws IOException {

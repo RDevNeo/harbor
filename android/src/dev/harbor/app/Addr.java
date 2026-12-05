@@ -1,6 +1,8 @@
 package dev.harbor.app;
 
 import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Net's rules for where a request may go, plain Java so android/test/AddrTest.java checks them
  *  on the JVM (build.sh runs it). */
@@ -79,5 +81,32 @@ final class Addr {
     static boolean up(Iterable<InetAddress> local) {
         for (InetAddress a : local) if (tailnet(a)) return true;
         return false;
+    }
+
+    /** A PC's addresses in the order to try them (each still tried: nothing is dropped). On mobile
+     *  data (mobile) its home-network ones (10/8, 172.16/12, 192.168/16, link-local, fc00::/7) go
+     *  last: they can't answer there, and each would hold the next back by Hub's stagger. Without
+     *  Tailscale up (tailscale false) its tailnet ones go last too. Otherwise the order stays. */
+    static List<String> order(List<String> addrs, boolean mobile, boolean tailscale) {
+        List<String> first = new ArrayList<>(), later = new ArrayList<>();
+        for (String a : addrs) (unlikely(a, mobile, tailscale) ? later : first).add(a);
+        first.addAll(later);
+        return first;
+    }
+
+    private static boolean unlikely(String a, boolean mobile, boolean tailscale) {
+        String h = (String) hostPort(a, 0)[0];
+        if (!literal(h)) return false;
+        InetAddress ip;
+        try { ip = InetAddress.getByName(h); } catch (Exception e) { return false; } // a literal: no lookup
+        if (tailnet(ip)) return !tailscale;
+        return mobile && home(ip);
+    }
+
+    /** An address only its own network reaches: private IPv4, link-local, IPv6 ULA (fc00::/7). */
+    static boolean home(InetAddress a) {
+        if (a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
+        byte[] b = a.getAddress();
+        return b.length == 16 && (b[0] & 0xfe) == 0xfc;
     }
 }

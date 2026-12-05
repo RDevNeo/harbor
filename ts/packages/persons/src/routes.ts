@@ -24,7 +24,7 @@ import { previewLink, type LinkPreviews } from "./linkpreview.ts";
 import { headerStatus } from "./model/presence.ts";
 import { seenOf } from "./model/readState.ts";
 import type { AppData, ChannelKind, ChannelUser, EmbedMedia, Message, OutgoingFile, Person, SectionId, Store } from "./model/types.ts";
-import { Avatars, pictureUrls, storeImageFile, whatsappNumber } from "./avatars.ts";
+import { Avatars, maxPx, pictureUrls, storeImageFile, whatsappNumber } from "./avatars.ts";
 import { normalizeSocials } from "./socials.ts";
 import type { ConnView, PersonsService, RowInfo } from "./service.ts";
 import { forwardableFiles, forwardedNote, projectChatTitle, projectNote, splitForwarded } from "./forward.ts";
@@ -304,9 +304,13 @@ export class PersonsRoutes {
       const st = d.stores.find((x) => x.id === decodeURIComponent(rest[2]!));
       if (st) f = storeImageFile(this.s.dir, st);
     }
-    const out = f ? Avatars.read(f) : null;
+    if (f && q(c, "path") === "1") {
+      const t = Avatars.read(f);
+      return t ? ok({ type: t.type, path: f }) : err(404, "no picture");
+    }
+    const out = f ? await Avatars.readSized(f, maxPx(q(c, "max"))) : null;
     if (!out) return err(404, "no picture");
-    return ok(q(c, "path") === "1" ? { type: out.type, path: f } : out);
+    return ok(out);
   }
 
   private async file(c: Call): Promise<Reply> {
@@ -316,8 +320,9 @@ export class PersonsRoutes {
     if (!f) return err(404, "the account it came on isn't connected here");
     const size = statSync(f).size;
     if (q(c, "path") === "1") return ok({ path: f, name, size });
-    if (size > 20 << 20) return err(413, "too large for the phone");
-    const out = Avatars.read(f);
+    const max = maxPx(q(c, "max"));
+    if (size > 20 << 20 && max === null) return err(413, "too large for the phone");
+    const out = await Avatars.readSized(f, max);
     return out ? ok({ ...out, name, size }) : err(404, "gone");
   }
 
@@ -328,7 +333,7 @@ export class PersonsRoutes {
     const name = `${q(c, "name") || "sticker"}.png`;
     const size = statSync(f).size;
     if (q(c, "path") === "1") return ok({ path: f, name, size });
-    const out = Avatars.read(f);
+    const out = await Avatars.readSized(f, maxPx(q(c, "max")));
     return out ? ok({ ...out, name, size }) : err(404, "gone");
   }
 
@@ -339,8 +344,9 @@ export class PersonsRoutes {
     if (!f) return err(404, "it couldn't be downloaded");
     const size = statSync(f).size;
     if (q(c, "path") === "1") return ok({ path: f, size });
-    if (size > 20 << 20) return err(413, "too large for the phone");
-    const out = Avatars.read(f);
+    const max = maxPx(q(c, "max"));
+    if (size > 20 << 20 && max === null) return err(413, "too large for the phone");
+    const out = await Avatars.readSized(f, max);
     return out ? ok({ ...out, size }) : err(404, "gone");
   }
 

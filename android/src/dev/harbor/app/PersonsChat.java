@@ -432,6 +432,15 @@ final class PersonsChat {
         if (loading || p.hub == null) return;
         loading = true;
         String path = base() + query();
+        if (first && data == null && msgs.isEmpty()) {
+            // Opened again (after the app was closed too): the messages it showed last time at once
+            // (NetCache), while the PC is asked; its answer replaces them (on 3G/4G that takes a while).
+            String hubId = p.hub.id;
+            Ui.pool.execute(() -> {
+                JSONObject c = NetCache.last(hubId, path);
+                if (c != null) Ui.main.post(() -> showCached(c));
+            });
+        }
         Ui.pool.execute(() -> {
             JSONObject r = null;
             String err = null;
@@ -449,6 +458,20 @@ final class PersonsChat {
                 loaded(fr);
             });
         });
+    }
+
+    /** The last copy of this chat's newest page, until the PC answers (load): nothing is marked read
+     *  and the first answer still places the chat as one just opened. */
+    private void showCached(JSONObject r) {
+        if (!first || data != null || closed || a.isDestroyed() || !msgs.isEmpty()) return;
+        data = r;
+        ai = PersonsUi.arr(r, "ai");
+        msgs.addAll(PersonsHome.objs(PersonsUi.arr(r, "messages")));
+        more = r.optBoolean("more");
+        sortMsgs();
+        header();
+        render();
+        composer();
     }
 
     private void loaded(JSONObject r) {

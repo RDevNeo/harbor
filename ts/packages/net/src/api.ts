@@ -8,6 +8,8 @@ import {
   err,
   header,
   HttpError,
+  keepFor,
+  keepOf,
   parseJson,
   query,
   readBody,
@@ -31,6 +33,8 @@ const MAX_JSON = 2 << 20;
 export const MAX_AUDIO = 16_000 * 2 * 600 + 4096;
 const MAX_UPLOAD = 200 << 20;
 export const HEAD_WAIT = 10_000;
+/** How long a kept connection (http.ts Keep) waits for its next request. The phone reuses one idle for at most 50 s. */
+export const KEEP_IDLE = 65_000;
 export const OLD_PAIRING = "This PC now uses Google accounts: update Hub on this phone (Settings › Update), then sign in with Google.";
 export const ALIVE_WAIT_MS = 240_000;
 export const ALIVE_EVERY_S = 900;
@@ -389,19 +393,34 @@ export class Api {
     }
     const w: Duplex = conn.sock;
     const r = new Reader(w);
-    const idle = setTimeout(() => w.destroy(), HEAD_WAIT);
-    let req: Request;
-    try {
-      req = await readHead(r);
-    } catch (e) {
+    // One request, or (a client that asks for keep-alive: Hub for Android) several in turn on the same connection
+    // (http.ts Keep): each answer written whole with the connection kept says so, else the connection ends with it.
+    for (let first = true; ; first = false) {
+      const idle = setTimeout(() => w.destroy(), first ? HEAD_WAIT : KEEP_IDLE);
+      let req: Request;
+      try {
+        req = await readHead(r);
+      } catch (e) {
+        clearTimeout(idle);
+        // A kept connection the client closed (or that went quiet) between requests: nothing to answer.
+        if (e instanceof HttpError && !(!first && e.message === "empty request")) sendJson(w, e.status, { error: e.message });
+        else w.destroy();
+        return;
+      }
       clearTimeout(idle);
-      if (e instanceof HttpError) sendJson(w, e.status, { error: e.message });
-      else w.destroy();
-      return;
+      conn.sock.setTimeout(30_000, () => conn.sock.destroy());
+      const start = r.consumed;
+      const k = keepOf(req, () => r.consumed - start === req.len);
+      // A client that asks for none of it gets exactly the answers it always got.
+      if (k.want || k.gzip || k.etag !== null) keepFor(w, k);
+      try {
+        await this.handle({ ip, via }, req, r, w, pub);
+      } finally {
+        keepFor(w, null);
+      }
+      if (!k.kept || w.destroyed || !this.d.hub.active()) return;
+      conn.sock.setTimeout(0);
     }
-    clearTimeout(idle);
-    conn.sock.setTimeout(30_000, () => conn.sock.destroy());
-    await this.handle({ ip, via }, req, r, w, pub);
   }
 
   /** One request, its head read: api.rs `serve` from the head on. */

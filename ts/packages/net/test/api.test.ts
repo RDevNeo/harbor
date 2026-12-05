@@ -4,6 +4,7 @@ import { connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { gunzipSync } from "node:zlib";
 import { Api, apkAllowed, byteRange, type ApiDeps, type Call } from "../src/api.ts";
 import { HttpError, ok, readBody, readChunked, readHead, Reader, urlDecode, urlEncode, bearer, header, query, segments, type Request } from "../src/http.ts";
 import { APP_INBOX, DRAFT_STALE, deviceId, loadTokens, saveTokens, draftFileOf, draftFromJson, draftJson, Hub, INBOX_TTL, newToken, PREVIEW_CHARS, PREVIEW_GAP, resolveUpload, safeName, shouldApply, type Parcel, type SharedDraft, type Token } from "../src/hub.ts";
@@ -586,6 +587,78 @@ describe("the listener (api.rs)", () => {
     hub.enabled = false;
     const [, , off] = await call(port, "GET /v1/app HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n");
     expect(off).toBe("");
+  });
+
+  test("keep-alive, gzip and ETags only for a client that asks (Hub for Android on a slow network)", async () => {
+    const hub = new Hub([tok("tok")], 0);
+    hub.enabled = true;
+    const big = { chats: Array.from({ length: 200 }, (_, i) => ({ id: i, title: `chat ${i}`, model: "opus" })) };
+    const port = await serve(hub, async (c) => (c.path[1] === "state" ? ok(big) : ok({ method: c.method, body: c.body as null })));
+    const sock = tcpConnect(port, "127.0.0.1");
+    await new Promise((r) => sock.once("connect", r));
+    let buf = Buffer.alloc(0);
+    let closed = false;
+    sock.on("data", (d: Buffer) => (buf = Buffer.concat([buf, d])));
+    sock.on("close", () => (closed = true));
+    /** The next answer on the socket: [status, head, body]. */
+    const next = async (): Promise<[number, string, Buffer]> => {
+      for (let i = 0; i < 400; i++) {
+        const at = buf.indexOf("\r\n\r\n");
+        if (at >= 0) {
+          const h = buf.subarray(0, at).toString();
+          const len = Number(/Content-Length: (\d+)/.exec(h)?.[1] ?? -1);
+          if (buf.length >= at + 4 + len) {
+            const body = buf.subarray(at + 4, at + 4 + len);
+            buf = buf.subarray(at + 4 + len);
+            return [Number(h.split(" ")[1]), h, body];
+          }
+        }
+        await Bun.sleep(5);
+      }
+      throw new Error("no answer");
+    };
+    const auth = "Authorization: Bearer tok\r\n";
+    sock.write(`GET /v1/state HTTP/1.1\r\n${auth}Connection: keep-alive\r\nAccept-Encoding: gzip\r\n\r\n`);
+    let [st, h, body] = await next();
+    expect(st).toBe(200);
+    expect(h).toContain("Connection: keep-alive");
+    expect(h).toContain("Content-Encoding: gzip");
+    expect(JSON.parse(gunzipSync(body).toString())).toEqual(big);
+    expect(body.length).toBeLessThan(Buffer.byteLength(wire(big)) / 4);
+    const tag = /ETag: (\S+)/.exec(h)?.[1] ?? "";
+    expect(tag).not.toBe("");
+    // The same answer again: 304, nothing in it.
+    sock.write(`GET /v1/state HTTP/1.1\r\n${auth}Connection: keep-alive\r\nIf-None-Match: ${tag}\r\n\r\n`);
+    [st, h, body] = await next();
+    expect([st, body.length]).toEqual([304, 0]);
+    // A body read whole keeps the connection too; small answers aren't gzipped.
+    const b = '{"title":"x"}';
+    sock.write(`PATCH /v1/chats/4 HTTP/1.1\r\n${auth}Connection: keep-alive\r\nAccept-Encoding: gzip\r\nContent-Length: ${b.length}\r\n\r\n${b}`);
+    [st, h, body] = await next();
+    expect(st).toBe(200);
+    expect(h).not.toContain("Content-Encoding");
+    expect(JSON.parse(body.toString())).toEqual({ method: "PATCH", body: { title: "x" } });
+    // Without keep-alive the answer ends the connection, as for every other client.
+    sock.write(`GET /v1/app HTTP/1.1\r\n${auth}\r\n`);
+    [st, h] = await next();
+    expect(st).toBe(200);
+    expect(h).toContain("Connection: close");
+    for (let i = 0; i < 100 && !closed; i++) await Bun.sleep(5);
+    expect(closed).toBe(true);
+    // A client that asks for nothing gets what it always got: no ETag, no gzip.
+    const [, , raw] = await call(port, `GET /v1/state HTTP/1.1\r\n${auth}Accept-Encoding: identity\r\n\r\n`);
+    expect(raw).toContain("Connection: close");
+    expect(raw).not.toContain("ETag");
+    expect(raw).not.toContain("Content-Encoding");
+  });
+
+  test("a kept connection with an answer cut short (body not read) is closed", async () => {
+    const hub = new Hub([tok("tok")], 0);
+    hub.enabled = true;
+    const port = await serve(hub);
+    const [st, , raw] = await call(port, `POST /v1/chats HTTP/1.1\r\nAuthorization: Bearer tok\r\nConnection: keep-alive\r\nContent-Length: ${4 << 20}\r\n\r\n{}`);
+    expect(st).toBe(413);
+    expect(raw).toContain("Connection: close");
   });
 
   test("plain HTTP from another address gets 426 and nothing else", async () => {

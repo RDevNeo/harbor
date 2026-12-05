@@ -5,7 +5,24 @@ The contract between Harbor for Android and a desktop Harbor (the "hub"). Implem
 
 ## Transport
 
-- HTTP/1.1 inside TLS, JSON bodies (UTF-8), `Connection: close` on every response.
+- HTTP/1.1 inside TLS, JSON bodies (UTF-8), `Connection: close` on every response, unless the
+  request opts into more (Hub, 2026-12-05: http.ts `Keep`; Hub for Android asks for all three
+  through `Hub`, android/src/dev/harbor/app/Wire.java; any other client gets what it always got):
+  - `Connection: keep-alive`: once the answer is written whole and the request's body was read
+    whole, the hub keeps the connection for the next request and says `Connection: keep-alive`
+    (65 s idle at most; the phone reuses one for 50 s, 3 per PC). Streams (files, media, the APK,
+    the relay) still close it. The phone drops kept connections when its network changes and
+    writes a request again on a new connection when a kept one turns out dead before any byte of
+    the answer (never after a timeout).
+  - `Accept-Encoding: gzip`: a JSON answer of 1 KB or more comes with `Content-Encoding: gzip`
+    (`GET /v1/state` with ~600 chats: 1.3 MB → 61 KB).
+  - On a GET with either of those or `If-None-Match`, a `200` JSON answer has an `ETag`;
+    `If-None-Match` with the same one gets `304` with no body.
+- Persons' pictures (`GET /v1/persons/img/…`, `/v1/persons/file`, `/v1/persons/sticker`,
+  `/v1/persons/embed-file`) take `max=<px>` (16-2048): a picture bigger than that, heavier than
+  192 KB or turned by its EXIF comes resized (JPEG, WebP when transparent) in the same
+  `{type, data}` answer; without `max` the file comes whole as before. The phone asks for the
+  size it shows (64, 128, … 2048) and keeps them on its disk.
 - The hub listens on every interface, port **47930** by default (kv `api_port`, applies after a
   restart; `HARBOR_LISTEN=addr,…` picks addresses). Turned on in Settings › Phones (and on its
   own when the PC signs in).

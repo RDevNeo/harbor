@@ -69,6 +69,9 @@ final class Images {
         boolean same(Src o) { return hub != null ? o.hub == hub && url.equals(o.url) : uri.equals(o.uri); }
     }
 
+    /** url with max=px added. */
+    static String withMax(String url, int px) { return url + (url.indexOf('?') < 0 ? "?" : "&") + "max=" + px; }
+
     /** url with its max= set to px. */
     static String sized(String url, int px) { return url.replaceAll("([?&])max=\\d+", "$1max=" + px); }
 
@@ -175,13 +178,28 @@ final class Images {
     private static final java.util.concurrent.Semaphore fetching = new java.util.concurrent.Semaphore(4);
 
     private static Bitmap fetch(Hub hub, String url, int px) {
+        // A Persons picture (a chat's attachment, an avatar, a sticker) comes from the PC at the size
+        // it's shown at (max=, the PC sends a JPEG/WebP that size: tens of KB, not the whole file in
+        // base64), and stays on this phone's disk (Shelf), so it isn't downloaded again on 3G/4G.
+        String u = url.startsWith("/v1/persons/") && px > 0 && !url.matches(".*[?&]max=\\d+.*") ? withMax(url, Shelf.bucket(px)) : url;
+        boolean keep = hub != null && Shelf.keeps(url);
+        if (keep) {
+            byte[] d = Shelf.get(hub.id, u);
+            if (d != null) {
+                Bitmap b = decode(d, px);
+                if (b != null) return b;
+            }
+        }
         try {
             fetching.acquire();
         } catch (InterruptedException e) {
             return null;
         }
         try {
-            return decode(bytes(hub, url), px);
+            byte[] d = bytes(hub, u);
+            Bitmap b = decode(d, px);
+            if (keep && b != null) Shelf.put(hub.id, u, d);
+            return b;
         } catch (Hub.ApiError e) {
             if (e.code == 404) synchronized (none) { none.put(key(hub, url, 0), System.currentTimeMillis()); }
             return null;
