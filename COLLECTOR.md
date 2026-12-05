@@ -427,9 +427,35 @@ found}]}`, the run going now on top. A state.json from before History gets its r
 platform and search term (`discovered_via`), a new run wherever two were captured more than an hour apart
 (`backfilled: true`: no settings, counts of passed-over creators or stop reason).
 
+## The phone on 3G/4G
+
+Measured on 2026-12-05 (1006 leads): the phone's list (`GET v1/collector`) was 2.3 MB (355 KB gzipped), read whole
+each time the tab opened (nothing kept on the phone) and again as the answer to every change (Approve, Reject…), and
+building it took ~240 ms of Hub's main thread each time. Pictures came whole in base64 (median 25 KB, a tenth over
+190 KB, some 4 MB), and the detail asked for them again at its own sizes. Now:
+
+- **Rows built once** (`phoneview.ts` RowMemo): a lead's row is built again only when the lead, its pictures on disk or
+  the minute changed: the view takes ~25 ms (the PC's window too, same answer).
+- **Only what changed** (`phoneview.ts` PhoneViews, the phone's `CollectorSync.java`): the phone asks
+  `GET v1/collector?lean=1&have=<tag>` and sends its changes as `POST v1/collector/<route>?lean=1&have=<tag>`. `lean`
+  drops the PC's file paths; with the tag of the view it has, the answer is `{same, tag}` when nothing changed, else
+  `{…the view without creators, tag, base, rows: the changed rows, order?: every id when the order moved, history?: when
+  it changed}` (one Approve ~3 KB gzipped). A tag the PC doesn't remember (the last 24 it gave, lost at a restart) gets
+  `{…, tag, creators}`, the whole list. Without `lean=1` (the PC's window, an older phone) the answers are as before.
+- **Shown at once**: the phone keeps its last view in memory (the tab opens on it) and on disk (NetCache
+  `/v1/collector`, after the app was closed too), and refreshes it in the background. A lead's detail
+  (`GET v1/collector/creator`) is kept on disk too (the newest 400), shown at once, then read again; the details of the
+  leads on screen are fetched once the list stops scrolling, and the next lead's in a review as soon as one shows.
+- **Pictures at their size** (`sized.ts`): `GET v1/collector/avatar?id=…&max=N` gives the picture at most N px (JPEG,
+  WebP with transparency; one already that small as it is), resized once and kept in `avatars-sized/` (200 MB, oldest
+  first; made again when the picture is newer). The phone asks for two sizes only, 256 for a lead's picture and 512 for
+  a video's thumbnail (`CollectorRows.bucket`), so the card and the detail share one download (average 94 KB → 13 / 24
+  KB), and keeps what came on its disk (`Thumbs`, `collector-pics/`, 256 MB, least recently used first). Only the
+  pictures on screen load (four at once), and the next 6 cards' pictures are fetched ahead while the list scrolls.
+
 Data: `<hub data>/collector/state.json` (settings, leads, the ledger, the last run with its leads' ids, every run
 (History), a log),
-`templates.json`, `sessions.json`, `avatars/`. A run doesn't survive a restart (it's marked "Interrupted").
+`templates.json`, `sessions.json`, `avatars/`, `avatars-sized/` (the phone's sizes, made again when missing). A run doesn't survive a restart (it's marked "Interrupted").
 `HUB_COLLECTOR_DIR` points at another folder, `HUB_COLLECTOR_OFFLINE=1` fetches nothing (the screenshot rigs;
 `ts/rig/collector-fixture.ts` writes made-up data).
 

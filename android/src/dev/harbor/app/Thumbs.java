@@ -23,9 +23,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /** Pictures for long lists (Collector's leads): loaded only for the views on screen, newest request first, each
- *  decoded and scaled to the size it is drawn at (centre-cropped), kept in memory (an eighth of the app's heap) and on
- *  disk (the app's cache, ~60 MB, oldest dropped first). A view that was recycled for another row before its picture
- *  came never gets the old one, and a request whose view moved on is dropped before it downloads. */
+ *  decoded and scaled to the size it is drawn at (centre-cropped), kept in memory (an eighth of the app's heap). The PC
+ *  is asked for a few sizes only (`max=`, CollectorRows.bucket: the list and a lead's detail share one download), and
+ *  what came is kept on this phone's disk as it came (its cache folder, DISK_MAX, the least recently used dropped
+ *  first): a lead seen once opens with its pictures at once, also on 3G/4G and after the app was closed. A view that was
+ *  recycled for another row before its picture came never gets the old one, and a request whose view moved on is
+ *  dropped before it downloads. prefetch() fetches the next rows' pictures before they scroll in. */
 final class Thumbs {
     private Thumbs() {}
 
@@ -35,19 +38,41 @@ final class Thumbs {
     /** Paths that had no picture lately (404): not asked again for a while. */
     private static final Map<String, Long> none = new HashMap<>();
     private static final long NONE_MS = 5 * 60_000;
-    private static final long DISK_MAX = 60L << 20;
-    private static boolean trimmed;
+    /** The pictures kept on disk, all sizes together: a few hundred MB at most. */
+    static final long DISK_MAX = 256L << 20;
+    private static int writes;
+    private static boolean oldGone;
 
-    /** Three downloads at once, the newest request first (the rows just scrolled to). */
-    private static final ThreadPoolExecutor io = new ThreadPoolExecutor(3, 3, 30, TimeUnit.SECONDS, new LinkedBlockingDeque<Runnable>() {
+    /** Four downloads at once, the newest request first (the rows just scrolled to). */
+    private static final ThreadPoolExecutor io = new ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, new LinkedBlockingDeque<Runnable>() {
         @Override public boolean offer(Runnable r) { return offerFirst(r); }
     });
-    static { io.allowCoreThreadTimeOut(true); }
+    /** Prefetches: one at a time, behind what's on screen. */
+    private static final ThreadPoolExecutor ahead = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new LinkedBlockingDeque<Runnable>(200) {
+        @Override public boolean offer(Runnable r) { return offerFirst(r); }
+    }, (r, e) -> {
+        // full: the oldest ask (the far end of the queue) goes
+        ((java.util.concurrent.LinkedBlockingDeque<Runnable>) e.getQueue()).pollLast();
+        e.getQueue().offer(r);
+    });
+    static {
+        io.allowCoreThreadTimeOut(true);
+        ahead.allowCoreThreadTimeOut(true);
+    }
+    /** Downloads under way (url → its waiters run when it's on disk): one download per picture and size. */
+    private static final Map<String, Object> busy = new HashMap<>();
+    /** Pictures prefetched lately (not looked at again). */
+    private static final LruCache<String, Boolean> asked = new LruCache<>(2000);
 
     /** Round (an avatar). */
     static final ViewOutlineProvider OVAL = new ViewOutlineProvider() {
         @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
     };
+
+    /** What the PC is asked for: `path` with max= the size it is shown at. */
+    static String sizedUrl(String path, int w, int h) {
+        return path + (path.indexOf('?') < 0 ? "?" : "&") + "max=" + CollectorRows.bucket(w, h);
+    }
 
     /** The picture at `path` (on the PC) into `iv`, scaled and cropped to w x h pixels; nothing while it comes (the
      *  view's own background shows). Cheap to call again with the same picture (a list's rebind). */
@@ -64,25 +89,17 @@ final class Thumbs {
             if (at != null && System.currentTimeMillis() - at < NONE_MS) return;
         }
         final WeakReference<ImageView> ref = new WeakReference<>(iv);
-        final File dir = new File(a.getCacheDir(), "thumbs");
+        final String url = sizedUrl(path, w, h);
         io.execute(() -> {
             ImageView v = ref.get();
             // Scrolled away (the view shows another row now) or the screen is gone: not wanted any more.
             if (v == null || !key.equals(v.getTag()) || a.isDestroyed()) return;
             Bitmap got = mem.get(key);
-            File f = new File(dir, sha1(key) + ".jpg");
             try {
-                if (got == null && f.isFile()) {
-                    got = BitmapFactory.decodeFile(f.getPath());
-                    if (got != null) f.setLastModified(System.currentTimeMillis());
-                }
                 if (got == null) {
-                    byte[] d = Images.bytes(hub, path);
-                    got = scaled(d, w, h);
-                    if (got != null) { save(dir, f, got); trimOnce(dir); }
+                    byte[] d = bytes(hub, path, url);
+                    got = d == null ? null : scaled(d, w, h);
                 }
-            } catch (Hub.ApiError e) {
-                if (e.code == 404) synchronized (none) { none.put(path, System.currentTimeMillis()); }
             } catch (Exception | OutOfMemoryError ignored) { }
             if (got == null) return;
             mem.put(key, got);
@@ -92,6 +109,100 @@ final class Thumbs {
                 if (v2 != null && key.equals(v2.getTag())) v2.setImageBitmap(fin);
             });
         });
+    }
+
+    /** The picture at `path` shown w x h, onto this phone's disk before it's on screen (the rows just below it, the
+     *  next lead's detail). Nothing when it's there, was asked for lately or failed lately. */
+    static void prefetch(Hub hub, String path, int w, int h) {
+        if (path == null || path.isEmpty() || hub == null || w <= 0 || h <= 0) return;
+        final String url = sizedUrl(path, w, h);
+        synchronized (asked) {
+            if (asked.get(url) != null) return;
+            asked.put(url, Boolean.TRUE);
+        }
+        ahead.execute(() -> {
+            try { bytes(hub, path, url); } catch (Exception | OutOfMemoryError ignored) { }
+        });
+    }
+
+    /** The picture's bytes at that size: from disk, else from the PC (then kept); null when there is none. Not on the
+     *  UI thread. A second ask for one being downloaded waits for it. */
+    static byte[] bytes(Hub hub, String path, String url) throws Exception {
+        File dir = dir();
+        File f = dir == null ? null : new File(dir, sha1(url));
+        if (f != null && f.isFile()) {
+            byte[] d = read(f);
+            if (d != null) return d;
+        }
+        synchronized (none) {
+            Long at = none.get(path);
+            if (at != null && System.currentTimeMillis() - at < NONE_MS) return null;
+        }
+        Object lock;
+        boolean mine;
+        synchronized (busy) {
+            lock = busy.get(url);
+            mine = lock == null;
+            if (mine) busy.put(url, lock = new Object());
+        }
+        if (!mine) {
+            synchronized (lock) {
+                if (busy.get(url) == lock) lock.wait(30_000);
+            }
+            return f != null && f.isFile() ? read(f) : null;
+        }
+        try {
+            byte[] d = Images.bytes(hub, url);
+            if (d != null && d.length > 0 && f != null) keep(dir, f, d);
+            return d;
+        } catch (Hub.ApiError e) {
+            if (e.code == 404) synchronized (none) { none.put(path, System.currentTimeMillis()); }
+            throw e;
+        } finally {
+            synchronized (busy) { busy.remove(url); }
+            synchronized (lock) { lock.notifyAll(); }
+        }
+    }
+
+    private static File dir() {
+        if (Ui.app == null) return null;
+        File d = new File(Ui.app.getCacheDir(), "collector-pics");
+        if (!d.isDirectory() && !d.mkdirs()) return null;
+        synchronized (Thumbs.class) {
+            if (!oldGone) {
+                oldGone = true;
+                // (before 2026-12-05 the scaled bitmaps were kept, per size drawn: the same picture several times)
+                File old = new File(Ui.app.getCacheDir(), "thumbs");
+                File[] fs = old.listFiles();
+                if (fs != null) for (File x : fs) x.delete();
+                old.delete();
+            }
+        }
+        return d;
+    }
+
+    private static byte[] read(File f) {
+        try {
+            byte[] d = java.nio.file.Files.readAllBytes(f.toPath());
+            f.setLastModified(System.currentTimeMillis());
+            return d.length == 0 ? null : d;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void keep(File dir, File f, byte[] d) {
+        File tmp = new File(dir, f.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(d);
+        } catch (Exception e) {
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(f)) { tmp.delete(); return; }
+        boolean t;
+        synchronized (Thumbs.class) { t = writes++ % 50 == 0; }
+        if (t) trim(dir, DISK_MAX);
     }
 
     /** Decoded at the smallest power-of-two step that still covers w x h, then centre-cropped to exactly w x h. */
@@ -126,12 +237,6 @@ final class Thumbs {
             try (FileOutputStream out = new FileOutputStream(tmp)) { b.compress(Bitmap.CompressFormat.JPEG, 88, out); }
             if (!tmp.renameTo(f)) tmp.delete();
         } catch (Exception ignored) { }
-    }
-
-    private static synchronized void trimOnce(File dir) {
-        if (trimmed) return;
-        trimmed = true;
-        trim(dir, DISK_MAX);
     }
 
     /** A disk cache over `max` back to three quarters of it, the least recently used first. */

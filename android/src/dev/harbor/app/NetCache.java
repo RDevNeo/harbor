@@ -34,20 +34,27 @@ final class NetCache {
     private static final int MAX_ONE = 4 << 20, MAX_ALL = 8 << 20;
     /** Persons' chats kept on disk at most. */
     private static final int MAX_CHATS_ON_DISK = 40;
+    /** Collector's lead details kept on disk at most (a few KB each). */
+    private static final int MAX_CREATORS_ON_DISK = 400;
 
     private static final LinkedHashMap<String, Hit> mem = new LinkedHashMap<>(32, 0.75f, true);
     private static long chars;
 
     /** A GET whose answer is worth an ETag: not the long-polls (they answer when something changed). */
     static boolean wanted(String path) {
-        return path != null && !path.startsWith("/v1/events") && !path.contains("rev=") && !path.contains("wait")
+        // (have=: Collector's list, what changed since the one the phone has: CollectorSync keeps the whole one)
+        return path != null && !path.startsWith("/v1/events") && !path.contains("rev=") && !path.contains("wait") && !path.contains("have=")
+                && !path.startsWith("/v1/collector/avatar")
                 && !path.startsWith("/phone/") && !path.startsWith("/v1/image") && !path.startsWith("/v1/media")
                 && !path.startsWith("/v1/file");
     }
 
-    /** What's kept on disk for path: "state", "persons", "chat" (a person's newest page); null: memory only. */
+    /** What's kept on disk for path: "state", "persons", "chat" (a person's newest page), "collector" (Collector's
+     *  list, CollectorSync), "creator" (a lead's detail); null: memory only. */
     static String disk(String path) {
         if (path.equals("/v1/state")) return "state";
+        if (path.equals("/v1/collector")) return "collector";
+        if (path.startsWith("/v1/collector/creator?id=") && path.indexOf('&') < 0) return "creator";
         if (path.equals("/v1/persons/state")) return "persons";
         if (path.startsWith("/v1/persons/chat/") && path.indexOf('/', "/v1/persons/chat/".length()) < 0 && !path.contains("before=")) return "chat";
         return null;
@@ -134,7 +141,7 @@ final class NetCache {
         File d = dir();
         if (d == null) return null;
         String kind = disk(path);
-        String name = "chat".equals(kind) ? "chat-" + sha(path) : kind;
+        String name = "chat".equals(kind) || "creator".equals(kind) ? kind + "-" + sha(path) : kind;
         return new File(d, safe(hub) + "-" + name);
     }
 
@@ -193,16 +200,17 @@ final class NetCache {
                     continue;
                 }
                 if (!tmp.renameTo(to)) tmp.delete();
-                if (to.getName().contains("-chat-")) trimChats(to.getParentFile());
+                if (to.getName().contains("-chat-")) trim(to.getParentFile(), "-chat-", MAX_CHATS_ON_DISK);
+                if (to.getName().contains("-creator-")) trim(to.getParentFile(), "-creator-", MAX_CREATORS_ON_DISK);
             }
         });
     }
 
-    /** The persons' chats kept on disk: the most recent MAX_CHATS_ON_DISK. */
-    private static void trimChats(File d) {
-        File[] fs = d == null ? null : d.listFiles((x, n) -> n.contains("-chat-") && !n.endsWith(".tmp"));
-        if (fs == null || fs.length <= MAX_CHATS_ON_DISK) return;
+    /** Files of a kind kept on disk (persons' chats, Collector's details): the most recent `max`. */
+    private static void trim(File d, String kind, int max) {
+        File[] fs = d == null ? null : d.listFiles((x, n) -> n.contains(kind) && !n.endsWith(".tmp"));
+        if (fs == null || fs.length <= max) return;
         java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-        for (int i = MAX_CHATS_ON_DISK; i < fs.length; i++) fs[i].delete();
+        for (int i = max; i < fs.length; i++) fs[i].delete();
     }
 }

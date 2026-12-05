@@ -54,7 +54,9 @@
 //                                     (no network, nothing overwritten); answers {saved, unchanged, skipped, conflicts}
 //   GET  v1/collector/export?which=   {text, count}: the Available (or "approved") leads as JSONL for SpokPayCRM →
 //                                     Creators → Import
-//   GET  v1/collector/avatar?id=      a cached picture or thumbnail (the phone)
+//   GET  v1/collector/avatar?id=&max=  a cached picture or thumbnail (the phone; max=: at most that many px, sized.ts)
+//   ?lean=1&have=<tag> on GET v1/collector and on the routes that answer the view: the phone's view, only what
+//                                     changed since the one it has (phoneview.ts)
 //   GET  v1/collector/templates       the Send menu's templates; POST template {id?, name, description, subject, body, place?};
 //                                     POST template-delete {id} (a built-in one is reset)
 //   GET  v1/collector/compose?id=&template=&channel=&kind=&place=&remember=1&bytemplate=1   the message for that lead (remember=1: the
@@ -76,7 +78,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { err, ok, type Call, type Reply } from "../../packages/net/src/index.ts";
-import { sniff } from "../../packages/persons/src/avatars.ts";
+import { maxPx, sniff } from "../../packages/persons/src/avatars.ts";
 import type { TabEngine, TabEngineCtx } from "../api.ts";
 import { personsService } from "../persons/engine.ts";
 import { avatarKey } from "./avatar-key.ts";
@@ -116,7 +118,9 @@ const TYPE_TO: Record<SendKind, string> = {
   discord: "Type their Discord username or user ID.",
   instagram: "Type their Instagram handle.",
 };
-import { buildView, creatorDetail, creatorRow, type SessionInfo, type SourceInfo } from "./view.ts";
+import { buildView, creatorDetail, creatorRow, listedCreators, type SessionInfo, type SourceInfo } from "./view.ts";
+import { PhoneViews, RowMemo, type MemoRow } from "./phoneview.ts";
+import { sizedPicture } from "./sized.ts";
 
 const LOG_KEEP = 400;
 const DAY = 86_400_000;
@@ -448,8 +452,37 @@ export class Collector {
   }
 
   view(): unknown {
+    return this.viewWith(this.memoRows(Date.now()));
+  }
+
+  private viewWith(rows: MemoRow[], now = Date.now()): unknown {
     const canSend = this.o.persons.channels().some((c) => c.connected);
-    return buildView(this.data, this.rev, { sources: this.sources(), sessions: this.sessionInfo(), canSend, updates: this.updatesNow(), seq: this.seq }, (url) => this.avatarPath(url));
+    return buildView(this.data, this.rev, { sources: this.sources(), sessions: this.sessionInfo(), canSend, updates: this.updatesNow(), seq: this.seq }, (url) => this.avatarPath(url), now, rows.map((r) => r.row));
+  }
+
+  private readonly rowMemo = new RowMemo();
+  private readonly phoneViews = new PhoneViews();
+
+  /** The lists' rows, each built again only when its lead, its pictures on disk or the minute changed. */
+  private memoRows(now: number): MemoRow[] {
+    const pic = (url: string | null): string | null => this.avatarPath(url);
+    return listedCreators(this.data).map((c) => {
+      const pics = `${pic(c.avatar_url) ?? ""}|${(c.recent_videos ?? []).slice(0, 3).map((v) => (pic(v.thumbnail_url) ? 1 : 0)).join("")}`;
+      return this.rowMemo.get(c, pics, now, () => creatorRow(c, pic, now));
+    });
+  }
+
+  /** The view as the phone reads it (`lean=1`): only what changed since the view it has (`have`, its tag; phoneview.ts). */
+  phoneView(have: string): unknown {
+    const now = Date.now();
+    const rows = this.memoRows(now);
+    const { creators: _c, ...rest } = this.viewWith(rows, now) as Record<string, unknown>;
+    return this.phoneViews.answer(rest, rows, have);
+  }
+
+  /** A picture (sized.ts) at most `max` px, for the phone; null: none. */
+  sizedPic(id: string, key: string, max: number): Promise<{ type: string; data: string } | null> {
+    return sizedPicture(this.avatars, join(this.dir, "avatars-sized"), id, key, max);
   }
 
   private updatesNow(): ReturnType<typeof updatesView> {
@@ -1978,9 +2011,11 @@ const queryOf = (call: Call, k: string): string => call.query.find(([key]) => ke
 
 export async function collectorRoute(c: Collector, call: Call): Promise<Reply | null> {
   const at = `${call.method} ${call.path.slice(2).join("/")}`;
+  // the view, as the phone asks for it (lean=1: only what changed since the one it has; phoneview.ts) or whole
+  const view = (): unknown => (queryOf(call, "lean") === "1" ? c.phoneView(queryOf(call, "have")) : c.view());
   switch (at) {
     case "GET ":
-      return ok(c.view() as never);
+      return ok(view() as never);
     case "GET unread":
       // The tab's count (finished runs not looked at yet), read every few seconds by the window: no view built.
       return ok({ rev: c.rev, unread: c.data.unseen });
@@ -1993,40 +2028,40 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     }
     case "POST settings":
       c.setSettings(bodyOf(call));
-      return ok(c.view() as never);
+      return ok(view() as never);
     case "POST start": {
       const b = bodyOf(call);
       if (Object.keys(b).length) c.setSettings(b);
       const why = c.start();
       if (why) return err(409, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST stop":
       await c.stop();
-      return ok(c.view() as never);
+      return ok(view() as never);
     case "POST restrict": {
       const b = bodyOf(call);
       const why = c.restrict(String(b.id ?? ""), b.restricted !== false);
       if (why) return err(404, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST nocontact": {
       const b = bodyOf(call);
       const why = c.setNoContact(String(b.id ?? ""), b.nocontact !== false);
       if (why) return err(404, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST approve": {
       const b = bodyOf(call);
       const r = c.approve(String(b.id ?? ""), b.approved !== false, typeof b.to === "string" ? b.to : undefined);
       if (r.error) return err(r.error === "No such lead." ? 404 : 409, r.error);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST sent": {
       const b = bodyOf(call);
       const r = c.markSent(String(b.id ?? ""), b);
       if (r.error) return err(r.error === "No such lead." ? 404 : 409, r.error);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST note": {
       const b = bodyOf(call);
@@ -2047,7 +2082,7 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     }
     case "POST remove":
       c.remove(String(bodyOf(call).id ?? ""));
-      return ok(c.view() as never);
+      return ok(view() as never);
     case "POST email": {
       const b = bodyOf(call);
       const why = c.setEmail(String(b.id ?? ""), String(b.email ?? ""));
@@ -2065,7 +2100,7 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       const b = bodyOf(call);
       const why = c.addContact(String(b.id ?? ""), String(b.kind ?? ""), String(b.value ?? ""));
       if (why) return err(400, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST update":
     case "POST update-stop":
@@ -2075,7 +2110,7 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       if (!list) return err(400, "Pick Available, Approved, Sent, No Contact or Restricted.");
       const why = at === "POST update" ? c.startUpdate(list, b.again === true) : c.endUpdate(list, at === "POST update-stop");
       if (why) return err(409, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "GET updates":
       return ok(c.updated(Number(queryOf(call, "since") || NaN)) as never);
@@ -2124,6 +2159,12 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       // (a picture replaced at its address has when after its key: the phone keeps pictures by id)
       const key = id.match(/^([0-9a-f]{20})(?:-[0-9a-z]+)?$/)?.[1];
       if (!key) return err(400, "bad id");
+      // max=: at most that many px on its longer side (the phone's lists and detail), resized once and kept
+      const max = maxPx(queryOf(call, "max"));
+      if (max !== null) {
+        const r = await c.sizedPic(id, key, max);
+        return r ? ok(r) : err(404, "no picture");
+      }
       try {
         const bytes = await readFile(join(c.avatars, `${key}.img`));
         return ok({ type: sniff(bytes), data: bytes.toString("base64") });
@@ -2153,11 +2194,11 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       const b = bodyOf(call);
       const why = await c.setSession(String(b.platform ?? ""), String(b.cookie ?? ""));
       if (why) return err(400, why);
-      return ok(c.view() as never);
+      return ok(view() as never);
     }
     case "POST session-clear":
       c.clearSession(String(bodyOf(call).platform ?? ""));
-      return ok(c.view() as never);
+      return ok(view() as never);
   }
   return err(404, "No such Collector route");
 }

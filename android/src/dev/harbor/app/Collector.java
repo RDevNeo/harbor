@@ -155,7 +155,16 @@ public class Collector extends Base {
         try { livePos = Integer.parseInt(Swap.state(this, b, "pos")); livePosOff = Integer.parseInt(Swap.state(this, b, "poff")); } catch (Exception e) { livePos = -1; }
         try { liveOff = Integer.parseInt(Swap.state(this, b, "off")); } catch (Exception e) { liveOff = 0; }
         try { shown = Math.max(PAGE, Integer.parseInt(Swap.state(this, b, "shown"))); keepShown = true; } catch (Exception ignored) { }
+        // The list as it was a moment ago (CollectorSync keeps it in memory) at once; onResume asks the PC what changed.
+        JSONObject had = CollectorSync.now(hub);
+        if (had != null) take(had);
         draw();
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView v, int st) {
+                if (st == SCROLL_STATE_IDLE) prefetch(true);
+            }
+            @Override public void onScroll(android.widget.AbsListView v, int first, int n, int total) { prefetch(false); }
+        });
         livePanel(b);
         String ld = Swap.state(this, b, "detail");
         if (ld != null && !ld.isEmpty()) {
@@ -277,9 +286,10 @@ public class Collector extends Base {
             else replace(new CollectorCreator.Detail(this, o, nameOf(o), queue));
         };
         if (h == null) { next.run(); return; }
+        final JSONObject was = view;
         Ui.pool.execute(() -> {
             JSONObject v = null;
-            try { v = h.get("/v1/collector"); } catch (Exception ignored) { }
+            try { v = fetch(h, was); } catch (Exception ignored) { }
             final JSONObject got = v;
             Ui.main.post(() -> {
                 if (got != null && got.has("settings")) { take(got); draw(); }
@@ -320,9 +330,13 @@ public class Collector extends Base {
         if (loading) return;
         loading = true;
         final Hub h = hub;
+        final JSONObject mine = view;
         Ui.pool.execute(() -> {
+            // After the app was closed: the list as it was last time (its disk copy) at once, while the PC is asked.
+            final JSONObject was = mine != null ? mine : CollectorSync.had(h);
+            if (mine == null && was != null) Ui.main.post(() -> { if (view == null && !isDestroyed()) { take(was); draw(); } });
             try {
-                JSONObject v = h.get("/v1/collector");
+                JSONObject v = fetch(h, was);
                 Ui.main.post(() -> {
                     loading = false; take(v); note = ""; draw();
                     // A run that ended while this screen is up is seen at once.
@@ -334,6 +348,15 @@ public class Collector extends Base {
         });
     }
 
+    /** The PC's view: only what changed since `was` (CollectorSync), the whole list when that can't be put together
+     *  with it. Not on the UI thread. */
+    static JSONObject fetch(Hub h, JSONObject was) throws java.io.IOException {
+        JSONObject v = CollectorSync.take(h, was, h.get(CollectorSync.PATH + "?" + CollectorSync.query(was)));
+        if (v == null && was != null) v = CollectorSync.take(h, null, h.get(CollectorSync.PATH + "?" + CollectorSync.query(null)));
+        if (v == null) throw new java.io.IOException("bad reply from the PC");
+        return v;
+    }
+
     /** A change on the PC (POST /v1/collector/<path>); the screen again from its answer. */
     private void post(String path, Object... kv) { post(path, null, kv); }
 
@@ -343,12 +366,17 @@ public class Collector extends Base {
         final Hub h = hub;
         JSONObject body = new JSONObject();
         try { for (int i = 0; i + 1 < kv.length; i += 2) body.put((String) kv[i], kv[i + 1]); } catch (Exception ignored) { }
+        final JSONObject was = view;
         Ui.pool.execute(() -> {
             try {
-                JSONObject v = h.call("POST", "/v1/collector/" + path, body);
+                // (a view answer comes as what changed since the one on screen)
+                JSONObject r = h.call("POST", "/v1/collector/" + path + "?" + CollectorSync.query(was), body);
+                final JSONObject v = CollectorSync.take(h, was, r);
+                final boolean again = v == null && r != null && r.has("tag");
                 Ui.main.post(() -> {
                     if (v != null && v.has("settings")) take(v);
                     draw();
+                    if (again) load();
                     if (then != null) then.run();
                 });
             } catch (Exception e) {
@@ -448,16 +476,9 @@ public class Collector extends Base {
         holdOrder();
     }
 
+    /** (the rows themselves are never changed: CollectorSync keeps and saves them as the PC sent them) */
     private void holdOrder() {
         if (!updatingAny()) heldOrder.clear();
-        JSONArray all = view == null ? null : view.optJSONArray("creators");
-        for (int i = 0; all != null && i < all.length(); i++) {
-            JSONObject o = all.optJSONObject(i);
-            if (o == null) continue;
-            String id = o.optString("id");
-            o.remove("order");
-            try { if (heldOrder.containsKey(id)) o.put("order", heldOrder.get(id)); } catch (Exception ignored) { }
-        }
     }
 
     private void followUpdates() {
@@ -879,7 +900,7 @@ public class Collector extends Base {
             rows.sort((x, y) -> y.optString("nocontactAt").compareTo(x.optString("nocontactAt")));
             return rows;
         }
-        return sortRows(rows, settings().optString("sort", "followers-desc"));
+        return sortRows(rows, settings().optString("sort", "followers-desc"), heldOrder);
     }
 
     // ---------- History: every search run by day (Headquarters' Timeline) ----------
@@ -1112,13 +1133,16 @@ public class Collector extends Base {
 
     /** The order the PC's window uses (ui.ts sortRows): followers high → low ("followers-desc") or low → high;
      *  unknown counts last either way, the view's order (newest collected first) breaks ties. */
-    static List<JSONObject> sortRows(List<JSONObject> rows, String mode) {
+    static List<JSONObject> sortRows(List<JSONObject> rows, String mode) { return sortRows(rows, mode, null); }
+
+    /** held: the followers a lead had when its list's update started (its place while it goes), by id. */
+    static List<JSONObject> sortRows(List<JSONObject> rows, String mode, Map<String, Object> held) {
         List<JSONObject> out = new ArrayList<>(rows);
         final Map<JSONObject, Integer> at = new java.util.IdentityHashMap<>();
         for (int i = 0; i < rows.size(); i++) at.put(rows.get(i), i);
         final int dir = "followers-asc".equals(mode) ? -1 : 1;
         out.sort((a, b) -> {
-            Double x = count(a), y = count(b);
+            Double x = count(a, held), y = count(b, held);
             if (x == null && y == null) return at.get(a) - at.get(b);
             if (x == null) return 1;
             if (y == null) return -1;
@@ -1128,10 +1152,14 @@ public class Collector extends Base {
         return out;
     }
 
-    /** ("order": the followers it had, while a list is updating) */
-    private static Double count(JSONObject o) {
-        String k = o.has("order") ? "order" : "subs";
-        return o.isNull(k) ? null : o.optDouble(k);
+    /** (the followers it had while a list is updating, `held`) */
+    private static Double count(JSONObject o, Map<String, Object> held) {
+        String id = o.optString("id");
+        if (held != null && held.containsKey(id)) {
+            Object v = held.get(id);
+            return v instanceof Number ? ((Number) v).doubleValue() : null;
+        }
+        return o.isNull("subs") ? null : o.optDouble("subs");
     }
 
     private List<String> platforms() {
@@ -1222,6 +1250,50 @@ public class Collector extends Base {
         List<String> ids = new ArrayList<>();
         for (JSONObject o : rowsFor(sel, filter.getText().toString().trim().toLowerCase(Locale.ROOT))) ids.add(o.optString("id"));
         return ids;
+    }
+
+    /** Rows prefetched below the screen, ahead of the scroll. */
+    private static final int AHEAD = 6;
+
+    /** While the list scrolls, the pictures of the next AHEAD leads below the screen; once it stops, the details of
+     *  the leads on screen too (a tap then opens one at once, also on 3G/4G). */
+    private void prefetch(boolean idle) {
+        if (hub == null || list == null) return;
+        int hd = list.getHeaderViewsCount();
+        int first = Math.max(0, list.getFirstVisiblePosition() - hd), last = list.getLastVisiblePosition() - hd;
+        if (last < 0) return;
+        for (int i = last + 1; i <= last + AHEAD && i < rows.size(); i++) {
+            Item it = rows.get(i);
+            if (it.kind == LEAD && it.lead != null) prefetchLead(it.lead, false);
+        }
+        if (idle) for (int i = first; i <= last && i < rows.size(); i++) {
+            Item it = rows.get(i);
+            if (it.kind == LEAD && it.lead != null) CollectorCreator.prefetch(hub, it.lead.optString("id"));
+        }
+    }
+
+    /** A lead's pictures as its card and detail show them (and its detail), onto this phone before they're opened. */
+    void prefetchLead(JSONObject r, boolean detail) {
+        if (hub == null || r == null) return;
+        String aid = r.optString("avatarId", "");
+        if (!aid.isEmpty() && !"null".equals(aid)) Thumbs.prefetch(hub, "/v1/collector/avatar?id=" + aid, Ui.dp(44), Ui.dp(44));
+        JSONArray vids = r.optJSONArray("videos");
+        for (int i = 0; vids != null && i < vids.length() && i < 3; i++) {
+            JSONObject v = vids.optJSONObject(i);
+            String tid = v == null ? "" : v.optString("thumbId", "");
+            if (!tid.isEmpty() && !"null".equals(tid)) Thumbs.prefetch(hub, "/v1/collector/avatar?id=" + tid, thumbW(), Ui.dp(THUMB_H));
+        }
+        if (detail) CollectorCreator.prefetch(hub, r.optString("id"));
+    }
+
+    /** A lead's row in the view (null when it's gone). */
+    JSONObject rowOf(String id) {
+        JSONArray all = view == null ? null : view.optJSONArray("creators");
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o != null && id.equals(o.optString("id"))) return o;
+        }
+        return null;
     }
 
     /** A lead's name from the view ("" when it's gone). */

@@ -6,6 +6,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Phone: Collector fast on 3G/4G.** The Collector tab took ~10 s to open away from home and a lead's profile was slow:
+  the list (1006 leads, 2.3 MB, 355 KB gzipped) came whole every time the tab opened and again after every Approve or
+  Reject, building it took ~240 ms of the PC's main thread each time, and pictures came whole (median 25 KB, some
+  4 MB) with the detail asking for them again at its own size. Now the tab opens at once on the list it had (kept on
+  the phone, also after the app was closed) and the PC sends only what changed (`lean=1&have=<tag>`: nothing, or the
+  rows that changed, ~3 KB for an Approve); rows are built once per lead (~25 ms a view, the PC's window too); pictures
+  come resized (`avatar?id=…&max=`: 94 KB → 13–24 KB on average, resized once on the PC) and stay on the phone's disk
+  (256 MB), shared by the card and the detail; the next cards' pictures and the details of the leads on screen (and
+  the next lead in a review) are fetched ahead; a lead's detail opens from its copy at once. COLLECTOR.md "The phone
+  on 3G/4G". Phone (app code; no new APK) and PC (Linux, macOS, Windows).
 - **Phone: messages go at once, on any network.** A message to a person (Persons) now waits in an outbox kept on the
   phone: it shows at once with a clock, goes in the background (one chat's in order), and is kept until the PC took it,
   so leaving the chat, the app closing or the network dropping loses nothing (it goes on the next time Persons opens).

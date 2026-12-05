@@ -624,6 +624,36 @@ final class CollectorCreator {
         return f;
     }
 
+    static String detailPath(String id) { return "/v1/collector/creator?id=" + Collector.q(id); }
+
+    /** Details fetched ahead (one at a time, the newest asked first; a few dozen waiting at most). */
+    private static final java.util.concurrent.ThreadPoolExecutor ahead = new java.util.concurrent.ThreadPoolExecutor(1, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingDeque<Runnable>(40) {
+                @Override public boolean offer(Runnable r) { return offerFirst(r); }
+            }, (r, e) -> {
+                // full: the oldest ask (the far end of the queue) goes
+                ((java.util.concurrent.LinkedBlockingDeque<Runnable>) e.getQueue()).pollLast();
+                e.getQueue().offer(r);
+            });
+    static { ahead.allowCoreThreadTimeOut(true); }
+    /** Details asked for ahead lately (not again for a while: the opened detail refreshes itself). */
+    private static final android.util.LruCache<String, Long> fetched = new android.util.LruCache<>(500);
+
+    /** A lead's detail onto this phone (NetCache: memory and disk) before it's opened; nothing when it's there. */
+    static void prefetch(Hub h, String id) {
+        if (h == null || id == null || id.isEmpty()) return;
+        final String path = detailPath(id);
+        synchronized (fetched) {
+            Long at = fetched.get(h.id + path);
+            if (at != null && System.currentTimeMillis() - at < 10 * 60_000) return;
+            fetched.put(h.id + path, System.currentTimeMillis());
+        }
+        ahead.execute(() -> {
+            if (NetCache.get(h.id, path) != null) return;
+            try { h.get(path); } catch (Exception ignored) { }
+        });
+    }
+
     /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
      *  phone's design system). The top bar: back and the name (no pager: a keyboard's ← → still step through the list it
      *  was opened from). Then the profile as the PC's dialog has it: the picture, name, platform (no handle or pills), Open channel, Edit, Reject (only without the review bar: an Approved
@@ -747,7 +777,16 @@ final class CollectorCreator {
 
         private void load(boolean fill) {
             if (h == null) return;
-            Ui.bg(a, () -> h.get("/v1/collector/creator?id=" + Collector.q(id)), r -> {
+            final String path = detailPath(id);
+            if (d == null) {
+                // A lead seen before, or prefetched (the list's leads on screen, the next one in a review): its detail
+                // as it was at once (NetCache, also after the app was closed), while the PC is asked.
+                Ui.pool.execute(() -> {
+                    JSONObject c = NetCache.last(h.id, path);
+                    if (c != null && c.has("name")) Ui.main.post(() -> { if (d == null && !a.isDestroyed()) take(c, true); });
+                });
+            }
+            Ui.bg(a, () -> h.get(path), r -> {
                 take(r, d == null);
                 if (!fill) return;
                 filling = true;
@@ -756,6 +795,8 @@ final class CollectorCreator {
                 Ui.pool.execute(() -> {
                     JSONObject f = null;
                     try { f = h.call("POST", "/v1/collector/fill", b, 60_000); } catch (Exception ignored) { }
+                    // (the copy a next opening shows at once)
+                    if (f != null && f.has("name")) NetCache.put(h.id, path, "", f.toString());
                     final JSONObject got = f;
                     Ui.main.post(() -> {
                         filling = false;
@@ -771,7 +812,12 @@ final class CollectorCreator {
             String typed = field != null ? field.getText().toString() : null;
             JSONObject old = d;
             d = r;
-            if (old == null) shownAt = android.os.SystemClock.uptimeMillis();
+            if (old == null) {
+                shownAt = android.os.SystemClock.uptimeMillis();
+                // The review's next lead, before Approve / Skip / Reject (or →) opens it.
+                String next = LeadNav.step(queue, id, 1);
+                if (next != null) a.prefetchLead(a.rowOf(next), true);
+            }
             JSONObject dr = r.optJSONObject("drafts");
             if (reset || old == null) {
                 kind = r.optString("reachKind", "email");

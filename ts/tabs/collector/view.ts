@@ -340,12 +340,13 @@ export interface ViewExtras {
   seq: number;
 }
 
-export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (url: string | null) => string | null, now = Date.now()): unknown {
+/** The leads the lists show, newest first (the view's `creators`, in its order). */
+export const listedCreators = (d: CollectorData): CreatorRecord[] => d.creators.slice(-ROWS_MAX).reverse();
+
+/** `made`: the rows of listedCreators(d) already built (engine.ts keeps them while their lead doesn't change). */
+export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (url: string | null) => string | null, now = Date.now(), made?: RowView[]): unknown {
   const run = d.run;
-  const rows = d.creators
-    .slice(-ROWS_MAX)
-    .reverse()
-    .map((c) => creatorRow(c, pic, now));
+  const rows = made ?? listedCreators(d).map((c) => creatorRow(c, pic, now));
   const restricted = rows.filter((r) => r.restricted).length;
   const approved = rows.filter((r) => r.approved).length;
   const sent = rows.filter((r) => r.sent).length;
