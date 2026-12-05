@@ -144,11 +144,14 @@ the same content as a full-screen sheet:
   is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, No Contact, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
   has the focus. Approved, rejected and No Contact leads stay in the ledger: never collected again. Phone: the same bar
   at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; Reject (only on an Approved
-  lead, which has no review bar) and No Contact / To Available are the buttons beside Open channel and Edit. The PC
-  header always fits, × included: the name column gives way (the name elides, the tags clip, the list's pill first).
+  lead, which has no review bar) and No Contact / To Available are the buttons beside Open channel and Edit. The
+  header's actions (Open channel / Open profile, Reject, No Contact / To Available, Edit) are icons only, same-size square
+  outlined buttons, each naming itself in its tip (phone: content description and long-press tip), so a normal name and
+  its pills (platform, handle, the list's pill, Has Contact) show in full beside them and the pager. The PC header always
+  fits, × included: the name column gives way (the name elides, the tags clip, the list's pill first).
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
-tags, Open channel, Edit, Reject (Approved only) and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
+tags, Open channel, Edit, Reject (Approved only) and No Contact as a row of icon buttons, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 

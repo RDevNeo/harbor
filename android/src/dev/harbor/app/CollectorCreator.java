@@ -837,6 +837,17 @@ final class CollectorCreator {
             return c;
         }
 
+        /** A header action: a 44 dp square outlined icon button, no label; its name for TalkBack and as the long-press tip. */
+        private TextView headIcon(String glyph, String name, View.OnClickListener on) {
+            TextView t = Ui.icon(a, glyph, 20, Ui.FG);
+            t.setBackground(Ui.press(Ui.CARD, Ui.LINE, 12));
+            t.setContentDescription(name);
+            t.setTooltipText(name);
+            t.setOnClickListener(on);
+            t.setLayoutParams(Ui.margins(new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)), 4, 0, 4, 0));
+            return t;
+        }
+
         /** A small pill under the name (Approved, Restricted, No Contact, Has contact / No contact info). */
         private TextView tag(String s, int tone) {
             TextView t = Ui.bold(a, s, 11.5f, tone);
@@ -890,15 +901,17 @@ final class CollectorCreator {
             else if (!nocontact) tags.addView(tag("No contact info", (Ui.RED & 0x00ffffff) | 0x8c000000), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
             if (tags.getChildCount() > 0) head.addView(tags, Ui.margins(Ui.wrap(), 0, 10, 0, 0));
             body.addView(head, Ui.fill());
-            // Open channel and Edit (the PC dialog's header actions); Send message is Reach's.
+            // The PC dialog's header actions, as same-size square icon buttons (no labels; each says its name to TalkBack and on a
+            // long press): Open channel, Edit, Reject, No Contact / To Available. Send message is Reach's.
             LinearLayout acts = Ui.row(a);
-            if (!url.isEmpty()) acts.addView(Ui.button(a, d.optString("openLabel", "Open profile"), false, v -> Ui.openUrl(a, url)), new LinearLayout.LayoutParams(0, -2, 1));
-            acts.addView(Ui.button(a, "Edit", false, v -> edit()), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), url.isEmpty() ? 0 : 8, 0, 0, 0));
+            acts.setGravity(Gravity.CENTER);
+            if (!url.isEmpty()) acts.addView(headIcon(Ui.I_EXTERNAL, d.optString("openLabel", "Open profile"), v -> Ui.openUrl(a, url)));
+            acts.addView(headIcon(I_PENCIL, "Edit", v -> edit()));
             // Reject (to Restricted) in one click, only where there's no review bar (whose Reject does it): an Approved lead;
             // then the next lead. Never on a Restricted or Sent one.
-            if (approved && !sent) acts.addView(Ui.button(a, "Reject", false, v -> review("reject")), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 0, 0));
+            if (approved && !sent) acts.addView(headIcon(Ui.I_CIRCLE_SLASH, "Reject", v -> review("reject")));
             // To No Contact (no way to reach them), or back to Available; then the next lead. Not for a Sent lead.
-            if (!sent) acts.addView(Ui.button(a, nocontact ? "To Available" : "No Contact", false, v -> review(nocontact ? "nocontact-off" : "nocontact")), Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 0, 0));
+            if (!sent) acts.addView(headIcon(nocontact ? Ui.I_ROTATE : Collector.I_PHONE_OFF, nocontact ? "To Available" : "No Contact", v -> review(nocontact ? "nocontact-off" : "nocontact")));
             body.addView(acts, Ui.margins(Ui.fill(), 0, 16, 0, 0));
             // The stat tiles (only those with data): followers, videos, views.
             JSONArray st = d.optJSONArray("stats");

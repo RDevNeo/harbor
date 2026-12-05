@@ -2159,7 +2159,8 @@ component DetailDialog inherits Rectangle {
                 padding-bottom: 16px;
                 spacing: 12px;
                 alignment: start;
-                // Header: picture, name, PLATFORM @handle, Has Contact / No contact info, the list's pill; Open channel, Reject (no review bar), No Contact, Edit, "3 of 12", × on the right.
+                // Header: picture, name, PLATFORM @handle, Has Contact / No contact info, the list's pill; Open channel, Reject (no review bar), No Contact, Edit as
+                // same-size square icon buttons with tips (no labels: the name and pills keep the room), "3 of 12", × on the right.
                 HorizontalLayout {
                     spacing: 12px;
                     Rectangle {
@@ -2259,10 +2260,10 @@ component DetailDialog inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             if CollectorBus.d-url != "": Btn {
-                                text: CollectorBus.d-open-label;
                                 icon: Icons.external;
-                                size: sm;
+                                size: icon-sm;
                                 variant: outline;
+                                tip: CollectorBus.d-open-label;
                                 clicked => {
                                     CollectorBus.open(CollectorBus.d-url);
                                 }
@@ -2272,7 +2273,6 @@ component DetailDialog inherits Rectangle {
                         // Approved lead (or one opened from Approved). None on a Restricted or Sent lead.
                         if !CollectorBus.d-review && !CollectorBus.d-sent && !CollectorBus.d-restricted: VerticalLayout {
                             alignment: center;
-                            // Icon only (its tip says Reject): with the pager the header has no room for one more label.
                             Btn {
                                 icon: Icons.circle-slash;
                                 size: icon-sm;
@@ -2288,12 +2288,11 @@ component DetailDialog inherits Rectangle {
                         if !CollectorBus.d-sent: VerticalLayout {
                             alignment: center;
                             Btn {
-                                text: CollectorBus.d-nocontact ? "To Available" : "No Contact";
                                 icon: CollectorBus.d-nocontact ? Icons.rotate-cw : Icons.phone-off;
-                                size: sm;
+                                size: icon-sm;
                                 variant: outline;
                                 enabled: !CollectorBus.review-busy;
-                                tip: CollectorBus.d-nocontact ? "Back to Available, then the next lead" : "To No Contact: no way to reach them (out of Available, Approved and Restricted; never collected again), then the next lead";
+                                tip: CollectorBus.d-nocontact ? "To Available: back to Available, then the next lead" : "No Contact: no way to reach them (out of Available, Approved and Restricted; never collected again), then the next lead";
                                 clicked => {
                                     CollectorBus.review("nocontact");
                                 }
@@ -2302,10 +2301,10 @@ component DetailDialog inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             Btn {
-                                text: "Edit";
                                 icon: Icons.pencil;
-                                size: sm;
-                                variant: primary;
+                                size: icon-sm;
+                                variant: outline;
+                                tip: "Edit";
                                 clicked => {
                                     CollectorBus.edit-show();
                                 }
