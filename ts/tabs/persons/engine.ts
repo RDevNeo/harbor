@@ -120,7 +120,7 @@ export const personsEngine: TabEngine = {
           platform: PLATFORM_LABEL[r.platform],
           handle: r.handle,
           note: r.unsupported ? "Uploads can't be read without a login" : r.error && !r.uploads.length ? "Couldn't read the latest uploads" : "",
-          uploads: r.uploads.slice(0, 3).map((u) => ({ title: u.title ?? "", url: u.url, thumb: u.thumb ?? null, meta: [formatAge(u.at), u.views != null ? `${formatCount(u.views)} views` : ""].filter(Boolean).join(" · ") })),
+          uploads: r.uploads.slice(0, 3).map((u) => ({ title: u.title ?? "", url: u.url, thumb: u.thumb ?? null, at: u.at ?? null, views: u.views ?? null, meta: [formatAge(u.at), u.views != null ? `${formatCount(u.views)} views` : ""].filter(Boolean).join(" · ") })),
         };
       }));
     // the agents' Discord: every account of the registry, through Persons' own clients (one pace log per account)

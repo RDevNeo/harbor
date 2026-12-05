@@ -1009,9 +1009,15 @@ final class CollectorCreator {
             ti.setEllipsize(TextUtils.TruncateAt.END);
             ti.setPadding(0, Ui.dp(6), 0, 0);
             t.addView(ti, Ui.fill());
-            TextView me = Ui.subtitle(Ui.text(a, v.optString("meta"), 11, Ui.G600));
-            me.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
-            t.addView(me, Ui.fill());
+            // "yesterday · 22K views" as the PC writes it; a narrow tile breaks it after the "·" rather than cut the views
+            String meta = v.optString("meta");
+            if (!meta.isEmpty() && !"null".equals(meta)) {
+                TextView me = Ui.text(a, meta.replace(" ", "\u00a0").replace("\u00a0·\u00a0", "\u00a0· "), 11, Ui.G600);
+                me.setMaxLines(2);
+                me.setEllipsize(TextUtils.TruncateAt.END);
+                me.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
+                t.addView(me, Ui.fill());
+            }
             final String u = v.optString("url");
             t.setContentDescription(v.optString("title"));
             t.setOnClickListener(x -> { if (!u.isEmpty()) Ui.openUrl(a, u); });

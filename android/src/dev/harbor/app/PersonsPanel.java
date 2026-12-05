@@ -515,11 +515,16 @@ final class PersonsPanel {
         tt.setMaxLines(2);
         tt.setEllipsize(TextUtils.TruncateAt.END);
         t.addView(tt);
-        List<String> meta = new ArrayList<>();
-        String ag = PersonsUi.age(PersonsUi.ms(PersonsUi.s(u, "at")));
-        if (!ag.isEmpty()) meta.add(ag);
-        if (u.has("views") && !u.isNull("views")) meta.add(PersonsUi.count(u.optDouble("views")) + " views");
-        if (!meta.isEmpty()) t.addView(Ui.text(a, TextUtils.join(" · ", meta), 12, Ui.G600), Ui.margins(Ui.wrap(), 0, 2, 0, 0));
+        // the PC's line as the engine writes it ("22h ago · 3.5K views"); an older engine sent only at / views
+        String line = PersonsUi.s(u, "meta");
+        if (line.isEmpty()) {
+            List<String> meta = new ArrayList<>();
+            String ag = PersonsUi.age(PersonsUi.ms(PersonsUi.s(u, "at")));
+            if (!ag.isEmpty()) meta.add(ag);
+            if (u.has("views") && !u.isNull("views")) meta.add(PersonsUi.count(u.optDouble("views")) + " views");
+            line = TextUtils.join(" · ", meta);
+        }
+        if (!line.isEmpty()) t.addView(Ui.text(a, line, 12, Ui.G600), Ui.margins(Ui.wrap(), 0, 2, 0, 0));
         r.addView(t, Ui.margins(Ui.weight(), 12, 0, 0, 0));
         return r;
     }
