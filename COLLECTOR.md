@@ -82,9 +82,10 @@ the same content as a full-screen sheet:
 
 - Header: the picture (rounded square), the name, PLATFORM @handle, "Has Contact" when there's an email, a WhatsApp or a
   Reach, "No contact info" (light, muted red) when there's none (not on a No Contact lead), and the list's pill:
-  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **Reject** (to
-  Restricted in one click, as the review bar's Reject, `POST restrict {id, restricted: true}`, also on an Approved or No
-  Contact lead; none on a Restricted lead, whose review bar has To Available, or a Sent one), **No Contact**
+  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **Reject** (an icon
+  button, ⊘, its tip says Reject: to Restricted in one click, `POST restrict {id, restricted: true}`; only where there's no
+  review bar, whose Reject does it: an Approved lead, or one opened from Approved; none on a Restricted or Sent lead),
+  **No Contact**
   (To Available on a No Contact lead; none on a Sent one: it moves the lead and goes on to the next one, as the review
   bar does), Edit (name, handle, bio, links typed by hand; a later read never
   replaces them), "← 3 of 12 →" and × (the phone: Open channel, Edit and "3 of 12" under its bar, previous / next on
@@ -142,11 +143,12 @@ the same content as a full-screen sheet:
   of the list the detail was opened from (its filter and order at that moment; a lead that left that list meanwhile
   is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, No Contact, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
   has the focus. Approved, rejected and No Contact leads stay in the ledger: never collected again. Phone: the same bar
-  at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; Reject (not on a Restricted
-  or Sent lead) and No Contact / To Available are the buttons beside Open channel and Edit.
+  at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; Reject (only on an Approved
+  lead, which has no review bar) and No Contact / To Available are the buttons beside Open channel and Edit. The PC
+  header always fits, × included: the name column gives way (the name elides, the tags clip, the list's pill first).
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
-tags, Open channel, Edit, Reject and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
+tags, Open channel, Edit, Reject (Approved only) and No Contact, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 
