@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, leadPosition, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -183,27 +183,6 @@ describe("collector review bar", () => {
     expect(nextLead(q, "zz", q)).toBeNull();
     expect(nextLead([], "a", ["a"])).toBeNull();
   });
-  it("after Approve / Reject the next lead keeps its number and the count drops: \"89 of 177\" → \"89 of 176\", stays there", () => {
-    const q = Array.from({ length: 177 }, (_, i) => `l${i + 1}`);
-    expect(leadPosition(q, "l89", q)).toEqual({ n: 89, of: 177 });
-    // l89 approved: it left Available; the review bar goes on to l90, which is now 89 of 176 (never one further)
-    const live = q.filter((x) => x !== "l89");
-    const next = nextLead(q, "l89", live)!;
-    expect(next).toBe("l90");
-    expect(leadPosition(q, next, live)).toEqual({ n: 89, of: 176 });
-    // the list read again (the same view, or a refresh) changes nothing: by id, not by index
-    expect(nextLead(q, "l89", live)).toBe("l90");
-    expect(leadPosition(q, next, [...live])).toEqual({ n: 89, of: 176 });
-    // Skip: the lead stays in the list; the next is one further along
-    expect(leadPosition(q, nextLead(q, "l89", q)!, q)).toEqual({ n: 90, of: 177 });
-    // ← back onto the approved lead: it counts again while it's shown
-    expect(leadPosition(q, "l89", live)).toEqual({ n: 89, of: 177 });
-    // not from a list, or alone in it: no count
-    expect(leadPosition([], "l1", q)).toBeNull();
-    expect(leadPosition(["a", "b"], "a", ["a"])).toBeNull();
-    // the list not read yet (a restart's restore): as it was opened
-    expect(leadPosition(["a", "b", "c"], "b", [])).toEqual({ n: 2, of: 3 });
-  });
   it("the review bar ignores a move that comes right after the next lead shows (a double click, a late key)", () => {
     expect(reviewSettled(1000, 1000)).toBe(false);
     expect(reviewSettled(1000, 1000 + REVIEW_SETTLE_MS - 1)).toBe(false);
@@ -306,21 +285,20 @@ describe("collector card's contact line", () => {
   });
 });
 
-describe("collector detail header pills", () => {
-  it("shows Has Contact, No contact info (lighter, not on a No Contact lead) and the No Contact list's pill (PC and phone)", async () => {
+describe("collector detail header", () => {
+  it("has no @handle, list or contact pills, nor pager: picture, name, platform, the icon buttons and × (PC and phone)", async () => {
     const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
-    expect(slint).toMatch(/if CollectorBus\.d-has-contact: Rectangle \{[\s\S]*?text: "Has Contact";/);
-    expect(slint).toMatch(/if !CollectorBus\.d-has-contact && !CollectorBus\.d-nocontact: Rectangle \{[\s\S]*?text: "No contact info";/);
-    expect(slint).toMatch(/CollectorBus\.d-restricted \? "Restricted" : "No Contact"/);
+    for (const gone of ["d-handle", "d-has-contact", "d-position", "d-has-prev", "d-has-next", '"Has Contact"', '"No contact info"', '"Previous lead (←)"']) expect(slint).not.toContain(gone);
+    // ← and → still step through the list from the keyboard
+    expect(slint).toMatch(/e\.text == Key\.LeftArrow \{\s*CollectorBus\.detail-step\(-1\);/);
     const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
-    expect(java).toMatch(/if \(nocontact\) tags\.addView\(tag\("No Contact"/);
-    expect(java).toMatch(/if \(d\.optBoolean\("hasContact"\)\) tags\.addView\(tag\("Has contact"[^\n]*\n\s*else if \(!nocontact\) tags\.addView\(tag\("No contact info"/);
+    for (const gone of ['tag("Approved"', 'tag("Has contact"', 'tag("No contact info"', '"Previous lead"', '"Next lead"', "LeadNav.position"]) expect(java).not.toContain(gone);
   });
   it("has no Neobux or No Contact in the review bar; No Contact is a header action (PC and phone)", async () => {
     const slint = await Bun.file(new URL("../slint/collector.slint", import.meta.url)).text();
     expect(slint).not.toMatch(/review\("neobux"\)/);
     expect(slint.match(/ReviewCell \{/g)?.length).toBe(3);
-    expect(slint).toMatch(/text: CollectorBus\.d-nocontact \? "To Available" : "No Contact";/);
+    expect(slint).toMatch(/tip: CollectorBus\.d-nocontact \? "To Available: [^"]*" : "No Contact: /);
     const java = await Bun.file(new URL("../../../../android/src/dev/harbor/app/CollectorCreator.java", import.meta.url)).text();
     expect(java).not.toMatch(/"neobux"/);
     expect(java).toMatch(/nocontact \? "To Available" : "No Contact"/);

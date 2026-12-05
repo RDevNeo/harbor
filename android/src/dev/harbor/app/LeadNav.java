@@ -23,17 +23,6 @@ final class LeadNav {
         return to < 0 || to >= queue.size() ? null : queue.get(to);
     }
 
-    /** The detail's "N of M" ({n, m}): where `current` is among the leads of its list still in it (plus `current`
-     *  itself when it left, opened again with ← / →), so the count follows the list as leads leave it and the next lead
-     *  keeps its number; the whole list while it isn't read yet (empty `live`). Null when not from a list, or alone. */
-    static int[] position(List<String> queue, String current, List<String> live) {
-        if (!queue.contains(current)) return null;
-        java.util.Set<String> now = new java.util.HashSet<>(live);
-        List<String> left = new java.util.ArrayList<>();
-        for (String x : queue) if (now.isEmpty() || x.equals(current) || now.contains(x)) left.add(x);
-        return left.size() > 1 ? new int[] { left.indexOf(current) + 1, left.size() } : null;
-    }
-
     /** How long a lead's detail is up before the review bar acts on it (the PC's REVIEW_SETTLE_MS): a tap that comes
      *  sooner (a double tap whose second half lands on the next lead) wasn't meant for a lead not seen yet. */
     static final long SETTLE_MS = 400;

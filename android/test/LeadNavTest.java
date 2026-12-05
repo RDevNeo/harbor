@@ -29,19 +29,12 @@ public class LeadNavTest {
         same(LeadNav.afterSend(all, "l190", all.subList(0, 189)), "", "the last one: back to the list");
         same(LeadNav.afterSend(new ArrayList<>(), "l1", all), null, "not from a list: stays");
         same(LeadNav.nextLead(q, "a", Arrays.asList("a", "c")), "c", "the review bar passes over one that left");
-        // "89 of 177", approved: the next lead (90) is "89 of 176", by id, not one further; Skip keeps the count
+        // approved: the next lead is the one after it, by id, not one further
         List<String> q177 = new ArrayList<>();
         for (int i = 1; i <= 177; i++) q177.add("l" + i);
         List<String> left = new ArrayList<>(q177);
         left.remove("l89");
-        same(Arrays.toString(LeadNav.position(q177, "l89", q177)), "[89, 177]", "before the move");
         same(LeadNav.nextLead(q177, "l89", left), "l90", "approved: the one after it");
-        same(Arrays.toString(LeadNav.position(q177, "l90", left)), "[89, 176]", "the next keeps the number, one fewer");
-        same(Arrays.toString(LeadNav.position(q177, "l90", q177)), "[90, 177]", "skipped: one further, same count");
-        same(Arrays.toString(LeadNav.position(q177, "l89", left)), "[89, 177]", "back on the approved one: counted while shown");
-        same(Arrays.toString(LeadNav.position(q, "b", new ArrayList<>())), "[2, 3]", "list not read yet: as opened");
-        same(LeadNav.position(new ArrayList<>(), "a", q), null, "not from a list: no count");
-        same(LeadNav.position(Arrays.asList("a", "b"), "a", Arrays.asList("a")), null, "alone: no count");
         same(LeadNav.settled(1000, 1000 + LeadNav.SETTLE_MS - 1), false, "a tap right after the next lead shows");
         same(LeadNav.settled(1000, 1000 + LeadNav.SETTLE_MS), true, "settled");
         if (failed > 0) { System.err.println(failed + " failed"); System.exit(1); }

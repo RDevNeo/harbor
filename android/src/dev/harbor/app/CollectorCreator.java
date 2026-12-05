@@ -23,16 +23,6 @@ import java.util.Locale;
 final class CollectorCreator {
     private CollectorCreator() { }
 
-    static String join(String sep, String... parts) {
-        StringBuilder b = new StringBuilder();
-        for (String p : parts) {
-            if (p == null || p.isEmpty() || "null".equals(p)) continue;
-            if (b.length() > 0) b.append(sep);
-            b.append(p);
-        }
-        return b.toString();
-    }
-
     /** A screen's bar over the tab: back, the title (child 1), room on the right. */
     static LinearLayout topBar(Collector a, String title, Runnable back) {
         LinearLayout bar = Ui.row(a);
@@ -635,9 +625,8 @@ final class CollectorCreator {
     }
 
     /** A lead's profile, in the tab's page over the tab bar (the PC's detail dialog, the SpokPay CRM's creator profile, on the
-     *  phone's design system). The top bar: back, the name, "3 of 121" and the previous / next lead of the list it was
-     *  opened from. Then the profile as the PC's dialog has it: the picture, name, platform and handle, Approved /
-     *  Restricted / No Contact / Has contact / No contact info, Open channel, Edit, Reject (only without the review bar: an Approved
+     *  phone's design system). The top bar: back and the name (no pager: a keyboard's ← → still step through the list it
+     *  was opened from). Then the profile as the PC's dialog has it: the picture, name, platform (no handle or pills), Open channel, Edit, Reject (only without the review bar: an Approved
      *  lead, not a Sent one) and No Contact (To Available on a No Contact lead; none on a Sent one), the stat tiles (followers, videos, views), then cards: Most
      *  recent (3, a tap opens one), Bio, Reach (Email, Discord, WhatsApp, Instagram, one value, Save / Clear, Send
      *  message). At the bottom, while the lead is under review (not Approved), the review bar: Reject / Skip /
@@ -649,7 +638,6 @@ final class CollectorCreator {
         private final String id, title;
         private final LinearLayout root, body, foot;
         private final Ds.TopBar bar;
-        private final TextView prev, next;
         private final java.util.List<String> queue;
         private boolean busy;
         private JSONObject d;
@@ -680,17 +668,6 @@ final class CollectorCreator {
             root = Ui.col(a);
             root.setBackgroundColor(Ui.BG);
             bar = Ds.topBar(a, Ds.backButton(a, v -> a.pop()), name);
-            int pos = queue.indexOf(id);
-            // "N of M" among the leads still in the list (one approved or rejected leaves it: the next keeps its number)
-            int[] at = LeadNav.position(queue, id, a.rowIds());
-            if (at != null) bar.sub(at[0] + " of " + at[1], Ui.G700);
-            prev = bar.action(Ui.I_UP_CHEVRON, "Previous lead", v -> step(-1));
-            next = bar.action(Ui.I_DOWN, "Next lead", v -> step(1));
-            boolean paged = pos >= 0 && queue.size() > 1;
-            prev.setVisibility(paged ? View.VISIBLE : View.GONE);
-            next.setVisibility(paged ? View.VISIBLE : View.GONE);
-            prev.setAlpha(pos > 0 ? 1f : 0.3f);
-            next.setAlpha(pos >= 0 && pos < queue.size() - 1 ? 1f : 0.3f);
             root.addView(bar.view, Ui.fill());
             ScrollView sv = new ScrollView(a);
             body = Ui.col(a);
@@ -726,7 +703,7 @@ final class CollectorCreator {
             load(false);
         }
 
-        /** The previous (-1) or next (+1) lead of the list, in place of this one (the top bar's arrows, a keyboard's ← →). */
+        /** The previous (-1) or next (+1) lead of the list, in place of this one (a keyboard's ← →). */
         void step(int dir) {
             String other = LeadNav.step(queue, id, dir);
             if (other == null) return;
@@ -848,15 +825,6 @@ final class CollectorCreator {
             return t;
         }
 
-        /** A small pill under the name (Approved, Restricted, No Contact, Has contact / No contact info). */
-        private TextView tag(String s, int tone) {
-            TextView t = Ui.bold(a, s, 11.5f, tone);
-            t.setIncludeFontPadding(false);
-            t.setPadding(Ui.dp(9), Ui.dp(4), Ui.dp(9), Ui.dp(4));
-            t.setBackground(Ui.round((tone & 0x00ffffff) | 0x24000000, 0, 10));
-            return t;
-        }
-
         private void draw() {
             body.removeAllViews();
             field = null;
@@ -864,7 +832,7 @@ final class CollectorCreator {
             if (d == null) return;
             final String name = d.optString("name"), url = d.optString("url");
             bar.title.setText(name);
-            // The profile: the picture (round), the name, platform · @handle, the tags.
+            // The profile: the picture (round), the name, the platform.
             LinearLayout head = Ui.col(a);
             head.setGravity(Gravity.CENTER_HORIZONTAL);
             head.setPadding(0, Ui.dp(8), 0, 0);
@@ -888,18 +856,9 @@ final class CollectorCreator {
             nm.setGravity(Gravity.CENTER);
             nm.setLetterSpacing(-0.01f);
             head.addView(nm, Ui.margins(Ui.wrap(), 0, 12, 0, 0));
-            String handle = d.optString("handle");
-            TextView who = Ui.subtitle(Ui.text(a, join(" · ", d.optString("platform"), handle), 14, Ui.G700));
+            TextView who = Ui.subtitle(Ui.text(a, d.optString("platform"), 14, Ui.G700));
             head.addView(who, Ui.margins(Ui.wrap(), 0, 3, 0, 0));
-            LinearLayout tags = Ui.row(a);
             boolean restricted = d.optBoolean("restricted"), approved = !restricted && d.optBoolean("approved"), nocontact = d.optBoolean("nocontact"), sent = d.optBoolean("sent");
-            if (approved) tags.addView(tag("Approved", Ui.GREEN), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            if (restricted) tags.addView(tag("Restricted", Ui.RED), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            // The No Contact list's pill; the automatic one (no contact found) is lighter, "No contact info".
-            if (nocontact) tags.addView(tag("No Contact", Ui.AMBER), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            if (d.optBoolean("hasContact")) tags.addView(tag("Has contact", Ui.G900), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            else if (!nocontact) tags.addView(tag("No contact info", (Ui.RED & 0x00ffffff) | 0x8c000000), Ui.margins(Ui.wrap(), 3, 0, 3, 0));
-            if (tags.getChildCount() > 0) head.addView(tags, Ui.margins(Ui.wrap(), 0, 10, 0, 0));
             body.addView(head, Ui.fill());
             // The PC dialog's header actions, as same-size square icon buttons (no labels; each says its name to TalkBack and on a
             // long press): Open channel, Edit, Reject, No Contact / To Available. Send message is Reach's.

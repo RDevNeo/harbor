@@ -155,12 +155,10 @@ export global CollectorBus {
     in property <bool> detail-open;
     in property <string> d-name;
     in property <string> d-platform;
-    in property <string> d-handle;
     in property <image> d-avatar;
     in property <bool> d-has-avatar;
     in property <string> d-initials;
     in property <color> d-color;
-    in property <bool> d-has-contact;
     in property <[ClStat]> d-stats;
     in property <[ClDVid]> d-videos;
     in property <string> d-bio;
@@ -208,11 +206,6 @@ export global CollectorBus {
     /** The lead is still under review (a run's leads, Available, No Contact, Restricted): the review bar shows. Not for Approved
      *  (nor Sent) leads. */
     in property <bool> d-review: true;
-    /** "3 of 12": where this lead is in the list the detail was opened from ("" alone). */
-    in property <string> d-position;
-    /** The detail has a lead before / after it in the list it was opened from (← and → go there). */
-    in property <bool> d-has-prev;
-    in property <bool> d-has-next;
     in property <bool> review-busy;
     // The lists' Sort and "Show only — platforms" (beside the filter box)
     in property <string> sort-label;
@@ -2032,8 +2025,7 @@ component ReviewCell inherits Rectangle {
 }
 
 /** A lead's detail: the SpokPay CRM's creator profile dialog (creator-profile-dialog.tsx), trimmed to one screen that
- *  never scrolls. Header (picture, name, PLATFORM @handle, Has Contact / No contact info, the list pill; Open channel, Edit, "3 of 12" and × on the
- *  right), the stat tiles, MOST RECENT, Bio (3 lines at most), Reach; then the review queue's bar (Reject / Skip /
+ *  never scrolls. Header (picture, name, PLATFORM; Open channel, Reject, No Contact, Edit and × on the right), the stat tiles, MOST RECENT, Bio (3 lines at most), Reach; then the review queue's bar (Reject / Skip /
  *  Approve, R S A or ↓; ← → step). No Contact (or To Available) is the header's, beside Open channel. The keys act only while no text field has the focus. */
 component DetailDialog inherits Rectangle {
     background: Theme.scrim;
@@ -2159,8 +2151,8 @@ component DetailDialog inherits Rectangle {
                 padding-bottom: 16px;
                 spacing: 12px;
                 alignment: start;
-                // Header: picture, name, PLATFORM @handle, Has Contact / No contact info, the list's pill; Open channel, Reject (no review bar), No Contact, Edit as
-                // same-size square icon buttons with tips (no labels: the name and pills keep the room), "3 of 12", × on the right.
+                // Header: picture, name, PLATFORM; Open channel, Reject (no review bar), No Contact, Edit as same-size square icon buttons
+                // with tips (no labels: the name keeps the room), × on the right. No handle, pills or pager (← → stay keys).
                 HorizontalLayout {
                     spacing: 12px;
                     Rectangle {
@@ -2182,8 +2174,8 @@ component DetailDialog inherits Rectangle {
                             color: white;
                         }
                     }
-                    // The name column gives way to the buttons (min-width 0, clipped; the name elides): the buttons and ×
-                    // always fit, whatever the platform's label or the name's length.
+                    // The name column takes the room the buttons leave (min-width 0, clipped; the name elides): the buttons and ×
+                    // always fit, whatever the name's length.
                     Rectangle {
                         horizontal-stretch: 1;
                         min-width: 0px;
@@ -2199,58 +2191,11 @@ component DetailDialog inherits Rectangle {
                                 color: Theme.fg;
                                 overflow: elide;
                             }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Text {
-                                    text: CollectorBus.d-platform;
-                                    font-size: 12px;
-                                    letter-spacing: 0.5px;
-                                    color: Theme.fg.with-alpha(0.3);
-                                    vertical-alignment: center;
-                                }
-                                if CollectorBus.d-handle != "": Text {
-                                    text: CollectorBus.d-handle;
-                                    font-size: 12.5px;
-                                    color: Theme.fg.with-alpha(0.45);
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                }
-                                // The list it's in: Approved, Restricted, No Contact (amber); before Has Contact, which a narrow header clips first.
-                                if CollectorBus.d-approved || CollectorBus.d-restricted || CollectorBus.d-nocontact: Rectangle {
-                                    width: st.preferred-width + 14px;
-                                    height: 19px;
-                                    border-radius: 9.5px;
-                                    background: (CollectorBus.d-approved ? Theme.green-900 : CollectorBus.d-restricted ? Theme.red-900 : Theme.amber-900).with-alpha(0.12);
-                                    st := Text {
-                                        text: CollectorBus.d-approved ? "Approved" : CollectorBus.d-restricted ? "Restricted" : "No Contact";
-                                        font-size: 10.5px;
-                                        color: CollectorBus.d-approved ? Theme.green-900 : CollectorBus.d-restricted ? Theme.red-900 : Theme.amber-900;
-                                    }
-                                }
-                                if CollectorBus.d-has-contact: Rectangle {
-                                    width: hc.preferred-width + 14px;
-                                    height: 19px;
-                                    border-radius: 9.5px;
-                                    background: Theme.fg.with-alpha(0.07);
-                                    hc := Text {
-                                        text: "Has Contact";
-                                        font-size: 10.5px;
-                                        color: Theme.fg.with-alpha(0.55);
-                                    }
-                                }
-                                // No contact info found: the counterpart, lighter (the No Contact list's pill says the rest).
-                                if !CollectorBus.d-has-contact && !CollectorBus.d-nocontact: Rectangle {
-                                    width: nc.preferred-width + 14px;
-                                    height: 19px;
-                                    border-radius: 9.5px;
-                                    background: Theme.fg.with-alpha(0.05);
-                                    nc := Text {
-                                        text: "No contact info";
-                                        font-size: 10.5px;
-                                        color: Theme.red-900.with-alpha(0.55);
-                                    }
-                                }
+                            Text {
+                                text: CollectorBus.d-platform;
+                                font-size: 12px;
+                                letter-spacing: 0.5px;
+                                color: Theme.fg.with-alpha(0.3);
                             }
                         }
                     }
@@ -2307,44 +2252,6 @@ component DetailDialog inherits Rectangle {
                                 tip: "Edit";
                                 clicked => {
                                     CollectorBus.edit-show();
-                                }
-                            }
-                        }
-                        // "49 of 190" between the ← and → caps: a click (or the key) goes to the previous / next lead.
-                        if CollectorBus.d-position != "": HorizontalLayout {
-                            spacing: 6px;
-                            VerticalLayout {
-                                alignment: center;
-                                ReviewCap {
-                                    icon: Icons.arrow-left;
-                                    opacity: CollectorBus.d-has-prev ? (prev-area.has-hover ? 1 : 0.85) : 0.35;
-                                    prev-area := TipArea {
-                                        enabled: CollectorBus.d-has-prev;
-                                        tip: "Previous lead (←)";
-                                        clicked => {
-                                            CollectorBus.detail-step(-1);
-                                        }
-                                    }
-                                }
-                            }
-                            Text {
-                                text: CollectorBus.d-position;
-                                font-size: 12.5px;
-                                color: Theme.gray-800;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                ReviewCap {
-                                    icon: Icons.arrow-right;
-                                    opacity: CollectorBus.d-has-next ? (next-area.has-hover ? 1 : 0.85) : 0.35;
-                                    next-area := TipArea {
-                                        enabled: CollectorBus.d-has-next;
-                                        tip: "Next lead (→)";
-                                        clicked => {
-                                            CollectorBus.detail-step(1);
-                                        }
-                                    }
                                 }
                             }
                         }

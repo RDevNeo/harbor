@@ -163,18 +163,6 @@ export function stepLead(queue: string[], current: string, dir: number): string 
   return queue[at + Math.sign(dir)] ?? null;
 }
 
-/** The detail's "N of M" (pure: tested): where `current` is among the leads of the list it was opened from that are
- *  still in it (plus `current` itself when it left, opened again with ← / →), so the count follows the list as leads
- *  leave it (Approve, Reject, a send) and the next lead keeps its number; the whole list while it isn't read yet. Null
- *  when not opened from a list, or alone in it. */
-export function leadPosition(queue: string[], current: string, live: Iterable<string>): { n: number; of: number } | null {
-  if (!queue.includes(current)) return null;
-  const now = new Set(live);
-  // the list not read yet (a restart's restore): as it was opened
-  const left = now.size ? queue.filter((x) => x === current || now.has(x)) : queue;
-  return left.length > 1 ? { n: left.indexOf(current) + 1, of: left.length } : null;
-}
-
 /** How long a lead's detail is up before the review bar acts on it: a move that comes sooner (a double click, a key's
  *  press delivered late) can't have been meant for a lead the user hasn't seen yet. */
 export const REVIEW_SETTLE_MS = 400;
@@ -496,8 +484,6 @@ export function createCollectorUi(): TabUi {
   let detailSeq = 0;
   /** When the lead on screen was first shown (the review bar waits REVIEW_SETTLE_MS on a new one). */
   let shownAt = 0;
-  /** The ids of the page's list as last drawn (the detail's "N of M"). */
-  let liveIds: string[] = [];
   /** The open detail is being read again (its pictures came in). */
   let redetail = false;
   /** The lists' Sort or platform menu, open ("" none). */
@@ -740,7 +726,6 @@ export function createCollectorUi(): TabUi {
     set("u_again", u?.again ?? "");
     renderHistory(v);
     const l = leadsOf(v, page, b.filter, historyRun);
-    liveIds = l.rows.map((x) => x.id);
     set("rows_head", l.head);
     renderListMenus(v);
     set("empty_title", l.emptyTitle);
@@ -834,12 +819,10 @@ export function createCollectorUi(): TabUi {
     const px = avatarOf(d.id, d.avatarPath);
     set("d_name", d.name);
     set("d_platform", d.platform.toUpperCase());
-    set("d_handle", d.handle);
     set("d_avatar", px ?? NO_PX);
     set("d_has_avatar", !!px);
     set("d_initials", initials(d.name));
     set("d_color", colorOf(d.id));
-    set("d_has_contact", d.hasContact);
     const statSig = JSON.stringify(d.stats);
     if (sigs.d_stats !== statSig) {
       b.d_stats = new slint.ArrayModel(d.stats.map((x) => ({ ...x, label: x.label.toUpperCase() })));
@@ -890,10 +873,6 @@ export function createCollectorUi(): TabUi {
     set("d_marked", !!d.marked);
     set("d_marked_note", d.marked ? d.contacted : "");
     set("d_review", underReview(d, page));
-    const pos = leadPosition(queue, d.id, liveIds);
-    set("d_position", pos ? `${pos.n} of ${pos.of}` : "");
-    set("d_has_prev", !!stepLead(queue, d.id, -1));
-    set("d_has_next", !!stepLead(queue, d.id, 1));
     set("review_busy", reviewBusy);
   }
 

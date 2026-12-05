@@ -80,21 +80,19 @@ creator profile dialog (`src/components/creators/creator-profile-dialog.tsx`, `c
 `creator-reach.tsx`), trimmed to one screen that never scrolls (the podium gets smaller in a short window); on the phone
 the same content as a full-screen sheet:
 
-- Header: the picture (rounded square), the name, PLATFORM @handle, "Has Contact" when there's an email, a WhatsApp or a
-  Reach, "No contact info" (light, muted red) when there's none (not on a No Contact lead), and the list's pill:
-  Approved (green), Restricted (red) or No Contact (amber); on the right Open channel (Open profile), **Reject** (an icon
+- Header: the picture (rounded square), the name and PLATFORM under it (no @handle, no list or contact pills, no pager:
+  the user's choice, 2026-12-05); on the right Open channel (Open profile), **Reject** (an icon
   button, ⊘, its tip says Reject: to Restricted in one click, `POST restrict {id, restricted: true}`; only where there's no
   review bar, whose Reject does it: an Approved lead, or one opened from Approved; none on a Restricted or Sent lead),
   **No Contact**
   (To Available on a No Contact lead; none on a Sent one: it moves the lead and goes on to the next one, as the review
   bar does), Edit (name, handle, bio, links typed by hand; a later read never
-  replaces them), "← 3 of 12 →" and × (the phone: Open channel, Edit and "3 of 12" under its bar, previous / next on
-  it). **← and →** (the arrow caps beside "3 of 12", too) go to the previous and next lead of the list the detail was
+  replaces them) and × (the phone: the same icon buttons under the picture, name and platform; its bar has back and the
+  name only). **← and →** (keys only, nothing on screen) go to the previous and next lead of the list the detail was
   opened from, in every list (Collector's run, Available, Approved, Sent, No Contact, Restricted, a History run), under review or
   not, through the list as it was when opened (a lead that left it since can be opened again); never while a text
-  field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same. "3 of 12" counts
-  the leads of that list still in it (and the one shown): after an Approve or Reject the next lead keeps the number and
-  the count drops ("89 of 177" → "89 of 176"); after a Skip it's one further. The review bar acts on the lead shown,
+  field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same. After an Approve
+  or Reject the review bar goes on to the next lead still in the list; after a Skip, the one after. The review bar acts on the lead shown,
   once: R / S / A never act on the keyboard's auto-repeat, and a move within 0.4 s of a new lead showing is ignored (a
   double click, or a key press delivered late while the window was busy, would review a lead nobody saw; that's what
   made the detail "flick" one lead further, approving it too). The phone the same (taps).
@@ -146,9 +144,8 @@ the same content as a full-screen sheet:
   at the bottom of the sheet (no caps, three cells), hidden for an Approved or Sent lead; Reject (only on an Approved
   lead, which has no review bar) and No Contact / To Available are the buttons beside Open channel and Edit. The
   header's actions (Open channel / Open profile, Reject, No Contact / To Available, Edit) are icons only, same-size square
-  outlined buttons, each naming itself in its tip (phone: content description and long-press tip), so a normal name and
-  its pills (platform, handle, the list's pill, Has Contact) show in full beside them and the pager. The PC header always
-  fits, × included: the name column gives way (the name elides, the tags clip, the list's pill first).
+  outlined buttons, each naming itself in its tip (phone: content description and long-press tip), so the name takes the
+  rest of the row. The PC header always fits, × included: the name column gives way (a very long name elides).
 
 On the phone the detail is the PC dialog's structure in one scrolling column: the picture, name, platform · handle and
 tags, Open channel, Edit, Reject (Approved only) and No Contact as a row of icon buttons, the stat tiles, Most recent, Bio and Reach (with its Send message). No Copy link,
