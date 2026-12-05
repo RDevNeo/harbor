@@ -116,7 +116,12 @@ export function forkable(items: readonly Item[]): (number | null)[] {
   return out;
 }
 
-/** Which items a lead's transcript hides: its activity, not what the user has to know. */
+/** Whether a chat's transcript is the clean one (`hidden` below, no tool-call rows): a lead's and its sub-agents'. */
+export function cleanTranscript(role: string): boolean {
+  return role === "lead" || role === "sub";
+}
+
+/** Which items a clean transcript (a lead's or a sub-agent's) hides: its activity, not what the user has to know. */
 export function hidden(items: readonly Item[], lead: boolean): boolean[] {
   if (!lead) return items.map(() => false);
   return items.map((it) => {

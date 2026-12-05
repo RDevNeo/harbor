@@ -22,7 +22,7 @@ import { AUTO_DEVICE, ramText } from "./ram.ts";
 import { accountOn, chatOwner, isSharedId, kindLabel, sharedAccess, sharedTarget, type SharedAccount } from "./meshaccounts.ts";
 import type { MoveWant } from "./movepc.ts";
 import { F64, hashStr, type Json } from "./wire.ts";
-import { actions, cardMedia, groups, project, type Media, type Shown } from "./view.ts";
+import { actions, cardMedia, cleanTranscript, groups, project, type Media, type Shown } from "./view.ts";
 import { captchaRoles, SOLVE_CAPTCHA } from "./captchanote.ts";
 import { cardLook } from "./look.ts";
 import { pcOwner, phoneDev, type Viewer } from "./senders.ts";
@@ -1006,7 +1006,7 @@ export class PhoneRoutes {
     const items: Item[] = this.d.engine && c.home === "" ? this.d.engine.transcript(c.id).items : this.d.store.items(c.id);
     if (this.d.engine?.opened(c.id)) hub.bump();
     const forks = c.home !== "" ? (this.d.replica.remote.get(c.id)?.forks ?? []) : (this.d.engine?.forksOf(c.id) ?? []);
-    const cards = project(items, c.role === "lead", forks, viewer);
+    const cards = project(items, cleanTranscript(c.role), forks, viewer);
     // The sender rows depend on who looks: each viewer has its own revisions of the chat's cards.
     const key = `${c.id}|${viewer ? `${viewer.dev}|${viewer.label}|${viewer.home.name}|${viewer.home.owner}` : ""}`;
     const revs = this.revs.get(key) ?? [];

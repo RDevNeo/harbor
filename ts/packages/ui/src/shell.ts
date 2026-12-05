@@ -7,7 +7,7 @@ import { basename, isAbsolute, join } from "node:path";
 import * as slint from "slint-ui";
 import { type Account, chatpr, git, type Kind, memory, patches, providers, recap, waiting, Work } from "@harbor/agents";
 import { ByteLru, type Chat, dataDir, githead, hot, type Item, limits, malloc, now, parseAccess, pins, repoDir, secrets, sidebartree } from "@harbor/store";
-import { accountOn, attachments, type Card, chatOwner, AUTO_DEVICE, isChatLink, isSharedId, kindLabel, RESUME_TEXT, type SharedAccount, sharedTarget, sharedTip, type ChatLinkWorld, chatLinkTarget, clearDeviceTransfers, openChatLink, deviceCanSend, deviceDownloadsDir, deviceHumanSize, deviceIsImage, type DeviceSendEnv, type DeviceSendKind, deviceSend, type DeviceTransfer, FileBrowser, isPhoneDevice, type PairedDevice, sendMenuNote, spawnLocal, transferStatus } from "@harbor/net";
+import { accountOn, attachments, type Card, chatOwner, cleanTranscript, AUTO_DEVICE, isChatLink, isSharedId, kindLabel, RESUME_TEXT, type SharedAccount, sharedTarget, sharedTip, type ChatLinkWorld, chatLinkTarget, clearDeviceTransfers, openChatLink, deviceCanSend, deviceDownloadsDir, deviceHumanSize, deviceIsImage, type DeviceSendEnv, type DeviceSendKind, deviceSend, type DeviceTransfer, FileBrowser, isPhoneDevice, type PairedDevice, sendMenuNote, spawnLocal, transferStatus } from "@harbor/net";
 import * as cardsModule from "./cards.ts";
 import { EARLIER, earlier, forget, newOpened, type Opened, PAGE, trim, userText } from "./cards.ts";
 import { WarmChats } from "./logic/warmchats.ts";
@@ -1442,7 +1442,7 @@ export class Shell {
     const rows = this.mediaRows;
     const chat = this.data.chat(id);
     if (!rows || !chat || (this.view === "chat" && this.page === null && (this.chatId === id || this.split.holds(id)))) return null;
-    const cards = transcript.now.latestCards(this.items(id), chat.role === "lead", this.openedOf(id), Math.max(this.win.transcript_view, 400), this.meshChat.viewer(chat));
+    const cards = transcript.now.latestCards(this.items(id), cleanTranscript(chat.role), this.openedOf(id), Math.max(this.win.transcript_view, 400), this.meshChat.viewer(chat));
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
     return rows.ahead(cards, this.data.cwd(chat), 760, this.win.scale_factor, fetch);
@@ -1740,7 +1740,7 @@ export class Shell {
     const cwd = this.data.cwd(chat);
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
+    const next = transcript.now.transcriptCards(this.items(chat.id), cleanTranscript(chat.role), [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
     const queue = transcript.now.queueCards(
@@ -2114,7 +2114,7 @@ export class Shell {
     // Another PC's chat: an image that isn't on this PC comes from that PC.
     const homeImage = this.hub.homeImage;
     const fetch = homeImage && this.meshChat.foreign(chat) ? (path: string) => homeImage(chat.id, path) : undefined;
-    const next = transcript.now.transcriptCards(this.items(chat.id), chat.role === "lead", [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
+    const next = transcript.now.transcriptCards(this.items(chat.id), cleanTranscript(chat.role), [], this.openedOf(chat.id), status, utcOffset(), rows ? (c) => rows.rows(c, cwd, 760, this.win.scale_factor, fetch) : undefined, this.meshChat.viewer(chat), this.linkTitle(), this.messageFiles(chat));
     if (this.queueEdit?.chat === chat.id && !this.engine.queued(chat.id).some((q) => q.id === this.queueEdit?.id && !q.written)) this.queueEditEnd(false);
     const running = this.engine.running(chat.id);
     const held = this.engine.queue.held.has(chat.id);
