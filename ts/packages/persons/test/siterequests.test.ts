@@ -141,7 +141,7 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
   describe("the chat's images go with the prompt", () => {
     const withImages: Message = { ...message, attachments: [{ name: "banner.png", url: "u/banner" }, { name: "huge.png", url: "u/huge" }, { name: "gone.png", url: "u/gone" }, { name: "slow.png", url: "u/slow" }] };
     const earlier: Message = { id: "m0", channelId: "c", authorId: "1", fromMe: false, content: "", timestamp: "2026-11-27T17:00:00Z", attachments: [{ name: "image", url: "u/ref", type: "image/jpeg" }] };
-    const files = (refuse = false) => {
+    const files = (refuse = false, reply?: string) => {
       const bodies: Record<string, unknown>[] = [];
       const src = (n: string, size: number) => {
         const f = path.join(dir, n);
@@ -164,7 +164,7 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
           bodies.push(b as Record<string, unknown>);
           return refuse && (b as { files?: unknown }).files ? { status: 400, body: { error: "unknown upload" } } : { status: 200, body: { id: 1076 } };
         }
-        return { status: 200, body: { items: [{ kind: "user", text: "Propose" }], running: true } };
+        return reply ? { status: 200, body: { items: [{ kind: "user", text: "Propose" }, { kind: "text", text: reply }] } } : { status: 200, body: { items: [{ kind: "user", text: "Propose" }], running: true } };
       };
       const sp = createSpokpay({ dir, fetch: async () => new Response("{}", { status: 401 }) });
       const logs: string[] = [];
@@ -188,6 +188,20 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
       expect(r.logs.join("\n")).toContain("couldn't get slow.png");
       expect(r.sites.proposing("p1")[0]).toMatchObject({ chat: "1076", error: null });
       r.sites.dismiss("m1");
+    });
+
+    it("the images the agent names are picked on the card with the message's own", async () => {
+      // attached: #1 banner.png (the message's), #2 the earlier reference
+      const r = files(false, DRAFT.replace('"why"', '"images":[2,7],"why"'));
+      await until(() => r.sites.proposals("p1").length === 1);
+      const card = r.sites.proposals("p1")[0]!;
+      expect(card.images.filter((i) => i.picked).map((i) => i.url)).toEqual(["u/banner", "u/huge", "u/gone", "u/slow", "u/ref"]);
+    });
+
+    it("an agent that names none keeps the message's own picked", async () => {
+      const r = files(false, DRAFT);
+      await until(() => r.sites.proposals("p1").length === 1);
+      expect(r.sites.proposals("p1")[0]!.images.filter((i) => i.picked).map((i) => i.url)).toEqual(["u/banner", "u/huge", "u/gone", "u/slow"]);
     });
 
     it("Hub refusing the images: the copies go and the draft starts from the text alone", async () => {

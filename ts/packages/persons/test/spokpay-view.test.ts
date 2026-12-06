@@ -2,7 +2,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Person, Store } from "../src/model/types.ts";
 import { type OwnerStore, SpokpayError } from "../src/spokpay-core.ts";
-import { agentImageFile, discordUsernames, draftImages, draftPrompt, imageTags, knownStores, localDraft, moveWords, parseDraft, parseReplyDraft, partLabel, pickSpokpayProject, pickStore, resolveStore, spError, SPOKPAY_CHECKOUT, STATUS, STATUS_MOVES } from "../src/spokpay-view.ts";
+import { agentImageFile, pickAgentImages, discordUsernames, draftImages, draftPrompt, imageTags, knownStores, localDraft, moveWords, parseDraft, parseReplyDraft, partLabel, pickSpokpayProject, pickStore, resolveStore, spError, SPOKPAY_CHECKOUT, STATUS, STATUS_MOVES } from "../src/spokpay-view.ts";
 
 const person = (p: Partial<Person> = {}): Person => ({ id: 'p1', name: 'Lua', discordId: '1', discordUsername: 'Horizon.A', storeIds: [], listIds: ['spokpay'], createdAt: '', updatedAt: '', ...p })
 const stores: Store[] = [{ id: 's1', name: 'Shark Store', ownerId: 'p1' }, { id: 's2', name: 'Other' }]
@@ -51,6 +51,27 @@ describe('proposals from the agent (Headquarters’ fields)', () => {
     expect(d.fields.details).toBe('s')
     expect(parseDraft('no json here')).toBeNull()
     expect(parseDraft('```json\n{"subject":"only"}\n```')).toBeNull()
+  })
+  it('images: the [Image #N] numbers the agent names (invalid ones dropped, repeats once); absent when it says nothing', () => {
+    const d = (images: string) => parseDraft(`{"subject":"s","details":"d","images":${images}}`)
+    expect(d('[1, 2, "3", 2, 0, -1, 1.5, "x", null]')!.images).toEqual([1, 2, 3])
+    expect(d('[]')!.images).toEqual([])
+    expect(d('"1"')!.images).toBeUndefined()
+    expect('images' in parseDraft('{"subject":"s","details":"d"}')!).toBe(false)
+  })
+  it('the images the agent names are picked with the clicked message\'s, at most 5', () => {
+    const im = (url: string, picked = false) => ({ url, name: url, type: '', picked })
+    // the card: the clicked message's #1 picked; #2 (an earlier reference) and #3 (unrelated) not
+    const card = [im('u1', true), im('u2'), im('u3')]
+    const attached = [{ url: 'u1' }, { url: 'u2' }, { url: 'u3' }]
+    expect(pickAgentImages(card, attached, [1, 2]).map((i) => i.picked)).toEqual([true, true, false])
+    expect(pickAgentImages(card, attached, [2, 9, 0])).toEqual([im('u1', true), im('u2', true), im('u3')])
+    expect(pickAgentImages(card, attached, undefined)).toEqual(card)
+    expect(pickAgentImages(card, attached, [])).toEqual(card)
+    expect(pickAgentImages(card, [], [2])).toEqual(card)
+    // the cap: 4 already picked → only the first named one more
+    const full = [im('a', true), im('b', true), im('c', true), im('d', true), im('e'), im('f')]
+    expect(pickAgentImages(full, [{ url: 'f' }, { url: 'e' }], [1, 2]).map((i) => i.picked)).toEqual([true, true, true, true, true, false])
   })
   it('without Harbor, the message is the proposal', () => {
     expect(localDraft({ content: '\nO banner ficou cortado\nna home' })).toMatchObject({ category: 'website', subject: 'O banner ficou cortado', details: 'O banner ficou cortado\nna home', brief: { change: 'O banner ficou cortado\nna home' } })
@@ -152,10 +173,13 @@ describe("the chat's images for the drafting agent", () => {
     expect(text).toContain("[2026-11-27 17:07] Larp: tipo esse banner ([Image #1] a.png, [Image #3] b.jpg)\n(more images in it, not attached: c.png)");
     expect(text).toContain("[2026-11-27 17:05] Larp: (1 attachment(s)) ([Image #2] new.png)\n[2026-11-27 17:06] SpokPay (Fagner): oi\n");
     expect(text).toContain("each named [Image #N] after the message it came from");
+    expect(text).toContain('images: the [Image #N] numbers of the pictures that show what is asked');
+    expect(text).toContain('"images":[1],"why":""}');
   });
   it("without attached images the prompt only names them", () => {
     const text = draftPrompt({ person: "Larp", handle: "", stores: [], message: { from: "Larp", text: "x", at: "t", images: ["a.png"] }, recent: [] });
     expect(text).toContain("[t] Larp: x\n(images in it, not attached: a.png)");
     expect(text).not.toContain("[Image #");
+    expect(text).not.toContain('"images"');
   });
 });

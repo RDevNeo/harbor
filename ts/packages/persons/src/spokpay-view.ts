@@ -97,6 +97,19 @@ export function chatImages(message: Pick<Message, "attachments" | "voice"> | und
   return out.slice(0, 20);
 }
 
+/** At most this many images a proposal has picked (what open() sends). */
+export const PICKED_MAX = 5;
+
+/**
+ * The proposal's images with those the agent named (`nums`: its [Image #N], N-th of the `attached` files) picked too,
+ * after the ones already picked (the clicked message's), at most PICKED_MAX in all. Unknown numbers are ignored.
+ */
+export function pickAgentImages<T extends { url: string; picked: boolean }>(images: readonly T[], attached: readonly Pick<DraftImage, "url">[], nums: readonly number[] | undefined): T[] {
+  const want = new Set((nums ?? []).map((n) => attached[n - 1]?.url).filter((u): u is string => !!u));
+  let left = PICKED_MAX - images.filter((i) => i.picked).length;
+  return images.map((i) => (!i.picked && want.has(i.url) && left-- > 0 ? { ...i, picked: true } : i));
+}
+
 /** At most this many chat images go to the drafting agent with its prompt. */
 export const DRAFT_IMAGES_MAX = 8;
 /** A bigger picture is left out (the model takes images up to 5 MB, base64: ~3.75 MB of file). */
@@ -240,6 +253,8 @@ export interface Draft {
   fields: ProposalFields;
   why: string;
   store: string;
+  /** The [Image #N] numbers the agent says show what is asked (absent: it didn't say). */
+  images?: number[];
 }
 export const emptyBrief = (): Brief => ({ change: "", where: "", references: "", deadline: "", outcome: "" });
 
@@ -264,7 +279,8 @@ export function parseDraft(reply: string): Draft | null {
       const brief = emptyBrief();
       for (const k of BRIEF_PARTS) brief[k] = clip(b[k], LIMITS.briefPart);
       const category = (CATEGORIES as readonly unknown[]).includes(o.category) ? (o.category as Category) : "website";
-      return { fields: { category, subject, details, brief }, why: clip(o.why, 200), store: clip(o.store, 100).toLowerCase() };
+      const images = Array.isArray(o.images) ? [...new Set(o.images.map((n) => (typeof n === "string" && /^\d+$/.test(n.trim()) ? Number(n) : n)).filter((n): n is number => Number.isInteger(n) && n >= 1))].slice(0, 20) : null;
+      return { fields: { category, subject, details, brief }, why: clip(o.why, 200), store: clip(o.store, 100).toLowerCase(), ...(images ? { images } : {}) };
     } catch {
       // next
     }
@@ -340,8 +356,9 @@ export function draftPrompt(o: { person: string; handle: string; stores: { slug:
     ...(any ? ["The pictures they sent are attached to this message, each named [Image #N] after the message it came from: look at them, they often show what is asked (a layout, an error, a product, a reference).", ""] : []),
     "Category, by what SpokPay has to do: website (a change to its website), catalog (a catalog or its products added, removed or updated), delivery (a delivery that did not happen or went wrong), dashboard (something in its dashboard SpokPay does for it), other.",
     'subject: what is asked, in a few words (≤120). details: the paragraph SpokPay\'s page shows first, what the store gets (≤600). brief: for website every part you know; otherwise "change" is what is asked and "where" a good place for an order number. Leave a part "" instead of inventing it. why: one line for Fagner, in English: where the ask came from and why it needs a request.',
+    ...(any ? ['images: the [Image #N] numbers of the pictures that show what is asked (references, the layout, the error), sent with the request; leave out unrelated ones; [] if none.'] : []),
     "Answer with ONLY one ```json block shaped exactly:",
-    '{"store":"<slug>","category":"website|catalog|delivery|dashboard|other","subject":"","details":"","brief":{"change":"","where":"","references":"","deadline":"","outcome":""},"why":""}',
+    `{"store":"<slug>","category":"website|catalog|delivery|dashboard|other","subject":"","details":"","brief":{"change":"","where":"","references":"","deadline":"","outcome":""},${any ? '"images":[1],' : ""}"why":""}`,
   ].join("\n");
 }
 

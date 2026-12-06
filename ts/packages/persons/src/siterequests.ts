@@ -7,7 +7,7 @@ import { personLabel } from "./model/data.ts";
 import { messageText } from "./model/richtext.ts";
 import type { AppData, Message, Person } from "./model/types.ts";
 import type { ImageBytes, Proposal, ProposalFields } from "./spokpay-core.ts";
-import { chatImages, DRAFT_IMAGE_BYTES, type DraftImage, draftImages, discordUsernames, draftPrompt, imageTags, knownStores, localDraft, offersSiteRequests, parseDraft, pickSpokpayProject, pickStore, resolveStore, spError, takeOver, turnReply } from "./spokpay-view.ts";
+import { chatImages, pickAgentImages, DRAFT_IMAGE_BYTES, type DraftImage, draftImages, discordUsernames, draftPrompt, imageTags, knownStores, localDraft, offersSiteRequests, parseDraft, pickSpokpayProject, pickStore, resolveStore, spError, takeOver, turnReply } from "./spokpay-view.ts";
 import type { Spokpay } from "./spokpay.ts";
 
 type HubCall = (method: string, path: string, query?: Record<string, string>, body?: unknown) => Promise<{ status: number; body: unknown }>;
@@ -147,9 +147,9 @@ export class SiteRequests {
     void (async () => {
       const { fallback, stores: crm } = await this.storeOf(p, o.data);
       const stores = knownStores(crm, fallback);
-      const propose = (fields: ProposalFields, why: string, from: { name: string; chat?: string | null }, store: { slug: string; name: string } | null): void => {
+      const propose = (fields: ProposalFields, why: string, from: { name: string; chat?: string | null }, store: { slug: string; name: string } | null, picks = images): void => {
         if (this.busy.get(m.id) !== item) return; // cancelled meanwhile
-        if (!item.local) this.sp.propose({ personId: p.id, store, fields, why, from, images, source }); // else the message's is there
+        if (!item.local) this.sp.propose({ personId: p.id, store, fields, why, from, images: picks, source }); // else the message's is there
         this.busy.delete(m.id);
         this.touch();
       };
@@ -175,11 +175,13 @@ export class SiteRequests {
       // the project's id as the state gave it: a number here (a string is read as the project's folder: "no such project")
       const start = (files: (DraftImage & { id: string })[]) =>
         this.call("POST", "v1/chats", {}, { text: prompt(files), project_id: /^\d+$/.test(project.id) ? Number(project.id) : project.id, title: `Site request · ${label}`, ...(files.length ? { files: files.map((f) => f.id) } : {}) });
+      let sent: readonly DraftImage[] = attached;
       let r = attached.length ? await start(attached).catch((e: unknown) => ({ status: 599, body: { error: e instanceof Error ? e.message : String(e) } })) : await start([]);
       if (r.status >= 400 && attached.length) {
         // never fail the draft over its images: the copies go, and the prompt alone starts it
         this.log("spokpay: site request draft: Hub refused it with images, starting it without:", String((r.body as { error?: string } | null)?.error ?? r.status));
         for (const a of attached) rmSync(a.path, { force: true });
+        sent = [];
         r = await start([]);
       }
       const chat = (r.body as { id?: string | number | null } | null)?.id;
@@ -192,7 +194,8 @@ export class SiteRequests {
       if (!d) throw new Error("The agent answered without a proposal.");
       const store = pickStore(d.store, stores, fallback);
       if (item.local) return this.adopt(m.id, item, d.fields, d.why, { name: "SpokPay agent", chat: item.chat }, store);
-      propose(d.fields, d.why, { name: "SpokPay agent", chat: item.chat }, store);
+      // the pictures the agent says show the ask are picked too (with the clicked message's own)
+      propose(d.fields, d.why, { name: "SpokPay agent", chat: item.chat }, store, pickAgentImages(images, sent, d.images));
     })().catch((e) => fail(new Error(spError(e).message || String(e))));
   }
 

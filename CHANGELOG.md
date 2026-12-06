@@ -6,6 +6,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: site request cards pre-pick the pictures the agent says show the ask.** The proposal card only picked the
+  clicked message's own images (what "Open site request" sends), so an earlier reference the store sent two minutes
+  before was left off even when the draft described it. The drafting agent now answers `"images":[N…]`, the
+  `[Image #N]` pictures that show what is asked; those are picked too, after the message's own (max 5 in all).
+  Unknown numbers are ignored; a draft without the field keeps the message's own; the user still toggles them.
 - **Persons: a site request's drafting agent sees the store's pictures.** "Site request" on a SpokPay message gave the
   SpokPay agent the conversation as text only (images by file name, "(2 attachment(s))"). Now up to 8 of the chat's
   images (the clicked message's first, then the conversation's newest first, each through its own message's
