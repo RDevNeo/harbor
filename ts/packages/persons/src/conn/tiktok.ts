@@ -11,10 +11,11 @@
 //   (state.json: 10 s apart, 20 an hour, 100 a day).
 // Who someone is on TikTok is their @username (lowercase); the account itself is pinned by TikTok's user id.
 import { readFileSync, rmSync } from "node:fs";
+import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writePrivate } from "@harbor/store";
 import { mergeMessages } from "../model/conversation.ts";
-import type { ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, SendResult } from "../model/types.ts";
+import type { Attachment, ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, SendResult } from "../model/types.ts";
 import * as core from "./tiktok-core.ts";
 import { sharedEngine, type TtEngine, TtError } from "./tiktok-engine.ts";
 import type { ConnContext, Connection } from "./types.ts";
@@ -47,6 +48,7 @@ export function createTiktok(ctx: ConnContext, opts: TiktokOptions = {}): Connec
   const log = (...a: unknown[]): void => ctx.log(`tiktok[${id}]:`, ...a);
   const SESSION_FILE = join(ctx.dir, `tiktok-${id}.json`);
   const CACHE_FILE = join(ctx.dir, `tiktok-cache-${id}.json`);
+  const FILES = join(ctx.dir, "files", `tiktok-${id.replace(/[^\w.-]+/g, "_")}`);
 
   let session: Session | null = null;
   let status: ConnStatus = "starting";
@@ -155,21 +157,59 @@ export function createTiktok(ctx: ConnContext, opts: TiktokOptions = {}): Connec
     const running = reading.get(peer);
     if (running) return running;
     const p = (async () => {
-      const r = await engine.request("read", { user: peer, convId: convOf.get(peer) ?? null, name: names.get(peer)?.name ?? null, limit: 60 });
+      const cached = convos.get(peer)?.messages ?? [];
+      const prev = new Map(cached.map((m) => [m.id, m]));
+      // pictures already kept aren't read again
+      const haveImages = cached.filter((m) => m.attachments?.length).map((m) => m.id);
+      const r = await engine.request("read", { user: peer, convId: convOf.get(peer) ?? null, name: names.get(peer)?.name ?? null, limit: 60, haveImages });
       const conv = str(r.convId) || convOf.get(peer) || null;
       if (conv) convOf.set(peer, conv);
       const h = obj(r.header);
       if (str(h.nickname)) names.set(peer, { name: str(h.nickname), avatar: str(h.avatar) });
-      const msgs = core.toMessages((Array.isArray(r.messages) ? r.messages : []) as core.TtMessage[], { convId: conv, me: me?.id ?? "me", peer });
+      const raw = (Array.isArray(r.messages) ? r.messages : []) as core.TtMessage[];
+      const msgs = core.toMessages(raw, { convId: conv, me: me?.id ?? "me", peer });
+      for (let i = 0; i < msgs.length; i++) {
+        const m = msgs[i]!;
+        const d = raw[i]?.imageData;
+        const a = d && str(d.base64) ? await keepImage(m.id, str(d.type), str(d.base64)).catch((e) => void log("picture not kept:", msg(e))) : undefined;
+        const kept = a ? [a] : raw[i]?.kind === "image" ? prev.get(m.id)?.attachments : undefined;
+        if (kept?.length) msgs[i] = core.withImage(m, kept);
+      }
       readAt.set(peer, Date.now());
-      const before = new Set((convos.get(peer)?.messages ?? []).map((m) => m.id));
-      convos.set(peer, mergeMessages(convos.get(peer), msgs, conv, KEEP));
-      const fresh = msgs.filter((m) => !before.has(m.id));
-      if (fresh.length && tracked.has(peer)) ctx.emit({ type: "messages", peerId: peer, messages: fresh });
+      // Hub's own copies of what it sent, now that TikTok's (with its id) came back
+      const own = cached.filter((m) => core.isOwnCopy(m, msgs)).map((m) => m.id);
+      const base = convos.get(peer);
+      const kept = base && own.length ? { ...base, messages: base.messages.filter((m) => !own.includes(m.id)) } : base;
+      convos.set(peer, mergeMessages(kept, msgs, conv, KEEP));
+      // new ones, and those that changed (a picture that came in, a placeholder that became one)
+      const fresh = msgs.filter((m) => {
+        const o = prev.get(m.id);
+        return !o || o.content !== m.content || JSON.stringify(o.attachments ?? []) !== JSON.stringify(m.attachments ?? []);
+      });
+      if (tracked.has(peer)) {
+        for (const mid of own) ctx.emit({ type: "delete", peerId: peer, messageId: mid });
+        if (fresh.length) ctx.emit({ type: "messages", peerId: peer, messages: fresh });
+      }
       saveCache();
     })().finally(() => reading.delete(peer));
     reading.set(peer, p);
     return p;
+  }
+
+  /** An image message's picture, kept once in files/tiktok-<id>/ (TikTok's blob: URLs live only in its page). */
+  async function keepImage(msgId: string, type: string, base64: string): Promise<Attachment | undefined> {
+    if (core.idTime(msgId) === null) return undefined;
+    const name = core.imageName(type);
+    const file = join(FILES, `${msgId}-${name}`);
+    const data = Buffer.from(base64, "base64");
+    if (!data.length) return undefined;
+    if (!(await stat(file).catch(() => null))) {
+      await mkdir(FILES, { recursive: true, mode: 0o700 });
+      const tmp = `${file}.${process.pid}.tmp`;
+      await writeFile(tmp, data, { mode: 0o600 });
+      await rename(tmp, file);
+    }
+    return { name, url: core.imageUrl(id, msgId, name), type: type || "image/jpeg", size: data.length };
   }
 
   /** One look at TikTok's chat list; the chats of people Persons follows that changed are opened (a few per look). */
@@ -349,6 +389,15 @@ export function createTiktok(ctx: ConnContext, opts: TiktokOptions = {}): Connec
 
     // opening the chat (history) is what marks it read on TikTok; nothing more is done for it
     async markRead() {},
+
+    /** A picture of a chtt:// URL: kept when its message was read (files/tiktok-<id>/). */
+    async fetchAttachment(url) {
+      const a = core.parseImageUrl(url);
+      if (!a || a.connId !== id) throw new Error("Not this TikTok account's picture");
+      const file = join(FILES, `${a.msgId}-${a.name}`);
+      if (!(await stat(file).catch(() => null))) throw new Error("This picture wasn't kept: open the chat again to read it from TikTok");
+      return file;
+    },
 
     async stop() {
       stopped = true;

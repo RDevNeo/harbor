@@ -1927,7 +1927,7 @@ export class PersonsService {
 
   /** An attachment's bytes on disk (downloaded through the connection of its kind). */
   async fetchAttachment(url: string, name: string, connId?: string): Promise<string | null> {
-    const kind: ChannelKind = url.startsWith("chmail:") ? "gmail" : url.startsWith("chwa:") ? "whatsapp" : /^https:\/\/[^/]*(cdninstagram\.com|fbcdn\.net)\//.test(url) ? "instagram" : "discord";
+    const kind: ChannelKind = url.startsWith("chmail:") ? "gmail" : url.startsWith("chwa:") ? "whatsapp" : url.startsWith("chtt:") ? "tiktok" : /^https:\/\/[^/]*(cdninstagram\.com|fbcdn\.net)\//.test(url) ? "instagram" : "discord";
     // through the connection whose message has it, never another one's
     const named = connId ? this.idNow(connId.split(":")[0]!) : undefined;
     const c = named ? this.view(named) : this.views().find((x) => x.kind === kind && Object.values(x.convos).some((v) => v.messages.some((m) => m.attachments?.some((a) => a.url === url) || m.reply?.attachment?.url === url)));

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTiktok } from "../src/conn/tiktok.ts";
-import { changedChats, chatMark, idTime, toMessages, type TtChat } from "../src/conn/tiktok-core.ts";
+import { changedChats, chatMark, idTime, imageUrl, parseImageUrl, toMessages, type TtChat, withImage } from "../src/conn/tiktok-core.ts";
 import { ENGINE_PACKAGE, type TtEngine, TtError } from "../src/conn/tiktok-engine.ts";
 import type { ConnContext } from "../src/conn/types.ts";
 import { chatsFor, normTiktok, peerOf, tiktokFromSocials, validPeer } from "../src/model/accounts.ts";
@@ -47,6 +47,19 @@ describe("tiktok-core", () => {
     // the same read again gives the same ids
     const again = toMessages([{ id: null, sender: "them", kind: "text", text: "sim", divider: null, url: null, image: null }], { convId: CONV, me: ME.id, peer: "lia.dias", now });
     expect(again[0]!.id).toBe(ms[2]!.id);
+  });
+
+  test("an image message: a placeholder until its picture is kept, then the picture alone; chtt:// URLs checked", () => {
+    const [m] = toMessages([{ id: MSG_ID, sender: "me", kind: "image", text: "", divider: "10:21", url: null, image: "blob:https://www.tiktok.com/x" }], { convId: CONV, me: ME.id, peer: "lia.dias" });
+    expect(m).toMatchObject({ content: "🖼 Image", fromMe: true });
+    // a blob: URL lives only in TikTok's page: never an attachment by itself
+    expect(m!.attachments).toBeUndefined();
+    const url = imageUrl("creators-tiktok-1", MSG_ID, "image.jpg");
+    expect(withImage(m!, [{ name: "image.jpg", url, type: "image/jpeg" }])).toMatchObject({ content: "", attachments: [{ url }] });
+    expect(parseImageUrl(url)).toEqual({ connId: "creators-tiktok-1", msgId: MSG_ID, name: "image.jpg" });
+    expect(parseImageUrl("chtt://creators-tiktok-1/..%2F..%2Fx/image.jpg")).toBeNull();
+    expect(parseImageUrl(`chtt://creators-tiktok-1/${MSG_ID}/..%2Fdata.json`)).toBeNull();
+    expect(parseImageUrl("https://p16-sign.tiktokcdn.com/a.jpg")).toBeNull();
   });
 
   test("the list: only chats of people followed whose line changed since the last look; our own message back isn't news", () => {
@@ -103,6 +116,8 @@ class FakeEngine implements TtEngine {
   chats: TtChat[] = [chat()];
   messages: Record<string, unknown>[] = [{ id: MSG_ID, sender: "me", kind: "text", text: "OIi, vc faz parcerias no momento?", divider: "16:52", url: null, image: null }];
   fail: Record<string, TtError | undefined> = {};
+  /** Sends answer the way TikTok's page shows a message just sent: without its id yet. */
+  send = false;
   account = ME;
   stopped = 0;
   async request(op: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -112,7 +127,7 @@ class FakeEngine implements TtEngine {
     if (op === "import") return { source: "Helium", cookies: 30, account: this.account };
     if (op === "inbox") return { account: this.account, chats: this.chats };
     if (op === "read") return { account: this.account, header: { username: args.user, nickname: "Lia 👗", avatar: "" }, convId: CONV, messages: this.messages };
-    if (op === "send") return { verified: true, message: { id: "7715200000000000000", sender: "me", kind: "text", text: args.text, divider: null, url: null, image: null } };
+    if (op === "send") return { verified: true, message: { id: this.send ? null : "7715200000000000000", sender: "me", kind: "text", text: args.text, divider: null, url: null, image: null } };
     return {};
   }
   ops(): string[] {
@@ -222,6 +237,68 @@ describe("the TikTok connection", () => {
     expect(eng.ops().filter((o) => o === "read").length).toBe(1);
     // no older pages
     expect((await c.history("lia.dias", MSG_ID)).messages).toEqual([]);
+    await c.stop();
+  });
+
+  test("a picture sent (from the phone too): kept once, shown as the picture, its file served; a placeholder is replaced", async () => {
+    const PIC_ID = "7716180558711801396";
+    const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const first = eng.messages[0]!;
+    const c = createTiktok(ctx(), { engine: eng, pollMs: 20, firstMs: 1 });
+    await c.start();
+    await c.setSession!("");
+    await c.track(["lia.dias"]);
+    await tick(15);
+    // their line changes; the picture hadn't loaded in the page yet: a placeholder
+    eng.messages = [first, { id: PIC_ID, sender: "me", kind: "image", text: "", divider: "10:21", url: null, image: null }];
+    eng.chats = [chat({ preview: "You sent a 📷", time: "10:21" })];
+    await tick(80);
+    expect((await c.track(["lia.dias"]))["lia.dias"]!.messages.at(-1)).toMatchObject({ id: PIC_ID, content: "🖼 Image" });
+    // the next read brings it: kept (0600), attached, and sent on as a changed message
+    events = [];
+    eng.messages = [first, { id: PIC_ID, sender: "me", kind: "image", text: "", divider: "10:21", url: null, image: "blob:https://www.tiktok.com/x", imageData: { type: "image/png", base64: PNG.toString("base64") } }];
+    eng.chats = [chat({ preview: "You sent a 📷", time: "10:22" })];
+    await tick(80);
+    const reads = eng.asked.filter((a) => a.op === "read");
+    expect(reads.length).toBe(2);
+    expect(reads[1]!.args.haveImages).toEqual([]);
+    type M = { id: string; content: string; attachments?: { name: string; url: string; type?: string }[] };
+    const got = events.filter((e) => e.type === "messages").flatMap((e) => (e as { messages: M[] }).messages);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: PIC_ID, content: "", attachments: [{ name: "image.png", type: "image/png", url: `chtt://creators-tiktok-1/${PIC_ID}/image.png` }] });
+    const file = await c.fetchAttachment!(got[0]!.attachments![0]!.url, "image.png");
+    expect(readFileSync(file)).toEqual(PNG);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    await expect(c.fetchAttachment!(`chtt://another/${PIC_ID}/image.png`, "image.png")).rejects.toThrow();
+    // read again: the picture isn't asked for again, and stays
+    events = [];
+    eng.messages = [first, { id: PIC_ID, sender: "me", kind: "image", text: "", divider: "10:21", url: null, image: "blob:https://www.tiktok.com/y" }, { id: "7716190000000000000", sender: "them", kind: "text", text: "Show", divider: null, url: null, image: null }];
+    eng.chats = [chat({ preview: "Show", time: "10:30" })];
+    await tick(80);
+    expect(eng.asked.filter((a) => a.op === "read").at(-1)!.args.haveImages).toEqual([PIC_ID]);
+    expect(events.filter((e) => e.type === "messages").flatMap((e) => (e as { messages: M[] }).messages.map((m) => m.content))).toEqual(["Show"]);
+    expect((await c.track(["lia.dias"]))["lia.dias"]!.messages.find((m) => m.id === PIC_ID)).toMatchObject({ content: "", attachments: [{ type: "image/png" }] });
+    await c.stop();
+  });
+
+  test("what Hub sent itself (no TikTok id yet) gives way to TikTok's copy when a read brings it", async () => {
+    const c = createTiktok(ctx(), { engine: eng, pollMs: 20, firstMs: 1 });
+    await c.start();
+    await c.setSession!("");
+    await c.track(["lia.dias"]);
+    await tick(15);
+    eng.send = true;
+    const r = await c.send("lia.dias", "Oi Dani!");
+    expect(r.ok).toBe(true);
+    const own = r.message!.id;
+    expect(idTime(own)).toBeNull();
+    events = [];
+    eng.messages = [...eng.messages, { id: "7716200000000000000", sender: "me", kind: "text", text: "Oi  Dani!", divider: null, url: null, image: null }, { id: "7716200100000000000", sender: "them", kind: "text", text: "Oi!", divider: null, url: null, image: null }];
+    eng.chats = [chat({ preview: "Oi!", time: "17:20", unread: true })];
+    await tick(80);
+    const msgs = (await c.track(["lia.dias"]))["lia.dias"]!.messages;
+    expect(msgs.map((m) => m.content)).toEqual(["OIi, vc faz parcerias no momento?", "Oi  Dani!", "Oi!"]);
+    expect(events.some((e) => e.type === "delete" && e.messageId === own)).toBe(true);
     await c.stop();
   });
 

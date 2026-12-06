@@ -396,17 +396,23 @@ function pageMessages(args) {
       if (Number.isFinite(l)) sender = (l + r) / 2 > mid ? "me" : "them";
     }
     const idEl = e.querySelector('[id^="more-action-icon-msg-"]');
-    const id = idEl ? idEl.id.slice("more-action-icon-msg-".length) : null;
+    // (a message just sent from this page shows as "more-action-icon-msg-undefined" until TikTok takes it: no id yet)
+    const rawId = idEl ? idEl.id.slice("more-action-icon-msg-".length) : "";
+    const id = /^\d+$/.test(rawId) ? rawId : null;
     const textEl = pickIn(e, sel.messageText);
-    const hasVideo = !!e.querySelector('video, [class*="Video"], a[href*="/video/"]');
+    // A picture sent in the chat (from the phone's gallery too) is an image card, "DivImageVideoMessageContainer" (so
+    // "Video" in its class says nothing), with the picture decrypted into a blob: URL (seen on the live page 2026-12-06).
+    const imgCard = e.querySelector('[data-e2e="dm-new-image-card"], [data-e2e*="image-card"]');
+    const cardImg = imgCard?.querySelector("img") || e.querySelector('img[alt="image message"]');
+    const vlink = e.querySelector('a[href*="/video/"], a[href*="/photo/"]');
+    const hasVideo = !!e.querySelector('video, [data-e2e*="video-card"]') || !!e.querySelector('a[href*="/video/"]') || (!cardImg && !!e.querySelector('[class*="Video"]'));
     const hasSticker = !!e.querySelector('[class*="Sticker"], [class*="sticker"]');
-    const images = Array.from(e.querySelectorAll("img")).filter((img) => !isAvatar(img) && img.getBoundingClientRect().width > 48);
+    const images = cardImg ? [cardImg] : Array.from(e.querySelectorAll("img")).filter((img) => !isAvatar(img) && img.getBoundingClientRect().width > 48);
     let text = textEl ? (textEl.innerText || "").trim() : "";
     if (!textEl && !hasVideo && !hasSticker && !images.length) text = (e.innerText || "").trim();
     const kind = hasVideo ? "video" : hasSticker ? "sticker" : images.length ? "image" : text ? "text" : "other";
-    const vlink = e.querySelector('a[href*="/video/"], a[href*="/photo/"]');
     const img = images[0]?.getAttribute("src") || "";
-    out.push({ id, sender, kind, text, divider, url: vlink ? new URL(vlink.getAttribute("href") || "", location.href).href : null, image: /^https:\/\//.test(img) ? img : null });
+    out.push({ id, sender, kind, text, divider, url: vlink ? new URL(vlink.getAttribute("href") || "", location.href).href : null, image: /^(https|blob):/.test(img) ? img : null });
   }
   return out;
 }
@@ -526,6 +532,67 @@ async function readMessages(p, me, peer, limit) {
     if (msgs.length <= before) break;
   }
   return msgs.slice(-limit);
+}
+
+/** The picture of an image message, read from the open chat: its blob: (TikTok decrypts it in the page), else what the
+ *  page draws of it. Null when it isn't there (not loaded yet: a later read gets it). */
+async function imageOf(p, id) {
+  const got = await p
+    .evaluate(
+      async ({ sel, id, max }) => {
+        const item = document.getElementById(`more-action-icon-msg-${id}`)?.closest(sel.messageItem.join(","));
+        const find = () => item?.querySelector('[data-e2e="dm-new-image-card"] img, [data-e2e*="image-card"] img, img[alt="image message"]') ?? null;
+        let img = find();
+        if (!img) return null;
+        img.scrollIntoView({ block: "center" });
+        for (let i = 0; i < 20 && !(/^(blob|https):/.test(img.getAttribute("src") || "") && img.complete && img.naturalWidth > 0); i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          img = find() ?? img;
+        }
+        const src = img.getAttribute("src") || "";
+        if (!/^(blob|https):/.test(src)) return null;
+        try {
+          const r = await fetch(src);
+          if (!r.ok) return { shot: true };
+          const b = await r.blob();
+          if (!b.size || b.size > max) return { shot: true };
+          const data = await new Promise((ok, no) => {
+            const fr = new FileReader();
+            fr.onload = () => ok(String(fr.result));
+            fr.onerror = () => no(fr.error);
+            fr.readAsDataURL(b);
+          });
+          const m = /^data:([^;,]*);base64,(.*)$/.exec(data);
+          return m ? { type: m[1] || "image/jpeg", base64: m[2] } : { shot: true };
+        } catch {
+          return { shot: true };
+        }
+      },
+      { sel: SEL, id, max: 15 << 20 },
+    )
+    .catch(() => null);
+  if (!got) return null;
+  if (!got.shot) return { type: /^image\//.test(got.type) ? got.type : "image/jpeg", base64: got.base64 };
+  try {
+    const loc = p.locator(`[id="more-action-icon-msg-${id}"]`).locator(`xpath=ancestor::*[@data-e2e="dm-new-chat-item"][1]`).locator('[data-e2e="dm-new-image-card"] img, img[alt="image message"]').first();
+    const buf = await loc.screenshot({ type: "jpeg", quality: 92, timeout: 10_000 });
+    return { type: "image/jpeg", base64: buf.toString("base64") };
+  } catch {
+    return null;
+  }
+}
+
+/** The pictures of a chat's image messages (at most `max`, not those in `have`): on each message as `imageData`. */
+async function addImages(p, msgs, have, max = 12) {
+  let n = 0;
+  for (const m of msgs) {
+    if (m.kind !== "image" || !m.id || have.has(m.id) || n >= max) continue;
+    n++;
+    const d = await imageOf(p, m.id);
+    if (d) m.imageData = d;
+    else log(`read: no picture for image message ${m.id}`);
+  }
+  return msgs;
 }
 
 async function findInput(p) {
@@ -663,11 +730,13 @@ const OPS = {
     const chats = await listChats(p, Math.min(50, Math.max(1, Number(limit) || 30)));
     return { account, chats };
   },
-  async read({ user, convId, name, limit = 60 }) {
+  async read({ user, convId, name, limit = 60, haveImages = [] }) {
     const p = await gotoMessages();
     const account = await readAccount(p);
     const { header: h, convId: conv } = await openChat(p, { user, convId, name });
     const messages = await readMessages(p, account?.username ?? null, h.username, Math.min(200, Math.max(1, Number(limit) || 60)));
+    // the pictures Hub doesn't have yet (blob: URLs live only in this page, so they're read now)
+    await addImages(p, messages, new Set(Array.isArray(haveImages) ? haveImages.map(String) : []));
     return { account, header: h, convId: conv, messages };
   },
   async send({ user, convId, name, text }) {

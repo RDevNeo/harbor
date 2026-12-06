@@ -102,6 +102,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons › TikTok: pictures show, from the phone too.** A picture sent in a TikTok chat (from the phone's gallery or
+  received) came into Persons as "🎥 Video" with nothing to see: TikTok's image card is a `DivImageVideoMessageContainer`,
+  so the engine's `[class*="Video"]` called it a video, and its picture is a `blob:` URL that lives only in TikTok's page.
+  The engine now tells image cards (`dm-new-image-card`) from videos and reads the picture in the page (its blob, else a
+  screenshot of it) for the messages Hub doesn't have one for yet; the connection keeps it in
+  `persons/files/tiktok-<account>/` and attaches it (`chtt://` URL, served by its `fetchAttachment`), so it shows like
+  other Persons pictures. A message read again that changed (a placeholder that became a picture) now reaches the chat
+  too, and Hub's own copy of a message it sent gives way to TikTok's when a read brings it (no doubles). Messages just
+  sent show on TikTok's page as `more-action-icon-msg-undefined`: that's no id now. PC (Linux, macOS, Windows: the same
+  engine and connection); the phone shows the picture through the PC (no app change).
 - **Persons: two of Hub's Discord accounts with the same person are two conversations.** Someone in both Igor's and
   Fagner's Discord DMs showed both DMs mixed in one timeline, whichever account the header's picker had (Igor's
   messages as "You" while sending as Fagner). The timeline now shows one account per service: of the picked chat's

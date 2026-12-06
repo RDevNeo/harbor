@@ -1,7 +1,7 @@
 // TikTok direct messages, the pure parts: who a person is on TikTok (their @username, also read from a TikTok profile
 // link among their socials), the engine's chat list and messages turned into Persons' messages, and what changed in the
 // list since the last look. No I/O here (tiktok.ts does it, through the engine in ../../tiktok/engine.mjs).
-import type { ChannelUser, Message } from "../model/types.ts";
+import type { Attachment, ChannelUser, Message } from "../model/types.ts";
 
 export { normTiktok, TIKTOK_USER, tiktokFromSocials } from "../model/accounts.ts";
 
@@ -26,7 +26,10 @@ export interface TtMessage {
   /** The nearest time divider above it ("16:52", "Yesterday 10:20"…). */
   divider: string | null;
   url: string | null;
+  /** The picture's src in the page (an image message's is a blob: URL, alive only in that page). */
   image: string | null;
+  /** An image message's picture, read from the page by the engine (only those Hub didn't have yet). */
+  imageData?: { type: string; base64: string } | null;
 }
 
 /** When a TikTok message was sent: its id carries it (the top 32 bits are the time in seconds). Null when not an id. */
@@ -74,10 +77,32 @@ export function toMessages(msgs: TtMessage[], o: { convId: string | null; me: st
       fromMe,
       content,
       timestamp: new Date(times[i]!).toISOString(),
-      ...(m.image && m.kind === "image" ? { attachments: [{ name: "image.jpg", url: m.image, type: "image/jpeg" }] } : {}),
     } satisfies Message;
   });
 }
+
+/** An image message with its picture attached (the "🖼 Image" placeholder goes: the picture shows instead). */
+export const withImage = (m: Message, a: Attachment[]): Message => ({ ...m, content: m.content === KIND_TEXT.image ? "" : m.content, attachments: a });
+
+const IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic", "image/avif": "avif" };
+/** The file name a picture of type `type` is kept under, and shown as. */
+export const imageName = (type: string): string => `image.${IMAGE_EXT[type] ?? "jpg"}`;
+
+/** The chtt://<connection>/<message id>/<name> URL of a message's picture (kept in files/tiktok-<connection>/), what
+ *  fetchAttachment takes back. */
+export const imageUrl = (connId: string, msgId: string, name: string): string => `chtt://${encodeURIComponent(connId)}/${encodeURIComponent(msgId)}/${encodeURIComponent(name)}`;
+
+/** A chtt:// URL → the connection, message id and file name (checked: a TikTok message id and a plain name). */
+export function parseImageUrl(url: string): { connId: string; msgId: string; name: string } | null {
+  const m = /^chtt:\/\/([^/]+)\/([^/]+)\/([^/?#]+)$/.exec(url);
+  if (!m) return null;
+  const [connId, msgId, name] = [m[1]!, m[2]!, m[3]!].map(decodeURIComponent) as [string, string, string];
+  return /^\d{1,25}$/.test(msgId) && /^image\.[a-z]{2,5}$/.test(name) ? { connId, msgId, name } : null;
+}
+
+/** A message Hub sent itself without TikTok's id yet (its own copy), now that a read brought TikTok's: the same text,
+ *  from me, with a real id. */
+export const isOwnCopy = (m: Message, read: readonly Message[]): boolean => m.fromMe && idTime(m.id) === null && read.some((r) => r.fromMe && idTime(r.id) !== null && squash(r.content) === squash(m.content));
 
 function hash(s: string): string {
   let h = 5381;
