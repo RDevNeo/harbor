@@ -169,6 +169,10 @@ export function createTiktok(ctx: ConnContext, opts: TiktokOptions = {}): Connec
       const raw = (Array.isArray(r.messages) ? r.messages : []) as core.TtMessage[];
       const msgs = core.toMessages(raw, { convId: conv, me: me?.id ?? "me", peer });
       for (let i = 0; i < msgs.length; i++) {
+        // a message read before keeps its time: one without TikTok's id has a time guessed from where it sits (or now),
+        // and a later guess must not make it new again (unread) on every read
+        const was = prev.get(msgs[i]!.id);
+        if (was && core.idTime(msgs[i]!.id) === null) msgs[i] = { ...msgs[i]!, timestamp: was.timestamp };
         const m = msgs[i]!;
         const d = raw[i]?.imageData;
         const a = d && str(d.base64) ? await keepImage(m.id, str(d.type), str(d.base64)).catch((e) => void log("picture not kept:", msg(e))) : undefined;

@@ -54,7 +54,8 @@ describe("incoming messages", () => {
   it("tells a live message from them once, not their history nor the user's own", async () => {
     const { got, emit, cached } = await setup();
     emit([cached]);
-    emit([m("me1", { fromMe: true })]);
+    // (a reply of mine moves the read mark to it: theirs written after it is still news)
+    emit([m("me1", { fromMe: true, timestamp: new Date(Date.now() - 1000).toISOString() })]);
     emit([m("old", { timestamp: "2026-01-01T00:00:00.000Z" })]);
     expect(got).toEqual([]);
     emit([m("n1")]);

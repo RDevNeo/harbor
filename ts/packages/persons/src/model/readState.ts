@@ -1,6 +1,6 @@
 import { isDiscordId, isEmail } from './data.ts'
 import { chatsFor, KINDS, normPhone, peerOf, SECTIONS, seenKey, serves, validPeer, type ChannelKind, type ChatRef, type ConnMeta, type SectionId } from './accounts.ts'
-import type { AppData, Conversation, Person } from './types.ts'
+import type { AppData, Conversation, Message, Person } from './types.ts'
 
 /**
  * Read state: per person, `seen["<connection id>:<identifier>"]` = the time of the newest message
@@ -28,6 +28,21 @@ export function unreadSince(conv: Conversation | undefined, seen: string | undef
     if (seen ? t > s : (readSince ? t > since : false) || m.unread === true) n++
   }
   return n
+}
+
+/**
+ * A message of mine that reached Hub from the platform (sent from the phone's app, TikTok's website…) means the chat was
+ * seen up to it: the read mark it gives, or null when the mark doesn't move. Only messages new to the chat (not in
+ * `before`: an old one read again, edited or with a picture now, never moves it), and only past the mark that counts
+ * now (`seen`, else `readSince` for a chat never opened here, so older history never becomes unread).
+ */
+export function ownReplyMark(before: Conversation | undefined, msgs: readonly Message[], seen: string | undefined, readSince: string | undefined): string | null {
+  const had = new Set((before?.messages ?? []).map((m) => m.id))
+  let mark: string | undefined
+  for (const m of msgs) if (m.fromMe && !had.has(m.id) && Number.isFinite(time(m.timestamp))) mark = laterMark(mark, m.timestamp)
+  const now = seen ?? readSince
+  if (!mark || (now && !(time(mark) > time(now)))) return null
+  return mark
 }
 
 /** The fields of a connection the badge needs. */

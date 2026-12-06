@@ -102,6 +102,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: a chat answered from the phone isn't unread in Hub.** Jvzim's TikTok chat stayed unread (2) after it was
+  answered from the phone's TikTok app: Hub's unread counts their messages newer than Hub's own read mark, and a reply
+  sent outside Hub never moved it (TikTok has no read state to sync; only a send from Hub or opening the page did). Now
+  a message of mine that reaches Hub from the platform moves the chat's read mark to it (model/readState.ts
+  `ownReplyMark`, every connection): only a message new to the chat and past the mark that counts (a message read again
+  or edited, a placeholder that became a picture, older history, never move it, so Mark as unread holds). TikTok: a
+  message without TikTok's id keeps the time it was first read (its time was guessed again on every read, newer each
+  time, so it came back unread). Same code on Linux, macOS and Windows; the phone shows the PC's counts (no app change).
 - **Persons › TikTok: pictures show, from the phone too.** A picture sent in a TikTok chat (from the phone's gallery or
   received) came into Persons as "🎥 Video" with nothing to see: TikTok's image card is a `DivImageVideoMessageContainer`,
   so the engine's `[class*="Video"]` called it a video, and its picture is a `blob:` URL that lives only in TikTok's page.

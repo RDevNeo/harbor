@@ -281,6 +281,27 @@ describe("the TikTok connection", () => {
     await c.stop();
   });
 
+  test("a message without TikTok's id keeps its first time when read again (it doesn't become new, unread, on every read)", async () => {
+    const c = createTiktok(ctx(), { engine: eng, pollMs: 20, firstMs: 1 });
+    await c.start();
+    await c.setSession!("");
+    await c.track(["lia.dias"]);
+    await tick(15);
+    eng.messages = [...eng.messages, { id: null, sender: "them", kind: "text", text: "sim", divider: null, url: null, image: null }];
+    eng.chats = [chat({ preview: "sim", time: "17:01", unread: true })];
+    await tick(80);
+    const at = (await c.track(["lia.dias"]))["lia.dias"]!.messages.at(-1)!;
+    expect(at.content).toBe("sim");
+    events = [];
+    await tick(30);
+    eng.chats = [chat({ preview: "sim", time: "17:02" })];
+    await tick(80);
+    expect(eng.asked.filter((a) => a.op === "read").length).toBe(2);
+    expect((await c.track(["lia.dias"]))["lia.dias"]!.messages.at(-1)).toMatchObject({ id: at.id, timestamp: at.timestamp });
+    expect(events.filter((e) => e.type === "messages")).toEqual([]);
+    await c.stop();
+  });
+
   test("what Hub sent itself (no TikTok id yet) gives way to TikTok's copy when a read brings it", async () => {
     const c = createTiktok(ctx(), { engine: eng, pollMs: 20, firstMs: 1 });
     await c.start();

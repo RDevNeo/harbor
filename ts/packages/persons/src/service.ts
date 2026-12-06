@@ -19,7 +19,7 @@ import { DEFAULT_LISTS, SEEN_KEY } from "./model/data.ts";
 import { applyDiscordUser, applyPhoto, applySocialPhoto, awaitsDiscord, cleanUsername, emailsOf, exactUser, matchDiscordUser, inScope, isSettled, personLabel, photoStale, renamePerson, sameUsername, settlePerson, socialPhotoKey, socialPhotoSources, socialPhotoStale, staleProfiles, unsettlePerson, wakeSettled } from "./model/data.ts";
 import { mergePresence, PRESENCE_RANK, rowStatus, type RowStatus } from "./model/presence.ts";
 import { applyTyping, expireTyping, typingAfterMessages, type TypingState } from "./model/typing.ts";
-import { badgeChats, chatUnread, composerChat, laterMark, migrateAllSeen, seenOf } from "./model/readState.ts";
+import { badgeChats, chatUnread, composerChat, laterMark, migrateAllSeen, ownReplyMark, seenOf } from "./model/readState.ts";
 import type { AppData, ChannelKind, ChannelUser, ConnEvent, ConnState, Conversation, LookupResult, Message, OutgoingFile, Person, PresenceStatus, SectionId, SendResult, SpokpayGroup } from "./model/types.ts";
 import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
@@ -818,6 +818,7 @@ export class PersonsService {
         return { ...s, typing: t, convos: { ...s.convos, [ev.peerId]: mergeMessages(s.convos[ev.peerId], ev.messages) } };
       });
       this.arrived(id, ev.peerId, ev.messages);
+      this.repliedElsewhere(id, ev.peerId, before, ev.messages);
       this.wake();
       if (this.ready.has(id) && this.incoming.size > 0) this.announce(id, ev.peerId, before, ev.messages);
     } else if (ev.type === "typing") {
@@ -1067,6 +1068,22 @@ export class PersonsService {
         }
       }
       return;
+    }
+  }
+
+  /** A reply of mine that came from the platform (the phone's app): what it answered was seen there, so it isn't unread
+   *  here either (ownReplyMark). Only the read mark here moves: the platform knows already. */
+  private repliedElsewhere(connId: string, peer: string, before: Conversation | undefined, msgs: Message[]): void {
+    const m = this.metas.find((x) => x.id === connId);
+    if (!m || !this.data || !msgs.some((x) => x.fromMe)) return;
+    const views = this.views();
+    const same = (v: string): boolean => (m.kind === "whatsapp" ? v === peer || phoneVariants(v).includes(peer) || phoneVariants(peer).includes(v) : v === peer);
+    for (const p of this.data.people) {
+      const chat = chatsFor(p, views, null).find((c) => c.conn.id === connId && same(c.peer));
+      if (!chat) continue;
+      const key = seenKey(connId, chat.peer);
+      const mark = ownReplyMark(before, msgs, seenOf(p, connId, chat.peer), this.data.readSince);
+      if (mark) this.updatePerson(p.id, (x) => ({ ...x, seen: { ...x.seen, [key]: mark } }));
     }
   }
 
