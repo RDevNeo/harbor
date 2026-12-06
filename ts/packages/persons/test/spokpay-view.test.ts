@@ -2,7 +2,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Person, Store } from "../src/model/types.ts";
 import { type OwnerStore, SpokpayError } from "../src/spokpay-core.ts";
-import { discordUsernames, knownStores, localDraft, moveWords, parseDraft, parseReplyDraft, partLabel, pickSpokpayProject, pickStore, resolveStore, spError, SPOKPAY_CHECKOUT, STATUS, STATUS_MOVES } from "../src/spokpay-view.ts";
+import { agentImageFile, discordUsernames, draftImages, draftPrompt, imageTags, knownStores, localDraft, moveWords, parseDraft, parseReplyDraft, partLabel, pickSpokpayProject, pickStore, resolveStore, spError, SPOKPAY_CHECKOUT, STATUS, STATUS_MOVES } from "../src/spokpay-view.ts";
 
 const person = (p: Partial<Person> = {}): Person => ({ id: 'p1', name: 'Lua', discordId: '1', discordUsername: 'Horizon.A', storeIds: [], listIds: ['spokpay'], createdAt: '', updatedAt: '', ...p })
 const stores: Store[] = [{ id: 's1', name: 'Shark Store', ownerId: 'p1' }, { id: 's2', name: 'Other' }]
@@ -115,3 +115,47 @@ describe('the store a drafted site request goes to', () => {
     expect(knownStores(crmList, null)).toEqual(crmList)
   })
 })
+
+describe("the chat's images for the drafting agent", () => {
+  const img = (name: string, url = name, type?: string) => ({ name, url, ...(type ? { type } : {}) });
+  it("names files the agent reads as images", () => {
+    expect(agentImageFile("Screenshot 2026-12-01.PNG")).toBe("Screenshot_2026-12-01.PNG");
+    expect(agentImageFile("image", "image/jpeg")).toBe("image.jpg");
+    expect(agentImageFile("foto.webp")).toBe("foto.webp");
+    expect(agentImageFile("IMG_1.heic", "image/heic")).toBeNull();
+    expect(agentImageFile("logo.svg", "image/svg+xml")).toBeNull();
+    expect(agentImageFile("../../etc/x.png")).toBe("x.png");
+  });
+  it("the clicked message's first, then the conversation's newest first, each once, at most the cap", () => {
+    const m = { id: "m", attachments: [img("a.png"), img("b.jpg"), img("doc.pdf", "d", "application/pdf")] };
+    const recent = [
+      { id: "r1", attachments: [img("old.png")] },
+      { id: "v", voice: true, attachments: [img("voice.ogg", "v", "audio/ogg")] },
+      { id: "r2", attachments: [img("new.png"), img("a.png")] },
+      m,
+    ];
+    expect(draftImages(m, recent).map((i) => [i.messageId, i.name])).toEqual([["m", "a.png"], ["m", "b.jpg"], ["r2", "new.png"], ["r1", "old.png"]]);
+    expect(draftImages(m, recent, 3).map((i) => i.name)).toEqual(["a.png", "b.jpg", "new.png"]);
+    const many = { id: "x", attachments: Array.from({ length: 12 }, (_, i) => img(`s${i}.png`)) };
+    expect(draftImages(many, [])).toHaveLength(8);
+  });
+  it("each image is tied to its message's line in the prompt, numbered as attached", () => {
+    const tags = imageTags([{ messageId: "m", name: "a.png" }, { messageId: "r2", name: "new.png" }, { messageId: "m", name: "b.jpg" }]);
+    expect(tags.get("m")).toEqual(["[Image #1] a.png", "[Image #3] b.jpg"]);
+    const text = draftPrompt({
+      person: "Larp",
+      handle: "larp",
+      stores: [],
+      message: { from: "Larp", text: "tipo esse banner", at: "2026-11-27 17:07", images: ["a.png", "b.jpg", "c.png"], attached: tags.get("m")! },
+      recent: [{ from: "Larp", text: "(1 attachment(s))", at: "2026-11-27 17:05", attached: tags.get("r2")! }, { from: "SpokPay (Fagner)", text: "oi", at: "2026-11-27 17:06" }],
+    });
+    expect(text).toContain("[2026-11-27 17:07] Larp: tipo esse banner ([Image #1] a.png, [Image #3] b.jpg)\n(more images in it, not attached: c.png)");
+    expect(text).toContain("[2026-11-27 17:05] Larp: (1 attachment(s)) ([Image #2] new.png)\n[2026-11-27 17:06] SpokPay (Fagner): oi\n");
+    expect(text).toContain("each named [Image #N] after the message it came from");
+  });
+  it("without attached images the prompt only names them", () => {
+    const text = draftPrompt({ person: "Larp", handle: "", stores: [], message: { from: "Larp", text: "x", at: "t", images: ["a.png"] }, recent: [] });
+    expect(text).toContain("[t] Larp: x\n(images in it, not attached: a.png)");
+    expect(text).not.toContain("[Image #");
+  });
+});

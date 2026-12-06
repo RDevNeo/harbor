@@ -7,7 +7,7 @@ import type { AppData, Message, Person } from "../src/model/types.ts";
 import { SiteRequests } from "../src/siterequests.ts";
 import { createSpokpay } from "../src/spokpay.ts";
 import type { Proposal } from "../src/spokpay-core.ts";
-import { emptyBrief, takeOver, turnReply } from "../src/spokpay-view.ts";
+import { DRAFT_IMAGE_BYTES, emptyBrief, takeOver, turnReply } from "../src/spokpay-view.ts";
 
 const DRAFT = '```json\n{"store":"larpstore","category":"website","subject":"Banner da Larp","details":"Um banner com a coroa.","brief":{"change":"Banner"},"why":"Ele pediu um banner."}\n```';
 
@@ -136,5 +136,64 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
     await r.sites.local("m1", { person, message, recent: [message], data });
     expect(r.sites.proposing("p1")).toHaveLength(0);
     expect(r.sites.proposals("p1")[0]).toMatchObject({ from: { name: "You" } });
+  });
+
+  describe("the chat's images go with the prompt", () => {
+    const withImages: Message = { ...message, attachments: [{ name: "banner.png", url: "u/banner" }, { name: "huge.png", url: "u/huge" }, { name: "gone.png", url: "u/gone" }, { name: "slow.png", url: "u/slow" }] };
+    const earlier: Message = { id: "m0", channelId: "c", authorId: "1", fromMe: false, content: "", timestamp: "2026-11-27T17:00:00Z", attachments: [{ name: "image", url: "u/ref", type: "image/jpeg" }] };
+    const files = (refuse = false) => {
+      const bodies: Record<string, unknown>[] = [];
+      const src = (n: string, size: number) => {
+        const f = path.join(dir, n);
+        fs.writeFileSync(f, Buffer.alloc(size, 1));
+        return f;
+      };
+      const have: Record<string, string> = { "u/banner": src("banner", 100), "u/huge": src("huge", DRAFT_IMAGE_BYTES + 1), "u/ref": src("ref", 50) };
+      const fetchFile = async (url: string) => (url === "u/slow" ? new Promise<string | null>(() => {}) : (have[url] ?? null));
+      const up = path.join(dir, "uploads");
+      fs.mkdirSync(up);
+      const upload = (file: string, name: string) => {
+        const p = path.join(up, name);
+        fs.copyFileSync(file, p);
+        return { id: `pending/${name}`, path: p };
+      };
+      const call = async (method: string, p: string, _q?: Record<string, string>, b?: unknown) => {
+        if (p === "v1/state") return { status: 200, body: { projects: [{ id: 7, name: "spokpay", path: "/x/spokpay" }] } };
+        if (method === "POST" && p === "v1/chats") {
+          bodies.push(b as Record<string, unknown>);
+          return refuse && (b as { files?: unknown }).files ? { status: 400, body: { error: "unknown upload" } } : { status: 200, body: { id: 1076 } };
+        }
+        return { status: 200, body: { items: [{ kind: "user", text: "Propose" }], running: true } };
+      };
+      const sp = createSpokpay({ dir, fetch: async () => new Response("{}", { status: 401 }) });
+      const logs: string[] = [];
+      const sites = new SiteRequests(sp, call, () => {}, fetchFile, { pollMs: 5, imageMs: 30, upload, log: (...a) => logs.push(a.join(" ")) });
+      sites.fromMessage({ person, message: withImages, recent: [earlier, withImages], account: "spokpay", handle: "larp", data });
+      return { bodies, logs, up, sites };
+    };
+
+    it("the ones it could get, each named after its message; the others left out without failing the draft", async () => {
+      const r = files();
+      await until(() => r.bodies.length === 1);
+      const b = r.bodies[0] as { text: string; files: string[] };
+      expect(b.files).toEqual(["pending/banner.png", "pending/image.jpg"]);
+      expect(b.text).toContain("com o logo da larp ([Image #1] banner.png)");
+      expect(b.text).toContain("[2026-11-27 17:00] Larp: (1 attachment(s)) ([Image #2] image)");
+      expect(r.logs.join("\n")).toContain("huge.png is 3.7 MB, left out");
+      expect(r.logs.join("\n")).toContain("couldn't get gone.png");
+      expect(r.logs.join("\n")).toContain("couldn't get slow.png");
+      expect(r.sites.proposing("p1")[0]).toMatchObject({ chat: "1076", error: null });
+      r.sites.dismiss("m1");
+    });
+
+    it("Hub refusing the images: the copies go and the draft starts from the text alone", async () => {
+      const r = files(true);
+      await until(() => r.bodies.length === 2);
+      expect((r.bodies[1] as { files?: string[] }).files).toBeUndefined();
+      expect((r.bodies[1] as { text: string }).text).not.toContain("[Image #");
+      expect(fs.readdirSync(r.up)).toEqual([]);
+      await until(() => r.sites.proposing("p1")[0]?.chat === "1076");
+      r.sites.dismiss("m1");
+    });
   });
 });

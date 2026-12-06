@@ -97,6 +97,60 @@ export function chatImages(message: Pick<Message, "attachments" | "voice"> | und
   return out.slice(0, 20);
 }
 
+/** At most this many chat images go to the drafting agent with its prompt. */
+export const DRAFT_IMAGES_MAX = 8;
+/** A bigger picture is left out (the model takes images up to 5 MB, base64: ~3.75 MB of file). */
+export const DRAFT_IMAGE_BYTES = 3_700_000;
+
+/** A chat image the drafting agent is given: the message it came from, and the file name it gets (one the model reads). */
+export interface DraftImage {
+  url: string;
+  name: string;
+  /** Its file name with an image extension (png, jpg, gif, webp: the only ones the agent sees as images). */
+  file: string;
+  messageId: string;
+}
+
+const AGENT_IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const TYPE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+
+/** `name` as a file the agent reads as an image (safe characters, an image extension); null: a kind it can't read (heic, svg…). */
+export function agentImageFile(name: string, type = ""): string | null {
+  const base = (name.split(/[/\\]/).pop() ?? "").replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "image";
+  if (AGENT_IMAGE.test(base)) return base;
+  const ext = TYPE_EXT[type.toLowerCase().split(";")[0]!.trim()];
+  if (!ext || /\.\w{2,5}$/.test(base)) return null;
+  return `${base}.${ext}`;
+}
+
+/**
+ * The images the site request's drafting agent sees: the clicked message's first, then those of the conversation it
+ * is given, newest first; each once, voice messages and kinds it can't read left out, at most `max`.
+ */
+export function draftImages(message: Pick<Message, "id" | "attachments" | "voice">, recent: readonly Pick<Message, "id" | "attachments" | "voice">[], max = DRAFT_IMAGES_MAX): DraftImage[] {
+  const out: DraftImage[] = [];
+  const take = (m: Pick<Message, "id" | "attachments" | "voice">): void => {
+    if (m.voice) return;
+    for (const a of m.attachments ?? []) {
+      if (out.length >= max) return;
+      if (!a?.url || out.some((x) => x.url === a.url)) continue;
+      const looks = (a.type ?? "").toLowerCase().startsWith("image/") || /\.(png|jpe?g|gif|webp|heic|bmp|svg)$/i.test(a.name ?? "");
+      const file = looks ? agentImageFile(a.name || "image", a.type ?? "") : null;
+      if (file) out.push({ url: a.url, name: a.name || "image", file, messageId: m.id });
+    }
+  };
+  take(message);
+  for (const m of [...recent].reverse()) if (m.id !== message.id) take(m);
+  return out;
+}
+
+/** Each message's attached images as the prompt names them (`[Image #N]` is the Nth file sent with it: Hub tells the agent which). */
+export function imageTags(attached: readonly Pick<DraftImage, "messageId" | "name">[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  attached.forEach((im, i) => out.set(im.messageId, [...(out.get(im.messageId) ?? []), `[Image #${i + 1}] ${im.name}`]));
+  return out;
+}
+
 // ---------- which SpokPay store a person is ----------
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
@@ -264,7 +318,11 @@ const line = (m: Line): string => `[${m.at}] ${m.from}: ${m.text.replace(/\s+/g,
  * What SpokPay's agent (a chat in the SpokPay project) is asked: Headquarters' open-site-request
  * skill, answered as one JSON block instead of `hq site-request propose`.
  */
-export function draftPrompt(o: { person: string; handle: string; stores: { slug: string; name: string }[]; message: Line & { images: string[] }; recent: Line[] }): string {
+export function draftPrompt(o: { person: string; handle: string; stores: { slug: string; name: string }[]; message: Line & { images: string[]; attached?: string[] }; recent: (Line & { attached?: string[] })[] }): string {
+  const tags = (m: { attached?: string[] }): string => (m.attached?.length ? ` (${m.attached.join(", ")})` : "");
+  const shown = new Set((o.message.attached ?? []).map((t) => t.replace(/^\[Image #\d+\] /, "")));
+  const others = o.message.images.filter((n) => !shown.has(n));
+  const any = !!o.message.attached?.length || o.recent.some((m) => m.attached?.length);
   return [
     'Propose a SpokPay site request for this store owner. Only propose it: Fagner reads your proposal in Hub\'s Persons tab, edits it and presses "Open site request", the only way one reaches SpokPay.',
     "Never open one yourself: no SpokPay admin API call, no `convex run`, no admin screen, no script. Never message the store owner.",
@@ -274,11 +332,12 @@ export function draftPrompt(o: { person: string; handle: string; stores: { slug:
     `Their stores (SpokPay slugs): ${o.stores.length ? o.stores.map((s) => `${s.name} (${s.slug})`).join(", ") : 'not known; say which in "why"'}.`,
     "",
     "The message the request is about:",
-    line(o.message) + (o.message.images.length ? `\n(images in it: ${o.message.images.join(", ")})` : ""),
+    line(o.message) + tags(o.message) + (others.length ? `\n(${o.message.attached?.length ? "more " : ""}images in it, not attached: ${others.join(", ")})` : ""),
     "",
     "Recent conversation (oldest first):",
-    ...o.recent.map(line),
+    ...o.recent.map((m) => line(m) + tags(m)),
     "",
+    ...(any ? ["The pictures they sent are attached to this message, each named [Image #N] after the message it came from: look at them, they often show what is asked (a layout, an error, a product, a reference).", ""] : []),
     "Category, by what SpokPay has to do: website (a change to its website), catalog (a catalog or its products added, removed or updated), delivery (a delivery that did not happen or went wrong), dashboard (something in its dashboard SpokPay does for it), other.",
     'subject: what is asked, in a few words (≤120). details: the paragraph SpokPay\'s page shows first, what the store gets (≤600). brief: for website every part you know; otherwise "change" is what is asked and "where" a good place for an order number. Leave a part "" instead of inventing it. why: one line for Fagner, in English: where the ask came from and why it needs a request.',
     "Answer with ONLY one ```json block shaped exactly:",

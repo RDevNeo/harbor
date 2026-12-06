@@ -2,12 +2,12 @@
 // agent (a Hub chat in the SpokPay project) proposes a site request from the message and the conversation; the proposal
 // lands in the person's chat as a card that waits for the user's "Open site request", the only write that reaches
 // SpokPay. Without a SpokPay project (or when the agent fails) the message itself becomes the proposal.
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { personLabel } from "./model/data.ts";
 import { messageText } from "./model/richtext.ts";
 import type { AppData, Message, Person } from "./model/types.ts";
 import type { ImageBytes, Proposal, ProposalFields } from "./spokpay-core.ts";
-import { chatImages, discordUsernames, draftPrompt, knownStores, localDraft, offersSiteRequests, parseDraft, pickSpokpayProject, pickStore, resolveStore, spError, takeOver, turnReply } from "./spokpay-view.ts";
+import { chatImages, DRAFT_IMAGE_BYTES, type DraftImage, draftImages, discordUsernames, draftPrompt, imageTags, knownStores, localDraft, offersSiteRequests, parseDraft, pickSpokpayProject, pickStore, resolveStore, spError, takeOver, turnReply } from "./spokpay-view.ts";
 import type { Spokpay } from "./spokpay.ts";
 
 type HubCall = (method: string, path: string, query?: Record<string, string>, body?: unknown) => Promise<{ status: number; body: unknown }>;
@@ -37,6 +37,13 @@ export interface SiteRequestsOptions {
   log?: (...a: unknown[]) => void;
   /** How often the agent's chat is read (tests make it short). */
   pollMs?: number;
+  /**
+   * A file copied into Hub's uploads as `name` (`POST v1/chats`' `files` take its `id`; the copy stays with the chat, as a
+   * phone's upload does). Without it the drafting agent gets the images' names only.
+   */
+  upload?: (file: string, name: string) => { id: string; path: string } | null;
+  /** How long one chat image may take to download before the draft goes on without it. */
+  imageMs?: number;
 }
 const GIVE_UP_MS = 15 * 60_000;
 const stamp = (iso: string): string => String(iso ?? "").slice(0, 16).replace("T", " ");
@@ -46,6 +53,8 @@ export class SiteRequests {
   private busy = new Map<string, Proposing>();
   private readonly log: (...a: unknown[]) => void;
   private readonly pollMs: number;
+  private readonly upload: SiteRequestsOptions["upload"];
+  private readonly imageMs: number;
 
   constructor(
     readonly sp: Spokpay,
@@ -57,6 +66,34 @@ export class SiteRequests {
   ) {
     this.log = o.log ?? (() => {});
     this.pollMs = o.pollMs ?? POLL_MS;
+    this.upload = o.upload;
+    this.imageMs = o.imageMs ?? 30_000;
+  }
+
+  /**
+   * The chat's images for the drafting agent, as uploads (in `want`'s order): one that can't be downloaded in time, is
+   * too big or can't be copied is left out (logged), never failing the draft.
+   */
+  private async attach(want: DraftImage[], account: string): Promise<(DraftImage & { id: string; path: string })[]> {
+    const upload = this.upload;
+    if (!upload || !want.length) return [];
+    const one = async (im: DraftImage): Promise<(DraftImage & { id: string; path: string }) | null> => {
+      try {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.imageMs)));
+        const f = await Promise.race([this.fetchFile(im.url, im.name, account || undefined), late]).finally(() => clearTimeout(timer));
+        if (!f) return this.log(`spokpay: site request draft: couldn't get ${im.name} from the chat, left out`), null;
+        const size = statSync(f).size;
+        if (size > DRAFT_IMAGE_BYTES) return this.log(`spokpay: site request draft: ${im.name} is ${(size / 1e6).toFixed(1)} MB, left out`), null;
+        const up = upload(f, im.file);
+        if (!up) return this.log(`spokpay: site request draft: couldn't copy ${im.name} to the chat's uploads, left out`), null;
+        return { ...im, ...up };
+      } catch (e) {
+        this.log(`spokpay: site request draft: ${im.name} left out:`, e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    };
+    return (await Promise.all(want.map(one))).filter((x): x is DraftImage & { id: string; path: string } => x !== null);
   }
 
   /** Live proposals of a person (discarded ones gone). */
@@ -120,18 +157,30 @@ export class SiteRequests {
       const project = pickSpokpayProject((body.projects ?? []).map((x) => ({ ...x, id: String(x.id) })));
       if (!project) return propose(localDraft(m), "From the message: no Hub project for the SpokPay repo.", { name: "You" }, fallback);
       const fromOf = (x: Message): string => (x.fromMe ? "SpokPay (Fagner)" : label);
-      const text = draftPrompt({
-        person: label,
-        handle: o.handle,
-        stores,
-        message: { from: fromOf(m), text: messageText(m) || "(no text)", at: stamp(m.timestamp), images: images.filter((i) => i.picked).map((i) => i.name) },
-        recent: o.recent
-          .filter((x) => x.id !== m.id)
-          .slice(-20)
-          .map((x) => ({ from: fromOf(x), text: messageText(x) || (x.attachments?.length ? `(${x.attachments.length} attachment(s))` : ""), at: stamp(x.timestamp) })),
-      });
+      const recent = o.recent.filter((x) => x.id !== m.id).slice(-20);
+      // the store's screenshots as images of the prompt, each named after the message it came from
+      const attached = await this.attach(draftImages(m, recent), o.account);
+      const prompt = (files: readonly DraftImage[]): string => {
+        const tags = imageTags(files);
+        return draftPrompt({
+          person: label,
+          handle: o.handle,
+          stores,
+          message: { from: fromOf(m), text: messageText(m) || "(no text)", at: stamp(m.timestamp), images: images.filter((i) => i.picked).map((i) => i.name), attached: tags.get(m.id) ?? [] },
+          recent: recent.map((x) => ({ from: fromOf(x), text: messageText(x) || (x.attachments?.length ? `(${x.attachments.length} attachment(s))` : ""), at: stamp(x.timestamp), attached: tags.get(x.id) ?? [] })),
+        });
+      };
+      if (attached.length) this.log(`spokpay: site request draft: ${attached.length} chat image(s) attached`);
       // the project's id as the state gave it: a number here (a string is read as the project's folder: "no such project")
-      const r = await this.call("POST", "v1/chats", {}, { text, project_id: /^\d+$/.test(project.id) ? Number(project.id) : project.id, title: `Site request · ${label}` });
+      const start = (files: (DraftImage & { id: string })[]) =>
+        this.call("POST", "v1/chats", {}, { text: prompt(files), project_id: /^\d+$/.test(project.id) ? Number(project.id) : project.id, title: `Site request · ${label}`, ...(files.length ? { files: files.map((f) => f.id) } : {}) });
+      let r = attached.length ? await start(attached).catch((e: unknown) => ({ status: 599, body: { error: e instanceof Error ? e.message : String(e) } })) : await start([]);
+      if (r.status >= 400 && attached.length) {
+        // never fail the draft over its images: the copies go, and the prompt alone starts it
+        this.log("spokpay: site request draft: Hub refused it with images, starting it without:", String((r.body as { error?: string } | null)?.error ?? r.status));
+        for (const a of attached) rmSync(a.path, { force: true });
+        r = await start([]);
+      }
       const chat = (r.body as { id?: string | number | null } | null)?.id;
       if (r.status >= 400 || chat == null) throw new Error(String((r.body as { error?: string } | null)?.error ?? "Hub didn't start the SpokPay agent"));
       item.chat = String(chat);

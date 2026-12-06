@@ -6,6 +6,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: a site request's drafting agent sees the store's pictures.** "Site request" on a SpokPay message gave the
+  SpokPay agent the conversation as text only (images by file name, "(2 attachment(s))"). Now up to 8 of the chat's
+  images (the clicked message's first, then the conversation's newest first) go with its first message as images
+  (`POST v1/chats` `files`, copied into uploads/pending as a phone's upload), each named `[Image #N] name` after the
+  message it came from. One that can't be downloaded within 30 s, is over 3.7 MB (the model's 5 MB limit) or isn't
+  png/jpg/gif/webp is left out and logged; Hub refusing them starts the draft from the text alone. PC only (Linux,
+  macOS, Windows: the phone's Site request runs on the PC).
 - **Phone: Collector fast on 3G/4G.** The Collector tab took ~10 s to open away from home and a lead's profile was slow:
   the list (1006 leads, 2.3 MB, 355 KB gzipped) came whole every time the tab opened and again after every Approve or
   Reject, building it took ~240 ms of the PC's main thread each time, and pictures came whole (median 25 KB, some

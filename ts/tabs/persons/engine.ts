@@ -4,10 +4,11 @@
 // the caches on disk (the screenshot rig); HARBOR_PERSONS_DIR points it at another folder (a copy of the data). HUB_SPOKPAY_MOCK=1 gives SpokPay's store
 // chats from a mock (spokpay-chat-mock.ts: in memory, offline too, a store writing now and then) instead of
 // SpokPay's API; the rest of SpokPay stays the real one.
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
 import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokpayStoreChats, storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
-import { statSync } from "node:fs";
+import { copyFileSync, mkdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dictate, media } from "../../packages/media/src/index.ts";
 import { fileSize } from "../../packages/media/src/imagesize.ts";
 import { parseSocialUrl, PLATFORM_LABEL, socialHandle } from "../../packages/persons/src/socials.ts";
@@ -134,7 +135,22 @@ export const personsEngine: TabEngine = {
       board.start();
     }
     boardRef = board;
-    const sites = new SiteRequests(spokpay, async (m, p, q, b) => ctx.call(m, p, q, b), () => svc.touch(), (url, name, account) => svc.fetchAttachment(url, name, account), { log: (...a) => ctx.log(a.map(String).join(" ")) });
+    const sites = new SiteRequests(spokpay, async (m, p, q, b) => ctx.call(m, p, q, b), () => svc.touch(), (url, name, account) => svc.fetchAttachment(url, name, account), {
+      log: (...a) => ctx.log(a.map(String).join(" ")),
+      // the store's screenshots for the drafting agent: in uploads/pending, as a phone's upload for a new chat (net/api.ts `upload`)
+      upload: (file, name) => {
+        try {
+          const dir = join(media.uploadsDir(), "pending");
+          mkdirSync(dir, { recursive: true });
+          const base = `${Date.now()}-${randomUUID().slice(0, 8)}-${name}`;
+          const path = join(dir, base);
+          copyFileSync(file, path);
+          return { id: `pending/${base}`, path };
+        } catch {
+          return null;
+        }
+      },
+    });
     // voice messages: played here (ffmpeg into PipeWire…), transcribed with the composer mic's speech to text
     audio = new AudioService({ dir, changed: () => svc.touch(), log: (...a) => ctx.log(a.map(String).join(" ")), transcribe: (samples) => dictate.local(samples, "auto") });
     // their voice messages transcribed in the background (one at a time, low priority), for the AI and the bubbles
