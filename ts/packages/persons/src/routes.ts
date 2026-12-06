@@ -1279,10 +1279,12 @@ export class PersonsRoutes {
     const hit = this.findMessage(r.choices, str(b.messageId));
     if (!hit) return err(404, "That message isn't in this chat any more");
     const m = hit.m;
-    const msgs = this.timeline(r.choices).map((x) => x.m);
+    const tl = this.timeline(r.choices);
+    const msgs = tl.map((x) => x.m);
+    const conns = new Map(tl.map((x) => [x.m.id, x.chat.conn.id]));
     const k = hit.chat.conn.kind;
     const handle = k === "discord" ? (r.p.discordUsername ? `@${r.p.discordUsername}` : "") : k === "gmail" ? (hit.chat.peer || r.p.email || "") : `+${hit.chat.peer}`;
-    sites.fromMessage({ person: r.p, message: m, recent: msgs.filter((x) => x.timestamp <= m.timestamp).slice(-30), account: hit.chat.conn.id, handle, data: this.s.data });
+    sites.fromMessage({ person: r.p, message: m, recent: msgs.filter((x) => x.timestamp <= m.timestamp).slice(-30), account: hit.chat.conn.id, handle, data: this.s.data, accountOf: (id) => conns.get(id) });
     return ok({ ok: true });
   }
 

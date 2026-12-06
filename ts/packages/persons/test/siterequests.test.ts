@@ -149,7 +149,8 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
         return f;
       };
       const have: Record<string, string> = { "u/banner": src("banner", 100), "u/huge": src("huge", DRAFT_IMAGE_BYTES + 1), "u/ref": src("ref", 50) };
-      const fetchFile = async (url: string) => (url === "u/slow" ? new Promise<string | null>(() => {}) : (have[url] ?? null));
+      const asked: string[] = [];
+      const fetchFile = async (url: string, _n: string, account?: string) => (asked.push(`${url} ${account}`), url === "u/slow" ? new Promise<string | null>(() => {}) : (have[url] ?? null));
       const up = path.join(dir, "uploads");
       fs.mkdirSync(up);
       const upload = (file: string, name: string) => {
@@ -168,8 +169,8 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
       const sp = createSpokpay({ dir, fetch: async () => new Response("{}", { status: 401 }) });
       const logs: string[] = [];
       const sites = new SiteRequests(sp, call, () => {}, fetchFile, { pollMs: 5, imageMs: 30, upload, log: (...a) => logs.push(a.join(" ")) });
-      sites.fromMessage({ person, message: withImages, recent: [earlier, withImages], account: "spokpay", handle: "larp", data });
-      return { bodies, logs, up, sites };
+      sites.fromMessage({ person, message: withImages, recent: [earlier, withImages], account: "spokpay", handle: "larp", data, accountOf: (id) => (id === "m0" ? "spokpay-chat" : "spokpay") });
+      return { bodies, logs, up, sites, asked };
     };
 
     it("the ones it could get, each named after its message; the others left out without failing the draft", async () => {
@@ -177,6 +178,9 @@ describe("SiteRequests: Use the message while the agent drafts", () => {
       await until(() => r.bodies.length === 1);
       const b = r.bodies[0] as { text: string; files: string[] };
       expect(b.files).toEqual(["pending/banner.png", "pending/image.jpg"]);
+      // each through its own message's connection
+      expect(r.asked).toContain("u/banner spokpay");
+      expect(r.asked).toContain("u/ref spokpay-chat");
       expect(b.text).toContain("com o logo da larp ([Image #1] banner.png)");
       expect(b.text).toContain("[2026-11-27 17:00] Larp: (1 attachment(s)) ([Image #2] image)");
       expect(r.logs.join("\n")).toContain("huge.png is 3.7 MB, left out");

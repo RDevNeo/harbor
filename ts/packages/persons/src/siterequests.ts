@@ -72,16 +72,17 @@ export class SiteRequests {
 
   /**
    * The chat's images for the drafting agent, as uploads (in `want`'s order): one that can't be downloaded in time, is
-   * too big or can't be copied is left out (logged), never failing the draft.
+   * too big or can't be copied is left out (logged), never failing the draft. Each comes through its own message's
+   * connection (a person's timeline mixes them: Discord, SpokPay's store chat…).
    */
-  private async attach(want: DraftImage[], account: string): Promise<(DraftImage & { id: string; path: string })[]> {
+  private async attach(want: DraftImage[], accountOf: (messageId: string) => string): Promise<(DraftImage & { id: string; path: string })[]> {
     const upload = this.upload;
     if (!upload || !want.length) return [];
     const one = async (im: DraftImage): Promise<(DraftImage & { id: string; path: string }) | null> => {
       try {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.imageMs)));
-        const f = await Promise.race([this.fetchFile(im.url, im.name, account || undefined), late]).finally(() => clearTimeout(timer));
+        const f = await Promise.race([this.fetchFile(im.url, im.name, accountOf(im.messageId) || undefined), late]).finally(() => clearTimeout(timer));
         if (!f) return this.log(`spokpay: site request draft: couldn't get ${im.name} from the chat, left out`), null;
         const size = statSync(f).size;
         if (size > DRAFT_IMAGE_BYTES) return this.log(`spokpay: site request draft: ${im.name} is ${(size / 1e6).toFixed(1)} MB, left out`), null;
@@ -121,7 +122,7 @@ export class SiteRequests {
   }
 
   /** Starts a proposal from a message; it shows as "drafting…" until the agent answers. */
-  fromMessage(o: { person: Person; message: Message; recent: Message[]; account: string; handle: string; data: AppData }): void {
+  fromMessage(o: { person: Person; message: Message; recent: Message[]; account: string; handle: string; data: AppData; accountOf?: (messageId: string) => string | undefined }): void {
     const { person: p, message: m } = o;
     if (this.busy.has(m.id)) return;
     const item: Proposing = { personId: p.id, messageId: m.id, at: Date.now(), chat: null, error: null };
@@ -159,7 +160,7 @@ export class SiteRequests {
       const fromOf = (x: Message): string => (x.fromMe ? "SpokPay (Fagner)" : label);
       const recent = o.recent.filter((x) => x.id !== m.id).slice(-20);
       // the store's screenshots as images of the prompt, each named after the message it came from
-      const attached = await this.attach(draftImages(m, recent), o.account);
+      const attached = await this.attach(draftImages(m, recent), (id) => o.accountOf?.(id) ?? o.account);
       const prompt = (files: readonly DraftImage[]): string => {
         const tags = imageTags(files);
         return draftPrompt({
