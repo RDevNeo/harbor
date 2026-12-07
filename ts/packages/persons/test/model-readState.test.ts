@@ -24,7 +24,7 @@ function shellAfterStart(): BadgeConn[] {
       msg('4', '2026-11-22T10:00:00.000000+00:00', false, true),
       msg('5', '2026-11-24T18:01:48.961000+00:00', false, true),
     ) } },
-    { id: 'creators-gmail-8ce5c1', kind: 'gmail', section: 'creators', convos: { [CLARA]: conv(
+    { id: 'creators-gmail-8ce5c1', kind: 'gmail', section: 'spokpay', convos: { [CLARA]: conv(
       msg('m1', '2026-11-24T20:35:32.000Z', false, true),
       msg('m2', '2026-11-24T20:37:10.000Z', true),
     ) } },
@@ -39,7 +39,7 @@ const DISK = {
   stores: [{ id: 's1', name: 'Store' }],
   people: [
     { id: 'p_ev', name: 'Evellin', discordId: EVELLIN, storeIds: ['s1'], listIds: ['spokpay'], createdAt: 'a', updatedAt: 'a' },
-    { id: 'p_cb', name: 'Clara Bou', discordId: '', email: CLARA, storeIds: [], listIds: ['creators'], createdAt: 'a', updatedAt: 'a' },
+    { id: 'p_cb', name: 'Clara Bou', discordId: '', email: CLARA, storeIds: [], listIds: ['spokpay'], createdAt: 'a', updatedAt: 'a' },
   ],
 }
 
@@ -136,7 +136,7 @@ describe('migrateSeen', () => {
   const conns: ConnMeta[] = [
     { id: 'stores', kind: 'discord', section: 'stores' },
     { id: 'spokpay', kind: 'discord', section: 'spokpay' },
-    { id: 'creators-gmail-8ce5c1', kind: 'gmail', section: 'creators' },
+    { id: 'creators-gmail-8ce5c1', kind: 'gmail', section: 'spokpay' },
   ]
   const base = normalizeData(DISK)
 
@@ -150,7 +150,7 @@ describe('migrateSeen', () => {
     const m = migrateSeen(p, conns)
     expect(m.seen).toEqual({ [`creators-gmail-8ce5c1:${CLARA}`]: '2026-11-24T20:37:10.000Z' })
     const conns2 = shellAfterStart()
-    expect(personUnread(m, conns2, 'creators', READ_SINCE)).toBe(0)
+    expect(personUnread(m, conns2, 'spokpay', READ_SINCE)).toBe(0)
   })
 
   it('keeps marks it has no connection for, and changes nothing twice', () => {
@@ -180,7 +180,7 @@ describe('badge counts only chats a page opens', () => {
   const p: Person = { id: 'pf', name: 'Filipe', discordId: '', whatsapp: FILIPE, storeIds: [], listIds: ['personal'], createdAt: READ_SINCE, updatedAt: READ_SINCE }
   const unread = conv(msg('w1', '2026-11-30T10:00:00.000Z'), msg('w2', '2026-11-30T10:01:00.000Z'))
   // the Creators WhatsApp (shared with Neobux and Stores, not Personal) has 2 of theirs unread
-  const creatorsWa: BadgeConn = { id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'creators', also: ['neobux', 'stores'], convos: { [FILIPE]: unread } }
+  const creatorsWa: BadgeConn = { id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'neobux', also: ['stores'], convos: { [FILIPE]: unread } }
 
   it("someone in Personal, whose section has no WhatsApp, counts nothing of another section's WhatsApp (the ghost badge)", () => {
     expect(personUnread(p, [creatorsWa], 'personal', READ_SINCE)).toBe(0)

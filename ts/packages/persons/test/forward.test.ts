@@ -26,12 +26,12 @@ describe("where Open Site Request is offered (Person Hub d210e5a, f9c095e)", () 
   it("SpokPay people and store owners, SpokPay connected", () => {
     expect(wantsSpokpay({ id: "a", listIds: ["spokpay"] }, { stores })).toBe(true);
     expect(wantsSpokpay({ id: "owner", listIds: [] }, { stores })).toBe(true);
-    expect(wantsSpokpay({ id: "b", listIds: ["creators"] }, { stores })).toBe(false);
+    expect(wantsSpokpay({ id: "b", listIds: ["neobux"] }, { stores })).toBe(false);
     expect(offersSiteRequests({ connected: true, section: "spokpay", person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(true);
     expect(offersSiteRequests({ connected: false, section: "spokpay", person: { id: "a", listIds: ["spokpay"] }, data: { stores }, proposals: 0 })).toBe(false);
   });
   it("only in the SpokPay section's chats (not Stores, Creators or All people)", () => {
-    for (const section of ["stores", "creators", "", null]) {
+    for (const section of ["stores", "neobux", "", null]) {
       expect(offersSiteRequests({ connected: true, section, person: { id: "owner", listIds: ["spokpay"] }, data: { stores }, proposals: 1 })).toBe(false);
     }
   });

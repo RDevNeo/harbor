@@ -23,6 +23,7 @@ import type { ConnMeta } from "./conn/types.ts";
 import type { ChannelKind } from "./model/types.ts";
 import { neobuxShares } from "./model/neobux.ts";
 import { personalShares } from "./model/personal.ts";
+import { isSection } from "./model/accounts.ts";
 import { laterMark } from "./model/readState.ts";
 import type { AppData, Message, Person, SectionId } from "./model/types.ts";
 import { loadConnections, saveConnections } from "./store.ts";
@@ -193,18 +194,45 @@ export function writeMirror(dir: string, metas: readonly ConnMeta[]): void {
   if (JSON.stringify(list) !== JSON.stringify(loadConnections(dir)) || !existsSync(join(dir, "connections.json"))) saveConnections(dir, list);
 }
 
-/** Persons' connections as the registry has them: one per sign-in used in a section, its first section first. */
+/** Persons' connections as the registry has them: one per sign-in used in a section, its first section first. A use in
+ *  Creators (gone since data version 9; retireCreatorUses takes them out) counts as Neobux's, for a registry read only. */
 export function metasOf(reg: Registry): ConnMeta[] {
   const out: ConnMeta[] = [];
   for (const u of reg.data.uses) {
     const r = reg.runtime(u.runtime);
     if (u.place.type !== "persons" || !r) continue;
-    const s = u.place.id as SectionId;
+    const s = (u.place.id === CREATORS_PLACE ? "neobux" : u.place.id) as SectionId;
+    if (!isSection(s)) continue;
     const m = out.find((x) => x.id === r.id);
     if (!m) out.push({ id: r.id, kind: r.kind, section: s });
-    else m.also = [...(m.also ?? []), s];
+    else if (m.section !== s && !m.also?.includes(s)) m.also = [...(m.also ?? []), s];
   }
   return out;
+}
+
+/** Persons' Creators section, which data version 9 took away. */
+const CREATORS_PLACE = "creators";
+
+/**
+ * Creators is no longer a Persons section (data version 9): its uses of sign-ins go. A sign-in that served nothing
+ * else in Persons serves Neobux instead (which used to write through Creators' logins), as Neobux's default of its kind
+ * when Neobux has none. Nothing is signed out and no chat is touched. Returns the sign-ins whose Creators use went.
+ */
+export function retireCreatorUses(reg: Registry): string[] {
+  const inCreators = (u: { place: { type: string; id: string } }): boolean => u.place.type === "persons" && u.place.id === CREATORS_PLACE;
+  const gone = reg.data.uses.filter(inCreators);
+  if (!gone.length) return [];
+  reg.update((d) => {
+    const uses = d.uses.filter((u) => !inCreators(u));
+    const kindOf = (runtime: string) => d.runtimes.find((r) => r.id === runtime)?.kind;
+    for (const u of gone) {
+      if (uses.some((x) => x.runtime === u.runtime && x.place.type === "persons")) continue;
+      const neobux = uses.filter((x) => x.place.type === "persons" && x.place.id === "neobux" && kindOf(x.runtime) === kindOf(u.runtime));
+      uses.push({ ...u, place: { type: "persons", id: "neobux" }, default: !neobux.some((x) => x.default) });
+    }
+    return { ...d, uses };
+  });
+  return gone.map((u) => u.runtime);
 }
 
 /** Tests stop it after any write: called with each one's name. */

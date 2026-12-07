@@ -8,12 +8,12 @@ describe("the PC's sidebar folds", () => {
   it("come back as they were left, SpokPay › Site requests included", async () => {
     const dir = mkdtempSync(join(tmpdir(), "folds-"));
     expect(readFolds(dir)).toEqual({ closed: [], stores: [], settledOpen: [], order: [] });
-    await writeFolds(dir, { closed: ["sr", "creators"], stores: ["st_1"], settledOpen: ["spokpay"], order: ["personal", "stores"] });
-    expect(readFolds(dir)).toEqual({ closed: ["sr", "creators"], stores: ["st_1"], settledOpen: ["spokpay"], order: ["personal", "stores"] });
+    await writeFolds(dir, { closed: ["sr", "neobux"], stores: ["st_1"], settledOpen: ["spokpay"], order: ["personal", "stores"] });
+    expect(readFolds(dir)).toEqual({ closed: ["sr", "neobux"], stores: ["st_1"], settledOpen: ["spokpay"], order: ["personal", "stores"] });
     expect(statSync(foldsFile(dir)).mode & 0o777).toBe(0o600);
     // unfolded again: gone from the file
-    await writeFolds(dir, { closed: ["creators"], stores: [], settledOpen: [], order: [] });
-    expect(JSON.parse(readFileSync(foldsFile(dir), "utf8")).closed).toEqual(["creators"]);
+    await writeFolds(dir, { closed: ["neobux"], stores: [], settledOpen: [], order: [] });
+    expect(JSON.parse(readFileSync(foldsFile(dir), "utf8")).closed).toEqual(["neobux"]);
   });
 
   it("leave out what isn't a fold, and a broken file reads as none", () => {

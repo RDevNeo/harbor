@@ -41,8 +41,8 @@ android/src/dev/harbor/app/Persons*.java   the phone's Persons tab (same screens
 
 ## Screens (same as Person Hub)
 
-1. **Sidebar** (240 px): sections Stores (each store folds open to its owner + members), Creators,
-   SpokPay; each section header has its connections (Discord / Gmail / WhatsApp chips with state,
+1. **Sidebar** (240 px): sections Stores (each store folds open to its owner + members), Creators
+   (gone since data version 9), SpokPay; each section header has its connections (Discord / Gmail / WhatsApp chips with state,
    connect / sign-in QR, remove) and a Settled fold; rows = PersonRow (avatar + presence dot, name +
    channel icon, crown for owners, status line "Online" / "last seen 14:32", time ago, unread pill,
    typing dots). Right-click: rename, settle, remove from store, delete. "All people" on top.

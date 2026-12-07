@@ -1,4 +1,4 @@
-// Move to… (a person row's menu): the person leaves where they are (a store, Creators or SpokPay) and joins the place
+// Move to… (a person row's menu): the person leaves where they are (a store, SpokPay, Neobux or Personal) and joins the place
 // picked. Nothing else of theirs changes: identifiers, read state, notes, pictures, socials and links stay as they were.
 // When the section changes, the old section's chats come along (`carried`: its connections still show their history
 // and can still be picked in the composer), their per-section identities follow them, and so does Settled. The Person
@@ -7,9 +7,9 @@ import { DEFAULT_LISTS } from './data.ts'
 import type { AppData, Person, SectionId } from './types.ts'
 import { tidyGroup } from './spokpay-group.ts'
 
-/** A place a person can be in: a store (in Stores), or the Creators / SpokPay / Neobux / Personal list. */
-export type ListSection = 'creators' | 'spokpay' | 'neobux' | 'personal'
-export const LIST_SECTIONS: readonly ListSection[] = ['creators', 'spokpay', 'neobux', 'personal']
+/** A place a person can be in: a store (in Stores), or the SpokPay / Neobux / Personal list. */
+export type ListSection = 'spokpay' | 'neobux' | 'personal'
+export const LIST_SECTIONS: readonly ListSection[] = ['spokpay', 'neobux', 'personal']
 export const isListSection = (s: string): s is ListSection => (LIST_SECTIONS as readonly string[]).includes(s)
 export type Place = { section: 'stores'; store: string } | { section: ListSection }
 
@@ -21,7 +21,7 @@ export function placesOf(p: Person, d: Pick<AppData, 'stores'>): Place[] {
   return [...stores.map((store): Place => ({ section: 'stores', store })), ...p.listIds.filter(isListSection).map((section): Place => ({ section }))]
 }
 
-/** A place from the UI's words: "creators", "spokpay", "neobux", "personal" or "store:<id>". */
+/** A place from the UI's words: "spokpay", "neobux", "personal" or "store:<id>" (no "creators": that list is gone). */
 export function parsePlace(s: string): Place | null {
   if (isListSection(s)) return { section: s }
   if (s.startsWith('store:') && s.length > 6) return { section: 'stores', store: s.slice(6) }

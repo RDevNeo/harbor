@@ -71,7 +71,7 @@ describe("Gmail connection", () => {
   const ctx = (): ConnContext => ({
     id: "gmail",
     kind: "gmail",
-    section: "creators",
+    section: "neobux",
     dir,
     emit: (e) => events.push(e),
     log: (...a) => logs.push(a.join(" ")),
@@ -171,7 +171,7 @@ describe("Gmail sign-out from Settings › Connections", () => {
       writeFileSync(join(dir, "gmail-account.json"), JSON.stringify({ version: 1, account: "me@x.com", refresh_token: { enc: "none", data: REFRESH }, history_id: "10", scopes: "" }));
       writeFileSync(join(dir, "gmail-cache.json"), JSON.stringify({ version: 1, conversations: {} }));
       const g = fakeGoogle();
-      const conn = createGmail({ id: "gmail", kind: "gmail", section: "creators", dir, emit: () => {}, log: () => {}, openExternal: () => {} }, { fetch: g.fetchImpl });
+      const conn = createGmail({ id: "gmail", kind: "gmail", section: "neobux", dir, emit: () => {}, log: () => {}, openExternal: () => {} }, { fetch: g.fetchImpl });
       const st = await conn.signOut!();
       expect(st.status).toBe("signed-out");
       expect(g.calls.map((c) => [c.method, c.url])).toEqual([["POST", `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(REFRESH)}`]]);
@@ -190,7 +190,7 @@ describe("Gmail for Hub's AI", () => {
       writeFileSync(join(dir, "google-client.json"), JSON.stringify({ client_id: "cid", client_secret: "csecret" }));
       writeFileSync(join(dir, "gmail-account.json"), JSON.stringify({ version: 1, account: "me@x.com", refresh_token: { enc: "none", data: REFRESH }, history_id: "10", scopes: "" }));
       const g = fakeGoogle();
-      const conn = createGmail({ id: "gmail", kind: "gmail", section: "creators", dir, emit: () => {}, log: () => {}, openExternal: () => {} }, { fetch: g.fetchImpl });
+      const conn = createGmail({ id: "gmail", kind: "gmail", section: "neobux", dir, emit: () => {}, log: () => {}, openExternal: () => {} }, { fetch: g.fetchImpl });
       await expect(conn.agentToken!()).rejects.toThrow("isn't connected");
       await conn.start();
       for (let i = 0; i < 50 && conn.state().status !== "connected"; i++) await Bun.sleep(5);

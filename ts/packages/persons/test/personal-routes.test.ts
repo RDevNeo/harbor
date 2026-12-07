@@ -56,7 +56,7 @@ describe("Personal over the API", () => {
   it("is a section with the shared Stores Discord and its own Instagram (shared once, kept in the registry)", async () => {
     const { dir, call } = await setup();
     const st = (await call("GET", "state")).body as Record<string, any>;
-    expect(st.lists.map((l: { id: string }) => l.id)).toEqual(["creators", "spokpay", "neobux", "personal"]);
+    expect(st.lists.map((l: { id: string }) => l.id)).toEqual(["spokpay", "neobux", "personal"]);
     const conns = st.connections.map((c: Record<string, unknown>) => [c.id, c.section, c.also]);
     expect(conns[0]).toEqual(["stores", "stores", ["personal"]]);
     expect(conns[1]).toEqual(["spokpay", "spokpay", []]);
@@ -138,7 +138,7 @@ describe("Personal over the API", () => {
     const r3 = (await call("POST", "contacts", { kind: "whatsapp", handle: "+55 11 91234-5678" })).body as Record<string, any>;
     expect(r3).toEqual({ ok: false, error: "No WhatsApp account is used here: choose one in the section's + menu." });
     expect((await call("POST", "contacts", { kind: "telegram", handle: "ana" })).status).toBe(400);
-    const r4 = (await call("POST", "contacts", { kind: "gmail", handle: "not an email", section: "creators" })).body as Record<string, any>;
+    const r4 = (await call("POST", "contacts", { kind: "gmail", handle: "not an email", section: "spokpay" })).body as Record<string, any>;
     expect(r4).toEqual({ ok: false, error: "That isn’t an email address" });
     const r5 = (await call("POST", "contacts", { kind: "discord", handle: "ana_s", section: "stores", store: "nope" })).body as Record<string, any>;
     expect(r5).toEqual({ ok: false, error: "Pick the store they're in" });
@@ -149,9 +149,9 @@ describe("Personal over the API", () => {
 describe("Add contact in every section", () => {
   it("adds by email to Creators, and by Discord username to SpokPay through its own connection", async () => {
     const { s, call } = await setup();
-    const c = (await call("POST", "contacts", { kind: "gmail", handle: "Elisa@Example.com", section: "creators" })).body as Record<string, any>;
+    const c = (await call("POST", "contacts", { kind: "gmail", handle: "Elisa@Example.com", section: "spokpay" })).body as Record<string, any>;
     expect(c).toMatchObject({ ok: true, existed: false });
-    expect(s.person(c.person.id)).toMatchObject({ email: "elisa@example.com", listIds: ["creators"], storeIds: [] });
+    expect(s.person(c.person.id)).toMatchObject({ email: "elisa@example.com", listIds: ["spokpay"], storeIds: [] });
     const d = (await call("POST", "contacts", { kind: "discord", handle: "@ana_s", name: "Ana", section: "spokpay" })).body as Record<string, any>;
     expect(d).toMatchObject({ ok: true, existed: false });
     expect(s.person(d.person.id)).toMatchObject({ name: "Ana", discordId: ANA, listIds: ["spokpay"] });

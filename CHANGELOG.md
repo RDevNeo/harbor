@@ -154,6 +154,17 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Persons: the Creators list is gone; every person is in their real place.** Creators held leads Collector approved
+  and people pitched for SpokPay, a store or Neobux alike. Data version 9 (`retireCreators`, run once at start,
+  `data.before-v9.json` kept) takes it away: someone also elsewhere only leaves it, someone in it alone joins SpokPay
+  as a Lead; their Creators identities, Settled and linked people go with them, nothing is lost. Move to…, the
+  sidebar and `POST person/{id}/move` no longer have Creators. Connections: the registry's Creators uses go at start
+  (`retireCreatorUses`): a login that served only Creators serves Neobux (Neobux's default of its kind when it has
+  none), one that serves another section too keeps that; an older connections.json's Creators connections load as
+  Neobux's. Collector: Approve only puts a lead in Approved (`to: "list"`; an older phone's `"persons"` is that too,
+  and old records read so); the lead joins Persons with the first message, in the place it pitches for (Send
+  message's Add to Persons ›, picked by the template, SpokPay by default; Mark as sent's place). All platforms: the
+  PC (Linux, macOS, Windows) and the phone app (Move to…, Add contact, Collector's Approve and Send).
 - **The tab row makes room for window controls drawn inside the window (Linux, Hyprland).** When Hyprland's hyprbars
   plugin draws macOS-style dots over the window's own top-left corner ("overlay" mode, no title strip), the tab switcher
   (Projects' tab row and every tab's header) starts 16px after them, so the dots sit on the row's left end like a Mac

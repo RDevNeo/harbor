@@ -257,7 +257,7 @@ describe("whose store chat it is (model/spokpay-chat.ts)", () => {
       person({ id: "ana", notes: "x" }),
       person({ id: "twin1" }),
       person({ id: "twin2" }),
-      person({ id: "out", listIds: ["creators"] }),
+      person({ id: "out", listIds: ["neobux"] }),
     ];
     const of: Record<string, string[]> = { ana: ["ana-store"], twin1: ["shared"], twin2: ["shared"], out: ["out-store"] };
     const owners = storeChatOwners({ people }, ["clara-bou-store", "ana-store", "shared", "out-store"], (p) => of[p.id] ?? []);
@@ -282,7 +282,7 @@ describe("whose store chat it is (model/spokpay-chat.ts)", () => {
       person({ id: "twin1" }),
       person({ id: "twin2" }),
       person({ id: "none" }),
-      person({ id: "out", listIds: ["creators"] }),
+      person({ id: "out", listIds: ["neobux"] }),
     ];
     const of: Record<string, string[]> = { ufloop: ["larpstore"], has: ["clara-bou-store"], found: ["x"], second: ["shark-store", "second-store"], twin1: ["shared"], twin2: ["shared"], out: ["out-store"] };
     expect(storeChatGuesses({ people }, (p) => of[p.id] ?? [])).toEqual([

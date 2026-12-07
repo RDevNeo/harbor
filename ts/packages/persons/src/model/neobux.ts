@@ -1,7 +1,7 @@
-// Neobux: the user's own Robux store, a section like Creators. It has no logins of its own to start with: it writes
-// through Creators' (the same Gmail, WhatsApp, Discord and Instagram), shared with `also` as Personal shares the Stores
-// ones. Connecting one of its own in Neobux (the section's + menu › Connect …) takes that kind over: the Creators one of
-// that kind stops serving Neobux. Disconnecting it hands the kind back to Creators'. Pure, so it is unit tested.
+// Neobux: the user's own Robux store, a section of its own. It used to write through Creators' logins (shared with
+// `also`, as Personal shares the Stores ones); Creators is gone since data version 9, and an older connections.json's
+// Creators logins are Neobux's own now (store.ts loadConnections). A login of its own of a kind takes that kind over:
+// another one of that kind shared with Neobux stops serving it. Pure, so it is unit tested.
 import { KINDS, type ConnMeta } from './accounts.ts'
 
 /** The connections with Neobux in place (run at start and after a connection is added or removed); the same array when
@@ -20,8 +20,6 @@ export function neobuxShares<T extends ConnMeta>(metas: T[]): T[] {
     const of = out.filter((m) => m.kind === kind)
     // its own login of that kind: no other one serves Neobux
     if (of.some((m) => m.section === 'neobux')) out = out.map((m) => (m.kind === kind && m.section !== 'neobux' && m.also?.includes('neobux') ? set(m, false) : m))
-    // none serves it (a share set by hand in connections.json is kept): every Creators one of that kind does
-    else if (!of.some((m) => m.also?.includes('neobux'))) out = out.map((m) => (m.kind === kind && m.section === 'creators' ? set(m, true) : m))
   }
   return out.every((m, i) => m === metas[i]) ? metas : out
 }

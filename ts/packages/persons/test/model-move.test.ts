@@ -19,7 +19,7 @@ function data(): AppData {
     version: 7,
     updatedAt: T0,
     stores: [{ id: 's1', name: 'Loja', ownerId: 'pd' }, { id: 's2', name: 'Outra' }],
-    lists: [{ id: 'creators', name: 'Creators', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
+    lists: [{ id: 'neobux', name: 'Neobux', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
     people: [
       person({
         id: 'pd', name: 'Evellin', discordId: DISCORD, discordUsername: 'evellin_rbx', displayName: 'Evellin R', avatar: 'abc', photo: 'https://lh3.example/p.jpg',
@@ -27,7 +27,7 @@ function data(): AppData {
         seen: { [`stores:${DISCORD}`]: '2026-11-24T09:00:00.000Z' }, settled: { stores: '2026-11-24T11:00:00.000Z' },
         identities: [{ kind: 'whatsapp', value: '5511987654321', section: 'stores' }],
       }),
-      person({ id: 'px', name: 'Someone else', email: 'x@example.com', listIds: ['creators'] }),
+      person({ id: 'px', name: 'Someone else', email: 'x@example.com', listIds: ['neobux'] }),
     ],
   })
 }
@@ -35,7 +35,7 @@ function data(): AppData {
 const conns: ConnMeta[] = [
   { id: 'stores', kind: 'discord', section: 'stores' },
   { id: 'spokpay', kind: 'discord', section: 'spokpay' },
-  { id: 'creators-gmail-1', kind: 'gmail', section: 'creators' },
+  { id: 'creators-gmail-1', kind: 'gmail', section: 'neobux' },
 ]
 
 describe('movePerson', () => {
@@ -66,7 +66,7 @@ describe('movePerson', () => {
   })
 
   it('survives a save and load (carried is kept in data.json)', () => {
-    const r = movePerson(data(), 'pd', { section: 'stores', store: 's1' }, { section: 'creators' }, AT)!
+    const r = movePerson(data(), 'pd', { section: 'stores', store: 's1' }, { section: 'neobux' }, AT)!
     const back = normalizeData(JSON.parse(JSON.stringify(r.data)))
     expect(back.people.find((x) => x.id === 'pd')).toEqual(r.data.people.find((x) => x.id === 'pd')!)
   })
@@ -91,7 +91,7 @@ describe('movePerson', () => {
 
   it('from All people leaves every place; nothing to do when already only there', () => {
     const d = data()
-    d.people[0] = { ...d.people[0]!, listIds: ['creators'] }
+    d.people[0] = { ...d.people[0]!, listIds: ['neobux'] }
     const r = movePerson(d, 'pd', null, { section: 'spokpay' }, AT)!
     expect(placesOf(r.data.people[0]!, r.data)).toEqual([{ section: 'spokpay' }])
     expect(movePerson(r.data, 'pd', null, { section: 'spokpay' }, AT)).toBeNull()

@@ -43,7 +43,7 @@ final class CollectorCreator {
     /** Send message, the PC's composer as a phone screen. The top bar (back, "Send message", the lead's name); then a
      *  composer card: To (the destination: every channel of the Persons place picked, Email, WhatsApp, Discord,
      *  Instagram, each with who they are there, in a list over the screen; one that can't send says why) and the
-     *  address, the Subject (email), the message; under it "Add to Persons" (Persons' places: each store, Creators,
+     *  address, the Subject (email), the message; under it "Add to Persons" (Persons' places: each store, SpokPay,
      *  SpokPay, Neobux, Personal; the place's connections are To's), the template it starts from (a list over the screen),
      *  Save as template and Edit template; the CRM's guards. At the bottom, always in sight (over the keyboard too),
      *  the account it goes from and Send: it asks first, then POST /v1/collector/send, a real send, only on that tap.
@@ -114,7 +114,7 @@ final class CollectorCreator {
         private String sendKind() { return c == null ? "gmail" : c.optString("kind", "gmail"); }
         private boolean email() { return "gmail".equals(sendKind()); }
         private String place() { return c == null ? "" : c.optString("place", ""); }
-        private String placeLabel() { return c == null ? "Creators" : c.optString("placeLabel", "Creators"); }
+        private String placeLabel() { return c == null ? "SpokPay" : c.optString("placeLabel", "SpokPay"); }
 
         static String kindLabel(String k) {
             return "whatsapp".equals(k) ? "WhatsApp" : "discord".equals(k) ? "Discord" : "instagram".equals(k) ? "Instagram" : "Email";
@@ -416,7 +416,7 @@ final class CollectorCreator {
             restore(keepTo, keepSubject, keepText);
             JSONObject b = new JSONObject();
             try {
-                b.put("id", id).put("channel", channel()).put("to", dest).put("subject", subj).put("text", msg).put("template", template()).put("place", place().isEmpty() ? "creators" : place()).put("recorded", true);
+                b.put("id", id).put("channel", channel()).put("to", dest).put("subject", subj).put("text", msg).put("template", template()).put("place", place().isEmpty() ? "spokpay" : place()).put("recorded", true);
             } catch (Exception ignored) { }
             Ui.pool.execute(() -> {
                 try {
@@ -709,7 +709,8 @@ final class CollectorCreator {
             View top = new View(a);
             top.setBackgroundColor(Ui.LINE);
             foot.addView(top, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(0.5f))));
-            // The review bar: three equal cells, hairlines between (Approve → the Approved list and Persons › Creators).
+            // The review bar: three equal cells, hairlines between (Approve → the Approved list; Persons gets them with their
+            // first message, in the place it pitches for).
             LinearLayout rb = Ui.row(a);
             rb.addView(cell(Ui.I_X, false, "Reject", Ui.RED, "reject"), new LinearLayout.LayoutParams(0, Ui.dp(56), 1));
             rb.addView(rule(), new LinearLayout.LayoutParams(Math.max(1, Ui.dp(0.5f)), -1));
@@ -1035,11 +1036,11 @@ final class CollectorCreator {
             Ui.bg(a, () -> h.call("POST", "/v1/collector/partnership", b), r -> { Ui.toast(a, "Saved"); take(r, false); });
         }
 
-        /** Approve and add them to Persons › Creators (no message sent): the PC's "Approve to: Persons". */
+        /** Approve (no message sent): into the Approved list; Persons gets them with their first message. */
         private void approveToPersons(String name) {
             Ui.dialog(a).setTitle("Approve " + name + "?")
-                    .setMessage("They leave Available for Approved and are added to Persons › Creators. No message is sent.")
-                    .setPositiveButton("Approve", (x, w) -> a.post("approve", () -> load(false), "id", id, "approved", true, "to", "persons"))
+                    .setMessage("They leave Available for Approved. They join Persons with the first message you send them, in the place it pitches for. No message is sent.")
+                    .setPositiveButton("Approve", (x, w) -> a.post("approve", () -> load(false), "id", id, "approved", true, "to", "list"))
                     .setNegativeButton("Cancel", null).show();
         }
 

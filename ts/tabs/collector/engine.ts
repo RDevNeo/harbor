@@ -3,9 +3,9 @@
 // active ones (an upload inside the window), and stores each lead once: picture, profile link, handle, an email when
 // one can be found (bio, link-in-bio pages, their site; a typed one is never replaced), the 3 newest videos. YouTube:
 // lib/sweep.ts; TikTok and Instagram: lib/social.ts. Never collected twice (any platform, nor anyone already in Persons ›
-// Creators or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
-// collected again). Send message
-// (persons-bridge.ts) writes to one through the Persons place picked (Creators by default) and adds them there.
+// SpokPay or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
+// collected again). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
+// place picked (the template's: SpokPay, Neobux or a store; SpokPay by default) and adds them there.
 // Data in <data dir>/collector/: state.json, templates.json, sessions.json (0600: the Instagram session, never shown or
 // logged), avatars/<key>.img (pictures and video thumbnails). The PC window (packages/ui/src/tabs/collector) and Hub for
 // Android call the same routes:
@@ -30,10 +30,11 @@
 //   POST v1/collector/restrict        {id, restricted}: out of Available (or back)
 //   POST v1/collector/nocontact       {id, nocontact}: to No Contact (no way to reach them; out of Available, Approved and
 //                                     Restricted), or back to Available
-//   POST v1/collector/approve         {id, approved, to?: "list" | "persons" | "neobux"}: the review bar's Approve
-//                                     (out of Available into Approved; "persons" also adds them to Persons › Creators,
-//                                     "neobux" to Persons › Neobux, no message sent; the last "to" is remembered as
-//                                     settings.approveTo), or Unapprove
+//   POST v1/collector/approve         {id, approved, to?: "list" | "neobux"}: the review bar's Approve (out of
+//                                     Available into Approved; they reach Persons with their first message, Send's or
+//                                     Mark as sent's place; "neobux" adds them to Persons › Neobux at once, no message
+//                                     sent; "persons", Persons › Creators until that list went, is "list"; the last
+//                                     "to" is remembered as settings.approveTo), or Unapprove
 //   POST v1/collector/sent            {id, via: tiktok|discord|gmail (email)|whatsapp|instagram, to?, place?}: Mark as sent
 //                                     (written to by hand outside Hub): into Sent, nothing sent; `to` defaults to that
 //                                     channel's Reach / best contact (TikTok: their handle); `place` ("neobux") also makes
@@ -60,13 +61,14 @@
 //   GET  v1/collector/templates       the Send menu's templates; POST template {id?, name, description, subject, body, place?};
 //                                     POST template-delete {id} (a built-in one is reset)
 //   GET  v1/collector/compose?id=&template=&channel=&kind=&place=&remember=1&bytemplate=1   the message for that lead (remember=1: the
-//                                     template / channel was picked by the user, the next composer opens on it): channels (every Persons ›
-//                                     Creators connection: Gmail, WhatsApp, Discord, Instagram, with who they are
-//                                     there), template (the one asked for, else the one picked last, else ""
+//                                     template / channel was picked by the user, the next composer opens on it): channels (every
+//                                     connection of the place's section: Gmail, WhatsApp, Discord, Instagram, with who
+//                                     they are there), template (the one asked for, else the one picked last, else ""
 //                                     = none: no default), to, subject (email), text, guard; place: the template's
 //                                     Persons place when it was just picked (bytemplate=1) or opens on it, else the one asked for
 //   POST v1/collector/send            {id, channel, to, subject, text, place}: a real send (only on the user's click);
-//                                     place: where in Persons they go (compose's `places`, "creators" when absent)
+//                                     place: where in Persons they go (compose's `places`; SpokPay when absent or
+//                                     "creators", a list that's gone)
 //   POST v1/collector/session         {platform: "instagram", cookie}; POST session-clear {platform}
 //   GET  v1/collector/unread          {rev, unread}: finished runs not looked at yet (the tab's count, as Persons'
 //                                     v1/persons/unread); POST v1/collector/seen clears it (the tab was opened)
@@ -98,7 +100,7 @@ import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.
 import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
 import { BLANK_TEMPLATE, fillTemplate, loadTemplates, templatePlace, templatesToSave, type Template } from "./lib/templates.ts";
 import { TikTok, TT_NOTE } from "./lib/tiktok.ts";
-import { APPROVE_PLACE, APPROVE_TO, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo, type Unsent } from "./lib/types.ts";
+import { APPROVE_PLACE, approveTo, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo, type Unsent } from "./lib/types.ts";
 import { YouTube } from "./lib/youtube.ts";
 import { keepRun, runRecord, type RunOutcome } from "./lib/history.ts";
 import { SECTION_LABEL } from "../../packages/persons/src/model/accounts.ts";
@@ -222,7 +224,7 @@ export class Collector {
   private readonly have = new Set<string>();
   /** Every key ever collected (data.seen, plus the current records' own). */
   private seen = new Set<string>();
-  /** People in Persons › Creators and Neobux (and the other places Collector sent to), as keys (read when a run starts). */
+  /** People in Persons › SpokPay and Neobux (and the other places Collector sent to), as keys (read when a run starts). */
   private personsKeys = new Set<string>();
   private yt: CollectorDeps["youtube"] | null = null;
   private tt: SocialClient | null = null;
@@ -1073,7 +1075,7 @@ export class Collector {
     if (typeof b.query === "string") s.query = b.query.slice(0, 200);
     if (typeof b.gapDays === "number" && GAP_CHOICES.some((c) => c.value === b.gapDays)) s.gapDays = b.gapDays;
     if (b.target !== undefined) s.target = normalizeTarget(b.target);
-    if (typeof b.approveTo === "string" && APPROVE_TO.includes(b.approveTo as ApproveTo)) s.approveTo = b.approveTo as ApproveTo;
+    if (approveTo(b.approveTo)) s.approveTo = approveTo(b.approveTo)!;
     if (typeof b.sort === "string" && SORT_MODES.includes(b.sort as SortMode)) s.sort = b.sort as SortMode;
     if (b.platforms !== undefined) s.platforms = normalizePlatforms(b.platforms);
     this.touch();
@@ -1085,7 +1087,7 @@ export class Collector {
 
   // ---------- never twice ----------
 
-  /** Collected before (any platform), or in Persons › Creators. */
+  /** Collected before (any platform), or in Persons › SpokPay or Neobux (or a place Collector sent to). */
   isKnown(keys: string[]): boolean {
     return keys.some((k) => this.seen.has(k) || this.personsKeys.has(k));
   }
@@ -1167,7 +1169,7 @@ export class Collector {
     const sleep = async (ms: number): Promise<void> => {
       for (let left = ms; left > 0 && !this.stopFlag; left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
     };
-    // everyone in Persons › Creators and Neobux, and in every other place Collector has sent leads to
+    // everyone in Persons › SpokPay and Neobux, and in every other place Collector has sent leads to
     const sentPlaces = [...new Set(this.data.creators.map((c) => c.contacted?.place ?? "").filter((x) => x && x !== DEFAULT_PLACE))];
     this.personsKeys = new Set(this.o.persons.creatorKeys(sentPlaces));
     const before = this.data.creators.length;
@@ -1292,9 +1294,10 @@ export class Collector {
     return null;
   }
 
-  /** The review bar's Approve (or Unapprove: back to Available). "list" keeps it in Approved; "persons" also adds them
-   *  to Persons › Creators, "neobux" to Persons › Neobux (the list made when missing), the way Send message does,
-   *  without sending anything. Still never collected again. */
+  /** The review bar's Approve (or Unapprove: back to Available). "list" keeps it in Approved (they reach Persons with
+   *  their first message, in the place it pitches for: Send message's or Mark as sent's); "neobux" also adds them to
+   *  Persons › Neobux (the list made when missing), the way Send message does, without sending anything. Still never
+   *  collected again. */
   approve(id: string, on: boolean, to?: string): { error?: string; person?: string } {
     const c = this.find(id);
     if (!c) return { error: "No such lead." };
@@ -1303,7 +1306,7 @@ export class Collector {
       this.touch();
       return {};
     }
-    const where: ApproveTo = APPROVE_TO.includes(to as ApproveTo) ? (to as ApproveTo) : this.data.settings.approveTo;
+    const where: ApproveTo = approveTo(to) ?? this.data.settings.approveTo;
     const dest = APPROVE_PLACE[where];
     let person: string | null = null;
     if (dest) {
@@ -1767,9 +1770,9 @@ export class Collector {
       this.writeSide("templates.json", templatesToSave(this.templates));
     }
     // where in Persons they go: a template just picked with a place, else the place asked for (picked by hand, or the
-    // composer's as it was), else the template's when it opens (the one picked last), else the place picked last, else Creators
+    // composer's as it was), else the template's when it opens (the one picked last), else the place picked last, else SpokPay
     const word = un?.place || (byTemplate && tp.place) || placeWord || tp.place;
-    const place = places.find((x) => x.value === word) ?? places.find((x) => x.value === this.data.settings.lastPlace) ?? places.find((x) => x.value === DEFAULT_PLACE) ?? places[0] ?? { value: DEFAULT_PLACE, label: "Creators", section: "creators" as const };
+    const place = places.find((x) => x.value === word) ?? places.find((x) => x.value === this.data.settings.lastPlace) ?? places.find((x) => x.value === DEFAULT_PLACE) ?? places[0] ?? { value: DEFAULT_PLACE, label: "SpokPay", section: "spokpay" as const };
     const sectionName = SECTION_LABEL[place.section];
     this.keepPlaces();
     // a template or channel the user picked in the composer is where the next one opens (kept in state.json: PC and phone)
@@ -1789,7 +1792,7 @@ export class Collector {
       }
       if (moved) this.save();
     }
-    // Every way Persons › Creators can write to them: its connections (Gmail, WhatsApp, Discord, Instagram), each with
+    // Every way the picked Persons place can write to them: its connections (Gmail, WhatsApp, Discord, Instagram), each with
     // who they are there (the email, the number, the Reach's Discord ID or Instagram handle); a kind Creators has no
     // connection for is still listed, with why it can't send.
     // who they are on each kind: their email, number, Discord user ID or username, Instagram handle (as the card shows)
@@ -1879,7 +1882,8 @@ export class Collector {
     const channel = String(b.channel ?? "");
     const up = this.o.persons.up();
     this.keepPlaces();
-    const placeWord = typeof b.place === "string" && b.place ? b.place : DEFAULT_PLACE;
+    // (an older phone's "creators": that list is gone, SpokPay's the place then)
+    const placeWord = typeof b.place === "string" && b.place && b.place !== "creators" ? b.place : DEFAULT_PLACE;
     const place = this.seenPlaces.find((x) => x.value === placeWord);
     if (!place) return { ok: false, error: up ? "That place isn't in Persons any more: pick where they go." : "Persons isn't up." };
     const sectionName = SECTION_LABEL[place.section];

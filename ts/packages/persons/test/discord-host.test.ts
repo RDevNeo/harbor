@@ -140,8 +140,8 @@ async function rig(o: { pollMs?: number; people?: (typeof P)[]; before?: (r: { a
     }),
   );
   const at = new Date().toISOString();
-  const person = (p: typeof P, more: Partial<Person> = {}): Person => ({ id: `p_${p.username.split(".")[0]}`, name: p.name, discordId: p.id, storeIds: [], listIds: ["creators"], createdAt: at, updatedAt: at, ...more });
-  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, people: (o.people ?? [P]).map((p) => person(p)), stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }], readSince: at, updatedAt: at }));
+  const person = (p: typeof P, more: Partial<Person> = {}): Person => ({ id: `p_${p.username.split(".")[0]}`, name: p.name, discordId: p.id, storeIds: [], listIds: ["neobux"], createdAt: at, updatedAt: at, ...more });
+  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, people: (o.people ?? [P]).map((p) => person(p)), stores: [], lists: [{ id: "neobux", name: "Neobux", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }], readSince: at, updatedAt: at }));
   const r = { online: true } as Rig;
   const s = new PersonsService({
     dir,
@@ -174,16 +174,16 @@ test("picker: the accounts and how they are; choosing one needs no sign-in; a ch
   const r = await rig();
   expect(r.s.metas.filter((m) => m.kind === "discord")).toEqual([]);
   const list = async (section: string) => (await r.call("GET", `accounts?section=${section}&kind=discord`)).body.accounts as { id: string; label: string; ready: boolean; used: boolean; owner: string; canSignIn: boolean }[];
-  expect((await list("creators")).map((a) => [a.label, a.ready, a.used, a.owner])).toEqual([["Ana · @ana.test", true, false, "me"], ["Bob · @bob.test", true, false, "Bob"]]);
-  for (const section of ["creators", "stores"]) expect((await r.call("POST", "accounts/use", { section, account: r.id(ANA) })).body).toEqual({ ok: true });
+  expect((await list("neobux")).map((a) => [a.label, a.ready, a.used, a.owner])).toEqual([["Ana · @ana.test", true, false, "me"], ["Bob · @bob.test", true, false, "Bob"]]);
+  for (const section of ["neobux", "stores"]) expect((await r.call("POST", "accounts/use", { section, account: r.id(ANA) })).body).toEqual({ ok: true });
   expect(r.s.metas.filter((m) => m.kind === "discord")).toHaveLength(1);
   await until(connected(r, ANA));
-  expect((await list("creators")).map((a) => a.used)).toEqual([true, false]);
+  expect((await list("neobux")).map((a) => a.used)).toEqual([true, false]);
   // Stores changes to Bob's: Creators stays on Ana's
   expect((await r.call("POST", "accounts/use", { section: "stores", account: r.id(BOB), instead: r.id(ANA) })).body).toEqual({ ok: true });
-  expect(r.s.metas.filter((m) => m.kind === "discord").map((m) => [m.section, m.also])).toEqual([["creators", undefined], ["stores", undefined]]);
-  expect((await r.call("POST", "accounts/unuse", { section: "creators", account: r.id(ANA) })).body).toEqual({ ok: true });
-  expect((await list("creators")).map((a) => [a.ready, a.used])).toEqual([[true, false], [true, false]]);
+  expect(r.s.metas.filter((m) => m.kind === "discord").map((m) => [m.section, m.also])).toEqual([["neobux", undefined], ["stores", undefined]]);
+  expect((await r.call("POST", "accounts/unuse", { section: "neobux", account: r.id(ANA) })).body).toEqual({ ok: true });
+  expect((await list("neobux")).map((a) => [a.ready, a.used])).toEqual([[true, false], [true, false]]);
   // only status and tool calls: nobody was signed in or out, and no window was touched
   for (const w of [r.ana, r.bob]) expect(new Set(w.host.routes)).toEqual(new Set(["GET /status", ...(w.host.calls.length ? ["POST /call"] : [])]));
   expect(r.s.registry.data.ai).toEqual([]);
@@ -191,7 +191,7 @@ test("picker: the accounts and how they are; choosing one needs no sign-in; a ch
 
 test("one listener and one poll per account, however many sections use it", async () => {
   const r = await rig({ before: ({ ana }) => ana.add(CP, P, "hi") });
-  for (const section of ["creators", "stores", "personal", "neobux"] as const) await r.s.addUse(section, r.id(ANA));
+  for (const section of ["spokpay", "stores", "personal", "neobux"] as const) await r.s.addUse(section, r.id(ANA));
   await until(() => texts(r, ANA, P).includes("hi") && r.ana.waits.length > 0, "the first read");
   await Bun.sleep(500);
   expect([r.ana.waits.length, r.ana.count("discord_dms"), r.ana.count("discord_unread"), r.ana.count("discord_history")]).toEqual([1, 1, 1, 1]);
@@ -200,7 +200,7 @@ test("one listener and one poll per account, however many sections use it", asyn
   // taken off one section, it keeps going; off the last one, its listener ends
   await r.s.removeUse("stores", r.id(ANA));
   expect(connected(r, ANA)()).toBe(true);
-  for (const section of ["creators", "personal", "neobux"] as const) await r.s.removeUse(section, r.id(ANA));
+  for (const section of ["spokpay", "personal", "neobux"] as const) await r.s.removeUse(section, r.id(ANA));
   expect(r.s.metas.filter((m) => m.kind === "discord")).toEqual([]);
   // its chats are still there when it's chosen again
   expect(JSON.parse(readFileSync(join(r.dir, `discord-cache-${r.s.registry.runtimes(r.id(ANA))[0]!.id}.json`), "utf8")).conversations[P.id].messages).toHaveLength(1);
@@ -212,11 +212,11 @@ test("one listener and one poll per account, however many sections use it", asyn
 test("a person's Discord status shows on their row and chat and follows Discord; what Discord doesn't know shows nothing", async () => {
   const r = await rig();
   r.bob.presences[P.id] = "online";
-  await r.s.addUse("creators", r.id(BOB));
-  const pat = () => r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "creators");
+  await r.s.addUse("neobux", r.id(BOB));
+  const pat = () => r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "neobux");
   await until(() => pat().presence === "online", "online from the first answer");
   expect(pat().status).toEqual({ dot: "online", text: "Online", tone: "online" });
-  expect((await r.call("GET", "chat/p_pat?section=creators")).body.person).toMatchObject({ presence: "online" });
+  expect((await r.call("GET", "chat/p_pat?section=neobux")).body.person).toMatchObject({ presence: "online" });
   await until(() => r.bob.watchers.length > 0, "waiting");
   // only tracked people are asked about, never the account itself
   expect(Object.keys(r.bob.watchers[0]!.known)).toEqual([P.id]);
@@ -229,7 +229,7 @@ test("a person's Discord status shows on their row and chat and follows Discord;
 
 test("someone typing in a DM shows in their row and chat until their message comes; the account's own and strangers' don't", async () => {
   const r = await rig();
-  await r.s.addUse("creators", r.id(BOB));
+  await r.s.addUse("neobux", r.id(BOB));
   const id = r.s.metas.find((m) => m.kind === "discord")!.id;
   const typing = (): string | undefined => r.s.view(id)?.typing[P.id]?.kind;
   await until(() => r.bob.typers.length > 0 && r.bob.count("discord_history") > 0, "the typing wait");
@@ -241,8 +241,8 @@ test("someone typing in a DM shows in their row and chat until their message com
   expect(Object.keys(r.s.view(id)!.typing)).toEqual([]);
   r.bob.type(CP, P);
   await until(() => typing() === "typing", "typing shown");
-  expect((await r.call("GET", "chat/p_pat?section=creators")).body.typing).toBe("typing");
-  expect(r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "creators").typing).toBe("typing");
+  expect((await r.call("GET", "chat/p_pat?section=neobux")).body.typing).toBe("typing");
+  expect(r.s.rowInfo(r.s.data!.people.find((p) => p.id === "p_pat")!, "neobux").typing).toBe("typing");
   // a stop ends it; a start again, then their message ends it too
   await until(() => r.bob.typers.length > 0, "waiting again");
   r.bob.type(CP, P, false);
@@ -257,11 +257,11 @@ test("someone typing in a DM shows in their row and chat until their message com
 
 test("a change made in the registry by another part of Hub is followed, and an account taken off the list stops", async () => {
   const r = await rig();
-  r.s.registry.addUse({ type: "persons", id: "creators" }, r.id(ANA));
+  r.s.registry.addUse({ type: "persons", id: "neobux" }, r.id(ANA));
   await until(connected(r, ANA));
   const id = r.s.registry.runtimes(r.id(ANA))[0]!.id;
   // off and on again at once: one connection, running
-  r.s.registry.removeUse({ type: "persons", id: "creators" }, r.id(ANA));
+  r.s.registry.removeUse({ type: "persons", id: "neobux" }, r.id(ANA));
   r.s.registry.addUse({ type: "persons", id: "stores" }, r.id(ANA));
   await until(() => r.s.view(id)?.section === "stores" && connected(r, ANA)(), "following");
   r.s.registry.removeAccount(r.id(ANA));
@@ -273,7 +273,7 @@ test("a change made in the registry by another part of Hub is followed, and an a
 
 test("a new message is heard and read; people who aren't in Persons aren't; nothing is marked read by opening a shared account's chat", async () => {
   const r = await rig();
-  await r.s.addUse("creators", r.id(BOB));
+  await r.s.addUse("neobux", r.id(BOB));
   await until(() => r.bob.waits.length > 0 && r.bob.count("discord_history") > 0, "the first poll");
   await Bun.sleep(100);
   r.bob.add(CP, P, "heard");
@@ -283,7 +283,7 @@ test("a new message is heard and read; people who aren't in Persons aren't; noth
   r.bob.add(CQ, Q, "someone else");
   await Bun.sleep(700);
   expect(r.bob.count("discord_history")).toBe(reads);
-  await r.call("GET", `chat/p_pat?section=creators`);
+  await r.call("GET", `chat/p_pat?section=neobux`);
   r.s.markSeen("p_pat", r.s.metas.find((m) => m.kind === "discord")!.id);
   await Bun.sleep(300);
   expect(r.bob.host.calls.map((c) => c.name).filter((x) => !["discord_dms", "discord_unread", "discord_history", "discord_member", "discord_waitForMessage", "discord_waitForTyping", "discord_waitForPresence"].includes(x))).toEqual([]);
@@ -295,9 +295,9 @@ test("a new message is heard and read; people who aren't in Persons aren't; noth
 
 test("a send: checked, sent once, found, and said which account it's from", async () => {
   const r = await rig({ before: ({ ana }) => ana.add(CP, P, "hi") });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(() => texts(r, ANA, P).includes("hi"), "the first read");
-  const chat = (await r.call("GET", "chat/p_pat?section=creators")).body as { from: string; account: { id: string } };
+  const chat = (await r.call("GET", "chat/p_pat?section=neobux")).body as { from: string; account: { id: string } };
   expect(chat.from).toBe("Discord · Ana · @ana.test");
   const res = await r.s.send("p_pat", chat.account.id.split(":")[0]!, "hello $(id)", { files: [{ name: "a.txt", type: "text/plain", data: new TextEncoder().encode("x") }] });
   expect(res).toMatchObject({ ok: true, message: { content: "hello $(id)", fromMe: true } });
@@ -314,24 +314,24 @@ test("Delete message: your own, on either account (the other person's too), in t
       world.add(CP, who, "mine");
     } });
     const world = who === ANA ? r.ana : r.bob;
-    await r.s.addUse("creators", r.id(who));
+    await r.s.addUse("neobux", r.id(who));
     await until(() => texts(r, who, P).length === 2, "the first read");
-    const chat = (await r.call("GET", "chat/p_pat?section=creators")).body as { messages: { id: string; text: string; del: string | null }[] };
+    const chat = (await r.call("GET", "chat/p_pat?section=neobux")).body as { messages: { id: string; text: string; del: string | null }[] };
     expect(chat.messages.map((m) => [m.text, m.del])).toEqual([["theirs", null], ["mine", "everyone"]]);
     const [theirs, mine] = chat.messages;
-    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: theirs!.id })).body).toEqual({ ok: false, error: "This message can't be deleted here" });
-    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: "123" })).body).toMatchObject({ ok: false });
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "neobux", messageId: theirs!.id })).body).toEqual({ ok: false, error: "This message can't be deleted here" });
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "neobux", messageId: "123" })).body).toMatchObject({ ok: false });
     expect(world.count("discord_delete")).toBe(0);
-    expect((await r.call("POST", "chat/p_pat/delete", { section: "creators", messageId: mine!.id })).body).toEqual({ ok: true });
+    expect((await r.call("POST", "chat/p_pat/delete", { section: "neobux", messageId: mine!.id })).body).toEqual({ ok: true });
     expect(world.count("discord_delete")).toBe(1);
     expect(texts(r, who, P)).toEqual(["theirs"]);
-    expect(((await r.call("GET", "chat/p_pat?section=creators")).body as { messages: unknown[] }).messages).toHaveLength(1);
+    expect(((await r.call("GET", "chat/p_pat?section=neobux")).body as { messages: unknown[] }).messages).toHaveLength(1);
   }
 });
 
 test("a message that may have gone isn't sent again, and leaves the list when it shows up", async () => {
   const r = await rig({ before: ({ ana }) => ana.add(CP, ANA, "same words") });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(() => texts(r, ANA, P).length === 1, "the first read");
   const id = r.s.metas.find((m) => m.kind === "discord")!.id;
   const sent: string[] = [];
@@ -350,7 +350,7 @@ test("a message that may have gone isn't sent again, and leaves the list when it
 
 test("the MacBook offline: the chats stay readable, a send says why, and nothing else is tried", async () => {
   const r = await rig({ pollMs: 150, before: ({ ana }) => ana.add(CP, P, "kept") });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(() => texts(r, ANA, P).includes("kept"), "the first read");
   const id = r.s.metas.find((m) => m.kind === "discord")!.id;
   await r.s.stop();
@@ -368,7 +368,7 @@ test("the MacBook offline: the chats stay readable, a send says why, and nothing
 
 test("no fallback: the wrong account, a section without one, or one taken off is an error, never another account", async () => {
   const r = await rig({ pollMs: 150, people: [P, Q] });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await r.s.addUse("spokpay", r.id(BOB));
   await until(connected(r, ANA));
   await until(connected(r, BOB));
@@ -377,13 +377,13 @@ test("no fallback: the wrong account, a section without one, or one taken off is
   r.ana.host.user = BOB;
   expect((await r.s.send("p_pat", ana, "x")).error).toContain("another account");
   await until(() => r.s.view(ana)?.state.host === "wrong", "the mismatch");
-  expect((await r.call("GET", "lookup?section=creators&kind=discord&q=pat.test")).body.error).toContain("another account");
+  expect((await r.call("GET", "lookup?section=neobux&kind=discord&q=pat.test")).body.error).toContain("another account");
   expect((await r.call("GET", "lookup?section=stores&kind=discord&q=pat.test")).body.error).toContain("No Discord account is used here");
   expect((await r.call("GET", "lookup?kind=discord&q=pat.test")).body.error).toContain("Open a section");
-  await expect(r.s.addContact("discord", "quinn.test", "", false, { section: "creators" })).rejects.toThrow("isn't connected");
+  await expect(r.s.addContact("discord", "quinn.test", "", false, { section: "neobux" })).rejects.toThrow("isn't connected");
   // a chat that names an account taken off isn't sent on another one
-  await r.s.addUse("creators", r.id(BOB), { instead: r.id(ANA) });
-  expect(await r.call("POST", "chat/p_pat/send", { section: "creators", account: `${ana}:${P.id}`, text: "x" })).toMatchObject({ status: 404 });
+  await r.s.addUse("neobux", r.id(BOB), { instead: r.id(ANA) });
+  expect(await r.call("POST", "chat/p_pat/send", { section: "neobux", account: `${ana}:${P.id}`, text: "x" })).toMatchObject({ status: 404 });
   expect((await r.s.send("p_pat", ana, "x")).ok).toBe(false);
   // a section with no account doesn't borrow another section's
   expect(r.s.chatChoices(r.s.person("p_pat")!, "stores")).toEqual({ choices: [], current: undefined });
@@ -392,7 +392,7 @@ test("no fallback: the wrong account, a section without one, or one taken off is
 
 test("someone not in the DM list: a shared account opens no DM; the user's own does, on their send alone", async () => {
   const r = await rig({ people: [Q], before: ({ ana, bob }) => ((ana.listed = [CP]), (bob.listed = [CP])) });
-  await r.s.addUse("creators", r.id(BOB));
+  await r.s.addUse("neobux", r.id(BOB));
   await r.s.addUse("stores", r.id(ANA));
   await until(connected(r, ANA));
   await until(connected(r, BOB));
@@ -407,16 +407,16 @@ test("someone not in the DM list: a shared account opens no DM; the user's own d
 
 test("a username being saved: Discord Host's local find_user once when not known yet, nothing sent; Add friend only says where their profile is", async () => {
   const r = await rig({ people: [P] });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(connected(r, ANA));
   await until(() => r.ana.waits.length > 0 && r.s.knownDiscord({ ...r.person(Q), discordUsername: "quinn.test" }) !== null, "the list");
   const before = r.ana.host.calls.length;
   // known from the account's own DM list: matched at once
-  const known = await r.call("POST", "people", { discordUsername: "quinn.test", listIds: ["creators"] });
+  const known = await r.call("POST", "people", { discordUsername: "quinn.test", listIds: ["neobux"] });
   expect((known.body.person as Person).discordId).toBe(Q.id);
-  const unknown = await r.call("POST", "people", { discordUsername: "nobody.test", listIds: ["creators"] });
+  const unknown = await r.call("POST", "people", { discordUsername: "nobody.test", listIds: ["neobux"] });
   expect((unknown.body.person as Person).discordId).toBe("");
-  const friend = await r.call("POST", "chat/p_pat/friend", { section: "creators" });
+  const friend = await r.call("POST", "chat/p_pat/friend", { section: "neobux" });
   expect(friend.body.open).toBe(`/users/${P.id}`);
   // saved again: the miss isn't asked again
   await r.call("PATCH", `person/${(unknown.body.person as Person).id}`, { discordUsername: "@Nobody.test" });
@@ -426,7 +426,7 @@ test("a username being saved: Discord Host's local find_user once when not known
 
 test("Discord can't be signed in to or out of; the old direct sign-in is gone", async () => {
   const r = await rig();
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(connected(r, ANA));
   const id = r.s.metas.find((m) => m.kind === "discord")!.id;
   expect((await r.call("POST", "connections", { section: "stores", kind: "discord" })).status).toBe(400);
@@ -450,9 +450,9 @@ test("Discord can't be signed in to or out of; the old direct sign-in is gone", 
 
 test("the sign-in picture: the user's own account, at its sign-in page, through the route, saved nowhere", async () => {
   const r = await rig({ before: ({ ana }) => void (ana.host.user = null) });
-  await r.s.addUse("creators", r.id(ANA));
+  await r.s.addUse("neobux", r.id(ANA));
   await until(() => r.s.views().find((v) => v.kind === "discord")?.state.host === "login", "the sign-in page");
-  const list = (await r.call("GET", "accounts?section=creators&kind=discord")).body.accounts as { canSignIn: boolean; note: string }[];
+  const list = (await r.call("GET", "accounts?section=neobux&kind=discord")).body.accounts as { canSignIn: boolean; note: string }[];
   expect(list.map((a) => [a.canSignIn, a.note])).toEqual([[true, "Sign in on the MacBook"], [false, ""]]);
   const real = r.ana.host.answer;
   r.ana.host.answer = (name, a) => (name === "discord_screenshot" ? { result: "x", images: [{ data: "UElDVFVSRQ==", mimeType: "image/jpeg" }] } : real(name, a));

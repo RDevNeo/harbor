@@ -6,10 +6,10 @@ import { isSpokpayGroup, migrateClients, tidyGroup } from './spokpay-group.ts'
 
 export const STORE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#8b5cf6', '#0ea5e9']
 
-/** Lists every dataset starts with (version 3 added them). */
-/** In sidebar order (after Stores). Version 3 had only SpokPay; version 4 added Creators. Neobux (the user's own store)
- *  talks through Creators' accounts until it connects its own (neobux.ts neobuxShares): its `accountId` says so. */
-export const DEFAULT_LISTS: PersonList[] = [{ id: 'creators', name: 'Creators', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }, { id: 'neobux', name: 'Neobux', accountId: 'gmail' }, { id: 'personal', name: 'Personal', accountId: 'personal' }]
+/** Lists every dataset starts with (version 3 added them), in sidebar order (after Stores). Version 3 had only SpokPay;
+ *  version 4 added Creators, version 9 took it away again (retireCreators). Neobux (the user's own store) writes by
+ *  Gmail: its `accountId` says so. */
+export const DEFAULT_LISTS: PersonList[] = [{ id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }, { id: 'neobux', name: 'Neobux', accountId: 'gmail' }, { id: 'personal', name: 'Personal', accountId: 'personal' }]
 const defList = (id: string): PersonList => ({ ...DEFAULT_LISTS.find((l) => l.id === id)! })
 const ACCOUNT_IDS = ['stores', 'spokpay', 'gmail', 'personal'] as const
 
@@ -30,6 +30,7 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
  * 4 → 5: Creators gets its own Discord login (accountId creators). 5 → 6: Creators moves to Gmail
  * (accountId gmail) and people may have an email. 6 → 7: people may be settled per section (`settled`).
  * 7 → 8: SpokPay has Clients and Leads (`spokpayGroup`, spokpay-group.ts): everyone in SpokPay then is a Client.
+ * 8 → 9: the Creators list is gone (retireCreators): its people stay where else they are, or go to SpokPay's Leads.
  */
 export function normalizeData(raw: unknown): AppData {
   const base = emptyData()
@@ -54,16 +55,13 @@ export function normalizeData(raw: unknown): AppData {
     ? r.lists.map((x): PersonList => {
       const l = obj(x)
       const id = str(l.id) ?? ''
-      let acc = str(l.accountId) as PersonList['accountId'] | 'creators' | undefined
-      if (acc === 'creators') acc = 'gmail' // 5 → 6
+      const acc = str(l.accountId) as PersonList['accountId'] | undefined
       return { id, name: (str(l.name) ?? '').trim(), accountId: acc && (ACCOUNT_IDS as readonly string[]).includes(acc) ? acc : id === 'spokpay' ? 'spokpay' : id === 'personal' ? 'personal' : 'stores' }
     }).filter((l) => l.id && l.name)
     : DEFAULT_LISTS.map((l) => ({ ...l }))
-  // version 4 adds the Creators list (once: a later removal is kept)
-  if (version < 4 && !lists.some((l) => l.id === 'creators')) lists = [defList('creators'), ...lists]
-  // version 5: Creators talks through its own Discord login
-  // version 5 gave Creators its own Discord login; version 6 moved Creators to Gmail
-  if (version < 6) lists = lists.map((l) => (l.id === 'creators' && l.accountId === 'stores' ? { ...l, accountId: 'gmail' } : l))
+  // the Creators list (versions 4 to 8) is no more: its people are placed elsewhere below (retireCreators)
+  const hadCreators = lists.some((l) => l.id === CREATORS)
+  lists = lists.filter((l) => l.id !== CREATORS)
   // Personal (the user's own contacts on Discord, WhatsApp and Instagram) came later, without a version: added once, at the end
   if (!lists.some((l) => l.id === 'personal')) lists = [...lists, defList('personal')]
   // Neobux (the user's own Robux store) came later too, without a version: added once, before Personal
@@ -73,11 +71,18 @@ export function normalizeData(raw: unknown): AppData {
   }
   const listIds = new Set(lists.map((l) => l.id))
 
+  // (read with Creators still a list and a section, so retireCreators sees who was there)
+  const readIds = hadCreators ? new Set([...listIds, CREATORS]) : listIds
   let people: Person[] = (Array.isArray(r.people) ? r.people : [])
-    .map((x) => normPerson(x, storeIds, listIds, now))
+    .map((x) => normPerson(x, storeIds, readIds, now))
     .filter(validPerson)
   // version 8: SpokPay's people before Leads existed are its Clients (once: a version 8 file is never marked again)
   if (version < 8) people = migrateClients(people)
+  // version 9: nobody is in Creators any more
+  const owners = new Set(stores.map((s) => s.ownerId).filter((x): x is string => !!x))
+  people = people.map((p) => retireCreators(p, owners.has(p.id), now))
+  // (SpokPay, where Creators' people alone went, is there: as Move to… makes a list that's missing)
+  if (people.some((p) => p.listIds.includes('spokpay')) && !lists.some((l) => l.id === 'spokpay')) lists = [defList('spokpay'), ...lists]
   const personIds = new Set(people.map((p) => p.id))
   for (const s of stores) if (s.ownerId && !personIds.has(s.ownerId)) delete s.ownerId
 
@@ -116,7 +121,7 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
     // Instagram: their @username (lowercase), or the user id (digits) older identities kept
     if (kind === 'instagram' && !/^\d{1,25}$/.test(value)) value = normInstagram(value)
     const ok = kind === 'discord' ? isDiscordId(value) : kind === 'gmail' ? isEmail(value) : kind === 'whatsapp' ? value.length >= 8 && value.length <= 15 : kind === 'instagram' ? !!value : kind === 'tiktok' ? !!value : kind === 'spokpay' ? /^[a-z0-9][a-z0-9-]{0,99}$/.test(value) : false
-    if (!ok || !section || !SETTLE_SECTIONS.includes(section)) return null
+    if (!ok || !section || !READ_SECTIONS.includes(section)) return null
     const id: Identity = { kind: kind as Identity['kind'], value, section: section as Identity['section'] }
     if (str(i.username)) id.username = str(i.username)!
     if (str(i.displayName)) id.displayName = str(i.displayName)!
@@ -132,7 +137,7 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   if (Object.keys(seenOk).length) person.seen = seenOk as Record<string, string>
   const via = str(p.via)
   if (via && via.includes(':') && SEEN_KEY.test(via)) person.via = via
-  const settled = Object.fromEntries(Object.entries(obj(p.settled)).filter(([k, v]) => SETTLE_SECTIONS.includes(k) && typeof v === 'string' && Number.isFinite(Date.parse(v))))
+  const settled = Object.fromEntries(Object.entries(obj(p.settled)).filter(([k, v]) => READ_SECTIONS.includes(k) && typeof v === 'string' && Number.isFinite(Date.parse(v))))
   if (Object.keys(settled).length) person.settled = settled as Record<string, string>
   const wa = (str(p.whatsapp) ?? '').replace(/\D/g, '')
   if (wa.length >= 8 && wa.length <= 15) person.whatsapp = wa
@@ -164,12 +169,60 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   if (blox) person.bloxSurvivors = blox
   const server = discordUrl(str(p.discordServer) ?? '')
   if (server) person.discordServer = server
-  const carried = [...new Set(strArr(p.carried))].filter((x): x is SectionId => SETTLE_SECTIONS.includes(x))
+  const carried = [...new Set(strArr(p.carried))].filter((x): x is SectionId => READ_SECTIONS.includes(x))
   if (carried.length) person.carried = carried
   const links = depth < 8 ? normLinks(p.links, storeIds, listIds, now, depth) : []
   if (links.length) person.links = links
   if (isSpokpayGroup(p.spokpayGroup)) person.spokpayGroup = p.spokpayGroup
   return tidyGroup(person)
+}
+
+/**
+ * Version 9: Creators is no longer a list or a section. Someone in it stays wherever else they are (a store, SpokPay,
+ * Neobux, Personal) and only leaves it; someone who was in it alone (`owner`: owns no store either) joins SpokPay as a
+ * Lead, where most of Creators' people were pitched. What they had in Creators follows them as Move to… carries it:
+ * their Creators identities are copied to each of their sections that has none of that kind, Settled goes with them to
+ * SpokPay, and Creators leaves their carried sections. Linked people (inside `links`) the same. The same object when
+ * Creators was nowhere on them.
+ */
+export function retireCreators(p: Person, owner = false, at = new Date().toISOString()): Person {
+  const sec = CREATORS as SectionId
+  const onLinks = (p.links ?? []).some((l) => l.added.listIds.includes(CREATORS) || l.added.identities.some((i) => i.section === sec) || !!l.added.unsettled?.[CREATORS])
+  const links = p.links?.map((l) => ({ ...l, person: retireCreators(l.person, false, at) }))
+  const linked = !!links?.some((l, i) => l.person !== p.links![i]!.person)
+  if (!p.listIds.includes(CREATORS) && !p.identities?.some((i) => i.section === sec) && !p.settled?.[CREATORS] && !p.carried?.includes(sec) && !onLinks && !linked) return p
+  const n: Person = { ...p, listIds: p.listIds.filter((l) => l !== CREATORS) }
+  const alone = p.listIds.includes(CREATORS) && !n.listIds.length && !n.storeIds.length && !owner
+  if (alone) {
+    n.listIds = ['spokpay']
+    delete n.spokpayGroup
+  }
+  const here = [...(n.storeIds.length || owner ? ['stores' as const] : []), ...n.listIds.filter((l): l is SectionId => SETTLE_SECTIONS.includes(l))]
+  const ids = (p.identities ?? []).filter((i) => i.section !== sec)
+  for (const i of p.identities ?? []) {
+    if (i.section !== sec) continue
+    for (const to of here) if (!ids.some((j) => j.kind === i.kind && j.section === to)) ids.push({ ...i, section: to })
+  }
+  if (ids.length) n.identities = ids
+  else delete n.identities
+  if (p.settled?.[CREATORS]) {
+    const { [CREATORS]: mark, ...rest } = p.settled
+    if (alone && mark && !rest.spokpay) rest.spokpay = mark
+    if (Object.keys(rest).length) n.settled = rest
+    else delete n.settled
+  }
+  const carried = (p.carried ?? []).filter((s) => s !== sec)
+  if (carried.length) n.carried = carried
+  else delete n.carried
+  if (links) n.links = links.map((l) => {
+    const { [CREATORS]: _u, ...unsettled } = l.added.unsettled ?? {}
+    const added: LinkAdded = { ...l.added, listIds: l.added.listIds.filter((x) => x !== CREATORS), identities: l.added.identities.filter((i) => i.section !== sec) }
+    if (Object.keys(unsettled).length) added.unsettled = unsettled
+    else delete added.unsettled
+    return { ...l, added }
+  })
+  n.updatedAt = at
+  return tidyGroup(n)
 }
 
 export const validPerson = (p: Person): boolean => !!(p.id && (p.name || p.discordId || p.discordUsername || p.email || p.whatsapp || p.instagram || p.instagramUsername))
@@ -190,7 +243,7 @@ function normLinks(v: unknown, storeIds: Set<string>, listIds: Set<string>, now:
       at: str(l.at) ?? now,
       added: { fields, identities: ids, storeIds: strArr(a.storeIds).filter((i) => storeIds.has(i)), listIds: strArr(a.listIds).filter((i) => listIds.has(i)), socials: strArr(a.socials), notes: str(a.notes) ?? '', owned: strArr(a.owned) },
     })
-    const uns = Object.fromEntries(Object.entries(obj(a.unsettled)).filter(([k, val]) => SETTLE_SECTIONS.includes(k) && typeof val === 'string'))
+    const uns = Object.fromEntries(Object.entries(obj(a.unsettled)).filter(([k, val]) => READ_SECTIONS.includes(k) && typeof val === 'string'))
     if (Object.keys(uns).length) out.at(-1)!.added.unsettled = uns as Record<string, string>
   }
   return out
@@ -199,7 +252,10 @@ function normLinks(v: unknown, storeIds: Set<string>, listIds: Set<string>, now:
 /** The fields Link may copy into the person they join (link.ts). */
 export const LINK_FIELDS = ['name', 'discordId', 'discordUsername', 'displayName', 'avatar', 'profileAt', 'email', 'photo', 'photoAt', 'photoFull', 'whatsapp', 'instagram', 'instagramUsername', 'tiktok']
 
-const SETTLE_SECTIONS = ['stores', 'creators', 'spokpay', 'neobux', 'personal']
+const SETTLE_SECTIONS = ['stores', 'spokpay', 'neobux', 'personal']
+/** The list and section retired in version 9: still read from older files, once, so retireCreators can place its people. */
+export const CREATORS = 'creators'
+const READ_SECTIONS = [...SETTLE_SECTIONS, CREATORS]
 const ms = (iso: string | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : NaN }
 
 /**

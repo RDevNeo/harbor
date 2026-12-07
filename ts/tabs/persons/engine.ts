@@ -49,7 +49,7 @@ const aiMedia: AiMediaPort = {
   },
 };
 
-/** Persons' service, in-process, for Collector's Send message (Persons › Creators: find or add the creator, send, see
+/** Persons' service, in-process, for Collector's Send message (Persons: find or add the creator, send, see
  * what was sent) and its "already in Persons" check; null while Persons isn't up. */
 export function personsService(): PersonsService | null {
   return service;

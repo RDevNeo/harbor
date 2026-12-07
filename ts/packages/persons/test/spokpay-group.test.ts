@@ -17,7 +17,7 @@ import { livePersons } from "../../../tabs/collector/persons-bridge.ts";
 import { personKeys } from "../../../tabs/collector/lib/identity.ts";
 
 const T0 = "2026-11-20T10:00:00.000Z";
-const LISTS = [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }];
+const LISTS = [{ id: "neobux", name: "Neobux", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }];
 const person = (id: string, listIds: string[], more: Partial<Person> = {}): Person => ({ id, name: id.toUpperCase(), discordId: "", storeIds: [], listIds, createdAt: T0, updatedAt: T0, ...more });
 const v7 = (people: Person[]) => ({ version: 7, updatedAt: T0, readSince: T0, stores: [], lists: LISTS, people });
 
@@ -35,8 +35,8 @@ const tmp = (): string => {
 
 describe("the version 8 migration", () => {
   it("makes everyone in SpokPay a Client, and no one else", () => {
-    const d = normalizeData(v7([person("a", ["spokpay"]), person("b", ["creators"]), person("c", ["creators", "spokpay"])]));
-    expect(d.version).toBe(8);
+    const d = normalizeData(v7([person("a", ["spokpay"]), person("b", ["neobux"]), person("c", ["neobux", "spokpay"])]));
+    expect(d.version).toBe(9);
     expect(d.people.map((p) => [p.id, p.spokpayGroup ?? null, groupOf(p)])).toEqual([["a", "clients", "clients"], ["b", null, null], ["c", "clients", "clients"]]);
   });
   it("runs once: a version 8 file keeps its Leads (missing = Lead) and its Clients", () => {
@@ -49,31 +49,31 @@ describe("the version 8 migration", () => {
     expect(migrateClients([person("x", ["spokpay"], { spokpayGroup: "leads" })])[0]!.spokpayGroup).toBe("leads");
   });
   it("drops a sub-category outside SpokPay and odd values", () => {
-    const d = normalizeData({ ...v7([]), version: 8, people: [person("a", ["creators"], { spokpayGroup: "clients" }), { ...person("b", ["spokpay"]), spokpayGroup: "vip" }] });
+    const d = normalizeData({ ...v7([]), version: 8, people: [person("a", ["neobux"], { spokpayGroup: "clients" }), { ...person("b", ["spokpay"]), spokpayGroup: "vip" }] });
     expect(d.people.map((p) => p.spokpayGroup ?? null)).toEqual([null, null]);
     expect(groupOf(d.people[1]!)).toBe("leads");
   });
-  it("DataFile: backs the version 7 file up once, writes version 8, and a second load changes nothing", () => {
+  it("DataFile: backs the version 7 file up once, writes the current version, and a second load changes nothing", () => {
     const dir = tmp();
-    const text = JSON.stringify(v7([person("a", ["spokpay"]), person("b", ["creators"])]));
+    const text = JSON.stringify(v7([person("a", ["spokpay"]), person("b", ["neobux"])]));
     writeFileSync(join(dir, "data.json"), text);
     const d = new DataFile(dir).load();
     expect(d.people[0]!.spokpayGroup).toBe("clients");
-    expect(readFileSync(join(dir, "data.before-v8.json"), "utf8")).toBe(text);
+    expect(readFileSync(join(dir, "data.before-v9.json"), "utf8")).toBe(text);
     const saved = readFileSync(join(dir, "data.json"), "utf8");
-    expect(JSON.parse(saved).version).toBe(8);
+    expect(JSON.parse(saved).version).toBe(9);
     expect(JSON.parse(saved).people[0].spokpayGroup).toBe("clients");
     // idempotent: loaded again, nothing is rewritten and the backup stays the version 7 file
     new DataFile(dir).load();
     expect(readFileSync(join(dir, "data.json"), "utf8")).toBe(saved);
-    expect(readFileSync(join(dir, "data.before-v8.json"), "utf8")).toBe(text);
+    expect(readFileSync(join(dir, "data.before-v9.json"), "utf8")).toBe(text);
   });
   it("DataFile: no backup for a new or a current file", () => {
     const dir = tmp();
     new DataFile(dir).load();
-    writeFileSync(join(dir, "data.json"), JSON.stringify({ ...v7([]), version: 8 }));
+    writeFileSync(join(dir, "data.json"), JSON.stringify({ ...v7([]), version: 9 }));
     new DataFile(dir).load();
-    expect(existsSync(join(dir, "data.before-v8.json"))).toBe(false);
+    expect(existsSync(join(dir, "data.before-v9.json"))).toBe(false);
   });
 });
 
@@ -82,29 +82,29 @@ describe("joining SpokPay makes a Lead", () => {
   it("joinScope (Add, Collector's Send / Approve) and Move to", () => {
     expect(groupOf(joinScope(person("a", []), { kind: "list", id: "spokpay" }, T0))).toBe("leads");
     // a Client who left and comes back is a Lead again
-    expect(groupOf(joinScope(person("a", ["creators"], { spokpayGroup: "clients" }), { kind: "list", id: "spokpay" }, T0))).toBe("leads");
+    expect(groupOf(joinScope(person("a", ["neobux"], { spokpayGroup: "clients" }), { kind: "list", id: "spokpay" }, T0))).toBe("leads");
     // already there: stays as they are
     const client = person("c", ["spokpay"], { spokpayGroup: "clients" });
     expect(joinScope(client, { kind: "list", id: "spokpay" }, T0)).toBe(client);
-    const moved = movePerson(data([person("a", ["creators"])]), "a", null, { section: "spokpay" }, T0)!;
+    const moved = movePerson(data([person("a", ["neobux"])]), "a", null, { section: "spokpay" }, T0)!;
     expect(groupOf(moved.data.people[0]!)).toBe("leads");
   });
   it("Move to elsewhere drops it; moving back makes a Lead", () => {
-    const out = movePerson(data([person("c", ["spokpay"], { spokpayGroup: "clients" })]), "c", { section: "spokpay" }, { section: "creators" }, T0)!;
+    const out = movePerson(data([person("c", ["spokpay"], { spokpayGroup: "clients" })]), "c", { section: "spokpay" }, { section: "neobux" }, T0)!;
     expect(out.data.people[0]!.spokpayGroup).toBeUndefined();
     const back = movePerson(out.data, "c", null, { section: "spokpay" }, T0)!;
     expect(groupOf(back.data.people[0]!)).toBe("leads");
   });
   it("Link: joining SpokPay through a Client keeps them a Client", () => {
-    const r = linkPeople(data([person("a", ["creators"]), person("c", ["spokpay"], { spokpayGroup: "clients" })]), "a", ["c"], T0);
+    const r = linkPeople(data([person("a", ["neobux"]), person("c", ["spokpay"], { spokpayGroup: "clients" })]), "a", ["c"], T0);
     expect(r && groupOf(r.data.people.find((p) => p.id === "a")!)).toBe("clients");
   });
   it("setGroup and tidyGroups", () => {
     const lead = person("l", ["spokpay"]);
     expect(groupOf(setGroup(lead, "clients", T0))).toBe("clients");
     expect(setGroup(lead, "leads", T0)).toBe(lead);
-    expect(setGroup(person("x", ["creators"]), "clients", T0).spokpayGroup).toBeUndefined();
-    const d = data([lead, person("o", ["creators"], { spokpayGroup: "clients" })]);
+    expect(setGroup(person("x", ["neobux"]), "clients", T0).spokpayGroup).toBeUndefined();
+    const d = data([lead, person("o", ["neobux"], { spokpayGroup: "clients" })]);
     const t = tidyGroups(d);
     expect(t.people[1]!.spokpayGroup).toBeUndefined();
     expect(t.people[0]).toBe(lead);
@@ -126,7 +126,7 @@ async function service(people: Person[]) {
 
 describe("over the API", () => {
   it("the state says Clients or Leads; Move to Clients / Move to Leads; 400 outside SpokPay", async () => {
-    const { s, call } = await service([person("old", ["spokpay"]), person("cr", ["creators"])]);
+    const { s, call } = await service([person("old", ["spokpay"]), person("cr", ["neobux"])]);
     const groups = async () => Object.fromEntries(((await call("GET", "state")).body as { people: { id: string; spokpayGroup: string | null }[] }).people.map((p) => [p.id, p.spokpayGroup]));
     expect(await groups()).toEqual({ old: "clients", cr: null });
     // a new person in SpokPay (Add person) is a Lead
@@ -139,7 +139,7 @@ describe("over the API", () => {
     expect((await call("PATCH", "person/cr", { spokpayGroup: "clients" })).status).toBe(400);
     expect((await call("PATCH", "person/old", { spokpayGroup: "vip" })).status).toBe(400);
     // Move to Creators drops it, Move back to SpokPay is a Lead
-    await call("POST", "person/old/move", { to: "creators", from: "spokpay" });
+    await call("POST", "person/old/move", { to: "neobux", from: "spokpay" });
     expect(s.person("old")!.spokpayGroup).toBeUndefined();
     await call("POST", "person/old/move", { to: "spokpay" });
     expect((await groups()).old).toBe("leads");
@@ -158,7 +158,10 @@ describe("over the API", () => {
     expect(groupOf(s.person("cl")!)).toBe("clients");
     const keys = bridge.creatorKeys(["spokpay"]);
     for (const k of [...personKeys({ emails: ["client@x.com"], links: [] }), ...personKeys({ emails: ["ana@x.com"], links: [] })]) expect(keys).toContain(k);
-    // not a place Collector sent to: not known
+    // SpokPay is always known (Send's place when none is picked), like Neobux: a place Collector never sent to isn't
+    expect(bridge.creatorKeys([])).toContain(personKeys({ emails: ["ana@x.com"], links: [] })[0]!);
+    s.update((d) => ({ ...d, people: d.people.map((p) => (p.id === added.person ? { ...p, listIds: ["personal"] } : p)) }));
     expect(bridge.creatorKeys([])).not.toContain(personKeys({ emails: ["ana@x.com"], links: [] })[0]);
+    expect(bridge.creatorKeys(["personal"])).toContain(personKeys({ emails: ["ana@x.com"], links: [] })[0]!);
   });
 });

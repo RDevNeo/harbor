@@ -4,12 +4,12 @@ import { INSTAGRAM_USER, instagramFromSocials, isDiscordId, isEmail, normInstagr
 export { INSTAGRAM_USER, instagramFromSocials, normInstagram, normTiktok, TIKTOK_USER, tiktokFromSocials }
 
 /**
- * Channels: every section (Stores, Creators, SpokPay, Neobux, Personal) can connect any number of integrations —
+ * Channels: every section (Stores, SpokPay, Neobux, Personal) can connect any number of integrations —
  * Discord, Gmail, WhatsApp — each its own account (a "connection", id from the shell). A person has
  * an identifier per kind (Discord id, email, WhatsApp number); their chat uses one connection.
  */
 export type ChannelKind = 'discord' | 'gmail' | 'whatsapp' | 'instagram' | 'tiktok' | 'spokpay'
-export type SectionId = 'stores' | 'creators' | 'spokpay' | 'neobux' | 'personal'
+export type SectionId = 'stores' | 'spokpay' | 'neobux' | 'personal'
 /** A connection's id (the shell's: "stores", "spokpay", "gmail" for the original three, else generated). */
 export type AccountId = string
 
@@ -17,8 +17,8 @@ export const KINDS: ChannelKind[] = ['discord', 'gmail', 'whatsapp', 'instagram'
 export const KIND_LABEL: Record<ChannelKind, string> = { discord: 'Discord', gmail: 'Gmail', whatsapp: 'WhatsApp', instagram: 'Instagram', tiktok: 'TikTok', spokpay: 'SpokPay' }
 /** A SpokPay store's slug ("clara-bou-store"): who a store owner is in SpokPay's store chats. */
 export const STORE_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/
-export const SECTIONS: SectionId[] = ['stores', 'creators', 'spokpay', 'neobux', 'personal']
-export const SECTION_LABEL: Record<SectionId, string> = { stores: 'Stores', creators: 'Creators', spokpay: 'SpokPay', neobux: 'Neobux', personal: 'Personal' }
+export const SECTIONS: SectionId[] = ['stores', 'spokpay', 'neobux', 'personal']
+export const SECTION_LABEL: Record<SectionId, string> = { stores: 'Stores', spokpay: 'SpokPay', neobux: 'Neobux', personal: 'Personal' }
 export const isSection = (s: string): s is SectionId => (SECTIONS as string[]).includes(s)
 
 export interface ConnMeta {
@@ -152,7 +152,7 @@ export const isInstagramId = (s: string) => /^\d{1,25}$/.test(s)
 /** The section a sidebar view belongs to (All people: none). */
 export const sectionOfScope = (s: Scope): SectionId | null => (s.kind === 'store' ? 'stores' : s.kind === 'list' && isSection(s.id) ? s.id : null)
 
-/** The sections a person is in: Stores when in any store, plus their lists (Creators, SpokPay). */
+/** The sections a person is in: Stores when in any store, plus their lists (SpokPay, Neobux, Personal). */
 export function personSections(p: Person): SectionId[] {
   const out: SectionId[] = []
   if (p.storeIds.length) out.push('stores')

@@ -72,7 +72,7 @@ export function wantsSpokpay(p: Pick<Person, "id" | "listIds">, data: Pick<AppDa
 
 /**
  * Site requests (the menu's Open Site Request, the chat's proposal cards) belong to the SpokPay section's chats only:
- * never in Stores, Creators or All people (section "" / null), even for a store owner who is also a SpokPay person.
+ * never in Stores, Neobux, Personal or All people (section "" / null), even for a store owner who is also a SpokPay person.
  */
 export const siteRequestSection = (section: string | null | undefined): boolean => section === "spokpay";
 

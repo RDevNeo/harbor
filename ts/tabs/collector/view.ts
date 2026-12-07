@@ -78,9 +78,9 @@ export interface RowView {
   sentVia: string;
   /** The line is of a try that failed. */
   sentFailed: boolean;
-  /** Where Approve put them: "Creators", "Neobux" (the Persons list), "" (the Approved list alone, or not approved). */
+  /** Where Approve put them: "Neobux" (the Persons list), "" (the Approved list alone, or not approved). */
   approvedTo: string;
-  /** Approved's line: "Neobux · 27 Nov 2026", "Creators · …", "Approved · …" (the list alone); "" not approved. */
+  /** Approved's line: "Neobux · 27 Nov 2026", "Approved · …" (the list alone); "" not approved. */
   approvedLine: string;
   /** "youtube", "tiktok", "instagram": the lists' platform filter. */
   platformKey: string;
@@ -132,7 +132,6 @@ export const SORT_CHOICES: { value: SortMode; label: string; group: number }[] =
 /** The review bar's "Approve to" choices (the CRM's "Approve to [column]"). */
 export const APPROVE_CHOICES: { value: ApproveTo; label: string; tip: string }[] = [
   { value: "list", label: "Approved list only", tip: "Out of Available, into Approved" },
-  { value: "persons", label: "Persons › Creators", tip: "Also adds them there; sends nothing" },
   { value: "neobux", label: "Persons › Neobux", tip: "Also adds them there; sends nothing" },
 ];
 
@@ -147,8 +146,8 @@ function contactedLine(c: CreatorRecord): string {
   const what = SENT_WHAT[ct.via] ?? "a message";
   const to = ct.via === "discord" ? shownDiscord(c, ct.to) : ct.to;
   if (ct.manual) return `Marked as sent: ${SENT_VIA[ct.via] ?? ct.via} on ${day(ct.at)}${to ? ` to ${to}` : ""}, written to outside Hub${ct.placeLabel ? ` (Persons › ${ct.placeLabel})` : ""}`;
-  if (!ct.error) return `Sent ${what} on ${day(ct.at)} to ${to}${ct.placeLabel && ct.place !== "creators" ? ` (Persons › ${ct.placeLabel})` : ""}`;
-  return `${ct.unsure ? "May not have been sent" : "Not sent"}: ${ct.error} ${ct.person ? `(Persons › ${ct.placeLabel || "Creators"})` : "(not in Persons)"}`;
+  if (!ct.error) return `Sent ${what} on ${day(ct.at)} to ${to}${ct.placeLabel ? ` (Persons › ${ct.placeLabel})` : ""}`;
+  return `${ct.unsure ? "May not have been sent" : "Not sent"}: ${ct.error} ${ct.person ? `(Persons › ${ct.placeLabel || "SpokPay"})` : "(not in Persons)"}`;
 }
 
 export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string | null, now = Date.now()): RowView {
@@ -252,7 +251,7 @@ export interface DetailView extends RowView {
   note: string;
   /** Whether they promote a store or a brand: its line, where it was found, what the user set. */
   partnership: PartnershipView;
-  /** "Approved on 3 Nov 2026" / "… and added to Persons › Creators" (or Neobux), "" when not approved. */
+  /** "Approved on 3 Nov 2026" / "… and added to Persons › Neobux", "" when not approved. */
   approvedNote: string;
   /** Mark as sent (written to by hand outside Hub) can be used: never written to, or only a failed try. */
   canMark: boolean;
@@ -333,7 +332,7 @@ export function creatorDetail(c: CreatorRecord, pic: (url: string | null) => str
 export interface ViewExtras {
   sources: SourceInfo[];
   sessions: SessionInfo[];
-  /** Persons › Creators can send (a signed-in Gmail or WhatsApp there). */
+  /** Persons can send (a signed-in Gmail or WhatsApp there). */
   canSend: boolean;
   /** Each list's update, going or ended, and how far the leads here are (GET updates?since=). */
   updates: Partial<Record<UpdateList, UpdateView>>;

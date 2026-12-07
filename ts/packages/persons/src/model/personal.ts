@@ -7,7 +7,7 @@ import type { LookupResult, Person } from './types.ts'
 export type ContactKind = 'discord' | 'whatsapp' | 'instagram'
 export const CONTACT_KINDS: ContactKind[] = ['discord', 'whatsapp', 'instagram']
 export const isContactKind = (s: unknown): s is ContactKind => typeof s === 'string' && (CONTACT_KINDS as string[]).includes(s)
-/** What Add contact takes in any section: Personal's platforms, plus an email (Gmail: Creators' channel). */
+/** What Add contact takes in any section: Personal's platforms, plus an email (Gmail). */
 export type AddKind = ContactKind | 'gmail'
 export const isAddKind = (s: unknown): s is AddKind => s === 'gmail' || isContactKind(s)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

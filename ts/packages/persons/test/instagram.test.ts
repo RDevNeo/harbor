@@ -121,7 +121,7 @@ describe("the Instagram connection", () => {
     const out = r(String(init?.body ?? ""), url);
     return new Response(JSON.stringify(out.json), { status: out.status ?? 200 });
   }) as typeof fetch;
-  const ctx = (): ConnContext => ({ id: "creators-instagram-x", kind: "instagram", section: "creators", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} });
+  const ctx = (): ConnContext => ({ id: "creators-instagram-x", kind: "instagram", section: "neobux", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} });
   const browserCookies = async (browser: string, host: RegExp) => {
     expect(host.test("www.instagram.com")).toBe(true);
     if (!(browser in jar)) throw new Error(`${browser} isn't on this PC (no cookies found)`);

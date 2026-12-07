@@ -2,7 +2,8 @@
 // same routes Hub for Android calls) and sends every change back. Seven views (Collector, Available, Approved, Sent, No
 // Contact, Restricted, History), picked in the sidebar; one filter box on the lists. History is every search run by day
 // (Headquarters' Timeline); a click on one shows the leads it found. A lead's detail has the review bar (Reject / Skip /
-// Approve, R S A, ↓ Skip; Approve puts them in the Approved list and Persons › Creators) and, in its header, No Contact
+// Approve, R S A, ↓ Skip; Approve puts them in the Approved list: they reach Persons with their first message, in the
+// place it pitches for) and, in its header, No Contact
 // (or To Available): each goes on to the next lead of the list the detail was opened from, as a send from its Send message does.
 // ← and → go to the previous / next lead in every list. Pictures and video thumbnails are files the engine cached, decoded here.
 // While a run is going it re-reads every second; otherwise on the tabs' change events. While a list is updating only
@@ -106,7 +107,7 @@ export interface Compose {
   templates: { id: string; name: string; description: string; builtin: boolean; place?: string }[];
   template: string;
   channels: { id: string; kind: string; label: string; account: string | null; connected: boolean; to: string; why: string; conn?: string }[];
-  /** Where in Persons they go: Persons' places ("store:<id>", "creators"…) and the one picked. */
+  /** Where in Persons they go: Persons' places ("store:<id>", "spokpay"…) and the one picked. */
   places?: { value: string; label: string; section: string }[];
   place?: string;
   placeLabel?: string;
@@ -300,7 +301,7 @@ export function reachState(d: DetailView, kind: ReachKind, text: string): { erro
 }
 
 /** Send message's destinations (the composer's To menu), from the compose answer (pure: tested): the brand for each
- *  Persons › Creators channel, who they are there, and the account it goes from or why it can't. */
+ *  channel of the Persons place picked, who they are there, and the account it goes from or why it can't. */
 export const DEST_META: Record<string, { glyph: string; color: string; app: string; hint: string }> = {
   gmail: { glyph: "gmail", color: "#EA4335", app: "Gmail", hint: "their@email.com" },
   whatsapp: { glyph: "whatsapp", color: "#25D366", app: "WhatsApp", hint: "+55 11 91234-5678" },
@@ -310,7 +311,7 @@ export const DEST_META: Record<string, { glyph: string; color: string; app: stri
 export function destRows(c: Compose): { value: string; kind: string; color: string; label: string; to: string; via: string; on: boolean; available: boolean }[] {
   return c.channels.map((x) => {
     const m = DEST_META[x.kind] ?? DEST_META.gmail!;
-    const from = `${x.conn ?? `Creators ${m.app}`}${x.account ? ` · ${x.account}` : ""}`;
+    const from = `${x.conn ?? m.app}${x.account ? ` · ${x.account}` : ""}`;
     return { value: x.id, kind: m.glyph, color: m.color, label: x.label, to: x.to, via: x.connected ? (x.to ? from : `${from} · none yet: type it in To`) : x.why, on: x.id === c.channel, available: x.connected };
   });
 }
@@ -665,15 +666,16 @@ export function createCollectorUi(): TabUi {
     set("s_dest_label", ch?.label ?? "Pick where it goes");
     set("s_to_hint", meta.hint);
     // the account it goes from; a channel that can't send says why (an empty To only until something is typed)
-    const why = !ch ? "Persons › Creators has no Gmail, WhatsApp, Discord or Instagram: add one there (Creators › Connections)." : !ch.connected ? ch.why : "";
+    const placeName = c.placeLabel ?? "SpokPay";
+    const why = !ch ? `Persons › ${placeName} has no Gmail, WhatsApp, Discord or Instagram: add one there (Settings › Connections).` : !ch.connected ? ch.why : "";
     set("s_channel_why", why);
-    set("s_from", why || `From ${ch?.account ? `${ch.account} · ` : ""}${ch?.conn ?? `Creators ${meta.app}`}`);
+    set("s_from", why || `From ${ch?.account ? `${ch.account} · ` : ""}${ch?.conn ?? meta.app}`);
     const placeSig = JSON.stringify([c.places, c.place]);
     if (sigs.s_places !== placeSig) {
       set("s_places", new slint.ArrayModel((c.places ?? []).map((x) => ({ value: x.value, label: x.label, store: x.section === "stores", on: x.value === c.place }))));
       sigs.s_places = placeSig;
     }
-    set("s_place_label", c.placeLabel ?? "Creators");
+    set("s_place_label", placeName);
     set("s_is_email", kind === "gmail");
     const g = c.guard;
     set("s_already", g?.already ?? "");
@@ -944,7 +946,8 @@ export function createCollectorUi(): TabUi {
     ctx?.saveSoon?.();
   };
 
-  /** The review bar: Reject (to Restricted), Skip (as it is), Approve (to the Approved list and Persons › Creators),
+  /** The review bar: Reject (to Restricted), Skip (as it is), Approve (to the Approved list: Persons gets them with their
+   *  first message, in the place it pitches for),
    *  and the header's No Contact (to No Contact, or back to Available); then the next lead of the list the detail was opened from, or
    *  back to the list at its end (no toast: the move is the feedback, errors still toast). */
   const review = async (what: ReviewMove): Promise<void> => {
@@ -963,7 +966,7 @@ export function createCollectorUi(): TabUi {
       } else if (what === "approve" && d.approved) {
         take((await call("POST", "v1/collector/approve", { id: d.id, approved: false })) as CollectorView);
       } else if (what === "reject") take((await call("POST", "v1/collector/restrict", { id: d.id, restricted: true })) as CollectorView);
-      else if (what === "approve") take((await call("POST", "v1/collector/approve", { id: d.id, approved: true, to: "persons" })) as CollectorView);
+      else if (what === "approve") take((await call("POST", "v1/collector/approve", { id: d.id, approved: true, to: "list" })) as CollectorView);
       const v = view;
       const next = v ? nextLead(queue, d.id, leadsOf(v, page, bus?.filter ?? "", historyRun).rows.map((r) => r.id)) : null;
       if (next) await showDetail(next, false);
@@ -1185,7 +1188,7 @@ export function createCollectorUi(): TabUi {
       sendBusy = true;
       sendError = "";
       render();
-      void call("POST", "v1/collector/send", { id: c.id, channel: c.channel, to: b.s_to.trim(), subject: b.s_subject.trim(), text: b.s_text, template: c.template, place: c.place ?? "creators", recorded: true })
+      void call("POST", "v1/collector/send", { id: c.id, channel: c.channel, to: b.s_to.trim(), subject: b.s_subject.trim(), text: b.s_text, template: c.template, place: c.place ?? "spokpay", recorded: true })
         .then(async (r) => {
           sendOpen = false;
           // sent, or a failure that moved the lead to Sent all the same: the engine says which

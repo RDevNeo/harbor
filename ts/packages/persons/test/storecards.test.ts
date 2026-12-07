@@ -37,7 +37,7 @@ describe("storeSlugs and storeCards", () => {
   });
   it("drops bad slugs, and is empty outside SpokPay; Leads count", () => {
     expect(storeSlugs(person(), data, { people: { p1: "../x" }, stores: {} }, [])).toEqual([]);
-    expect(storeSlugs(person({ listIds: ["creators"], notes: p.notes! }), data, none, [tie("a")])).toEqual([]);
+    expect(storeSlugs(person({ listIds: ["neobux"], notes: p.notes! }), data, none, [tie("a")])).toEqual([]);
     expect(storeSlugs(person({ spokpayGroup: "leads" }), data, none, [tie("a")])).toEqual(["a"]);
   });
   it("names, states and logos; the CRM's state wins; the notes' status is no badge", () => {
@@ -266,7 +266,7 @@ describe("Edit person's store fields", () => {
     const links = { people: { p1: "a" }, stores: {} };
     expect(storeSlugs(person({ spokpayStores: ["x"] }), data, links, [tie("d")])).toEqual(["x"]);
     expect(storeSlugs(person({ spokpayStores: [] }), data, links, [tie("d")])).toEqual([]);
-    expect(storeSlugs(person({ listIds: ["creators"], spokpayStores: ["x"] }), data, none, [])).toEqual(["x"]);
+    expect(storeSlugs(person({ listIds: ["neobux"], spokpayStores: ["x"] }), data, none, [])).toEqual(["x"]);
   });
   it("a Blox Survivors card after the SpokPay ones; none without a link", async () => {
     const { bloxCard } = await import("../src/storecards.ts");

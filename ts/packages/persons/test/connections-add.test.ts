@@ -121,7 +121,7 @@ async function rig(): Promise<Rig> {
     { mode: 0o600 },
   );
   const at = new Date().toISOString();
-  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, people: [], stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }], readSince: at, updatedAt: at }));
+  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, people: [], stores: [], lists: [{ id: "neobux", name: "Neobux", accountId: "gmail" }], readSince: at, updatedAt: at }));
   const r = { conns, ana, bob, cat, setups: [] as string[], setupResult: null, takenOnMac: [] as string[] } as unknown as Rig;
   const fake = (ctx: ConnContext): Connection => new FakeConn(ctx).conn();
   const s = new PersonsService({
@@ -159,7 +159,7 @@ test("Add Gmail: Persons' own sign-in with no section; it runs as a spare, is pi
   expect(r.s.gmailAgentAccounts()).toEqual(["made.up@example.com"]);
   expect(await r.s.gmailAgentToken("made.up@example.com")).toBe("made-up-access-token");
   // a section uses it now: the spare stopped before the section's own one started, never two at once
-  await r.s.addUse("creators", r.s.registry.accountOf(id)!.id);
+  await r.s.addUse("neobux", r.s.registry.accountOf(id)!.id);
   await until(() => r.of(id).length === 2 && r.of(id)[1]!.running, "the section's");
   const [spare, section] = r.of(id);
   expect(spare!.running).toBe(false);
@@ -331,7 +331,7 @@ test("Add of a Gmail that's signed out brings that same account back: its sessio
   await until(() => r.of(first)[0]?.calls.includes("connect"), "connect");
   r.of(first)[0]!.set({ status: "connected", me: me("out@example.com"), gateway: "up" });
   const account = r.s.registry.accountOf(first)!.id;
-  await r.s.addUse("creators", account);
+  await r.s.addUse("neobux", account);
   await until(() => r.of(first).length === 2 && r.of(first)[1]!.running, "the section's");
   // Google signed it out: its session file says so
   writeFileSync(join(dir, `gmail-account-${first}.json`), "old session");
@@ -346,7 +346,7 @@ test("Add of a Gmail that's signed out brings that same account back: its sessio
   expect(r.s.addState(again).login).toBe("out@example.com");
   expect(r.s.registry.runtime(again)).toBeUndefined();
   expect(r.s.registry.accounts("gmail").map((a) => a.id)).toEqual([account]);
-  expect(r.s.registry.usesIn({ type: "persons", id: "creators" }).map((u) => u.runtime)).toEqual([first]);
+  expect(r.s.registry.usesIn({ type: "persons", id: "neobux" }).map((u) => u.runtime)).toEqual([first]);
   expect(readFileSync(join(dir, `gmail-account-${first}.json`), "utf8")).toBe("new session");
   const { readdirSync } = await import("node:fs");
   expect(readdirSync(dir).filter((f) => f.startsWith(`gmail-account-${first}.json.signed-out-`)).map((f) => readFileSync(join(dir, f), "utf8"))).toEqual(["old session"]);

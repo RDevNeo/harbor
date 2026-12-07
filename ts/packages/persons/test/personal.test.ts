@@ -9,8 +9,8 @@ import type { ChannelUser, LookupResult, Person } from "../src/model/types.ts";
 const CONNS: ConnMeta[] = [
   { id: "stores", kind: "discord", section: "stores" },
   { id: "spokpay", kind: "discord", section: "spokpay" },
-  { id: "creators-gmail-1", kind: "gmail", section: "creators" },
-  { id: "creators-whatsapp-1", kind: "whatsapp", section: "creators" },
+  { id: "creators-gmail-1", kind: "gmail", section: "neobux" },
+  { id: "creators-whatsapp-1", kind: "whatsapp", section: "neobux" },
   { id: "stores-whatsapp-1", kind: "whatsapp", section: "stores" },
 ];
 const at = "2026-11-26T12:00:00.000Z";
@@ -39,7 +39,7 @@ describe("personalShares", () => {
     const [d] = personalShares(CONNS, "ig");
     expect(serves(d!, "stores")).toBe(true);
     expect(serves(d!, "personal")).toBe(true);
-    expect(serves(d!, "creators")).toBe(false);
+    expect(serves(d!, "spokpay")).toBe(false);
   });
 });
 
@@ -60,10 +60,10 @@ describe("a Personal person's chats", () => {
 describe("data.json", () => {
   test("Personal is added once, after the other lists; Instagram ids are kept", () => {
     const d = normalizeData({ version: 7, lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }], people: [{ id: "p1", name: "", discordId: "", instagram: "4242", instagramUsername: "@ana.s", listIds: ["personal"], storeIds: [] }] });
-    expect(d.lists.map((l) => l.id)).toEqual(["creators", "spokpay", "neobux", "personal"]);
-    expect(d.lists[3]!.accountId).toBe("personal");
+    expect(d.lists.map((l) => l.id)).toEqual(["spokpay", "neobux", "personal"]);
+    expect(d.lists[2]!.accountId).toBe("personal");
     expect(d.people[0]).toMatchObject({ instagram: "4242", instagramUsername: "ana.s", listIds: ["personal"] });
-    expect(normalizeData(d).lists.map((l) => l.id)).toEqual(["creators", "spokpay", "neobux", "personal"]);
+    expect(normalizeData(d).lists.map((l) => l.id)).toEqual(["spokpay", "neobux", "personal"]);
   });
   test("settled in Personal and identities there survive a reload", () => {
     const d = normalizeData({ version: 7, people: [{ id: "p1", name: "Ana", discordId: "", listIds: ["personal"], storeIds: [], settled: { personal: at }, identities: [{ kind: "instagram", value: "4242", section: "personal" }] }] });

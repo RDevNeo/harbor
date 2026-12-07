@@ -1,7 +1,7 @@
-// Collector ↔ Persons › Creators, in-process: who's already there (so a run never collects them again), the channels a
-// creator can be written on (every connection of Persons › Creators: Gmail, WhatsApp, Discord, Instagram), the CRM's
-// guards (no double sends, "already emailed"), and Send: the creator becomes (or joins) a person in
-// the place picked, with their picture, profiles, links and the address it goes to, and the message goes out through
+// Collector ↔ Persons, in-process: who's already there (so a run never collects them again), the channels a creator can
+// be written on (the connections of the Persons place picked: Gmail, WhatsApp, Discord, Instagram), the CRM's guards (no
+// double sends, "already emailed"), and Send: the creator becomes (or joins) a person in the place picked (the place
+// the message pitches for: SpokPay, Neobux or a store), with their picture, profiles, links and the address it goes to, and the message goes out through
 // Persons, so it's in that chat; one that fails leaves them there too, the failed message in their chat to retry. Persons is the only sender: nothing here talks to Gmail, WhatsApp, Discord or Instagram itself.
 import type { PersonsService } from "../../packages/persons/src/index.ts";
 import type { Outgoing } from "../../packages/persons/src/service.ts";
@@ -21,7 +21,7 @@ import type { CreatorRecord } from "./lib/types.ts";
 export type SendKind = "gmail" | "whatsapp" | "discord" | "instagram";
 export const SEND_KINDS: readonly SendKind[] = ["gmail", "whatsapp", "discord", "instagram"];
 export const SEND_LABEL: Record<SendKind, string> = { gmail: "Email", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram" };
-/** The Persons connection's name ("the Creators Gmail"). */
+/** The Persons connection's name ("the SpokPay Gmail"). */
 export const SEND_APP: Record<SendKind, string> = { gmail: "Gmail", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram" };
 
 export interface Channel {
@@ -32,7 +32,7 @@ export interface Channel {
   /** The signed-in address/number, when known. */
   account: string | null;
   connected: boolean;
-  /** Persons' name for the connection: "Creators Gmail", "Stores WhatsApp". */
+  /** Persons' name for the connection: "SpokPay Gmail", "Stores WhatsApp". */
   conn?: string;
   /** Collector's default of its kind (Settings › Connections). */
   default?: boolean;
@@ -71,19 +71,20 @@ export function collectorAllows(chosen: readonly { runtime: string }[], channel:
   return chosen.length === 0 || chosen.some((u) => u.runtime === channel);
 }
 
-/** Where Send puts the person in Persons: a store, or the Creators / SpokPay / Neobux / Personal list ("store:<id>",
- *  "creators"…, Persons' parsePlace words), with its section (whose connections send). */
+/** Where Send puts the person in Persons: a store, or the SpokPay / Neobux / Personal list ("store:<id>", "spokpay"…,
+ *  Persons' parsePlace words), with its section (whose connections send). */
 export interface PersonsPlace {
   value: string;
   label: string;
   section: SectionId;
 }
 
-/** "creators" when the place is unknown (Send's place before it could be picked). */
-export const DEFAULT_PLACE = "creators";
+/** SpokPay when the place is unknown (Send's place before it could be picked; an older phone's "creators", a list
+ *  that's gone): most leads are pitched SpokPay. */
+export const DEFAULT_PLACE = "spokpay";
 
 /** A place's section ("store:x" → "stores"). */
-export const placeSection = (place: string): PersonsPlace["section"] => parsePlace(place)?.section ?? "creators";
+export const placeSection = (place: string): PersonsPlace["section"] => parsePlace(place)?.section ?? "spokpay";
 
 export interface Guard {
   /** "You emailed them on 12 Nov: “Sua loja profissional.”", or null. */
@@ -97,7 +98,7 @@ export interface SendInput {
   channel: string;
   /** Email address, WhatsApp number, Discord user ID or Instagram handle. */
   to: string;
-  /** Where in Persons they go ("creators" when absent). */
+  /** Where in Persons they go (SpokPay when absent). */
   place?: string;
   subject: string;
   text: string;
@@ -119,10 +120,10 @@ export interface SendOutcome {
 
 export interface PersonsBridge {
   up(): boolean;
-  /** Everyone in Persons › Creators and Neobux (creators too) and in the other places given (where Collector has sent
-   *  leads): never collected. */
+  /** Everyone in Persons › SpokPay and Neobux and in the other places given (where Collector has sent leads): never
+   *  collected. */
   creatorKeys(places?: string[]): string[];
-  /** Persons' places, as its sidebar has them: each store, then Creators, SpokPay, Neobux, Personal. */
+  /** Persons' places, as its sidebar has them: each store, then SpokPay, Neobux, Personal. */
   places(): PersonsPlace[];
   /** The connections that send for a section (its own, and those shared with it); none given: every one. `place`
    *  (a Persons place word of that section) marks its default of each kind (`placeDefault`). */
@@ -131,8 +132,8 @@ export interface PersonsBridge {
   refused?(channel: string, section: SectionId): Channel | null;
   guard(channel: string, to: string, now?: number): Guard;
   send(i: SendInput): Promise<SendOutcome>;
-  /** The review bar's Approve (Persons › Creators) or Neobux, and Mark as sent: the creator becomes (or joins) a person
-   *  in that place ("creators" when none given; the list made when missing), as Send makes them, with no message sent.
+  /** Mark as sent (and an Approve to Neobux): the creator becomes (or joins) a person in that place (SpokPay when none
+   *  given; the list made when missing), as Send makes them, with no message sent.
    *  `via`: who they were written to on (Mark as sent): found by it first, and kept on the person (an email or number,
    *  a Discord ID or username, an Instagram handle); their email and number go in too when known. */
   add(rec: CreatorRecord, place?: string, via?: { kind: SendKind; to: string }): SendOutcome;
@@ -157,7 +158,7 @@ export interface SentEvent {
   person: string | null;
   socials: string[];
   emails: string[];
-  /** Where they are in Persons ("creators", "store:<id>"…) and its name. */
+  /** Where they are in Persons ("spokpay", "store:<id>"…) and its name. */
   place: string;
   placeLabel: string;
 }
@@ -197,10 +198,10 @@ export const MAYBE_WENT = "The last message may have gone: check their chat in P
 /** Why a send failed, as shown: without Discord Host's words to an agent. */
 export const whyNot = (e: unknown): string => (e instanceof Error ? e.message : String(e ?? "")).replace(/\s*Tell the user instead of retrying\.?\s*$/, "").trim() || "Not sent.";
 
-/** The person in Persons for this creator (by their email, number, id or username, else their profiles), joined to Creators with
- *  what Collector knows filled in; or a new one in Creators. Send's way, used by Approve too. */
+/** The person in Persons for this creator (by their email, number, id or username, else their profiles), joined to the
+ *  place with what Collector knows filled in; or a new one there. Send's way, used by Mark as sent too. */
 function ensure(s: PersonsService, rec: CreatorRecord, kind: SendKind | null, to: string, username = "", placeWord = DEFAULT_PLACE, full = false): { person: Person; created: boolean } {
-  const place: Place = parsePlace(placeWord) ?? { section: "creators" };
+  const place: Place = parsePlace(placeWord) ?? { section: "spokpay" };
   const scope = place.section === "stores" ? ({ kind: "store", id: place.store } as const) : ({ kind: "list", id: place.section } as const);
   // the list joined is there (as Persons' Move to / Add contact make it)
   if (place.section !== "stores" && !(s.data?.lists ?? []).some((l) => l.id === place.section)) {
@@ -287,8 +288,9 @@ export function markedPeer(rec: CreatorRecord, via: { kind: SendKind; to: string
   return { to: own || idOf(people, "instagram", h), username: h };
 }
 
-/** The lists whose people a run never collects, whether or not Collector sent there: creators already being talked to. */
-export const ALWAYS_KNOWN: readonly string[] = ["creators", "neobux"];
+/** The lists whose people a run never collects, whether or not Collector sent there: creators already being talked to
+ *  (Creators' were, until that list went: they're in these now, or back in Collector's Approved). */
+export const ALWAYS_KNOWN: readonly string[] = ["spokpay", "neobux"];
 
 export function livePersons(svc: () => PersonsService | null): PersonsBridge {
   const people = (): Person[] => svc()?.data?.people ?? [];
@@ -296,7 +298,7 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
     up: () => !!svc()?.data,
     places: () => {
       const d = svc()?.data;
-      if (!d) return [{ value: "creators", label: "Creators", section: "creators" }];
+      if (!d) return [{ value: "spokpay", label: "SpokPay", section: "spokpay" }];
       const stores = d.stores.map((x): PersonsPlace => ({ value: `store:${x.id}`, label: x.name, section: "stores" }));
       const lists = LIST_SECTIONS.map((id): PersonsPlace => ({ value: id, label: d.lists.find((l) => l.id === id)?.name || SECTION_LABEL[id], section: id }));
       return [...stores, ...lists];
@@ -312,8 +314,8 @@ export function livePersons(svc: () => PersonsService | null): PersonsBridge {
           if (!(SEND_KINDS as readonly string[]).includes(e.kind) && e.kind !== "tiktok") return;
           const same = (v: string): boolean => v === e.peer || (e.kind === "whatsapp" && (phoneVariants(v).includes(e.peer) || phoneVariants(e.peer).includes(v)));
           const p = (s.data?.people ?? []).find((x) => allPeers(x, e.kind).some(same)) ?? null;
-          // the section it went from: the connection's own, or one it is shared with (Neobux writes through Creators'
-          // logins, Personal through the Stores ones) when that's where the person is
+          // the section it went from: the connection's own, or one it is shared with (Personal writes through the Stores
+          // logins) when that's where the person is
           const served: SectionId[] = [e.section, ...(s.view(e.connId)?.also ?? [])];
           const sec = (p && served.find((x) => (x === "stores" ? p.storeIds.length > 0 : p.listIds.includes(x)))) || e.section;
           const place = sec === "stores" ? (p?.storeIds[0] ? `store:${p.storeIds[0]}` : DEFAULT_PLACE) : sec;
@@ -504,7 +506,7 @@ export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: S
     creatorKeys: () => o.keys ?? [],
     discordKnown: () => "",
     ...o.discord,
-    places: () => o.places ?? [{ value: "store:robux", label: "Robux Paradise", section: "stores" }, { value: "creators", label: "Creators", section: "creators" }, { value: "spokpay", label: "SpokPay", section: "spokpay" }, { value: "neobux", label: "Neobux", section: "neobux" }, { value: "personal", label: "Personal", section: "personal" }],
+    places: () => o.places ?? [{ value: "store:robux", label: "Robux Paradise", section: "stores" }, { value: "spokpay", label: "SpokPay", section: "spokpay" }, { value: "neobux", label: "Neobux", section: "neobux" }, { value: "personal", label: "Personal", section: "personal" }],
     channels: (section) =>
       o.channels ??
       (section === "stores" || section === "personal"
@@ -514,10 +516,10 @@ export function fakePersons(o: { channels?: Channel[]; keys?: string[]; sent?: S
             { id: "stores-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, conn: "Stores Discord" },
           ]
         : [
-            { id: "creators-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true, conn: "Creators Gmail" },
-            { id: "creators-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true, conn: "Creators WhatsApp" },
-            { id: "creators-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, conn: "Creators Discord" },
-            { id: "creators-instagram", kind: "instagram", label: "Instagram", account: "spokpay", connected: false, conn: "Creators Instagram" },
+            { id: "spokpay-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true, conn: "SpokPay Gmail" },
+            { id: "spokpay-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true, conn: "SpokPay WhatsApp" },
+            { id: "spokpay-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, conn: "SpokPay Discord" },
+            { id: "spokpay-instagram", kind: "instagram", label: "Instagram", account: "spokpay", connected: false, conn: "SpokPay Instagram" },
           ]),
     guard: () => ({ already: null, justSent: false }),
     send: async (i) => {

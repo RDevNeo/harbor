@@ -173,19 +173,19 @@ describe("site request cards", () => {
 
 describe("moveEntries", () => {
   const stores = [{ id: "b", name: "Beta" }, { id: "a", name: "Alfa" }];
-  test("SpokPay, Creators, Stores › stores then New store…, Neobux, Personal; the current place checked", () => {
+  test("SpokPay, Stores › stores then New store…, Neobux, Personal (no Creators: that list is gone); the current place checked", () => {
     const m = moveEntries({ places: ["store:a"], from: "store:a", stores });
-    expect(m.map((e) => [e.to, !!e.here])).toEqual([["spokpay", false], ["creators", false], ["stores", false], ["neobux", false], ["personal", false]]);
-    expect(moveEntries({ places: ["neobux"], from: "neobux", stores: [] })[3]!.here).toBe(true);
-    expect(moveEntries({ places: ["personal"], from: "personal", stores: [] })[4]!.here).toBe(true);
-    expect(m[2]!.sub!.map((e) => (e.sep ? "-" : `${e.label}${e.here ? " ✓" : ""}`))).toEqual(["Alfa ✓", "Beta", "-", "New store…"]);
+    expect(m.map((e) => [e.to, !!e.here])).toEqual([["spokpay", false], ["stores", false], ["neobux", false], ["personal", false]]);
+    expect(moveEntries({ places: ["neobux"], from: "neobux", stores: [] })[2]!.here).toBe(true);
+    expect(moveEntries({ places: ["personal"], from: "personal", stores: [] })[3]!.here).toBe(true);
+    expect(m[1]!.sub!.map((e) => (e.sep ? "-" : `${e.label}${e.here ? " ✓" : ""}`))).toEqual(["Alfa ✓", "Beta", "-", "New store…"]);
     expect(moveEntries({ places: ["spokpay"], from: "spokpay", stores: [] })[0]!.here).toBe(true);
-    expect(moveEntries({ places: [], from: "", stores: [] })[2]!.sub!.map((e) => e.to)).toEqual(["new-store"]);
+    expect(moveEntries({ places: [], from: "", stores: [] })[1]!.sub!.map((e) => e.to)).toEqual(["new-store"]);
   });
   test("All people: every place they're in is checked", () => {
-    const m = moveEntries({ places: ["creators", "store:b"], from: "", stores });
-    expect(m[1]!.here).toBe(true);
-    expect(m[2]!.sub!.find((e) => e.to === "store:b")!.here).toBe(true);
+    const m = moveEntries({ places: ["neobux", "store:b"], from: "", stores });
+    expect(m[2]!.here).toBe(true);
+    expect(m[1]!.sub!.find((e) => e.to === "store:b")!.here).toBe(true);
     expect(placeOfRow("stores", "b")).toBe("store:b");
     expect(placeOfRow("", "")).toBe("");
     expect(placeOfRow("neobux", "")).toBe("neobux");

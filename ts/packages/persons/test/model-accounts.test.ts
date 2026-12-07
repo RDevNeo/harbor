@@ -6,7 +6,7 @@ const p = (over: Partial<Person> = {}): Person => ({ id: 'p', name: 'P', discord
 const conns: ConnMeta[] = [
   { id: 'stores', kind: 'discord', section: 'stores' },
   { id: 'stores-wa', kind: 'whatsapp', section: 'stores' },
-  { id: 'gmail', kind: 'gmail', section: 'creators' },
+  { id: 'gmail', kind: 'gmail', section: 'neobux' },
   { id: 'spokpay', kind: 'discord', section: 'spokpay' },
 ]
 
@@ -26,13 +26,13 @@ describe('channels per section', () => {
     expect(sectionOfScope({ kind: 'all' })).toBeNull()
     expect(sectionOfScope({ kind: 'store', id: 's1' })).toBe('stores')
     expect(sectionOfScope({ kind: 'list', id: 'spokpay' })).toBe('spokpay')
-    expect(personSections(p({ storeIds: ['s1'], listIds: ['creators', 'x'] }))).toEqual(['stores', 'creators'])
+    expect(personSections(p({ storeIds: ['s1'], listIds: ['neobux', 'x'] }))).toEqual(['stores', 'neobux'])
   })
 
   it('offers the section’s connected channels the person has an identifier for', () => {
-    const both = p({ storeIds: ['s1'], listIds: ['creators'], discordId: '581633588764606504', whatsapp: '5511912345678', email: 'a@b.co' })
+    const both = p({ storeIds: ['s1'], listIds: ['neobux'], discordId: '581633588764606504', whatsapp: '5511912345678', email: 'a@b.co' })
     expect(channelsFor(both, conns, 'stores').map((c) => c.id)).toEqual(['stores', 'stores-wa'])
-    expect(channelsFor(both, conns, 'creators').map((c) => c.id)).toEqual(['gmail'])
+    expect(channelsFor(both, conns, 'neobux').map((c) => c.id)).toEqual(['gmail'])
     // from All people: every section of theirs
     expect(channelsFor(both, conns, null).map((c) => c.id)).toEqual(['stores', 'stores-wa', 'gmail'])
     // no identifier, no channel
@@ -129,9 +129,9 @@ describe('Instagram: who someone is there', () => {
     expect(validPeer('instagram', '4242')).toBe(true)
     expect(validPeer('instagram', 'Ana S')).toBe(false)
     expect(validPeer('instagram', '')).toBe(false)
-    const ig: ConnMeta = { id: 'creators-ig', kind: 'instagram', section: 'creators' }
-    expect(channelsFor(p({ listIds: ['creators'], socials: ['instagram.com/ana.s'] }), [ig], 'creators').map((c) => c.id)).toEqual(['creators-ig'])
-    expect(channelsFor(p({ listIds: ['creators'] }), [ig], 'creators')).toEqual([])
+    const ig: ConnMeta = { id: 'creators-ig', kind: 'instagram', section: 'neobux' }
+    expect(channelsFor(p({ listIds: ['neobux'], socials: ['instagram.com/ana.s'] }), [ig], 'neobux').map((c) => c.id)).toEqual(['creators-ig'])
+    expect(channelsFor(p({ listIds: ['neobux'] }), [ig], 'neobux')).toEqual([])
     expect(allPeers(p({ instagramUsername: 'ana.s', instagram: '4242' }), 'instagram')).toEqual(['ana.s'])
   })
 })

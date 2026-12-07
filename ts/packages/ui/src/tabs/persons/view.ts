@@ -6,7 +6,7 @@ import { filekind } from "@harbor/net";
 import { pictureGrid, fitImage } from "../../filecards.ts";
 import type { MarkJson, MentionableJson } from "./marks.ts";
 
-export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
+export type SectionId = "stores" | "spokpay" | "neobux" | "personal";
 
 export interface RowJson {
   lastAt: string | null;
@@ -192,9 +192,9 @@ export function byRecent(a: PersonJson, b: PersonJson): number {
 }
 
 /** The sections that are lists (a person joins them, not a store), in sidebar order. */
-export const LIST_SECTIONS: readonly string[] = ["creators", "spokpay", "neobux", "personal"];
+export const LIST_SECTIONS: readonly string[] = ["spokpay", "neobux", "personal"];
 
-const SECTION_NAMES: Record<string, string> = { stores: "STORES", creators: "CREATORS", spokpay: "SPOKPAY", neobux: "NEOBUX", personal: "PERSONAL" };
+const SECTION_NAMES: Record<string, string> = { stores: "STORES", spokpay: "SPOKPAY", neobux: "NEOBUX", personal: "PERSONAL" };
 
 function base(kind: Row["kind"]): Row {
   return { kind, id: "", section: "", store: "", name: "", initials: "", color: "#64748b", avatarPath: "", presence: "", status: "", tone: "", channel: "", time: "", unread: 0, typing: "", owner: false, active: false, expanded: false, count: 0, depth: 0, dim: false, tip: "" };
@@ -254,8 +254,8 @@ export function personRow(p: PersonJson, section: string, store = "", depth = 0,
   };
 }
 
-/** Whether a connection serves a section: its own, or one it's shared with (Personal uses the Stores Discord and WhatsApp,
- *  Neobux the Creators ones until it has its own). */
+/** Whether a connection serves a section: its own, or one it's shared with (Personal uses the Stores Discord and
+ *  WhatsApp). */
 export const servesSection = (c: Pick<ConnJson, "section" | "also">, section: string): boolean => c.section === section || !!c.also?.includes(section);
 
 /** A section's connections as one status dot: red when one is signed out, yellow while one connects. */

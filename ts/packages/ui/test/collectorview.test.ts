@@ -225,28 +225,28 @@ describe("collector lead detail", () => {
     expect(reachState(d, "discord", "").hint).toBe("Discord user ID (17-20 digits)");
     expect(reachState(d, "discord", "123").error).toContain("17-20 digits");
   });
-  it("Send message's To menu: every Persons › Creators channel, who they are there, the account or why not", () => {
+  it("Send message's To menu: every channel of the Persons place, who they are there, the account or why not", () => {
     const c = {
       id: "youtube:UC1",
       name: "Ana",
       templates: [],
       template: "",
-      channel: "creators-discord",
+      channel: "spokpay-discord",
       kind: "discord",
       to: "123456789012345678",
       subject: "",
       text: "Oi",
       guard: null,
       channels: [
-        { id: "creators-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true, to: "a@b.co", why: "" },
-        { id: "creators-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true, to: "", why: "No WhatsApp number in their bio: type one." },
-        { id: "creators-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, to: "123456789012345678", why: "" },
-        { id: "none-instagram", kind: "instagram", label: "Instagram", account: null, connected: false, to: "@ana", why: "Persons › Creators has no Instagram: add one there (Creators › Connections)." },
+        { id: "spokpay-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true, to: "a@b.co", why: "" },
+        { id: "spokpay-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true, to: "", why: "No WhatsApp number in their bio: type one." },
+        { id: "spokpay-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true, to: "123456789012345678", why: "" },
+        { id: "none-instagram", kind: "instagram", label: "Instagram", account: null, connected: false, to: "@ana", why: "Persons › SpokPay has no Instagram: add one there (Settings › Connections)." },
       ],
     } as Compose;
     const r = destRows(c);
     expect(r.map((x) => [x.kind, x.to, x.on, x.available])).toEqual([["gmail", "a@b.co", false, true], ["whatsapp", "", false, true], ["discord", "123456789012345678", true, true], ["instagram", "@ana", false, false]]);
-    expect(r.map((x) => x.via)).toEqual(["Creators Gmail · igor@spokpay.com", "Creators WhatsApp · none yet: type it in To", "Creators Discord · spokpay", "Persons › Creators has no Instagram: add one there (Creators › Connections)."]);
+    expect(r.map((x) => x.via)).toEqual(["Gmail · igor@spokpay.com", "WhatsApp · none yet: type it in To", "Discord · spokpay", "Persons › SpokPay has no Instagram: add one there (Settings › Connections)."]);
   });
 });
 

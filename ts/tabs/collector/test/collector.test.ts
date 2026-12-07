@@ -425,7 +425,7 @@ describe("collector", () => {
   it("never collects anyone twice: not once restricted or removed, not on another platform, not when they're in Persons", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const yt = fakeYt({ UCa: 1, UCb: 1 });
-    // UCb's About links TikTok @tb; @pp is in Persons › Creators already.
+    // UCb's About links TikTok @tb; @pp is in Persons already.
     yt.about = async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/@${id}`, avatarUrl: null, subscribers: 10, videos: 2, views: 3, description: null, country: null, links: id === "UCb" ? [{ label: "TikTok", url: "https://www.tiktok.com/@tb" }] : [] });
     const tt = fakeSocial("tiktok", { tb: {}, pp: {}, fresh: {} });
     const c = new Collector(dir, deps({ youtube: yt as never, tiktok: tt, persons: fakePersons({ keys: ["tiktok:@pp"] }) }));
@@ -472,10 +472,10 @@ describe("collector", () => {
     expect([none.template, none.subject, none.text, none.templates.map((t) => t.id)]).toEqual(["", "", "", ["padrao", "loja-parceira", "site-da-loja", "blank"]]);
     const tid = "padrao";
     const m = (await call("GET", "compose", null, [["id", "youtube:UC1"], ["template", tid]]))!.body as { to: string; subject: string; text: string; channel: string };
-    expect([m.to, m.subject, m.channel]).toEqual(["kaua@canal.com", "Sua loja profissional.", "creators-gmail"]);
+    expect([m.to, m.subject, m.channel]).toEqual(["kaua@canal.com", "Sua loja profissional.", "spokpay-gmail"]);
     expect(m.text.startsWith("Olá Kauã, tudo bem?")).toBe(true);
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: m.to, subject: "", text: m.text }))!.status).toBe(409);
-    const r = await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: m.to, subject: m.subject, text: m.text, template: tid });
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: m.to, subject: "", text: m.text }))!.status).toBe(409);
+    const r = await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: m.to, subject: m.subject, text: m.text, template: tid });
     expect(r!.status).toBe(200);
     expect(sent.map((s) => [s.to, s.subject, s.rec.name])).toEqual([["kaua@canal.com", "Sua loja profissional.", "Kauã"]]);
     expect(c.data.creators[0]!.contacted?.via).toBe("gmail");
@@ -483,14 +483,14 @@ describe("collector", () => {
     // the template picked last is where the next one opens
     expect(((await call("GET", "compose", null, [["id", "youtube:UC1"]]))!.body as { template: string }).template).toBe(tid);
   });
-  it("Send message goes on every Persons › Creators channel (Gmail, WhatsApp, Discord, Instagram); a missing one says why", async () => {
+  it("Send message goes on every channel of the Persons place (Gmail, WhatsApp, Discord, Instagram); a missing one says why", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const sent: SendInput[] = [];
     const persons = fakePersons({
       sent,
       channels: [
-        { id: "creators-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true },
-        { id: "creators-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true },
+        { id: "spokpay-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true },
+        { id: "spokpay-discord", kind: "discord", label: "Discord", account: "spokpay", connected: true },
       ],
     });
     const c = new Collector(dir, deps({ persons }));
@@ -500,19 +500,19 @@ describe("collector", () => {
     type M = { channel: string; kind: string; to: string; subject: string; channels: { id: string; kind: string; to: string; connected: boolean; why: string }[] };
     const m = (await call("GET", "compose", null, [["id", "instagram:99"]]))!.body as M;
     expect(m.channels.map((x) => [x.id, x.to, x.connected])).toEqual([
-      ["creators-gmail", "", true],
+      ["spokpay-gmail", "", true],
       ["none-whatsapp", "", false],
-      ["creators-discord", "123456789012345678", true],
+      ["spokpay-discord", "123456789012345678", true],
       ["none-instagram", "@bia", false],
     ]);
     // the Reach's channel first, no subject off email
-    expect([m.channel, m.kind, m.to, m.subject]).toEqual(["creators-discord", "discord", "123456789012345678", ""]);
-    expect(m.channels[1]!.why).toContain("Persons › Creators has no WhatsApp");
+    expect([m.channel, m.kind, m.to, m.subject]).toEqual(["spokpay-discord", "discord", "123456789012345678", ""]);
+    expect(m.channels[1]!.why).toContain("Persons › SpokPay has no WhatsApp");
     expect(m.channels[0]!.why).toBe("No email yet: type one.");
-    expect((await call("POST", "send", { id: "instagram:99", channel: "creators-discord", to: "12", text: "Oi" }))!.status).toBe(409);
+    expect((await call("POST", "send", { id: "instagram:99", channel: "spokpay-discord", to: "12", text: "Oi" }))!.status).toBe(409);
     expect(((await call("POST", "send", { id: "instagram:99", channel: "none-instagram", to: "@bia", text: "Oi" }))!.body as { error: string }).error).toContain("has no Instagram");
-    expect((await call("POST", "send", { id: "instagram:99", channel: "creators-discord", to: "123456789012345678", text: "Oi Bia" }))!.status).toBe(200);
-    expect(sent.map((x) => [x.channel, x.to, x.subject, x.text])).toEqual([["creators-discord", "123456789012345678", "", "Oi Bia"]]);
+    expect((await call("POST", "send", { id: "instagram:99", channel: "spokpay-discord", to: "123456789012345678", text: "Oi Bia" }))!.status).toBe(200);
+    expect(sent.map((x) => [x.channel, x.to, x.subject, x.text])).toEqual([["spokpay-discord", "123456789012345678", "", "Oi Bia"]]);
     expect(c.data.creators[0]!.contacted?.via).toBe("discord");
     expect(((await call("GET", "creator", null, [["id", "instagram:99"]]))!.body as DetailView).contacted).toContain("Sent a Discord message on");
   });
@@ -520,9 +520,9 @@ describe("collector", () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const persons = fakePersons({
       channels: [
-        { id: "creators-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true },
-        { id: "creators-gmail-2", kind: "gmail", label: "Email", account: "fagner@spokpay.com", connected: true },
-        { id: "creators-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true },
+        { id: "spokpay-gmail", kind: "gmail", label: "Email", account: "igor@spokpay.com", connected: true },
+        { id: "spokpay-gmail-2", kind: "gmail", label: "Email", account: "fagner@spokpay.com", connected: true },
+        { id: "spokpay-whatsapp", kind: "whatsapp", label: "WhatsApp", account: null, connected: true },
       ],
     });
     const c = new Collector(dir, deps({ persons }));
@@ -530,45 +530,45 @@ describe("collector", () => {
     const call = caller(c);
     type M = { channel: string; template: string };
     const open = async (id: string, q: [string, string][] = []): Promise<M> => (await call("GET", "compose", null, [["id", id], ...q]))!.body as M;
-    expect(await open("youtube:UC1")).toMatchObject({ channel: "creators-gmail", template: "" }); // no default template on a first open
+    expect(await open("youtube:UC1")).toMatchObject({ channel: "spokpay-gmail", template: "" }); // no default template on a first open
     // a plain open remembers nothing; a pick does
-    await open("youtube:UC1", [["template", "loja-parceira"], ["channel", "creators-gmail-2"]]);
+    await open("youtube:UC1", [["template", "loja-parceira"], ["channel", "spokpay-gmail-2"]]);
     expect([c.data.settings.lastTemplate, c.data.settings.lastChannel]).toEqual(["", undefined]);
-    await open("youtube:UC1", [["template", "loja-parceira"], ["channel", "creators-gmail-2"], ["remember", "1"]]);
-    expect(c.data.settings).toMatchObject({ lastTemplate: "loja-parceira", lastChannel: "creators-gmail-2" });
-    expect(await open("youtube:UC2")).toMatchObject({ channel: "creators-gmail-2", template: "loja-parceira" });
-    await open("youtube:UC1", [["channel", "creators-whatsapp"], ["remember", "1"]]);
+    await open("youtube:UC1", [["template", "loja-parceira"], ["channel", "spokpay-gmail-2"], ["remember", "1"]]);
+    expect(c.data.settings).toMatchObject({ lastTemplate: "loja-parceira", lastChannel: "spokpay-gmail-2" });
+    expect(await open("youtube:UC2")).toMatchObject({ channel: "spokpay-gmail-2", template: "loja-parceira" });
+    await open("youtube:UC1", [["channel", "spokpay-whatsapp"], ["remember", "1"]]);
     // Bo has no number: the last channel can't reach him, so the usual pick
-    expect((await open("youtube:UC2")).channel).toBe("creators-gmail");
-    expect((await open("youtube:UC1")).channel).toBe("creators-whatsapp");
+    expect((await open("youtube:UC2")).channel).toBe("spokpay-gmail");
+    expect((await open("youtube:UC1")).channel).toBe("spokpay-whatsapp");
     // opened from a Reach icon: that channel
-    expect((await open("youtube:UC1", [["kind", "email"]])).channel).toBe("creators-gmail");
+    expect((await open("youtube:UC1", [["kind", "email"]])).channel).toBe("spokpay-gmail");
     await c.flush();
     const again = new Collector(dir, deps({ persons }));
-    expect(again.data.settings).toMatchObject({ lastTemplate: "loja-parceira", lastChannel: "creators-whatsapp" });
+    expect(again.data.settings).toMatchObject({ lastTemplate: "loja-parceira", lastChannel: "spokpay-whatsapp" });
   });
   it("Collector's own default of a kind (Settings › Connections) comes before the channel picked last, signed in or not", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const chans = (signed: boolean) => [
-      { id: "creators-gmail", kind: "gmail" as const, label: "Email", account: "a@example.com", connected: true },
-      { id: "creators-gmail-2", kind: "gmail" as const, label: "Email", account: "b@example.com", connected: signed, default: true },
+      { id: "spokpay-gmail", kind: "gmail" as const, label: "Email", account: "a@example.com", connected: true },
+      { id: "spokpay-gmail-2", kind: "gmail" as const, label: "Email", account: "b@example.com", connected: signed, default: true },
     ];
     let list = chans(true);
     const persons = { ...fakePersons(), channels: () => list };
     const c = new Collector(dir, deps({ persons }));
     c.data.creators.push(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "ana@x.com" }));
-    c.data.settings.lastChannel = "creators-gmail";
+    c.data.settings.lastChannel = "spokpay-gmail";
     const call = caller(c);
     const open = async (q: [string, string][] = []) => ((await call("GET", "compose", null, [["id", "youtube:UC1"], ...q]))!.body as { channel: string; channels: { id: string; why: string }[] });
-    expect((await open()).channel).toBe("creators-gmail-2");
-    expect((await open([["kind", "email"]])).channel).toBe("creators-gmail-2");
+    expect((await open()).channel).toBe("spokpay-gmail-2");
+    expect((await open([["kind", "email"]])).channel).toBe("spokpay-gmail-2");
     // its default signed out: still that one, saying why, never the other in its place
     list = chans(false);
     const m = await open([["kind", "email"]]);
-    expect(m.channel).toBe("creators-gmail-2");
-    expect(m.channels.find((x) => x.id === "creators-gmail-2")!.why).toContain("isn't signed in");
+    expect(m.channel).toBe("spokpay-gmail-2");
+    expect(m.channels.find((x) => x.id === "spokpay-gmail-2")!.why).toContain("isn't signed in");
     // picked by hand: that one
-    expect((await open([["channel", "creators-gmail"]])).channel).toBe("creators-gmail");
+    expect((await open([["channel", "spokpay-gmail"]])).channel).toBe("spokpay-gmail");
   });
   it("the Persons place's default of a kind (Neobux's Gmail) comes before the channel picked last; Collector's own default before it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
@@ -579,7 +579,7 @@ describe("collector", () => {
       channels: (_section?: string, place?: string) => [
         { id: "gmail-spokpay", kind: "gmail" as const, label: "Email", account: "igor@spokpay.com", connected: true, ...(collectorDefault === "gmail-spokpay" ? { default: true } : {}) },
         { id: "gmail-igor", kind: "gmail" as const, label: "Email", account: "igor@gmail.com", connected: true, ...(place === "neobux" ? { placeDefault: true } : {}), ...(collectorDefault === "gmail-igor" ? { default: true } : {}) },
-        { id: "creators-whatsapp", kind: "whatsapp" as const, label: "WhatsApp", account: null, connected: true },
+        { id: "spokpay-whatsapp", kind: "whatsapp" as const, label: "WhatsApp", account: null, connected: true },
       ],
     };
     const c = new Collector(dir, deps({ persons }));
@@ -594,7 +594,7 @@ describe("collector", () => {
     expect((await open([["place", "creators"]])).channel).toBe("gmail-spokpay");
     expect((await open([["place", "creators"], ["kind", "email"]])).channel).toBe("gmail-spokpay");
     // the last channel another kind (WhatsApp), the lead opened by email: the place's default of email
-    c.data.settings.lastChannel = "creators-whatsapp";
+    c.data.settings.lastChannel = "spokpay-whatsapp";
     expect((await open([["place", "neobux"], ["kind", "email"]])).channel).toBe("gmail-igor");
     c.data.settings.lastChannel = "gmail-spokpay";
     // Collector's own default wins over the place's
@@ -620,26 +620,26 @@ describe("collector", () => {
       rec({ platform: "youtube", platform_id: "UC3", name: "Cy", email: "cy@x.com", whatsapp: "5521975709440" }),
       rec({ platform: "youtube", platform_id: "UC4", name: "Di", contacts: [{ kind: "discord", value: "discord.gg/abc", source: "YouTube bio" }] }),
     );
-    c.data.settings.lastChannel = "creators-gmail";
+    c.data.settings.lastChannel = "spokpay-gmail";
     const call = caller(c);
     type M = { channel: string; kind: string; to: string; channels: { id: string; to: string }[] };
     const open = async (id: string, q: [string, string][] = []): Promise<M> => (await call("GET", "compose", null, [["id", id], ...q]))!.body as M;
     // the last channel was Email, but Adrian has no email: Discord, with his username in To
-    expect(await open("youtube:UC1")).toMatchObject({ channel: "creators-discord", kind: "discord", to: "adriansky" });
+    expect(await open("youtube:UC1")).toMatchObject({ channel: "spokpay-discord", kind: "discord", to: "adriansky" });
     // another channel picked: its contact when they have one there, else empty
-    expect(await open("youtube:UC1", [["channel", "creators-gmail"]])).toMatchObject({ channel: "creators-gmail", to: "" });
+    expect(await open("youtube:UC1", [["channel", "spokpay-gmail"]])).toMatchObject({ channel: "spokpay-gmail", to: "" });
     // no contact at all: the channel picked last
-    expect((await open("youtube:UC2")).channel).toBe("creators-gmail");
-    c.data.settings.lastChannel = "creators-whatsapp";
-    expect((await open("youtube:UC2")).channel).toBe("creators-whatsapp");
+    expect((await open("youtube:UC2")).channel).toBe("spokpay-gmail");
+    c.data.settings.lastChannel = "spokpay-whatsapp";
+    expect((await open("youtube:UC2")).channel).toBe("spokpay-whatsapp");
     // a contact on the last channel: that one (Cy's best is the email, but WhatsApp was picked last and he's there)
-    expect(await open("youtube:UC3")).toMatchObject({ channel: "creators-whatsapp", to: "5521975709440" });
-    expect((await open("youtube:UC3", [["channel", "creators-gmail"]])).to).toBe("cy@x.com");
+    expect(await open("youtube:UC3")).toMatchObject({ channel: "spokpay-whatsapp", to: "5521975709440" });
+    expect((await open("youtube:UC3", [["channel", "spokpay-gmail"]])).to).toBe("cy@x.com");
     // a Discord invite is nobody to write to: no To, and the channel picked last (they have no contact it can use)
-    expect((await open("youtube:UC4")).channels.find((x) => x.id === "creators-discord")!.to).toBe("");
+    expect((await open("youtube:UC4")).channels.find((x) => x.id === "spokpay-discord")!.to).toBe("");
     // a username goes to Persons as typed (it looks the user ID up when it sends)
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-discord", to: "adriansky", text: "Oi" }))!.status).toBe(200);
-    expect(sent.map((x) => [x.channel, x.to])).toEqual([["creators-discord", "adriansky"]]);
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-discord", to: "adriansky", text: "Oi" }))!.status).toBe(200);
+    expect(sent.map((x) => [x.channel, x.to])).toEqual([["spokpay-discord", "adriansky"]]);
     expect([sendToError("discord", "adriansky"), sendToError("discord", "@adrian.sky"), sendToError("discord", "123456789012345678")]).toEqual([null, null, null]);
     expect(sendToError("discord", "discord.gg/abc")).not.toBeNull();
     // Reach keeps the CRM's rule: a Discord user ID only
@@ -650,7 +650,6 @@ describe("collector", () => {
     const places = [
       { value: "store:rp", label: "Robux Paradise", section: "stores" as const },
       { value: "store:meoow", label: "Meoow Store", section: "stores" as const },
-      { value: "creators", label: "Creators", section: "creators" as const },
       { value: "spokpay", label: "SpokPay", section: "spokpay" as const },
       { value: "neobux", label: "Neobux", section: "neobux" as const },
     ];
@@ -666,21 +665,21 @@ describe("collector", () => {
     const call = caller(c);
     type M = { place: string; template: string; templates: { id: string; place: string }[] };
     const open = async (q: [string, string][] = []): Promise<M> => (await call("GET", "compose", null, [["id", "youtube:UC1"], ...q]))!.body as M;
-    expect((await open()).place).toBe("creators");
+    expect((await open()).place).toBe("spokpay");
     // picked (the UI passes the place it shows, and bytemplate=1): the template's place
     const pick = (tid: string, from: string) => open([["template", tid], ["place", from], ["remember", "1"], ["bytemplate", "1"]]);
-    expect((await pick("robux-paradise", "creators")).place).toBe("store:rp");
+    expect((await pick("robux-paradise", "spokpay")).place).toBe("store:rp");
     expect((await pick("meoow-store", "store:rp")).place).toBe("store:meoow");
     expect((await pick("padrao", "store:meoow")).place).toBe("spokpay");
-    expect((await pick("site-da-loja", "creators")).place).toBe("spokpay");
-    expect((await pick("neobux", "creators")).place).toBe("neobux");
+    expect((await pick("site-da-loja", "spokpay")).place).toBe("spokpay");
+    expect((await pick("neobux", "spokpay")).place).toBe("neobux");
     // Blank and one of their own without a place: the place stays
     expect((await pick("blank", "store:rp")).place).toBe("store:rp");
     expect((await pick("mine", "neobux")).place).toBe("neobux");
     // changed by hand after a template: that place
-    expect((await open([["template", "robux-paradise"], ["place", "creators"], ["remember", "1"]])).place).toBe("creators");
+    expect((await open([["template", "robux-paradise"], ["place", "spokpay"], ["remember", "1"]])).place).toBe("spokpay");
     // the composer opens on the template picked last: its place
-    await pick("neobux", "creators");
+    await pick("neobux", "spokpay");
     expect(await open()).toMatchObject({ template: "neobux", place: "neobux" });
     // found by name once, then kept in templates.json (a renamed template keeps it)
     const kept = JSON.parse(readFileSync(join(dir, "templates.json"), "utf8")) as { id: string; place?: string }[];
@@ -689,10 +688,10 @@ describe("collector", () => {
     // Save as template: the place picked goes with it
     const saved = (await call("POST", "template", { name: "Shark", subject: "S", body: "B", place: "store:meoow" }))!.body as { template: { id: string; place: string } };
     expect(saved.template.place).toBe("store:meoow");
-    expect((await pick(saved.template.id, "creators")).place).toBe("store:meoow");
+    expect((await pick(saved.template.id, "spokpay")).place).toBe("store:meoow");
     // an edit without a place keeps the one it had
     await call("POST", "template", { id: saved.template.id, name: "Shark 2", subject: "S", body: "B2" });
-    expect((await pick(saved.template.id, "creators")).place).toBe("store:meoow");
+    expect((await pick(saved.template.id, "spokpay")).place).toBe("store:meoow");
     expect([templatePlace({ name: "robux paradise" }, places), templatePlace({ name: "X", place: "store:gone" }, places)]).toEqual([{ place: "store:rp", found: true }, { place: "", found: false }]);
   });
   it("Send message picks where in Persons they go (its places); the channels follow that place's section; remembered", async () => {
@@ -707,15 +706,15 @@ describe("collector", () => {
     type M = { place: string; placeLabel: string; places: { value: string; label: string }[]; channel: string; channels: { id: string; conn: string; why: string }[] };
     const open = async (q: [string, string][] = []): Promise<M> => (await call("GET", "compose", null, [["id", "youtube:UC1"], ...q]))!.body as M;
     const m = await open();
-    expect([m.place, m.places.map((x) => x.label), m.channel]).toEqual(["creators", ["Robux Paradise", "Creators", "SpokPay", "Neobux", "Personal"], "creators-gmail"]);
-    expect(m.channels[0]!.conn).toBe("Creators Gmail");
+    expect([m.place, m.places.map((x) => x.label), m.channel]).toEqual(["spokpay", ["Robux Paradise", "SpokPay", "Neobux", "Personal"], "spokpay-gmail"]);
+    expect(m.channels[0]!.conn).toBe("SpokPay Gmail");
     const st = await open([["place", "store:robux"], ["remember", "1"]]);
     expect([st.place, st.placeLabel, st.channel, st.channels.map((x) => x.id)]).toEqual(["store:robux", "Robux Paradise", "stores-gmail", ["stores-gmail", "stores-whatsapp", "stores-discord", "none-instagram"]]);
     expect(st.channels[3]!.why).toContain("Persons › Stores has no Instagram");
     expect(c.data.settings.lastPlace).toBe("store:robux");
     expect((await open()).place).toBe("store:robux");
     // a channel of another place's section doesn't send for this one
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", place: "store:robux" }))!.status).toBe(409);
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", place: "store:robux" }))!.status).toBe(409);
     expect((await call("POST", "send", { id: "youtube:UC1", channel: "stores-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", place: "store:gone" }))!.status).toBe(409);
     expect((await call("POST", "send", { id: "youtube:UC1", channel: "stores-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", place: "store:robux" }))!.status).toBe(200);
     expect(sent.map((x) => [x.channel, x.place])).toEqual([["stores-gmail", "store:robux"]]);
@@ -746,13 +745,13 @@ describe("collector", () => {
     const call = caller(c);
     type V = { counts: { available: number; sent: number }; creators: { id: string; sent: boolean; sentLine: string; sentAt: string }[] };
     fail = true;
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "" }))!.status).toBe(409);
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: "ana@x.com", subject: "Oi", text: "" }))!.status).toBe(409);
     expect(listOf(c.data.creators[0]!)).toBe("available");
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", recorded: true }))!).toMatchObject({ status: 200, body: { ok: false, recorded: true, error: "Gmail said no" } });
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: "ana@x.com", subject: "Oi", text: "Oi", recorded: true }))!).toMatchObject({ status: 200, body: { ok: false, recorded: true, error: "Gmail said no" } });
     expect(listOf(c.data.creators[0]!)).toBe("sent");
     expect(((await call("GET", ""))!.body as V).creators.find((x) => x.id === "youtube:UC1")!.sentLine).toMatch(/^Email · not sent · \d+ [A-Z][a-z]{2} \d{4}$/);
     fail = false;
-    expect((await call("POST", "send", { id: "youtube:UC1", channel: "creators-gmail", to: "ana@x.com", subject: "Oi", text: "Oi" }))!.status).toBe(200);
+    expect((await call("POST", "send", { id: "youtube:UC1", channel: "spokpay-gmail", to: "ana@x.com", subject: "Oi", text: "Oi" }))!.status).toBe(200);
     expect(listOf(c.data.creators[0]!)).toBe("sent");
     let v = (await call("GET", ""))!.body as V;
     expect(v.counts).toMatchObject({ available: 2, sent: 1 });
@@ -845,12 +844,13 @@ describe("collector", () => {
     expect((await exp("")).count).toBe(2);
     expect((await exp("approved")).count).toBe(1);
     expect(JSON.parse((await exp("approved")).text)).not.toHaveProperty("approved");
-    // To Persons › Creators: added the way Send makes them, nothing sent; the choice is remembered.
+    // "persons" (Persons › Creators, a list that's gone; an older phone still asks for it): the Approved list only,
+    // nothing goes to Persons (they get there with their first message)
     v = (await call("POST", "approve", { id: "tiktok:7", approved: true, to: "persons" }))!.body as V;
-    expect(added.map((r) => r.name)).toEqual(["B"]);
+    expect(added).toEqual([]);
     expect(sent).toEqual([]);
-    expect(c.data.creators[1]!.approved).toMatchObject({ to: "persons", person: "p_added1" });
-    expect(v.settings.approveTo).toBe("persons");
+    expect(c.data.creators[1]!.approved).toMatchObject({ to: "list", person: null });
+    expect(v.settings.approveTo).toBe("list");
     // Reject (Restrict) an approved lead: out of Approved, into Restricted.
     v = (await call("POST", "restrict", { id: "tiktok:7", restricted: true }))!.body as V;
     expect(v.counts).toEqual({ available: 1, approved: 1, restricted: 1, sent: 0, nocontact: 0 });
@@ -892,13 +892,13 @@ describe("collector", () => {
     expect(v.settings.approveTo).toBe("neobux");
     expect(v.counts).toMatchObject({ available: 2, approved: 1 });
     v = (await call("POST", "approve", { id: "tiktok:7", approved: true, to: "persons" }))!.body as V;
-    expect(addedTo).toEqual(["neobux", "creators"]);
+    expect(addedTo).toEqual(["neobux"]);
     v = (await call("POST", "approve", { id: "instagram:9", approved: true, to: "list" }))!.body as V;
-    expect(addedTo).toEqual(["neobux", "creators"]);
+    expect(addedTo).toEqual(["neobux"]);
     const row = (id: string) => v.creators.find((x) => x.id === id)!;
-    expect([row("youtube:UC1").approvedTo, row("tiktok:7").approvedTo, row("instagram:9").approvedTo]).toEqual(["Neobux", "Creators", ""]);
+    expect([row("youtube:UC1").approvedTo, row("tiktok:7").approvedTo, row("instagram:9").approvedTo]).toEqual(["Neobux", "", ""]);
     expect(row("youtube:UC1").approvedLine).toMatch(/^Neobux · \d{1,2} \w{3} \d{4}$/);
-    expect(row("tiktok:7").approvedLine).toMatch(/^Creators · /);
+    expect(row("tiktok:7").approvedLine).toMatch(/^Approved · /);
     expect(row("instagram:9").approvedLine).toMatch(/^Approved · /);
     expect(((await call("GET", "creator", null, [["id", "youtube:UC1"]]))!.body as DetailView).approvedNote).toMatch(/ and added to Persons › Neobux$/);
     // Unapprove: no line, back in Available.
@@ -921,8 +921,8 @@ describe("collector", () => {
   it("Approve to Neobux makes the person in Persons › Neobux (the list made when missing), or adds the one there to it", () => {
     type P = { id: string; name: string; email?: string; listIds: string[]; storeIds: string[]; listJoinedAt?: Record<string, string> };
     type L = { id: string; name: string; accountId: string };
-    let people: P[] = [{ id: "p1", name: "Old", email: "old@x.com", listIds: ["creators"], storeIds: [] }];
-    let lists: L[] = [{ id: "creators", name: "Creators", accountId: "gmail" }];
+    let people: P[] = [{ id: "p1", name: "Old", email: "old@x.com", listIds: ["spokpay"], storeIds: [] }];
+    let lists: L[] = [{ id: "spokpay", name: "SpokPay", accountId: "gmail" }];
     let n = 0;
     const svc = {
       get data() {
@@ -938,13 +938,13 @@ describe("collector", () => {
     };
     const bridge = livePersons(() => svc as never);
     expect(bridge.add(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "ana@canal.com" }), "neobux")).toMatchObject({ ok: true, person: "p_new1", created: true });
-    expect(lists.map((l) => l.id)).toEqual(["creators", "neobux"]);
+    expect(lists.map((l) => l.id)).toEqual(["spokpay", "neobux"]);
     expect(people[1]).toMatchObject({ name: "Ana", email: "ana@canal.com", listIds: ["neobux"], storeIds: [] });
     expect(bridge.add(rec({ platform: "tiktok", platform_id: "7", name: "Old one", email: "old@x.com" }), "neobux")).toMatchObject({ ok: true, person: "p1", created: false });
     expect(people[0]!.listIds).toContain("neobux");
-    expect(lists.map((l) => l.id)).toEqual(["creators", "neobux"]);
+    expect(lists.map((l) => l.id)).toEqual(["spokpay", "neobux"]);
   });
-  it("Approve to Persons › Creators makes the person Send would (email, number, profiles), or joins the one there; sends nothing", () => {
+  it("Mark as sent / Approve to a place makes the person Send would (email, number, profiles), or joins the one there; SpokPay when none given; sends nothing", () => {
     type P = { id: string; name: string; email?: string; whatsapp?: string; listIds: string[]; storeIds: string[]; socials?: string[]; notes?: string };
     let people: P[] = [
       { id: "p1", name: "Old", email: "old@x.com", listIds: [], storeIds: [], notes: "" },
@@ -965,24 +965,24 @@ describe("collector", () => {
     const fresh = bridge.add(rec({ platform: "youtube", platform_id: "UC1", name: "Ana", email: "Ana@Canal.com", whatsapp: "5521975709440", profile_url: "https://www.youtube.com/@ana" }));
     expect(fresh).toMatchObject({ ok: true, person: "p_new1", created: true });
     // Collector writes no notes: empty for a new person, and an existing one's stay as they are, empty or not
-    expect(people[2]).toMatchObject({ name: "Ana", email: "ana@canal.com", whatsapp: "5521975709440", listIds: ["creators"], notes: "" });
+    expect(people[2]).toMatchObject({ name: "Ana", email: "ana@canal.com", whatsapp: "5521975709440", listIds: ["spokpay"], notes: "" });
     expect(people[2]!.socials?.length).toBe(1);
     const joined = bridge.add(rec({ platform: "tiktok", platform_id: "7", name: "Old one", email: "old@x.com" }));
     expect(joined).toMatchObject({ ok: true, person: "p1", created: false });
-    expect(people[0]).toMatchObject({ listIds: ["creators"], notes: "" });
+    expect(people[0]).toMatchObject({ listIds: ["spokpay"], notes: "" });
     expect(bridge.add(rec({ platform: "tiktok", platform_id: "8", name: "Noted", email: "noted@x.com" }))).toMatchObject({ person: "p2", created: false });
-    expect(people[1]).toMatchObject({ listIds: ["creators"], notes: "Mine" });
+    expect(people[1]).toMatchObject({ listIds: ["spokpay"], notes: "Mine" });
     expect([people.length, sends]).toEqual([3, 0]);
     expect(livePersons(() => null).add(rec({ platform: "youtube", platform_id: "x" }))).toMatchObject({ ok: false });
   });
-  it("Send on Discord or Instagram makes the person with that id in Creators (Instagram: their @username, an Instagram lead's own id kept too, no lookup)", async () => {
+  it("Send on Discord or Instagram makes the person with that id in SpokPay (Instagram: their @username, an Instagram lead's own id kept too, no lookup)", async () => {
     type P = { id: string; name: string; discordId: string; instagram?: string; instagramUsername?: string; listIds: string[]; storeIds: string[] };
     let people: P[] = [];
     let n = 0;
     const sends: [string, string, string][] = [];
     const views = [
-      { id: "cd", kind: "discord", section: "creators", connected: true, state: { me: null }, convos: {} },
-      { id: "ci", kind: "instagram", section: "creators", connected: true, state: { me: null }, convos: {} },
+      { id: "cd", kind: "discord", section: "spokpay", connected: true, state: { me: null }, convos: {} },
+      { id: "ci", kind: "instagram", section: "spokpay", connected: true, state: { me: null }, convos: {} },
     ];
     const svc = {
       get data() {
@@ -1001,7 +1001,7 @@ describe("collector", () => {
     expect(bridge.channels().map((c) => c.kind)).toEqual(["discord", "instagram"]);
     const r = await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC1", name: "Ana" }), channel: "cd", to: "123456789012345678", subject: "", text: "Oi" });
     expect(r).toMatchObject({ ok: true, created: true });
-    expect(people[0]).toMatchObject({ name: "Ana", discordId: "123456789012345678", listIds: ["creators"] });
+    expect(people[0]).toMatchObject({ name: "Ana", discordId: "123456789012345678", listIds: ["spokpay"] });
     const ig = await bridge.send({ rec: rec({ platform: "instagram", platform_id: "4455", name: "Bia", handle: "@bia" }), channel: "ci", to: "@Bia", subject: "", text: "Oi" });
     expect(ig).toMatchObject({ ok: true, created: true });
     expect(people[1]).toMatchObject({ instagram: "4455", instagramUsername: "bia" });
@@ -1009,19 +1009,19 @@ describe("collector", () => {
     // the thread with them, and sends only into one the account wrote in before); another send joins them
     const other = await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC2", name: "Cy" }), channel: "ci", to: "@cy", subject: "", text: "Oi" });
     expect(other).toMatchObject({ ok: true, created: true });
-    expect(people[2]).toMatchObject({ name: "Cy", instagramUsername: "cy", listIds: ["creators"] });
+    expect(people[2]).toMatchObject({ name: "Cy", instagramUsername: "cy", listIds: ["spokpay"] });
     expect(people[2]!.instagram).toBeUndefined();
     expect(await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC2", name: "Cy" }), channel: "ci", to: "instagram.com/CY", subject: "", text: "Oi de novo" })).toMatchObject({ ok: true, person: people[2]!.id, created: false });
     expect([people.length, sends.map((x) => x[2])]).toEqual([3, ["123456789012345678", "bia", "cy", "cy"]]);
   });
   it("Send to a store or SpokPay puts the person there (the list made when missing); never-twice covers those places", async () => {
     type P = { id: string; name: string; discordId: string; email?: string; listIds: string[]; storeIds: string[]; socials?: string[] };
-    let data = { people: [{ id: "p0", name: "Shop", discordId: "", email: "shop@x.com", listIds: [], storeIds: ["s1"], socials: ["https://www.youtube.com/@shop"] }] as P[], stores: [{ id: "s1", name: "Robux Paradise" }], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }] };
+    let data = { people: [{ id: "p0", name: "Shop", discordId: "", email: "shop@x.com", listIds: [], storeIds: ["s1"], socials: ["https://www.youtube.com/@shop"] }] as P[], stores: [{ id: "s1", name: "Robux Paradise" }], lists: [{ id: "spokpay", name: "SpokPay", accountId: "gmail" }] };
     let n = 0;
     const views = [
       { id: "sg", kind: "gmail", section: "stores", connected: true, state: { me: null }, convos: {}, label: "Stores Gmail" },
       { id: "sw", kind: "whatsapp", section: "stores", also: ["personal"], connected: true, state: { me: null }, convos: {}, label: "Stores WhatsApp" },
-      { id: "cg", kind: "gmail", section: "creators", connected: true, state: { me: null }, convos: {}, label: "Creators Gmail" },
+      { id: "cg", kind: "gmail", section: "spokpay", connected: true, state: { me: null }, convos: {}, label: "SpokPay Gmail" },
     ];
     const svc = {
       get data() {
@@ -1037,26 +1037,26 @@ describe("collector", () => {
       send: async () => ({ ok: true }),
     };
     const bridge = livePersons(() => svc as never);
-    expect(bridge.places().map((x) => [x.value, x.label])).toEqual([["store:s1", "Robux Paradise"], ["creators", "Creators"], ["spokpay", "SpokPay"], ["neobux", "Neobux"], ["personal", "Personal"]]);
+    expect(bridge.places().map((x) => [x.value, x.label])).toEqual([["store:s1", "Robux Paradise"], ["spokpay", "SpokPay"], ["neobux", "Neobux"], ["personal", "Personal"]]);
     expect(bridge.channels("stores").map((c) => c.id)).toEqual(["sg", "sw"]);
     expect(bridge.channels("personal").map((c) => c.id)).toEqual(["sw"]);
-    expect(bridge.channels("creators").map((c) => c.id)).toEqual(["cg"]);
+    expect(bridge.channels("spokpay").map((c) => c.id)).toEqual(["cg"]);
     expect((await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC1", name: "Ana" }), channel: "cg", to: "ana@x.com", subject: "s", text: "t", place: "store:s1" })).ok).toBe(false);
     expect((await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC1", name: "Ana" }), channel: "sg", to: "ana@x.com", subject: "s", text: "t", place: "store:s1" })).ok).toBe(true);
     expect(data.people[1]).toMatchObject({ name: "Ana", email: "ana@x.com", storeIds: ["s1"], listIds: [] });
     expect((await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC2", name: "Bo" }), channel: "sw", to: "+55 21 97570-9440", subject: "", text: "t", place: "personal" })).ok).toBe(true);
     expect(data.people[2]).toMatchObject({ listIds: ["personal"] });
-    expect(data.lists.map((l) => l.id)).toEqual(["creators", "personal"]);
+    expect(data.lists.map((l) => l.id)).toEqual(["spokpay", "personal"]);
     expect(bridge.creatorKeys()).toEqual([]);
     expect(bridge.creatorKeys(["store:s1"])).toContain("email:shop@x.com");
   });
-  it("Neobux: a place of its own, sent through Creators' shared Gmail; its people are never collected; Persons' sends say Neobux", async () => {
+  it("Neobux: a place of its own, sent through a shared Gmail; its people are never collected; Persons' sends say Neobux", async () => {
     type P = { id: string; name: string; discordId: string; email?: string; listIds: string[]; storeIds: string[]; socials?: string[] };
-    let data = { people: [{ id: "p0", name: "Old", discordId: "", email: "old@x.com", listIds: ["neobux"], storeIds: [], socials: ["https://www.youtube.com/@old"] }] as P[], stores: [], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "personal", name: "Personal", accountId: "personal" }] };
+    let data = { people: [{ id: "p0", name: "Old", discordId: "", email: "old@x.com", listIds: ["neobux"], storeIds: [], socials: ["https://www.youtube.com/@old"] }] as P[], stores: [], lists: [{ id: "spokpay", name: "SpokPay", accountId: "gmail" }, { id: "personal", name: "Personal", accountId: "personal" }] };
     let n = 0;
     let hear: ((e: { connId: string; kind: string; section: string; peer: string; at: string }) => void) | null = null;
     const views = [
-      { id: "cg", kind: "gmail", section: "creators", also: ["neobux"], connected: true, state: { me: null }, convos: {}, label: "Creators Gmail" },
+      { id: "cg", kind: "gmail", section: "spokpay", also: ["neobux"], connected: true, state: { me: null }, convos: {}, label: "SpokPay Gmail" },
       { id: "sw", kind: "whatsapp", section: "stores", also: ["personal"], connected: true, state: { me: null }, convos: {}, label: "Stores WhatsApp" },
     ];
     const svc = {
@@ -1075,18 +1075,18 @@ describe("collector", () => {
     };
     const bridge = livePersons(() => svc as never);
     expect(bridge.places().find((x) => x.value === "neobux")).toEqual({ value: "neobux", label: "Neobux", section: "neobux" });
-    expect(bridge.channels("neobux").map((c) => [c.id, c.conn])).toEqual([["cg", "Creators Gmail"]]);
+    expect(bridge.channels("neobux").map((c) => [c.id, c.conn])).toEqual([["cg", "SpokPay Gmail"]]);
     // in Neobux: never collected again, whether or not Collector sent there
     expect(bridge.creatorKeys()).toContain("email:old@x.com");
     expect((await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC1", name: "Ana" }), channel: "sw", to: "+55 21 97570-9440", subject: "", text: "t", place: "neobux" })).ok).toBe(false);
     expect((await bridge.send({ rec: rec({ platform: "youtube", platform_id: "UC1", name: "Ana" }), channel: "cg", to: "ana@x.com", subject: "s", text: "t", place: "neobux" })).ok).toBe(true);
     expect(data.people[1]).toMatchObject({ name: "Ana", email: "ana@x.com", listIds: ["neobux"], storeIds: [] });
-    expect(data.lists.map((l) => l.id)).toEqual(["creators", "personal", "neobux"]);
+    expect(data.lists.map((l) => l.id)).toEqual(["spokpay", "personal", "neobux"]);
     expect(bridge.creatorKeys()).toContain("email:ana@x.com");
-    // a message typed in Persons to a Neobux person through the shared Creators Gmail: Sent says Neobux
+    // a message typed in Persons to a Neobux person through the shared SpokPay Gmail: Sent says Neobux
     const got: SentEvent[] = [];
     bridge.onSent!((e) => got.push(e));
-    hear!({ connId: "cg", kind: "gmail", section: "creators", peer: "ana@x.com", at: "2026-11-27T10:00:00.000Z" });
+    hear!({ connId: "cg", kind: "gmail", section: "spokpay", peer: "ana@x.com", at: "2026-11-27T10:00:00.000Z" });
     expect(got[0]).toMatchObject({ place: "neobux", placeLabel: "Neobux", person: data.people[1]!.id });
   });
   it("remembers the lists' Sort and platforms; bad ones fall back", async () => {

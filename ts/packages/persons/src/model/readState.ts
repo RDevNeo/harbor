@@ -79,7 +79,8 @@ export function personUnread(p: Person, conns: BadgeConn[], section: SectionId |
 /** Section and kind a connection id stands for: the original three, or the shell's "<section>-<kind>-<random>". */
 function connShape(id: string): { section?: SectionId; kind?: ChannelKind } {
   if (id === 'stores' || id === 'spokpay') return { section: id, kind: 'discord' }
-  if (id === 'gmail' || id === 'creators') return { section: 'creators', kind: id === 'gmail' ? 'gmail' : 'discord' }
+  // (Person Hub's own ids of Creators' Gmail and Discord: that section is gone, so only their kind)
+  if (id === 'gmail' || id === 'creators') return { kind: id === 'gmail' ? 'gmail' : 'discord' }
   const [section = '', kind = ''] = id.split('-')
   const out: { section?: SectionId; kind?: ChannelKind } = {}
   if ((SECTIONS as string[]).includes(section)) out.section = section as SectionId

@@ -20,10 +20,10 @@ import java.util.List;
 import java.util.Locale;
 
 /** The Persons tab's home, Person Hub's sidebar on the phone: Stores (each store a fold with its people, the owner
- *  first with a crown), then each list (Creators, SpokPay) with its people by their last message, each section with a
+ *  first with a crown), then each list (SpokPay, Neobux, Personal) with its people by their last message, each section with a
  *  "Settled (N)" fold (no connection chips: only a sign-in waiting for its QR code shows; All people is the head's
  *  magnifier). A long press on a person: Rename, Settle / Unsettle, Link with…, Unlink, Move to… (SpokPay,
- *  Creators, Stores › a store or New store…), and in SpokPay Move to Clients / Move to Leads. SpokPay's people sit
+ *  Stores › a store or New store…, Neobux, Personal), and in SpokPay Move to Clients / Move to Leads. SpokPay's people sit
  *  under its two sub-categories, Clients and Leads, each a fold drawn as a store.
  *  At the top of SpokPay: Headquarters' "Site requests" list (the state's siteRequests): its heading (amber dot while one
  *  waits on SpokPay, the count, the chevron), its notices, and each active request (the store's square icon, the
@@ -597,7 +597,7 @@ final class PersonsHome {
 
     // ---- Move to… (the desktop's MOVE TO: menus.ts moveEntries) ----
 
-    /** Where a person is: "store:<id>" for each store of theirs (owned too), "creators", "spokpay", "neobux", "personal". */
+    /** Where a person is: "store:<id>" for each store of theirs (owned too), "spokpay", "neobux", "personal". */
     static List<String> placesOf(PersonsState p, JSONObject person) {
         List<String> out = new ArrayList<>();
         String id = PersonsUi.s(person, "id");
@@ -610,13 +610,13 @@ final class PersonsHome {
         return out;
     }
 
-    /** SpokPay · Creators · Stores › · Neobux · Personal, the place they're in checked and greyed; `from` = the row's place ("" = everywhere). */
+    /** SpokPay · Stores › · Neobux · Personal, the place they're in checked and greyed; `from` = the row's place ("" = everywhere). */
     static void moveTo(PersonsState p, JSONObject person, String from) {
         String name = PersonsUi.s(person, "name");
         List<String> places = placesOf(p, person);
         List<Sheet.Option> o = new ArrayList<>();
         String here = "";
-        for (String s : new String[]{"spokpay", "creators"}) {
+        for (String s : new String[]{"spokpay"}) {
             boolean in = from.isEmpty() ? places.contains(s) : from.equals(s);
             if (in) here = s;
             o.add(new Sheet.Option(s, PersonsUi.sectionLabel(s), in ? "Here now" : "", !in));
@@ -722,10 +722,10 @@ final class PersonsHome {
     }
 
     /** The platforms Add contact offers in a section: Personal's own (Discord, WhatsApp, Instagram); the others talk
-     *  on Discord and WhatsApp, Creators by email too. */
+     *  on Discord and WhatsApp, and by email too (each has a Gmail). */
     private static void contactKind(PersonsState p, String section, String store) {
         List<Sheet.Option> o = new ArrayList<>();
-        if ("creators".equals(section)) o.add(new Sheet.Option("gmail", "Email", "Their email address", true));
+        if (!"personal".equals(section)) o.add(new Sheet.Option("gmail", "Email", "Their email address", true));
         o.add(new Sheet.Option("discord", "Discord", "Their username", true));
         o.add(new Sheet.Option("whatsapp", "WhatsApp", "Their number", true));
         if ("personal".equals(section)) o.add(new Sheet.Option("instagram", "Instagram", "Their username", true));

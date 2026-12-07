@@ -1,10 +1,10 @@
 // Ported from creators-hub/src/lib/types.ts (Person Hub). Same JSON schema (data.json version 7), so the
 // migrated file loads unchanged and Person Hub could still read a copy back.
 
-/** data.json: version 8 (see data.ts normalizeData for the history). */
-export const DATA_VERSION = 8;
+/** data.json: version 9 (see data.ts normalizeData for the history). */
+export const DATA_VERSION = 9;
 
-export type SectionId = "stores" | "creators" | "spokpay" | "neobux" | "personal";
+export type SectionId = "stores" | "spokpay" | "neobux" | "personal";
 /** "spokpay": a store's SpokPay chat (SpokPay's Store chats) (conn/spokpay-chat.ts), the person's store slug as identifier. */
 export type ChannelKind = "discord" | "gmail" | "whatsapp" | "instagram" | "tiktok" | "spokpay";
 /** SpokPay's two sub-categories (model/spokpay-group.ts): Clients (the people SpokPay works with) and Leads. */

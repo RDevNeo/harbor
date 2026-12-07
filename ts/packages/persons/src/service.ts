@@ -26,7 +26,7 @@ import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
 import { sharedEngine, type TtEngine } from "./conn/tiktok-engine.ts";
 import { STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
-import { localRuntime, metasOf, openRegistry, regKind, renameSeen, sessionPath, writeMirror } from "./connmigrate.ts";
+import { localRuntime, metasOf, openRegistry, regKind, renameSeen, retireCreatorUses, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
 export interface Outgoing {
@@ -325,6 +325,8 @@ export class PersonsService {
       const { registry, report } = openRegistry(this.dir, dir);
       this.registry = registry;
       if (!report.already) for (const c of report.connections) this.log("connection", c.id, "is now", c.runtime, "of", c.account, c.verified ? "(verified)" : "(not verified)");
+      // Creators is no longer a section (data version 9): its sign-ins serve the sections they shared, else Neobux
+      for (const id of retireCreatorUses(registry)) this.log("connection", id, "no longer serves Creators (that section is gone)");
       try {
         const hosts = readHosts(dir);
         if (hosts) registerHosts(registry, hosts);
@@ -428,7 +430,7 @@ export class PersonsService {
   /** A spare sign-in started from what's on disk: only its state is followed (who it is, pinned), none of its chats. */
   private openSpare(r: { id: string; kind: ChannelKind }): void {
     if (this.o.offline || this.spares.has(r.id)) return;
-    const conn = this.make({ id: r.id, kind: r.kind, section: "creators" }, (ev) => {
+    const conn = this.make({ id: r.id, kind: r.kind, section: "personal" }, (ev) => {
       if (ev.type === "state") this.spareSaw(r.id, ev.state);
     });
     if (!conn) return;
@@ -1646,7 +1648,7 @@ export class PersonsService {
     if (r.kind === "discord") throw new Error("Hub doesn't sign Discord out: that's done in Discord on the MacBook");
     // (the one running it, a section's or a spare: never a second one over the same session)
     const running = this.conns.get(r.id) ?? this.spares.get(r.id);
-    const c = running ?? this.make({ id: r.id, kind: r.kind, section: "creators" } as ConnMeta);
+    const c = running ?? this.make({ id: r.id, kind: r.kind, section: "personal" });
     if (!c) throw new Error(`${KIND_LABEL[r.kind]} isn't available in this build`);
     try {
       const st = await (c.signOut ? c.signOut() : c.disconnect());

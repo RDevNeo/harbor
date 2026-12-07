@@ -1,7 +1,7 @@
 // Who a creator is, as keys: `<platform>:<id>`, `<platform>:@handle`, and the profiles their links point at on the other
 // platforms (a YouTube channel whose About links instagram.com/x is the same person as Instagram @x). Collector keeps
 // every key it ever collected (the `seen` ledger, which Clear doesn't empty), so no run, on any platform, collects a
-// person twice; Persons › Creators adds the people already talked to.
+// person twice; Persons adds the people already talked to.
 import { profileKeyOf } from "./links.ts";
 import type { CreatorRecord } from "./types.ts";
 
@@ -35,7 +35,7 @@ export function linkedKeys(c: Pick<CreatorRecord, "platform" | "links">): string
 
 export const allKeys = (c: CreatorRecord): string[] => [...new Set([...ownKeys(c), ...linkedKeys(c), ...(c.email ? [`email:${c.email.toLowerCase()}`] : [])])];
 
-/** Keys out of the people Persons › Creators already has (their handles/links/emails, as Persons stores them). */
+/** Keys out of the people Persons already has (their handles/links/emails, as Persons stores them). */
 export function personKeys(p: { handles?: { platform: string; handle: string }[]; links?: string[]; emails?: string[] }): string[] {
   const out: string[] = [];
   for (const h of p.handles ?? []) {

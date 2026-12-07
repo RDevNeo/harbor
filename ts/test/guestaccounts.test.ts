@@ -177,7 +177,7 @@ const OUTSIDE: [string, Caller][] = [
 
 const A = "v1/persons/accounts";
 const id = (who: typeof ANA): string => personsService()!.registry.byIdentity("discord", who.id)!.id;
-const section = "creators";
+const section = "neobux";
 /** Every call there is (routes.ts `accounts`), each one with something to do: [what, method, path, body]. */
 const calls = (): [string, string, string, unknown][] => [
   ["read", "GET", `${A}?section=${section}&kind=discord`, null],

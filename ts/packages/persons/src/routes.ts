@@ -908,7 +908,7 @@ export class PersonsRoutes {
     const personJson = { id: p.id, name: personLabel(p), initials: initials(personLabel(p)), color: colorOf(p.id), avatar: pic, avatarPath: this.picture(p), presence: row.presence ?? null };
     const ai = this.extra.ai ? await this.extra.ai.items(p, section ?? conn?.section ?? "stores").catch(() => []) : [];
     // the composer's AI switch and Forward to AI; the message menu's Open Site Request, the proposals' cards
-    // site requests show only in the SpokPay section's chats (not Stores, Creators or All people)
+    // site requests show only in the SpokPay section's chats (not Stores, Neobux, Personal or All people)
     const sites = siteRequestSection(section) ? this.extra.sites : undefined;
     const extras = {
       aiOn: !!this.extra.ai,
@@ -1409,14 +1409,14 @@ export class PersonsRoutes {
     return ok({ ok: true, person: json(this.s.person(other)) });
   }
 
-  /** `POST person/{id}/move {to, from?}`: Move to… ("creators", "spokpay" or "store:<id>"; `from` the place the menu
+  /** `POST person/{id}/move {to, from?}`: Move to… ("spokpay", "neobux", "personal" or "store:<id>"; `from` the place the menu
    *  was opened in, none = everywhere). Their chats, identities, notes, pictures and AI chat come along; nothing is sent. */
   private moveRoute(personId: string, b: Record<string, unknown>): Reply {
     const id = decodeURIComponent(personId);
     const p = this.s.person(id);
     if (!p) return err(404, "no such person");
     const to = parsePlace(str(b.to) ?? "");
-    if (!to) return err(400, "to: creators, spokpay or store:<id>");
+    if (!to) return err(400, "to: spokpay, neobux, personal or store:<id>");
     const from = str(b.from) ? parsePlace(str(b.from)!) : null;
     const left = this.s.move(id, from, to);
     if (!left) return err(400, "nothing to move");

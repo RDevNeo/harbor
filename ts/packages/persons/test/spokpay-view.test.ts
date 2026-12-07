@@ -103,7 +103,7 @@ describe('the Harbor project to draft in', () => {
     expect(pickSpokpayProject([p('crm', '/x/spokpay-crm'), p('mac', '/Users/f/work/spokpay', false), p('mine', SPOKPAY_CHECKOUT, true)])?.id).toBe('mine')
     expect(pickSpokpayProject([p('mac', '/Users/f/work/spokpay', false), p('here', '/srv/spokpay/', true)])?.id).toBe('here')
     expect(pickSpokpayProject([p('mac', '/Users/f/work/spokpay', false)])?.id).toBe('mac')
-    expect(pickSpokpayProject([p('agents', '/x/spokpay-agents'), p('creators', '/x/creators')])).toBeNull()
+    expect(pickSpokpayProject([p('agents', '/x/spokpay-agents'), p('neobux', '/x/creators')])).toBeNull()
   })
 })
 

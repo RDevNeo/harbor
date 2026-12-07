@@ -22,7 +22,9 @@ export function writeAtomic(file: string, text: string): void {
 }
 
 const KINDS: ChannelKind[] = ["discord", "gmail", "whatsapp", "instagram", "tiktok"];
-const SECTIONS: SectionId[] = ["stores", "creators", "spokpay", "neobux", "personal"];
+const SECTIONS: SectionId[] = ["stores", "spokpay", "neobux", "personal"];
+/** Creators (gone since data version 9): its logins are Neobux's, which wrote through them (model/neobux.ts). */
+const sectionOf = (s: unknown): unknown => (s === "creators" ? "neobux" : s);
 
 export function loadConnections(dir: string): ConnMeta[] {
   try {
@@ -31,7 +33,9 @@ export function loadConnections(dir: string): ConnMeta[] {
     const out: ConnMeta[] = [];
     for (const x of list) {
       if (!x || typeof x !== "object") continue;
-      const { id, kind, section, also } = x as Record<string, unknown>;
+      const { id, kind, section: was, also: wasAlso } = x as Record<string, unknown>;
+      const section = sectionOf(was);
+      const also = Array.isArray(wasAlso) ? wasAlso.map(sectionOf) : wasAlso;
       if (typeof id !== "string" || !/^[\w-]{1,60}$/.test(id)) continue;
       if (!KINDS.includes(kind as ChannelKind) || !SECTIONS.includes(section as SectionId)) continue;
       if (out.some((c) => c.id === id)) continue;

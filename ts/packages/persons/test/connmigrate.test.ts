@@ -78,12 +78,12 @@ test("one account's two Discord sign-ins become one, in all their sections; noth
   const { registry: reg, report } = openRegistry(dir, conns);
   expect(metasOf(reg)).toEqual([
     { id: "spokpay", kind: "discord", section: "spokpay" },
-    { id: "creators-gmail-1", kind: "gmail", section: "creators", also: ["neobux"] },
+    { id: "creators-gmail-1", kind: "gmail", section: "neobux" },
     { id: "wa1", kind: "whatsapp", section: "stores", also: ["personal"] },
-    { id: "wa2", kind: "whatsapp", section: "creators", also: ["neobux"] },
+    { id: "wa2", kind: "whatsapp", section: "neobux" },
     { id: "personal-instagram-1", kind: "instagram", section: "personal" },
     { id: "stores-gmail-1", kind: "gmail", section: "stores" },
-    { id: "stores-discord-1", kind: "discord", section: "stores", also: ["personal", "creators", "neobux"] },
+    { id: "stores-discord-1", kind: "discord", section: "stores", also: ["personal", "neobux"] },
   ]);
   const mine = reg.byIdentity("discord", ME)!;
   expect(reg.accountOf("creators-discord-1")!.id).toBe(mine.id);
@@ -125,10 +125,10 @@ test("run again, it changes nothing; a section the user took it off stays off", 
   expect(openRegistry(dir, conns).report.already).toBe(true);
   expect([tree(dir), tree(conns)]).toEqual(before);
   first.removeUse({ type: "persons", id: "personal" }, first.byIdentity("discord", ME)!.id);
-  first.removeUse({ type: "persons", id: "neobux" }, first.accountOf("creators-gmail-1")!.id);
+  first.removeUse({ type: "persons", id: "neobux" }, first.accountOf("wa2")!.id);
   const again = metasOf(openRegistry(dir, conns).registry);
-  expect(again.find((m) => m.id === "stores-discord-1")!.also).toEqual(["creators", "neobux"]);
-  expect(again.find((m) => m.id === "creators-gmail-1")!.also).toBeUndefined();
+  expect(again.find((m) => m.id === "stores-discord-1")!.also).toEqual(["neobux"]);
+  expect(again.find((m) => m.id === "wa2")).toBeUndefined();
 });
 
 test("stopped at any point, the next start does it all", () => {
@@ -251,7 +251,9 @@ test("prepared first: only Discord leaves connections.json, the older Hub starts
   expect(notPrepared(o.dir)).toBeNull();
   const after = tree(o.dir);
   expect(Object.keys(after).filter((f) => after[f] !== before[f])).toEqual(["/connections.json"]);
-  expect(read(join(o.dir, "connections.json")).connections).toEqual(JSON.parse(before["/connections.json"]!).connections.filter((c: { kind: string }) => c.kind !== "discord"));
+  // (Creators' logins as Neobux's: that section is gone, store.ts loadConnections)
+  expect(read(join(o.dir, "connections.json")).connections).toEqual(loadConnections(o.dir).filter((c) => c.kind !== "discord"));
+  expect(read(join(o.dir, "connections.json")).connections.map((c: { id: string }) => c.id)).toEqual(JSON.parse(before["/connections.json"]!).connections.filter((c: { kind: string }) => c.kind !== "discord").map((c: { id: string }) => c.id));
   expect(JSON.stringify(tree(o.conns))).not.toContain("SECRET");
   // again, and with the older Hub running in between: nothing more to do
   expect([oldHubStarts(o.dir), prep(o), oldHubStarts(o.dir)]).toEqual([[], [], []]);

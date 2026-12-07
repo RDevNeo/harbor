@@ -60,7 +60,7 @@ async function persons(dir: string, w: World): Promise<PersonsService> {
 
 async function setup(people: Partial<Person>[] = []) {
   const dir = tmp();
-  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: T0, readSince: T0, stores: [{ id: "shark", name: "Shark Store" }], lists: [{ id: "creators", name: "Creators", accountId: "gmail" }], people: people.map((p) => ({ name: "", discordId: "", storeIds: [], listIds: [], createdAt: T0, updatedAt: T0, ...p })) }));
+  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: T0, readSince: T0, stores: [{ id: "shark", name: "Shark Store" }], lists: [{ id: "neobux", name: "Neobux", accountId: "gmail" }], people: people.map((p) => ({ name: "", discordId: "", storeIds: [], listIds: [], createdAt: T0, updatedAt: T0, ...p })) }));
   writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: "sd", kind: "discord", section: "stores" }, { id: "sg", kind: "gmail", section: "stores" }] }));
   const w: World = { connected: true, users: [{ id: ROH, username: "heyaroh", globalName: null, avatar: null, avatarUrl: "" }], lookupFails: "", answer: () => ({ ok: true }), tried: [] };
   let s: PersonsService | null = await persons(dir, w);
@@ -173,10 +173,10 @@ describe("Collector: a send that fails", () => {
   });
 
   it("a person saved by username gets their id from the send that finds it", async () => {
-    const t = await setup([{ id: "p1", name: "Roh", discordUsername: "@HeyaRoh", listIds: ["creators"] }]);
+    const t = await setup([{ id: "p1", name: "Roh", discordUsername: "@HeyaRoh", listIds: ["neobux"] }]);
     expect((await t.send()).body).toMatchObject({ ok: true, person: "p1" });
     expect(t.people()).toHaveLength(1);
-    expect(t.people()[0]).toMatchObject({ id: "p1", discordId: ROH, storeIds: ["shark"], listIds: ["creators"] });
+    expect(t.people()[0]).toMatchObject({ id: "p1", discordId: ROH, storeIds: ["shark"], listIds: ["neobux"] });
   });
 
   it("disconnected, an account Collector wasn't given: nothing is sent, the message waits failed in the chat; no daily email cap", async () => {

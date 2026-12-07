@@ -3,7 +3,7 @@
 // Approved, Sent, No Contact or Restricted), Approved (approved in a lead's review bar), Sent (written to), No Contact
 // (leads with no way to reach them, by the user's hand), Restricted (leads the user keeps out of Available) and History (every search run by day, as Headquarters' Timeline; a click shows the leads it found). A lead is a card: picture, name and handle, platform, profile link, their way of contact (email, WhatsApp, Discord or Instagram: found, or typed by hand)
 // and followers; a click opens its detail, with the 3 newest videos, the review bar (Reject / Skip / Approve, or To Available),
-// No Contact in its header and Send message (which adds them to Persons › Creators). The runs happen in the engine (ts/tabs/collector); CollectorBus is
+// No Contact in its header and Send message (which adds them to the Persons place picked: SpokPay, Neobux or a store). The runs happen in the engine (ts/tabs/collector); CollectorBus is
 // driven by src/tabs/collector/ui.ts, the same data Hub for Android shows. Built on Hub's design system (ds.slint,
 // DESIGN.md): sidebar, page bar, cards, chips, inputs, a dialog.
 import { Scroll, PageBar, Theme, Icons, Ds, Btn, Variant, BtnSize, Input, TipArea, Card, Well, Glyph, Empty, ListRow, SideSurface, SideHead, FieldLabel, Chip, Muted, Hint, Avatar, BrandMark, Spinner, ScrollThumb, CapsLabel, DialogFrame, DialogActions, TextBox, SearchField, PopoverFrame, MenuItem, MenuLabel, MenuSeparator } from "ds.slint";
@@ -35,9 +35,9 @@ export struct ClDVid { url: string, title: string, meta: string, thumb: image, h
 export struct ClReach { kind: string, label: string, color: color, on: bool }
 export struct ClNav { id: string, label: string, count: int, on: bool }
 export struct ClTpl { id: string, name: string, description: string, on: bool }
-/** Where Send message can go: a Persons › Creators connection ("value": its id), the brand ("kind": email, whatsapp,
+/** Where Send message can go: a connection of the Persons place picked ("value": its id), the brand ("kind": email, whatsapp,
  *  discord, instagram) and its colour, "Email", who they are there, the account it goes from or why it can't. */
-/** A place in Persons Send can put them in (a store, Creators, SpokPay, Personal; "store": a store's). */
+/** A place in Persons Send can put them in (a store, SpokPay, Neobux, Personal; "store": a store's). */
 export struct ClPlace { value: string, label: string, store: bool, on: bool }
 export struct ClDest { value: string, kind: string, color: color, label: string, to: string, via: string, on: bool, available: bool }
 /** The lists' Sort menu ("sep": a separator above it) and platform menu (brand colour, count on the list). */
@@ -139,7 +139,7 @@ export global CollectorBus {
     /** Where in Persons they go (Persons' places) and the one picked. */
     in property <[ClPlace]> s-places;
     in property <string> s-place-label;
-    /** "From igor@spokpay.com · Creators Gmail", or why it can't send. */
+    /** "From igor@spokpay.com · SpokPay Gmail", or why it can't send. */
     in property <string> s-from;
     in property <string> s-channel-why;
     in property <bool> s-is-email;
@@ -282,7 +282,7 @@ export global CollectorBus {
     callback edit-show();
     callback edit-save();
     callback edit-close();
-    /** The review bar's "reject", "skip", "approve" (Approved and Persons › Creators), or the header's "nocontact" (to No
+    /** The review bar's "reject", "skip", "approve" (the Approved list), or the header's "nocontact" (to No
      *  Contact, or back to Available): then the next lead of the list. */
     callback review(string);
     /** The previous (-1) or next (+1) lead of the list the detail was opened from (← and →, in every list). */
@@ -1363,7 +1363,7 @@ component HistoryScreen inherits VerticalLayout {
 }
 
 /** One place Send message can go (the composer's To menu): the brand's mark on its tint, "Email · a@b.com", and on a
- *  second line the Persons › Creators account it goes from, or why it can't. */
+ *  second line the Persons account it goes from, or why it can't. */
 component DestRow inherits Rectangle {
     in property <ClDest> d;
     callback pick();
@@ -1435,7 +1435,7 @@ component DestRow inherits Rectangle {
 }
 
 /** Send message (Persons' composer, as a dialog): the templates on the left; on the right a composer card with To on
- *  top (the destination picker: every way Persons › Creators can write to them, Email, WhatsApp, Discord, Instagram,
+ *  top (the destination picker: every way the Persons place picked can write to them, Email, WhatsApp, Discord, Instagram,
  *  each with who they are there; the address beside it, editable), the subject when it's an email, the message, and
  *  the account it goes from with Send at the bottom: the real send, right away (no confirmation). */
 component SendDialog inherits DialogFrame {
@@ -1561,7 +1561,7 @@ component SendDialog inherits DialogFrame {
                                     }
                                 }
                                 dta := TipArea {
-                                    tip: root.menu-open ? "" : "Where it goes: their email, WhatsApp, Discord or Instagram, through Persons › Creators";
+                                    tip: root.menu-open ? "" : "Where it goes: their email, WhatsApp, Discord or Instagram, through Persons › " + CollectorBus.s-place-label;
                                     clicked => {
                                         root.place-open = false;
                                         root.menu-open = !root.menu-open;
@@ -1644,7 +1644,7 @@ component SendDialog inherits DialogFrame {
                         padding: 4px;
                         spacing: 1px;
                         MenuLabel {
-                            text: "Send through Persons › Creators";
+                            text: "Send through Persons › " + CollectorBus.s-place-label;
                         }
                         for d in CollectorBus.s-dests: DestRow {
                             d: d;
@@ -1656,7 +1656,7 @@ component SendDialog inherits DialogFrame {
                     }
                 }
             }
-            // Where in Persons they go (a store, Creators, SpokPay, Personal): its connections are the ones in To.
+            // Where in Persons they go (a store, SpokPay, Neobux, Personal): its connections are the ones in To.
             Rectangle {
                 height: 30px;
                 HorizontalLayout {
@@ -2101,7 +2101,7 @@ component DetailDialog inherits Rectangle {
                 return reject;
             }
             // A review key acts once per press, never on the keyboard's auto-repeat: Approve can stall the window for a
-            // second (Persons › Creators), and the key repeat that starts meanwhile (250 ms on this PC) arrived after the
+            // second (Persons), and the key repeat that starts meanwhile (250 ms on this PC) arrived after the
             // next lead was shown and approved it too, unseen (the lead "flicked" one further).
             if e.repeat {
                 return accept;
@@ -2498,7 +2498,7 @@ component DetailDialog inherits Rectangle {
                             icon: Icons.send;
                             size: sm;
                             variant: primary;
-                            tip: "Write to them by email, WhatsApp, Discord or Instagram (they join Persons › Creators)";
+                            tip: "Write to them by email, WhatsApp, Discord or Instagram (they join Persons where the message pitches for)";
                             clicked => {
                                 CollectorBus.detail-send();
                             }
@@ -2588,7 +2588,7 @@ component DetailDialog inherits Rectangle {
                     icon: CollectorBus.d-approved ? Icons.rotate-cw : Icons.check;
                     ink: CollectorBus.d-approved ? Theme.fg.with-alpha(0.8) : Theme.green-900;
                     cap: "A";
-                    tip: CollectorBus.d-approved ? "Back to Available, then the next lead" : "To Approved and Persons › Creators (nothing sent), then the next lead";
+                    tip: CollectorBus.d-approved ? "Back to Available, then the next lead" : "To Approved (nothing sent; Persons gets them with the first message), then the next lead";
                     enabled: !CollectorBus.review-busy;
                     clicked => {
                         CollectorBus.review("approve");

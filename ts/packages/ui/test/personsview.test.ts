@@ -14,7 +14,7 @@ const person = (id: string, name: string, o: Partial<PersonJson> = {}, lastAt: s
   storeIds: [],
   listIds: [],
   settled: {},
-  rows: { "": row(lastAt), stores: row(lastAt), spokpay: row(lastAt, 2), creators: row(lastAt) },
+  rows: { "": row(lastAt), stores: row(lastAt), spokpay: row(lastAt, 2), neobux: row(lastAt) },
   search: name.toLowerCase(),
   ...o,
 });
@@ -27,7 +27,7 @@ const state = (): StateJson => ({
     { id: "s2", name: "Shark Store", color: "#10b981", image: null, imagePath: null, ownerId: "o", count: 2 },
     { id: "s1", name: "Meoow Store", color: "#3b82f6", image: null, imagePath: null, ownerId: null, count: 0 },
   ],
-  lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }],
+  lists: [{ id: "spokpay", name: "SpokPay", accountId: "spokpay" }],
   people: [
     person("o", "Owner", { storeIds: ["s2"] }, "2026-11-20T10:00:00Z"),
     person("m", "Member", { storeIds: ["s2"] }, "2026-11-24T10:00:00Z"),
@@ -49,17 +49,17 @@ describe("Persons sidebar", () => {
     expect(open.slice(shark + 1, shark + 3).map((r) => [r.name, r.owner, r.depth])).toEqual([["Owner", true, 1], ["Member", false, 1]]);
   });
 
-  test("Neobux is a section between SpokPay and Personal, its head showing the shared Creators Gmail's sign-in", () => {
+  test("Neobux is a section between SpokPay and Personal, its head showing a shared Gmail's sign-in", () => {
     const s = state();
     s.lists = [...s.lists, { id: "neobux", name: "Neobux", accountId: "gmail" }, { id: "personal", name: "Personal", accountId: "personal" }];
-    s.connections = [...s.connections, { id: "cg", kind: "gmail", section: "creators", also: ["neobux"], status: "signed-out", gateway: "down", label: "Gmail", who: "", error: null, qr: null, contacts: null }];
+    s.connections = [...s.connections, { id: "cg", kind: "gmail", section: "spokpay", also: ["neobux"], status: "signed-out", gateway: "down", label: "Gmail", who: "", error: null, qr: null, contacts: null }];
     s.people = [...s.people, person("n", "Neo", { listIds: ["neobux"] })];
     const rows = sideRows(s, ui());
-    expect(rows.filter((r) => r.kind === "section").map((r) => r.name)).toEqual(["STORES", "CREATORS", "SPOKPAY", "NEOBUX", "PERSONAL"]);
+    expect(rows.filter((r) => r.kind === "section").map((r) => r.name)).toEqual(["STORES", "SPOKPAY", "NEOBUX", "PERSONAL"]);
     const i = rows.findIndex((r) => r.kind === "section" && r.section === "neobux");
     expect(rows[i]).toMatchObject({ tone: "red" });
     expect(rows[i + 1]).toMatchObject({ kind: "person", name: "Neo", section: "neobux" });
-    expect(personSections({ storeIds: ["s1"], listIds: ["creators", "neobux", "personal", "x"] })).toEqual(["stores", "creators", "neobux", "personal"]);
+    expect(personSections({ storeIds: ["s1"], listIds: ["creators", "neobux", "personal", "x"] })).toEqual(["stores", "neobux", "personal"]);
   });
 
   test("a list's people by newest message, the settled ones in a folded Settled (N)", () => {
@@ -99,10 +99,11 @@ describe("Persons sidebar", () => {
   });
 
   test("sections in the order they were dragged; new ones after, gone ones dropped", () => {
-    const heads = (o?: string[]): string[] => sideRows(state(), ui({ closed: new Set(["stores", "creators", "spokpay"]), ...(o ? { order: o } : {}) })).filter((r) => r.kind === "section").map((r) => r.section);
-    expect(heads()).toEqual(["stores", "creators", "spokpay"]);
-    expect(heads(["spokpay", "stores"])).toEqual(["spokpay", "stores", "creators"]);
-    expect(heads(["gone", "creators"])).toEqual(["creators", "stores", "spokpay"]);
+    const three = () => ({ ...state(), lists: [...state().lists, { id: "neobux", name: "Neobux", accountId: "gmail" }] });
+    const heads = (o?: string[]): string[] => sideRows(three(), ui({ closed: new Set(["stores", "neobux", "spokpay"]), ...(o ? { order: o } : {}) })).filter((r) => r.kind === "section").map((r) => r.section);
+    expect(heads()).toEqual(["stores", "spokpay", "neobux"]);
+    expect(heads(["neobux", "stores"])).toEqual(["neobux", "stores", "spokpay"]);
+    expect(heads(["gone", "spokpay"])).toEqual(["spokpay", "stores", "neobux"]);
     expect(sectionOrder(["a", "b", "c"], ["c", "c", "x"])).toEqual(["c", "a", "b"]);
     // dropped on a section: it takes that one's place (above it dragged up, below it dragged down)
     expect(moveSection(["stores", "creators", "spokpay", "personal"], "personal", "creators")).toEqual(["stores", "personal", "creators", "spokpay"]);

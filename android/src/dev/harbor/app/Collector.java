@@ -34,8 +34,8 @@ import java.util.Map;
  *  Headquarters' Timeline; a tap shows the leads it found, Back returns to the timeline). The leads are a recycled ListView, PAGE
  *  at a time; their pictures load only for the rows on screen, at the size drawn, cached in memory and on disk
  *  (Thumbs). A lead is a card: picture, name, platform, handle and
- *  profile link, email (tap to type one), the 3 newest videos (tap opens), Send message (adds them to Persons ›
- *  Creators) and Restrict / Unrestrict. The runs happen on the PC (Hub's engine, ts/tabs/collector): this screen
+ *  profile link, email (tap to type one), the 3 newest videos (tap opens), Send message (adds them to the Persons
+ *  place picked: SpokPay, Neobux or a store) and Restrict / Unrestrict. The runs happen on the PC (Hub's engine, ts/tabs/collector): this screen
  *  draws GET /v1/collector, as the PC's window does, and sends each change there. Send message
  *  (CollectorCreator.Compose) and a lead's detail (CollectorCreator.Detail, a tap on its card) open in the tab's page,
  *  as Persons' chats do: the tab bar, the drawer and the frame's swipes stay; Back closes them. */
@@ -1310,8 +1310,8 @@ public class Collector extends Base {
     static String nextLead(List<String> queue, String current, List<String> live) { return LeadNav.nextLead(queue, current, live); }
 
 
-    /** The review bar: "reject" (to Restricted), "skip" (as it is), "approve" (to the Approved list and Persons ›
-     *  Creators); the header's "nocontact" (to No Contact) and "nocontact-off" (back to Available); then the next
+    /** The review bar: "reject" (to Restricted), "skip" (as it is), "approve" (to the Approved list: Persons gets them
+     *  with their first message); the header's "nocontact" (to No Contact) and "nocontact-off" (back to Available); then the next
      *  lead of the list the detail was opened from, or back to the list at its end. No toast: the move is the feedback
      *  (a failed call still toasts its reason, in post). */
     void review(String id, String name, String what, List<String> queue) {
@@ -1321,7 +1321,7 @@ public class Collector extends Base {
             else replace(new CollectorCreator.Detail(this, n, nameOf(n), queue));
         };
         if ("reject".equals(what)) post("restrict", next, "id", id, "restricted", true);
-        else if ("approve".equals(what)) post("approve", next, "id", id, "approved", true, "to", "persons");
+        else if ("approve".equals(what)) post("approve", next, "id", id, "approved", true, "to", "list");
         else if ("nocontact".equals(what) || "nocontact-off".equals(what)) post("nocontact", next, "id", id, "nocontact", "nocontact".equals(what));
         else next.run();
     }

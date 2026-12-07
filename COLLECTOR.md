@@ -15,9 +15,9 @@ Seven views, picked in the sidebar (the phone: the drawer's rows), in this order
 - **Available**: every lead not Approved, Sent, No Contact or Restricted, newest first, with one filter box (name, handle, email,
   platform, link).
 - **Approved**: leads approved in the review bar (below), the same filter box and its own Copy JSONL. Each card says
-  which Persons list Approve put them in and the day, as Sent shows its channel ("Neobux · 27 Nov 2026", "Creators ·
-  …"; "Approved · …" for one approved before Approve added to Persons; the phone: "Approved · Neobux · …"), in the
-  followers' place. Their detail has no review bar (they're reviewed).
+  the day they were approved ("Approved · 7 Dec 2026"; "Neobux · 27 Nov 2026" for one Approve put in Persons › Neobux;
+  the phone: "Approved · Neobux · …"), in the followers' place. They aren't in Persons until the first message (Send
+  message, or Mark as sent with a place): that puts them in the place it pitches for. Their detail has no review bar (they're reviewed).
 - **Sent**: leads written to, by email, WhatsApp, Discord, Instagram or TikTok: from Collector's Send message (not
   TikTok: its DMs only answer chats that exist) (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
@@ -135,10 +135,13 @@ the same content as a full-screen sheet:
   the bar) (a review queue's: three equal cells, the keys' caps after each label; no Neobux and no No Contact there,
   the user's choice: No Contact is the header's):
   **Reject** (R) moves the lead to Restricted; **Skip** (S or ↓) leaves it as it is; **Approve** (A) marks
-  it approved (out of Available, into Approved) and adds them to **Persons › Creators** (`POST approve {to:
-  "persons"}`; the route still takes `"neobux"` for Persons › Neobux, and Approved cards still say which). It makes (or
-  joins) the person the way Send message does (email and WhatsApp number when known, their profiles; their notes are left alone, empty
-  for a new person; the list made when missing), with no message sent; Unapprove leaves them in Persons. Each then shows the next lead
+  it approved (out of Available, into Approved), and nothing else (`POST approve {to: "list"}`): Persons gets them with
+  the first message, in the place that message pitches for (Send message's **Add to Persons ›**, which a template
+  picks: SpokPay's templates SpokPay, "Robux Paradise" that store, "Neobux" Neobux; or Mark as sent's place). Until
+  2026-12-07 Approve also put them in Persons › Creators, a list that's gone (data version 9): `to: "persons"` (an
+  older phone) is now the Approved list alone, and records that said it read as `"list"`. The route still takes
+  `"neobux"` (Approved and Persons › Neobux at once, the way Send message makes the person, with no message sent;
+  Approved cards say so); Unapprove leaves anyone already in Persons there. Each then shows the next lead
   of the list the detail was opened from (its filter and order at that moment; a lead that left that list meanwhile
   is passed over); after the last one the detail closes (no toast after Reject, Skip, Approve, No Contact, Restrict or Unapprove: the move is the feedback; a failed one still toasts why). The keys act only while no text field
   has the focus. Approved, rejected and No Contact leads stay in the ledger: never collected again. Phone: the same bar
@@ -196,10 +199,10 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
 
 ## What every lead gets
 
-- **Never twice** (also: everyone in Persons › Creators and Persons › Neobux and in every other Persons place Collector has sent a lead to,
+- **Never twice** (also: everyone in Persons › SpokPay and Persons › Neobux and in every other Persons place Collector has sent a lead to,
   `contacted.place`): each lead's keys (`<platform>:<id>`, `<platform>:@handle`, the profiles their links point at on the
   other platforms, their email) go into a ledger (`seen` in state.json) that Restrict and Remove keep. A run skips anyone
-  in it, and anyone already in Persons › Creators or Neobux or in a place Collector sent to (their emails and profile links). A creator found on a second
+  in it, and anyone already in Persons › SpokPay or Neobux or in a place Collector sent to (their emails and profile links). A creator found on a second
   platform whose links point at one already collected is linked to them instead of kept twice.
 - **Links** (`lib/links.ts`, `lib/enrich.ts`): every URL of the bio and the platform's own link list, then every
   link-in-bio page they use (Linktree's JSON; any other page's outbound links). Kept in the record (and the export),
@@ -216,28 +219,27 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   Loja parceira", "SpokPay · Site para a loja"), the user's own from `templates.json` in its order, then Blank
   (`{name}` / `{handle}` filled). There is no default template: it opens on the one picked last, else on none (an empty
   message) until one is picked. On the right a composer
-  card: **To** on top, a destination picker (a menu: every Persons › Creators connection, Email (Gmail), WhatsApp,
+  card: **To** on top, a destination picker (a menu: every connection of the Persons place picked, Email (Gmail), WhatsApp,
   Discord, Instagram, each with who they are there — their email, number, the Reach's Discord ID or Instagram handle —
-  and the account it goes from, or why it can't: not signed in, or "Persons › Creators has no Discord: add one there")
-  and the address beside it (editable), then the Subject (email only), the message, and "From igor@… · Creators Gmail"
+  and the account it goes from, or why it can't: not signed in, or "Persons › SpokPay has no Discord: add one there")
+  and the address beside it (editable), then the Subject (email only), the message, and "From igor@… · SpokPay Gmail"
   with Send… at the bottom; under the card **Add to Persons ›** and a menu of Persons' places, read from Persons' data
-  as its sidebar has them (each store, e.g. Robux Paradise, then Creators, SpokPay, Neobux, Personal; the phone: chips under
-  the message). The place decides the To channels: Persons ties connections to sections (Stores Gmail, Creators
-  Gmail…; Personal also talks through the Stores Discord and WhatsApp, Neobux through Creators' connections until it
-  connects its own), so To lists that place's section's connections
+  as its sidebar has them (each store, e.g. Robux Paradise, then SpokPay, Neobux, Personal; the phone: chips under
+  the message). The place decides the To channels: Persons ties connections to sections (Stores Gmail, SpokPay
+  Gmail…; Personal also talks through the Stores Discord and WhatsApp), so To lists that place's section's connections
   and "From …" names it ("From lojas@… · Stores Gmail"); another place keeps the kind of channel, To and the text. A
   second step asks "Send it?" (Back / Send now). Another destination keeps what was
   written; another template fills it again. It **remembers** the template and the channel (the connection, so its
   account too) picked last, in state.json's settings (`lastTemplate`, `lastChannel`: the PC and the phone share them;
   `compose?…&remember=1` when the user picked, and every send): it opens on that template (while it exists) and that
   channel when the lead has a valid address there (another place's connection: the same kind there), and the Persons
-  place picked last (`lastPlace`; Creators when it's gone or never picked). A **default** account of a kind wins over the
+  place picked last (`lastPlace`; SpokPay when it's gone or never picked, and for an older phone's "creators"). A **default** account of a kind wins over the
   channel picked last and over the first signed in: Collector's own (Settings › Connections), else the picked place's
   (Persons › Neobux's default Gmail; a store's own, else the Stores section's: the registry's `resolve`, marked
   `placeDefault` by `persons-bridge.ts` `channels(section, place)`), signed in or not (it says why). A channel picked in
   the composer wins over both. A Reach icon clicked in the detail (or the card's Reach icon) wins:
   its channel (that kind's default), To filled with its value. Otherwise the saved Reach's channel, else the first that can send to someone. Sends go through Persons (`persons-bridge.ts`): the lead becomes
-  (or joins) a person in the place picked (a store's people, or the Creators / SpokPay / Neobux / Personal list, made when
+  (or joins) a person in the place picked (a store's people, or the SpokPay / Neobux / Personal list, made when
   missing) with that identifier (email, WhatsApp number, Discord ID, Instagram @handle: no
   lookup; an Instagram lead's own id is kept with it). Instagram sends go through Hub's Instagram (Settings ›
   Connections) and only into a conversation the account already wrote in: anyone else is refused ("You haven't messaged
@@ -412,7 +414,7 @@ discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `contacted` (the last message, or
-a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "persons" (Creators) | "neobux", person}, `note`, `contacted`, `reach`,
+a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "neobux" ("persons", Persons › Creators until that list went, reads as "list"), person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.

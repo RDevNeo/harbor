@@ -102,7 +102,7 @@ const hash = (id: string): number => {
   return h;
 };
 const shortAgoText = (iso: string): string => shortAgo(iso);
-const SECTION_LABEL: Record<string, string> = { stores: "Stores", creators: "Creators", spokpay: "SpokPay", neobux: "Neobux", personal: "Personal" };
+const SECTION_LABEL: Record<string, string> = { stores: "Stores", spokpay: "SpokPay", neobux: "Neobux", personal: "Personal" };
 const KIND_LABEL: Record<string, string> = { discord: "Discord", gmail: "Gmail", whatsapp: "WhatsApp", instagram: "Instagram", tiktok: "TikTok", spokpay: "SpokPay" };
 /** One entry of a Persons menu (showMenu): `children` makes it open a submenu. */
 type MenuIn = { id?: string; label: string; icon?: string; sub?: string; hint?: string; danger?: boolean; sep?: boolean; header?: boolean; disabled?: boolean; checked?: boolean; children?: MenuIn[]; run?: () => void };
@@ -2587,7 +2587,7 @@ class PersonsTab {
     if (undo) this.setToast(`Moved ${p.name} to SpokPay › ${to === "clients" ? "Clients" : "Leads"}`, "Undo", () => void this.setGroup(id, was, false));
   }
 
-  /** Where a person is: their stores (and the ones they own), Creators, SpokPay (as menus.ts moveEntries' words). */
+  /** Where a person is: their stores (and the ones they own), SpokPay, Neobux, Personal (as menus.ts moveEntries' words). */
   private placesOf(id: string): string[] {
     const p = this.person(id);
     if (!p) return [];

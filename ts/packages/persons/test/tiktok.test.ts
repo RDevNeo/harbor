@@ -19,7 +19,7 @@ const MSG_ID = "7715168003293595188";
 const CONV = "0:1:7000000000000000002:7000000000000000001";
 const ME = { username: "mara.studio", nickname: "Mara Studio", id: "7000000000000000001" };
 const chat = (x: Partial<TtChat> = {}): TtChat => ({ name: "Lia 👗", username: "lia.dias", preview: "Oi!", time: "16:52", unread: false, unreadCount: null, convId: CONV, avatar: "", ...x });
-const person = (x: Partial<Person> = {}): Person => ({ id: "p1", name: "Dani", discordId: "", storeIds: [], listIds: ["creators"], createdAt: "", updatedAt: "", ...x });
+const person = (x: Partial<Person> = {}): Person => ({ id: "p1", name: "Dani", discordId: "", storeIds: [], listIds: ["neobux"], createdAt: "", updatedAt: "", ...x });
 
 describe("tiktok-core", () => {
   test("a message id carries its time; anything else isn't one", () => {
@@ -93,16 +93,16 @@ describe("who someone is on TikTok", () => {
   });
 
   test("a section's TikTok account is a chat with them (their social is enough)", () => {
-    const conns = [{ id: "creators-tiktok-1", kind: "tiktok" as const, section: "creators" as const }, { id: "g", kind: "gmail" as const, section: "creators" as const }];
+    const conns = [{ id: "creators-tiktok-1", kind: "tiktok" as const, section: "neobux" as const }, { id: "g", kind: "gmail" as const, section: "neobux" as const }];
     const p = person({ socials: ["https://www.tiktok.com/@lia.dias"] });
-    expect(chatsFor(p, conns, "creators").map((c) => [c.conn.id, c.peer])).toEqual([["creators-tiktok-1", "lia.dias"]]);
-    expect(chatsFor(person(), conns, "creators")).toEqual([]);
+    expect(chatsFor(p, conns, "neobux").map((c) => [c.conn.id, c.peer])).toEqual([["creators-tiktok-1", "lia.dias"]]);
+    expect(chatsFor(person(), conns, "neobux")).toEqual([]);
   });
 
   test("data.json keeps a person's TikTok @username (and a TikTok identity)", () => {
-    const d = normalizeData({ version: 8, people: [{ id: "p1", name: "Lia", tiktok: "@Lia.Dias", identities: [{ kind: "tiktok", value: "https://www.tiktok.com/@lia2", section: "creators" }], storeIds: [], listIds: ["creators"] }], stores: [], lists: [] });
+    const d = normalizeData({ version: 8, people: [{ id: "p1", name: "Lia", tiktok: "@Lia.Dias", identities: [{ kind: "tiktok", value: "https://www.tiktok.com/@lia2", section: "neobux" }], storeIds: [], listIds: ["neobux"] }], stores: [], lists: [] });
     expect(d.people[0]!.tiktok).toBe("lia.dias");
-    expect(d.people[0]!.identities).toEqual([{ kind: "tiktok", value: "lia2", section: "creators" }]);
+    expect(d.people[0]!.identities).toEqual([{ kind: "tiktok", value: "lia2", section: "neobux" }]);
   });
 });
 
@@ -142,7 +142,7 @@ describe("the TikTok connection", () => {
   let dir: string;
   let events: ConnEvent[];
   let eng: FakeEngine;
-  const ctx = (): ConnContext => ({ id: "creators-tiktok-1", kind: "tiktok", section: "creators", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} });
+  const ctx = (): ConnContext => ({ id: "creators-tiktok-1", kind: "tiktok", section: "neobux", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} });
   const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
   beforeEach(() => {

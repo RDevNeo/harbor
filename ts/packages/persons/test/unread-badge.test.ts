@@ -66,7 +66,7 @@ describe("The tab's total counts only what a page shows", () => {
       lists: [{ id: 'personal', name: 'Personal' }],
       people: [{ id: 'pf', name: 'Filipe', discordId: '', whatsapp: WA, storeIds: [], listIds: ['personal'], createdAt: T0, updatedAt: T0 }],
     }))
-    writeFileSync(join(dir, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'creators', also: ['neobux', 'stores'] }] }))
+    writeFileSync(join(dir, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'creators-whatsapp-452a85', kind: 'whatsapp', section: 'neobux', also: ['stores'] }] }))
     const m = (id: string, at: string) => ({ id, channelId: WA, authorId: WA, fromMe: false, content: id, timestamp: at })
     mkdirSync(join(dir, 'whatsapp-creators-whatsapp-452a85'))
     writeFileSync(join(dir, 'whatsapp-creators-whatsapp-452a85', 'chats.json'), JSON.stringify({ version: 1, chats: { [WA]: [m('w1', '2026-11-24T10:00:00.000Z'), m('w2', '2026-11-24T10:01:00.000Z')] } }))

@@ -2,7 +2,7 @@
 // A lead is what the user sees: picture, profile link, handle, platform, an email when there is one, the 3 newest
 // videos, and whether it's Restricted (kept out of Available). The record stays the userscript's, field for field (one
 // JSON object per line is what SpokPayCRM → Creators → Import parses: influencers/src/lib/leadImport.ts, platform +
-// platform_id + name required), so Copy JSONL and Send message (Persons › Creators) carry everything along.
+// platform_id + name required), so Copy JSONL and Send message (Persons) carry everything along.
 import { parseNames, parseNamesRun, type DiscordNamesRun } from "./discord-names.ts";
 import { refreshContacts } from "./contacts.ts";
 import { backfillRuns, parseRuns, type RunRecord } from "./history.ts";
@@ -132,20 +132,22 @@ export interface CreatorRecord {
   discord_names?: Record<string, string>;
 }
 
-/** Where Approve sends a lead: Approved alone ("list"), or Approved and a Persons list, no message sent: "persons" is
- *  Persons › Creators (its name from before Neobux), "neobux" Persons › Neobux. */
-export type ApproveTo = "list" | "persons" | "neobux";
-export const APPROVE_TO: readonly ApproveTo[] = ["list", "persons", "neobux"];
+/** Where Approve sends a lead: Approved alone ("list": the review bar's; they reach Persons with their first message,
+ *  in the place it pitches for), or Approved and Persons › Neobux ("neobux"), no message sent. "persons" (Persons ›
+ *  Creators, a list that's gone since 2026-12-07) is read as "list". */
+export type ApproveTo = "list" | "neobux";
+export const APPROVE_TO: readonly ApproveTo[] = ["list", "neobux"];
+/** An Approve target as kept or asked for: "persons" (Creators, gone) is the Approved list alone. */
+export const approveTo = (x: unknown): ApproveTo | null => (x === "persons" ? "list" : APPROVE_TO.includes(x as ApproveTo) ? (x as ApproveTo) : null);
 /** The Persons place each Approve target adds the lead to (Persons' parsePlace words), and its name. */
 export const APPROVE_PLACE: Record<ApproveTo, { place: string; label: string } | null> = {
   list: null,
-  persons: { place: "creators", label: "Creators" },
   neobux: { place: "neobux", label: "Neobux" },
 };
 export interface Approved {
   at: string;
   to: ApproveTo;
-  /** The person in Persons (Creators or Neobux), when Approve added them there. */
+  /** The person in Persons, when Approve added them there (Neobux; Creators until it went). */
   person: string | null;
 }
 
@@ -179,7 +181,7 @@ export interface Settings {
   target: number;
   /** Send message opens on the template picked (or sent with) last… */
   lastTemplate: string;
-  /** …and on the channel picked last (a Persons › Creators connection id: its kind and its account), when the lead
+  /** …and on the channel picked last (a Persons connection id: its kind and its account), when the lead
    *  has someone there. */
   lastChannel?: string;
   /** …and in the Persons place picked last ("creators", "store:<id>"…): where Send puts them. */
@@ -301,7 +303,7 @@ export function migrate(raw: unknown): CollectorData {
     lastTemplate: typeof s.lastTemplate === "string" ? s.lastTemplate : "",
     ...(typeof s.lastChannel === "string" && s.lastChannel ? { lastChannel: s.lastChannel } : {}),
     ...(typeof s.lastPlace === "string" && s.lastPlace ? { lastPlace: s.lastPlace } : {}),
-    approveTo: APPROVE_TO.includes(s.approveTo as ApproveTo) ? (s.approveTo as ApproveTo) : "list",
+    approveTo: approveTo(s.approveTo) ?? "list",
     sort: SORT_MODES.includes(s.sort as SortMode) ? (s.sort as SortMode) : "followers-desc",
     platforms: normalizePlatforms(s.platforms),
   };
@@ -323,7 +325,7 @@ export function migrate(raw: unknown): CollectorData {
           const okApproved = approved && typeof approved === "object" && typeof approved.at === "string";
           return {
             ...rest,
-            ...(okApproved ? { approved: { at: approved.at, to: APPROVE_TO.includes(approved.to) ? approved.to : "list", person: typeof approved.person === "string" ? approved.person : null } } : {}),
+            ...(okApproved ? { approved: { at: approved.at, to: approveTo(approved.to) ?? "list", person: typeof approved.person === "string" ? approved.person : null } } : {}),
             ...(typeof note === "string" && note.trim() ? { note } : {}),
           };
         })

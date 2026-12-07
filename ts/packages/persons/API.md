@@ -10,7 +10,7 @@ Long-poll: with `rev` equal to the current one, waits up to 25 s for a change, t
   connections: [{ id, kind: "discord"|"gmail"|"whatsapp"|"instagram"|"tiktok", section, also: [sections it serves too], status: "connected"|"connecting"|"signed-out"|"signing-in"|"starting",
                   label: "Discord · igor", error: null, qr: null|"<raw QR payload>", qrRows: null|["0101…", …] }],
   stores: [{ id, name, color: "#3b82f6", image: "/v1/persons/img/store/ID"|null, ownerId|null, count }],
-  lists:  [{ id: "creators"|"spokpay"|"neobux"|"personal", name, accountId }],
+  lists:  [{ id: "spokpay"|"neobux"|"personal", name, accountId }],   (no "creators" since data version 9)
   people: [{ id, name, avatar: "/v1/persons/img/person/ID?v=HASH"|null, initials: "AB", color: "#hex",
              storeIds: [], listIds: [], settled: { stores?: true, ... },
              rows: { "": RowInfo, stores?: RowInfo, creators?: RowInfo, spokpay?: RowInfo, neobux?: RowInfo, personal?: RowInfo } }],
@@ -276,12 +276,20 @@ connection (Instagram's app API on the sign-in imported from the browser: see In
   `GET chat/{id}?section=personal` as any other.
 
 ## Neobux
-The user's own Robux store (it sells on SpokPay): creators reached for it, a section like Creators (list `neobux`, added
-once to data.json before Personal; Collector's Send message can put a lead there, and a run never collects anyone in
-it). It has no logins of its own at first: every Creators connection lists `neobux` in `also` (per kind, when no
-connection of that kind serves Neobux; a share set by hand in connections.json is kept). Connecting one in Neobux
-(`POST connections { section: "neobux", kind }`) takes that kind over: the other connections of that kind stop serving
-Neobux; removing it gives the kind back to Creators' (`model/neobux.ts`, run at start and on every add or remove).
+The user's own Robux store (it sells on SpokPay): creators reached for it (list `neobux`, added once to data.json
+before Personal; Collector's Send message can put a lead there, and a run never collects anyone in it). It wrote
+through Creators' logins (`also`) until that section went: they are Neobux's own now (an older connections.json's
+Creators connections load as Neobux's, `store.ts`; the registry's Creators uses go at start, `retireCreatorUses`). A
+login of its own of a kind takes that kind over: another one of that kind shared with Neobux stops serving it
+(`model/neobux.ts`).
+
+## Creators (gone since data version 9)
+Creators was a list and a section (versions 4 to 8). `normalizeData` takes it away once (`retireCreators`,
+`data.before-v9.json` kept): someone in it who is also elsewhere (a store, SpokPay, Neobux, Personal) only leaves it;
+someone in it alone joins SpokPay as a Lead. Their Creators identities are copied to their sections, Settled goes with
+them to SpokPay, and `creators` leaves `carried`; linked people the same. `Move to…` and `POST person/{id}/move` no
+longer take "creators". At start the connections registry drops its `persons:creators` uses: a login that served only
+Creators serves Neobux (`connmigrate.ts` `retireCreatorUses`).
 
 ## Linked people (Link with… / Unlink)
 A person may hold others linked into them (`links` in data.json: each one kept whole, with what the link added), so one

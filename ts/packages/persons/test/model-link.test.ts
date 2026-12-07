@@ -16,7 +16,7 @@ function data(): AppData {
     version: 7,
     updatedAt: T0,
     stores: [{ id: 's1', name: 'Loja', ownerId: 'pd' }, { id: 's2', name: 'Outra' }],
-    lists: [{ id: 'creators', name: 'Creators', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
+    lists: [{ id: 'neobux', name: 'Neobux', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
     people: [
       // Evellin on WhatsApp (the one right-clicked: stays)
       person({ id: 'pw', name: 'Evellin', whatsapp: '5511912345678', listIds: ['spokpay'], notes: 'Met at the fair.', seen: { 'spokpay-whatsapp-1:5511912345678': '2026-11-24T10:00:00.000Z' }, settled: { spokpay: '2026-11-24T11:00:00.000Z' }, socials: ['https://www.tiktok.com/@evellin'] }),
@@ -63,21 +63,21 @@ describe('linkPeople', () => {
 
   it('keeps a taken identifier reachable: two WhatsApp numbers are two chats', () => {
     const d = data()
-    d.people[2] = { ...d.people[2]!, whatsapp: '5521999990000', listIds: ['creators'] }
+    d.people[2] = { ...d.people[2]!, whatsapp: '5521999990000', listIds: ['neobux'] }
     const p = linkPeople(d, 'pw', ['px'], AT)!.person
     expect(p.whatsapp).toBe('5511912345678')
     expect(allPeers(p, 'whatsapp').sort()).toEqual(['5511912345678', '5521999990000'])
     expect(allPeers(p, 'gmail')).toEqual(['x@example.com'])
     expect(facets(p).map((f) => f.id)).toEqual(['pw', 'px'])
-    const conns: ConnMeta[] = [{ id: 'wa', kind: 'whatsapp', section: 'creators' }, { id: 'gm', kind: 'gmail', section: 'creators' }]
-    const chats = chatsFor(p, conns, 'creators')
+    const conns: ConnMeta[] = [{ id: 'wa', kind: 'whatsapp', section: 'neobux' }, { id: 'gm', kind: 'gmail', section: 'neobux' }]
+    const chats = chatsFor(p, conns, 'neobux')
     expect(chats.map(chatKey)).toEqual(['wa:5511912345678', 'gm:x@example.com', 'wa:5521999990000'])
     expect(pickChat(chats, 'wa:5521999990000')?.peer).toBe('5521999990000')
     expect(pickChat(chats, 'wa')?.peer).toBe('5511912345678')
     // search finds them by the linked person's name too; the badge counts their chat
     expect(matchesQuery(p, 'someone')).toBe(true)
     const badge: BadgeConn[] = [{ ...conns[0]!, convos: { '5521999990000': { channelId: 'c', messages: [{ id: '1', channelId: 'c', authorId: 'x', fromMe: false, content: 'oi', timestamp: '2026-11-25T00:00:00.000Z' }] } } }]
-    expect(personUnread(p, badge, 'creators', '2026-11-01T00:00:00.000Z')).toBe(1)
+    expect(personUnread(p, badge, 'neobux', '2026-11-01T00:00:00.000Z')).toBe(1)
   })
 
   it('stays settled only where everyone was', () => {

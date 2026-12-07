@@ -65,15 +65,15 @@ async function start(dir: string, cached: Conversation) {
   services.push(s);
   await s.start();
   await tick();
-  const unread = () => s.rowInfo(s.person("jv")!, "creators").unread;
+  const unread = () => s.rowInfo(s.person("jv")!, "neobux").unread;
   return { s, unread, emit: (msgs: Message[]) => emit({ type: "messages", peerId: PEER, messages: msgs }) };
 }
 
 function setupDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "hub-own-reply-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: READ_SINCE, readSince: READ_SINCE, stores: [], lists: [{ id: "creators", name: "Creators" }], people: [{ id: "jv", name: "Jvzim", discordId: "", storeIds: [], listIds: ["creators"], socials: [`https://www.tiktok.com/@${PEER}`], createdAt: READ_SINCE, updatedAt: READ_SINCE }] }));
-  writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: CONN, kind: "tiktok", section: "creators" }] }));
+  writeFileSync(join(dir, "data.json"), JSON.stringify({ version: 8, updatedAt: READ_SINCE, readSince: READ_SINCE, stores: [], lists: [{ id: "neobux", name: "Neobux" }], people: [{ id: "jv", name: "Jvzim", discordId: "", storeIds: [], listIds: ["neobux"], socials: [`https://www.tiktok.com/@${PEER}`], createdAt: READ_SINCE, updatedAt: READ_SINCE }] }));
+  writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [{ id: CONN, kind: "tiktok", section: "neobux" }] }));
   return dir;
 }
 

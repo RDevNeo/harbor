@@ -18,7 +18,7 @@ async function setup() {
   writeFileSync(join(dir, 'data.json'), JSON.stringify({
     version: 7, updatedAt: T0, readSince: T0,
     stores: [{ id: 's1', name: 'Loja', ownerId: 'py' }],
-    lists: [{ id: 'creators', name: 'Creators', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
+    lists: [{ id: 'neobux', name: 'Neobux', accountId: 'gmail' }, { id: 'spokpay', name: 'SpokPay', accountId: 'spokpay' }],
     people: [{ id: 'py', name: 'Yagas', discordId: DC, whatsapp: WA, storeIds: ['s1'], listIds: [], createdAt: T0, updatedAt: T0, seen: { [`stores:${DC}`]: '2026-11-24T10:00:00.000Z', [`dc2:${DC}`]: '2026-11-24T10:00:00.000Z', [`wa1:${WA}`]: '2026-11-25T09:00:00.000Z' } }],
   }))
   writeFileSync(join(dir, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'stores', kind: 'discord', section: 'stores' }, { id: 'dc2', kind: 'discord', section: 'stores' }, { id: 'wa1', kind: 'whatsapp', section: 'stores' }] }))
