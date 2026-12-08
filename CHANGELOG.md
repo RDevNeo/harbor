@@ -6,9 +6,9 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
-- **Persons: no Partnership for store people.** Someone in a store or owning one (the sidebar's STORES) has no
-  PARTNERSHIP section, on the PC (`p-deal-shown`) and on the phone (`PersonsPanel.storePerson`); a deal they had stays
-  in data.json, just not shown.
+- **Persons: no Partnership for a store's owner.** The owner of a store (the sidebar's STORES) has no PARTNERSHIP
+  section, on the PC (`p-deal-shown`) and on the phone (`PersonsPanel.storeOwner`); a store's members (its creators)
+  keep it. A deal an owner had stays in data.json, just not shown.
 - **Persons on the phone: a person's partnership, as a reminder of the deal.** The Details drawer has a Partnership
   section between Stores and Socials, as on the PC: a card with the deal (a tinted tile: % on green for a commission, a
   calendar on blue for a fixed amount, a video glyph on amber for a price per video; "12%" · Commission, "R$ 500,00 /

@@ -456,11 +456,8 @@ final class PersonsPanel {
         return Partnership.COMMISSION.equals(kind) ? Ui.GREEN : Partnership.FIXED.equals(kind) ? Ui.BLUE : Ui.AMBER;
     }
 
-    /** In a store or owning one (the home's Stores section, PersonsHome): no Partnership section for them. */
-    private boolean storePerson() {
-        JSONObject person = data == null ? null : data.optJSONObject("person");
-        if (person == null) return false;
-        if (PersonsUi.arr(person, "storeIds").length() > 0) return true;
+    /** The owner of one of the home's stores (PersonsHome): no Partnership section for them. */
+    private boolean storeOwner() {
         JSONArray stores = p.st == null ? null : PersonsUi.arr(p.st, "stores");
         if (stores != null) for (int i = 0; i < stores.length(); i++) {
             JSONObject s = stores.optJSONObject(i);
@@ -473,7 +470,7 @@ final class PersonsPanel {
      *  week" over "Fixed · weekly", a chevron) and Edit on the head; without one, a dashed "Set a deal" card. A tap on
      *  either opens the editor. */
     private void drawPartnership(String name) {
-        if (storePerson()) return; // store people (in a store or owning one, the home's Stores) have no deal
+        if (storeOwner()) return; // a store's owner has no deal (its members, its creators, keep it)
         Partnership d = deal();
         LinearLayout head = Ui.row(a);
         head.addView(label("Partnership"), Ui.weight());
