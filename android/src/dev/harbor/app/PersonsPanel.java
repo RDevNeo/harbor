@@ -456,10 +456,24 @@ final class PersonsPanel {
         return Partnership.COMMISSION.equals(kind) ? Ui.GREEN : Partnership.FIXED.equals(kind) ? Ui.BLUE : Ui.AMBER;
     }
 
+    /** In a store or owning one (the home's Stores section, PersonsHome): no Partnership section for them. */
+    private boolean storePerson() {
+        JSONObject person = data == null ? null : data.optJSONObject("person");
+        if (person == null) return false;
+        if (PersonsUi.arr(person, "storeIds").length() > 0) return true;
+        JSONArray stores = p.st == null ? null : PersonsUi.arr(p.st, "stores");
+        if (stores != null) for (int i = 0; i < stores.length(); i++) {
+            JSONObject s = stores.optJSONObject(i);
+            if (s != null && pid.equals(PersonsUi.s(s, "ownerId"))) return true;
+        }
+        return false;
+    }
+
     /** The Partnership section (the desktop's PARTNERSHIP): with a deal, its card (the type's tinted tile, "R$ 500,00 /
      *  week" over "Fixed · weekly", a chevron) and Edit on the head; without one, a dashed "Set a deal" card. A tap on
      *  either opens the editor. */
     private void drawPartnership(String name) {
+        if (storePerson()) return; // store people (in a store or owning one, the home's Stores) have no deal
         Partnership d = deal();
         LinearLayout head = Ui.row(a);
         head.addView(label("Partnership"), Ui.weight());

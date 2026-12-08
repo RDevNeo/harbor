@@ -318,6 +318,7 @@ export global PersonsBus {
     callback all-stores();
     // PARTNERSHIP: their deal, a reminder (nothing is computed from it). kind: "commission" | "fixed" | "video", "" = none
     in property <string> p-deal-kind;
+    in property <bool> p-deal-shown: true; // false for store people (in or owning a store): no PARTNERSHIP
     in property <string> p-deal-title; // "12%", "R$ 500,00 / week", "R$ 200,00 / video"
     in property <string> p-deal-sub; // "Commission", "Fixed · weekly", "Per video"
     in property <[PSocial]> p-socials;
@@ -4159,8 +4160,9 @@ component Panel inherits PanelSurface {
                         }
                     }
                 }
-                // Their deal (a reminder: nothing is computed from it): the card opens the editor, as Edit / Set does
-                PanelSection {
+                // Their deal (a reminder: nothing is computed from it): the card opens the editor, as Edit / Set does;
+                // not for store people
+                if PersonsBus.p-deal-shown: PanelSection {
                     title: "PARTNERSHIP";
                     action: PersonsBus.p-deal-kind != "" ? "Edit" : "Set";
                     action-icon: PersonsBus.p-deal-kind != "" ? Icons.pen-line : Icons.plus;

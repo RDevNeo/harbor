@@ -1480,6 +1480,8 @@ class PersonsTab {
     const deal = normPartnership(p.partnership);
     const lines = deal ? partnershipLines(deal) : { title: "", sub: "" };
     b.p_deal_kind = deal?.kind ?? "";
+    // store people (in a store or owning one, the sidebar's STORES) have no deal: the section is hidden for them
+    b.p_deal_shown = !(p.storeIds.length > 0 || (this.state?.stores ?? []).some((s) => s.ownerId === p.id));
     b.p_deal_title = lines.title;
     b.p_deal_sub = lines.sub;
     b.p_socials = d.socials.map((s) => ({
