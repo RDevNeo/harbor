@@ -479,6 +479,12 @@ final class PersonsPanel {
         return person != null && PersonsUi.arr(person, "storeIds").length() > 0;
     }
 
+    /** In the Neobux list: they have a Partnership section too. */
+    private boolean inNeobux() {
+        JSONObject person = data == null ? null : data.optJSONObject("person");
+        return person != null && PersonsUi.has(PersonsUi.arr(person, "listIds"), "neobux");
+    }
+
     /** The owner of one of the home's stores (PersonsHome): no Partnership section for them. */
     private boolean storeOwner() {
         JSONArray stores = p.st == null ? null : PersonsUi.arr(p.st, "stores");
@@ -493,7 +499,7 @@ final class PersonsPanel {
      *  week" over "Fixed · weekly", a chevron) and Edit on the head; without one, a dashed "Set a deal" card. A tap on
      *  either opens the editor. */
     private void drawPartnership(String name) {
-        if (!storeMember() || storeOwner()) return; // only a store's members (its creators) have a deal, not its owner
+        if ((!storeMember() || storeOwner()) && !inNeobux()) return; // a store's members (not its owner) and Neobux people have a deal
         Partnership d = deal();
         LinearLayout head = Ui.row(a);
         head.addView(label("Partnership"), Ui.weight());

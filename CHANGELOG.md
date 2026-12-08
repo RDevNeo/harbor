@@ -6,6 +6,8 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: Partnership for Neobux people too.** The PARTNERSHIP section also shows for people in the Neobux list, on
+  the PC (`p-deal-shown`) and on the phone (`PersonsPanel.inNeobux`), besides a store's members.
 - **Persons: Partnership only for a store's members.** The PARTNERSHIP section shows only for people in a store (the
   sidebar's STORES: its creators), not for its owner nor anyone outside STORES (SpokPay clients and leads, Personal…),
   on the PC (`p-deal-shown`) and on the phone (`PersonsPanel.storeMember` / `storeOwner`). A deal someone hidden had

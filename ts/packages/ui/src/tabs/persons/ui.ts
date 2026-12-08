@@ -1481,8 +1481,8 @@ class PersonsTab {
     const deal = normPartnership(p.partnership);
     const lines = deal ? partnershipLines(deal) : { title: "", sub: "" };
     b.p_deal_kind = deal?.kind ?? "";
-    // only a store's members (its creators, the sidebar's STORES) have a deal: not its owner, not anyone outside STORES
-    b.p_deal_shown = p.storeIds.length > 0 && !(this.state?.stores ?? []).some((s) => s.ownerId === p.id);
+    // a deal for a store's members (its creators, the sidebar's STORES; not its owner) and for anyone in Neobux
+    b.p_deal_shown = (p.storeIds.length > 0 && !(this.state?.stores ?? []).some((s) => s.ownerId === p.id)) || p.listIds.includes("neobux");
     b.p_deal_title = lines.title;
     b.p_deal_sub = lines.sub;
     b.p_socials = d.socials.map((s) => ({
