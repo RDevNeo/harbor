@@ -1480,8 +1480,8 @@ class PersonsTab {
     const deal = normPartnership(p.partnership);
     const lines = deal ? partnershipLines(deal) : { title: "", sub: "" };
     b.p_deal_kind = deal?.kind ?? "";
-    // a store's owner has no deal: the section is hidden for them (a store's members, its creators, keep it)
-    b.p_deal_shown = !(this.state?.stores ?? []).some((s) => s.ownerId === p.id);
+    // only a store's members (its creators, the sidebar's STORES) have a deal: not its owner, not anyone outside STORES
+    b.p_deal_shown = p.storeIds.length > 0 && !(this.state?.stores ?? []).some((s) => s.ownerId === p.id);
     b.p_deal_title = lines.title;
     b.p_deal_sub = lines.sub;
     b.p_socials = d.socials.map((s) => ({
