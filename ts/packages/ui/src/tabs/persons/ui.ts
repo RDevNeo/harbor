@@ -26,6 +26,7 @@ import { customEmojiUrl, emojiCategories, emojiRows, inlineLayout, insertAt, jum
 import { socialsField } from "../../../../persons/src/socials.ts";
 import { bloxUrl, discordUrl, storeField, storeFieldText } from "../../../../persons/src/storefields.ts";
 import { splitCards } from "../../../../persons/src/storecards.ts";
+import { normPartnership, type Partnership, partnershipForm, type PartnershipForm, partnershipLines, partnershipOfForm } from "../../../../persons/src/partnership.ts";
 import { typingLine } from "../../../../persons/src/model/typing.ts";
 import bloxIconFile from "../../../../../../assets/logos/blox-survivors.rgba" with { type: "file" };
 import { accountActions, accountsToAdd, accountState, type AccountAct, type AccountJson } from "./accounts.ts";
@@ -56,7 +57,7 @@ interface Bus extends Record<string, unknown> {
 }
 
 interface PanelJson {
-  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; spokpayStores?: string[]; bloxSurvivors?: string; discordServer?: string; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
+  person: Record<string, unknown> & { id: string; notes?: string; settled?: Record<string, string>; storeIds: string[]; listIds: string[]; socials?: string[]; spokpayStores?: string[]; bloxSurvivors?: string; discordServer?: string; partnership?: Partnership; discordId?: string; discordUsername?: string; email?: string; whatsapp?: string; name: string };
   name: string;
   initials: string;
   color: string;
@@ -478,6 +479,7 @@ class PersonsTab {
       this.renderFwd();
     }) as Cb);
     on("dialog_cancel", () => this.closeDialog());
+    on("deal_edited", () => this.dealEdited());
     on("chip", ((id: string) => {
       // Add contact's platform: one at a time
       if (b.dialog === "contact") return this.renderContactKind(id);
@@ -1475,6 +1477,11 @@ class PersonsTab {
     b.p_tabs = hung;
     b.p_stores_total = stores.length;
     b.p_stores_more = fold;
+    const deal = normPartnership(p.partnership);
+    const lines = deal ? partnershipLines(deal) : { title: "", sub: "" };
+    b.p_deal_kind = deal?.kind ?? "";
+    b.p_deal_title = lines.title;
+    b.p_deal_sub = lines.sub;
     b.p_socials = d.socials.map((s) => ({
       platform: s.platform ?? "Link",
       handle: s.handle ?? s.url,
@@ -2320,6 +2327,8 @@ class PersonsTab {
     if (id === "panel:rename" && this.ui.open) return this.renameDialog(this.ui.open.id);
     if (id === "panel:delete" && this.ui.open) return void this.deletePerson(this.ui.open.id);
     if (id === "panel:add-social" && this.ui.open) return this.socialDialog(this.ui.open.id);
+    if (id === "panel:partnership" && this.ui.open) return this.dealDialog(this.ui.open.id);
+    if (id === "panel:partnership-remove" && this.ui.open) return void this.removeDeal(this.ui.open.id);
     if (id.startsWith("panel:remove-social:") && this.ui.open) return void this.setSocials(this.ui.open.id, (l) => l.filter((u) => u !== id.slice(20)));
     this.menuActions.get(id)?.();
   }
@@ -3452,6 +3461,69 @@ class PersonsTab {
       await this.setSocials(id, (l) => [...l, url]);
       if ((this.panelData?.person.socials?.length ?? 0) === before) throw new Error("That isn't a profile link, or it's there already");
     });
+  }
+
+  /** The panel's PARTNERSHIP editor: the deal they have (or a commission to fill in), Save while it's valid. */
+  private dealDialog(id: string): void {
+    const d = this.panelData?.person.id === id ? this.panelData : null;
+    if (!d) return;
+    const f = partnershipForm(normPartnership(d.person.partnership));
+    const b = this.bus;
+    b.f_deal_kind = f.kind;
+    b.f_deal_percent = f.percent;
+    b.f_deal_fixed = f.fixed;
+    b.f_deal_every = f.every;
+    b.f_deal_video = f.video;
+    b.f_deal_set = !!normPartnership(d.person.partnership);
+    this.dealEdited();
+    this.openDialog("partnership", "Partnership", `What ${d.name || "they"} get${d.name ? "s" : ""} from working with you.`, "Save", async () => {
+      const deal = partnershipOfForm(this.dealForm());
+      if (!deal) throw new Error(this.bus.f_deal_kind === "commission" ? "A commission is over 0% and at most 100%" : "Type an amount over R$ 0, like 500 or 1.500,50");
+      await this.setDeal(id, deal);
+    });
+  }
+
+  private dealForm(): PartnershipForm {
+    const b = this.bus;
+    const kind = String(b.f_deal_kind ?? "");
+    return {
+      kind: kind === "fixed" || kind === "video" ? kind : "commission",
+      percent: String(b.f_deal_percent ?? ""),
+      fixed: String(b.f_deal_fixed ?? ""),
+      every: b.f_deal_every === "week" ? "week" : "month",
+      video: String(b.f_deal_video ?? ""),
+    };
+  }
+
+  private dealEdited(): void {
+    this.bus.f_deal_valid = partnershipOfForm(this.dealForm()) !== null;
+    this.bus.d_error = "";
+  }
+
+  /** Their deal saved (null: removed), then shown in the panel at once. */
+  private async setDeal(id: string, deal: Partnership | null): Promise<void> {
+    const r = await this.api("PATCH", `person/${encodeURIComponent(id)}`, { partnership: deal });
+    if (r.status !== 200) throw new Error(String(r.body.error ?? "Not saved"));
+    const saved = (r.body.person as { partnership?: Partnership } | null | undefined)?.partnership;
+    if (this.panelData?.person.id === id) {
+      if (saved) this.panelData.person.partnership = saved;
+      else delete this.panelData.person.partnership;
+      this.render();
+    }
+  }
+
+  /** The editor's Remove deal: gone from them, and the editor closes. */
+  private async removeDeal(id: string): Promise<void> {
+    if (this.bus.dialog !== "partnership" || this.bus.d_busy) return;
+    this.bus.d_busy = true;
+    try {
+      await this.setDeal(id, null);
+      if (this.bus.dialog === "partnership") this.closeDialog();
+    } catch (e) {
+      this.bus.d_error = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.bus.d_busy = false;
+    }
   }
 
   private renderChips(): void {

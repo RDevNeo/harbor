@@ -294,21 +294,29 @@ export component FieldLabel inherits Text {
     color: Theme.subtle;
 }
 
-/** A labelled field (forms in dialogs and sheets). */
+/** A labelled field (forms in dialogs and sheets); `prefix` / `suffix` a unit inside the box ("R$", "%"). */
 export component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
+    in property <string> prefix;
+    in property <string> suffix;
     in-out property <string> text;
     callback accepted();
+    callback edited(string);
     spacing: 6px;
     FieldLabel {
         text: root.label;
     }
     Input {
         hint: root.hint;
+        prefix: root.prefix;
+        suffix: root.suffix;
         text <=> root.text;
         accepted => {
             root.accepted();
+        }
+        edited(t) => {
+            root.edited(t);
         }
     }
 }
@@ -638,6 +646,134 @@ export component Chip {
         clicked => {
             root.clicked();
         }
+    }
+}
+
+/** One of a few choices in a row of boxes, as wide as an Input (36px): Week | Month. The chosen one is raised
+ *  (gray fill, the text in fg); a click picks another. `options` are the labels, `selected` the index. */
+export component Segmented {
+    in property <[string]> options;
+    in property <int> selected;
+    callback pick(int);
+    height: 36px;
+    Rectangle {
+        border-radius: Ds.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg100;
+    }
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for o[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Ds.radius-sm;
+            background: i == root.selected ? Theme.gray-300 : seg.has-hover ? Theme.gray-100 : transparent;
+            Text {
+                text: o;
+                font-size: Ds.t-sm;
+                font-weight: i == root.selected ? 500 : 400;
+                color: i == root.selected || seg.has-hover ? Theme.fg : Theme.subtle;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            seg := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.pick(i);
+                }
+            }
+        }
+    }
+}
+
+/** A choice drawn as a card, side by side with the others (a type to pick in a dialog): its glyph, a label and one
+ *  line saying what it is. The picked one has the strong border and the raised fill. */
+export component ChoiceCard inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <string> note;
+    in property <bool> on;
+    callback clicked();
+    border-radius: Ds.radius-lg;
+    border-width: 1px;
+    border-color: root.on ? Theme.gray-1000 : area.has-hover ? Theme.gray-600 : Theme.border;
+    background: root.on ? Theme.gray-100 : area.has-hover ? Theme.gray-100.with-alpha(0.5) : transparent;
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    body := VerticalLayout {
+        padding: 10px;
+        padding-top: 11px;
+        spacing: 4px;
+        alignment: start;
+        Glyph {
+            icon: root.glyph;
+            size: Ds.icon-sm;
+            color: root.on ? Theme.fg : Theme.subtle;
+            horizontal-alignment: left;
+            height: 18px;
+        }
+        Text {
+            text: root.text;
+            font-size: Ds.t-sm;
+            font-weight: 500;
+            color: Theme.fg;
+            overflow: elide;
+        }
+        Text {
+            text: root.note;
+            font-size: Ds.t-xs;
+            color: Theme.subtle;
+            wrap: word-wrap;
+        }
+    }
+}
+
+/** A dashed 1px frame (4 on, 3 off) over whatever it's laid on: Slint's borders are solid, so its gaps are painted in
+ *  `gap` (the surface under it). A chat's steering note, an empty section's hint box. */
+export component Dashed inherits Rectangle {
+    in property <color> line;
+    in property <color> gap: Theme.bg100;
+    in property <length> r: Theme.radius-lg;
+    property <int> nx: max(0, floor((self.width - 2 * self.r) / 7px));
+    property <int> ny: max(0, floor((self.height - 2 * self.r) / 7px));
+    border-width: 1px;
+    border-color: self.line;
+    border-radius: self.r;
+    for i in root.nx: Rectangle {
+        x: root.r + i * 7px + 4px;
+        y: 0;
+        width: 3px;
+        height: 1px;
+        background: root.gap;
+    }
+    for i in root.nx: Rectangle {
+        x: root.r + i * 7px + 4px;
+        y: root.height - 1px;
+        width: 3px;
+        height: 1px;
+        background: root.gap;
+    }
+    for i in root.ny: Rectangle {
+        x: 0;
+        y: root.r + i * 7px + 4px;
+        width: 1px;
+        height: 3px;
+        background: root.gap;
+    }
+    for i in root.ny: Rectangle {
+        x: root.width - 1px;
+        y: root.r + i * 7px + 4px;
+        width: 1px;
+        height: 3px;
+        background: root.gap;
     }
 }
 

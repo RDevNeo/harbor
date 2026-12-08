@@ -2,6 +2,7 @@ import { DATA_VERSION } from './types.ts'
 import type { AppData, ChannelUser, Identity, LinkAdded, Person, PersonLink, PersonList, SectionId, Store } from './types.ts'
 import { normalizeSocials, parseSocialUrl, type SocialTarget } from '../socials.ts'
 import { bloxUrl, discordUrl, isStoreEntry } from '../storefields.ts'
+import { normPartnership } from '../partnership.ts'
 import { isSpokpayGroup, migrateClients, tidyGroup } from './spokpay-group.ts'
 
 export const STORE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#8b5cf6', '#0ea5e9']
@@ -169,6 +170,8 @@ function normPerson(x: unknown, storeIds: Set<string>, listIds: Set<string>, now
   if (blox) person.bloxSurvivors = blox
   const server = discordUrl(str(p.discordServer) ?? '')
   if (server) person.discordServer = server
+  const deal = normPartnership(p.partnership)
+  if (deal) person.partnership = deal
   const carried = [...new Set(strArr(p.carried))].filter((x): x is SectionId => READ_SECTIONS.includes(x))
   if (carried.length) person.carried = carried
   const links = depth < 8 ? normLinks(p.links, storeIds, listIds, now, depth) : []

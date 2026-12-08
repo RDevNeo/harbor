@@ -6,6 +6,17 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons: a person's partnership, as a reminder of the deal.** The detail panel has a PARTNERSHIP section between
+  STORES and SOCIALS: a card with the deal (a tinted tile: % on green for a commission, a calendar on blue for a fixed
+  amount, a video glyph on amber for a price per video; "12%" · Commission, "R$ 500,00 / week" · Fixed · weekly,
+  "R$ 200,00 / video" · Per video), or a dashed "No deal yet" box. Edit / Set (or a click on the card) opens the
+  Partnership dialog: three type cards, then the one number (Commission with "%"; Amount with "R$" and Every Week |
+  Month; Price per video with "R$"), Save only while it's valid (0 < % ≤ 100, amounts over R$ 0, typed "500",
+  "500,00" or "1.500,50"), Remove deal while there is one. Nothing is computed from it (no sales, earnings, videos or
+  dates). Kept in data.json as `Person.partnership` (`PATCH v1/persons/person/{id}` `{partnership}`, null removes it).
+  Design system: `Input` / `Field` take a `prefix` / `suffix`, new `Segmented`, `ChoiceCard` and `Dashed` (moved out
+  of chat.slint); Lucide's percent glyph joins the font subset (`PERCENT`; `CALENDAR` was already in it). PC only
+  (Linux, macOS, Windows): the phone app doesn't show it yet (a later change; its person JSON already carries the field).
 - **Persons: site request cards pre-pick the pictures the agent says show the ask.** The proposal card only picked the
   clicked message's own images (what "Open site request" sends), so an earlier reference the store sent two minutes
   before was left off even when the draft described it. The drafting agent now answers `"images":[N…]`, the

@@ -553,6 +553,9 @@ export component Input {
     in property <string> hint;
     in property <bool> mono;
     in property <bool> password;
+    /** A unit before or after the text, quiet and not part of it ("R$", "%"). */
+    in property <string> prefix;
+    in property <string> suffix;
     out property <bool> focused: field.has-focus;
     callback accepted(string);
     callback edited(string);
@@ -564,6 +567,9 @@ export component Input {
         field.focus();
         field.set-selection-offsets(2147483647, 2147483647);
     }
+    property <length> font: root.mono ? 13px : 14px;
+    property <length> lead: root.prefix == "" ? 0px : pre.preferred-width + 6px;
+    property <length> trail: root.suffix == "" ? 0px : suf.preferred-width + 6px;
     height: 36px;
     Rectangle {
         background: Theme.bg100;
@@ -577,20 +583,40 @@ export component Input {
         width: root.width + 9px;
         height: root.height + 9px;
     }
-    if field.text == "": Text {
+    pre := Text {
         x: 12px;
-        width: parent.width - 24px;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.prefix;
+        font-size: root.font;
+        font-family: "Geist";
+        color: Theme.gray-900;
+        vertical-alignment: center;
+    }
+    suf := Text {
+        x: parent.width - 12px - self.width;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.suffix;
+        font-size: root.font;
+        font-family: "Geist";
+        color: Theme.gray-900;
+        vertical-alignment: center;
+    }
+    if field.text == "": Text {
+        x: 12px + root.lead;
+        width: parent.width - 24px - root.lead - root.trail;
         text: root.hint;
-        font-size: root.mono ? 13px : 14px;
+        font-size: root.font;
         font-family: "Geist";
         color: Theme.gray-900;
         vertical-alignment: center;
         overflow: elide;
     }
     field := TextInput {
-        x: 12px;
-        width: parent.width - 24px;
-        font-size: root.mono ? 13px : 14px;
+        x: 12px + root.lead;
+        width: parent.width - 24px - root.lead - root.trail;
+        font-size: root.font;
         font-family: root.mono ? "Geist Mono" : "Geist";
         color: Theme.fg;
         vertical-alignment: center;

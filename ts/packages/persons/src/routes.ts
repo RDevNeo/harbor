@@ -33,6 +33,7 @@ import { defaultProject, projectChoices } from "./projects.ts";
 import type { SiteRequests } from "./siterequests.ts";
 import { ownCards, type PersonStores, type StoreCard } from "./storecards.ts";
 import { bloxUrl, discordUrl, storeList } from "./storefields.ts";
+import { normPartnership } from "./partnership.ts";
 import type { SiteRequestBoard } from "./srboard.ts";
 import { initialsOf, siteRequestPageUrl } from "./srlist.ts";
 import { normalizeRef } from "./spokpay-core.ts";
@@ -1469,6 +1470,9 @@ export class PersonsRoutes {
     const id = decodeURIComponent(personId);
     const before = this.s.person(id);
     if (!before) return err(404, "no such person");
+    // the panel's PARTNERSHIP: a deal (commission, fixed or per video), or null to remove it
+    const deal = b.partnership === null ? null : b.partnership === undefined ? undefined : normPartnership(b.partnership);
+    if (deal === undefined && b.partnership !== undefined) return err(400, "partnership: a commission (0–100%), a fixed amount every week or month, or a price per video");
     const settle = obj(b.settle);
     const sec = sectionOf(str(settle.section));
     if (sec) this.s.setSettled(id, sec, settle.on !== false);
@@ -1542,6 +1546,11 @@ export class PersonsRoutes {
         const url = discordUrl(b.discordServer);
         if (url) n.discordServer = url;
         else delete n.discordServer;
+        changed = true;
+      }
+      if (deal !== undefined) {
+        if (deal) n.partnership = deal;
+        else delete n.partnership;
         changed = true;
       }
       if (Array.isArray(b.socials)) {

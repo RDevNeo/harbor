@@ -1,5 +1,6 @@
 // Ported from creators-hub/src/lib/types.ts (Person Hub). Same JSON schema (data.json version 7), so the
 // migrated file loads unchanged and Person Hub could still read a copy back.
+import type { Partnership } from "../partnership.ts";
 
 /** data.json: version 9 (see data.ts normalizeData for the history). */
 export const DATA_VERSION = 9;
@@ -61,6 +62,8 @@ export interface Person {
   /** Their store's Discord server as set in Edit person (https://discord.gg/CODE). Absent: the one found on their
    *  first store's site (storecards.ts). */
   discordServer?: string;
+  /** What they get from working with the user (the panel's PARTNERSHIP): a reminder of the deal, nothing computed. */
+  partnership?: Partnership;
   /** In SpokPay: Clients or Leads (none = Leads: whoever joins SpokPay starts there). Only while in SpokPay. */
   spokpayGroup?: SpokpayGroup;
   /** Sections they were moved out of (Move to…): those sections' chats with them still show, and can be sent on. */

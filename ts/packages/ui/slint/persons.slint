@@ -2,7 +2,7 @@
 // everyone, a person's chat (Discord, Gmail, WhatsApp) with the Person AI's bubbles, and the person panel. Driven by
 // packages/ui/src/tabs/persons/ui.ts through PersonsBus; data from the engine's v1/persons routes.
 // Built on Hub's design system (ds.slint, DESIGN.md): rows, heads, panels, dialogs and menus are the shared ones.
-import { Theme, Icons, Ds, CountPill, FileItem, AttachStrip, AttachButton, FileCardData, FileCard, PicData, PicGrid, PlayDisc, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel } from "ds.slint";
+import { Theme, Icons, Ds, CountPill, FileItem, AttachStrip, AttachButton, FileCardData, FileCard, PicData, PicGrid, PlayDisc, Glyph, TipArea, Btn, Variant, BtnSize, Ui, Input, SearchField, Spinner, Empty, MenuItem, MenuLabel, MenuSeparator, ListRow, SectionHead, FoldBar, ListNote, Avatar, BrandMark, ChannelMark, StatusDot, SideSurface, SideHead, ShowSideBtn, PageBar, PanelSurface, PanelSection, DialogFrame, DialogActions, Field, FieldLabel, TextBox, MenuPanel, Toast, Chip, PillSwitch, Card, ComposeField, Scroll, ScrollThumb, PopoverFrame, CapsLabel, Segmented, ChoiceCard, Dashed, Muted } from "ds.slint";
 import { MdBlock, MdBlockView, MdLink, Linked } from "markdown.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -316,6 +316,10 @@ export global PersonsBus {
     in property <[PStoreCard]> p-tabs; // Blox Survivors, then their Discord server: tabs under the first card (with no store, the first is in p-stores)
     in property <bool> p-stores-more; // some are folded: "Show all N"
     callback all-stores();
+    // PARTNERSHIP: their deal, a reminder (nothing is computed from it). kind: "commission" | "fixed" | "video", "" = none
+    in property <string> p-deal-kind;
+    in property <string> p-deal-title; // "12%", "R$ 500,00 / week", "R$ 200,00 / video"
+    in property <string> p-deal-sub; // "Commission", "Fixed · weekly", "Per video"
     in property <[PSocial]> p-socials;
     in property <bool> p-socials-loading;
     in property <string> p-pos; // "3 of 12"
@@ -332,7 +336,7 @@ export global PersonsBus {
     in property <length> sub-y;
     in property <length> sub-w: 232px;
     in property <string> d-wait; // the sign-in picture's dialog, while there's no picture
-    // dialogs: "" | person | store | qr | signin | confirm | rename | contact | session
+    // dialogs: "" | person | store | qr | signin | confirm | rename | contact | session | partnership
     in property <string> dialog;
     in property <string> d-title;
     in property <string> d-text;
@@ -349,6 +353,16 @@ export global PersonsBus {
     in-out property <string> f-blox; // Edit person: their Blox Survivors partnership link
     in-out property <string> f-server; // Edit person: their store's Discord invite
     in property <bool> f-spokpay; // Edit / Add person: opened from the SpokPay section, so its three fields show
+    // the Partnership editor (dialog "partnership"): the type picked, each type's number as typed, how often a fixed
+    // amount is; Save only while the picked type's number is valid; Remove deal while they have one
+    in-out property <string> f-deal-kind;
+    in-out property <string> f-deal-percent;
+    in-out property <string> f-deal-fixed;
+    in-out property <string> f-deal-every;
+    in-out property <string> f-deal-video;
+    in property <bool> f-deal-valid;
+    in property <bool> f-deal-set;
+    callback deal-edited();
     in-out property <string> f-store;
     in-out property <string> f-subject;
     in-out property <string> f-details;
@@ -3909,6 +3923,66 @@ component StoreTab inherits Rectangle {
  *  Each starts right under the shape above it, in a clip that cuts off its own top border row: the bottom border above is
  *  the join, one line in that shape's colour, and the tab shows only its sides and bottom (the last one's rounded). No
  *  hover (background or border) crosses a join: each shape keeps to its own rows. */
+// The panel's PARTNERSHIP card, on StoreCard's frame: the deal's type as a tinted 32px tile (commission % on green,
+// fixed calendar on blue, per video on amber), the deal ("12%", "R$ 500,00 / week") and its type under it. A click
+// opens the editor.
+component DealCard inherits Rectangle {
+    in property <string> kind;
+    in property <string> title;
+    in property <string> sub;
+    property <color> tint: root.kind == "commission" ? Theme.green-200 : root.kind == "fixed" ? Theme.blue-200 : Theme.amber-200;
+    property <color> ink: root.kind == "commission" ? Theme.green-900 : root.kind == "fixed" ? Theme.blue-900 : Theme.amber-900;
+    height: 52px;
+    border-radius: Ds.radius-md;
+    border-width: 1px;
+    border-color: area.has-hover ? Theme.gray-600 : Theme.border;
+    background: area.has-hover ? Theme.gray-100 : transparent;
+    area := TipArea {
+        tip: "Edit the deal";
+        mouse-cursor: pointer;
+        clicked => {
+            PersonsBus.menu-pick("panel:partnership");
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 6px;
+                background: root.tint;
+                Glyph {
+                    icon: root.kind == "commission" ? Icons.percent : root.kind == "fixed" ? Icons.calendar : Icons.video;
+                    size: Ds.icon-md;
+                    color: root.ink;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                font-size: Ds.t-lg;
+                font-weight: 600;
+                color: Theme.fg;
+                overflow: elide;
+            }
+            Text {
+                text: root.sub;
+                font-size: Ds.t-xs;
+                color: Theme.subtle;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 component StoreWithTabs inherits Rectangle {
     in property <PStoreCard> s;
     in property <[PStoreCard]> tabs;
@@ -4081,6 +4155,37 @@ component Panel inherits PanelSurface {
                             variant: Variant.ghost-muted;
                             clicked => {
                                 PersonsBus.all-stores();
+                            }
+                        }
+                    }
+                }
+                // Their deal (a reminder: nothing is computed from it): the card opens the editor, as Edit / Set does
+                PanelSection {
+                    title: "PARTNERSHIP";
+                    action: PersonsBus.p-deal-kind != "" ? "Edit" : "Set";
+                    action-icon: PersonsBus.p-deal-kind != "" ? Icons.pen-line : Icons.plus;
+                    act => {
+                        PersonsBus.menu-pick("panel:partnership");
+                    }
+                    if PersonsBus.p-deal-kind != "": DealCard {
+                        kind: PersonsBus.p-deal-kind;
+                        title: PersonsBus.p-deal-title;
+                        sub: PersonsBus.p-deal-sub;
+                    }
+                    if PersonsBus.p-deal-kind == "": Rectangle {
+                        min-height: deal-hint.min-height;
+                        preferred-height: deal-hint.preferred-height;
+                        Dashed {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            line: Theme.gray-600;
+                        }
+                        deal-hint := VerticalLayout {
+                            padding: 12px;
+                            Muted {
+                                text: "No deal yet. Set a commission, a fixed amount or a price per video.";
                             }
                         }
                     }
@@ -4690,6 +4795,110 @@ component Dialog inherits DialogFrame {
             }
         }
     }
+    // Partnership: the type as three cards, then its one number (a fixed amount: and how often)
+    if PersonsBus.dialog == "partnership": VerticalLayout {
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 8px;
+            ChoiceCard {
+                horizontal-stretch: 1;
+                width: (parent.width - 16px) / 3;
+                glyph: Icons.percent;
+                text: "Commission";
+                note: "% of their sales";
+                on: PersonsBus.f-deal-kind == "commission";
+                clicked => {
+                    PersonsBus.f-deal-kind = "commission";
+                    PersonsBus.deal-edited();
+                }
+            }
+            ChoiceCard {
+                horizontal-stretch: 1;
+                width: (parent.width - 16px) / 3;
+                glyph: Icons.calendar;
+                text: "Fixed";
+                note: "Same amount every week or month";
+                on: PersonsBus.f-deal-kind == "fixed";
+                clicked => {
+                    PersonsBus.f-deal-kind = "fixed";
+                    PersonsBus.deal-edited();
+                }
+            }
+            ChoiceCard {
+                horizontal-stretch: 1;
+                width: (parent.width - 16px) / 3;
+                glyph: Icons.video;
+                text: "Per video";
+                note: "A price for each video";
+                on: PersonsBus.f-deal-kind == "video";
+                clicked => {
+                    PersonsBus.f-deal-kind = "video";
+                    PersonsBus.deal-edited();
+                }
+            }
+        }
+        if PersonsBus.f-deal-kind == "commission": Field {
+            label: "Commission";
+            hint: "12";
+            suffix: "%";
+            text <=> PersonsBus.f-deal-percent;
+            edited => {
+                PersonsBus.deal-edited();
+            }
+            accepted => {
+                if PersonsBus.f-deal-valid {
+                    PersonsBus.dialog-ok();
+                }
+            }
+        }
+        if PersonsBus.f-deal-kind == "fixed": HorizontalLayout {
+            spacing: 12px;
+            Field {
+                horizontal-stretch: 1;
+                label: "Amount";
+                hint: "500,00";
+                prefix: "R$";
+                text <=> PersonsBus.f-deal-fixed;
+                edited => {
+                    PersonsBus.deal-edited();
+                }
+                accepted => {
+                    if PersonsBus.f-deal-valid {
+                        PersonsBus.dialog-ok();
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                FieldLabel {
+                    text: "Every";
+                }
+                Segmented {
+                    options: ["Week", "Month"];
+                    selected: PersonsBus.f-deal-every == "week" ? 0 : 1;
+                    pick(i) => {
+                        PersonsBus.f-deal-every = i == 0 ? "week" : "month";
+                        PersonsBus.deal-edited();
+                    }
+                }
+            }
+        }
+        if PersonsBus.f-deal-kind == "video": Field {
+            label: "Price per video";
+            hint: "200,00";
+            prefix: "R$";
+            text <=> PersonsBus.f-deal-video;
+            edited => {
+                PersonsBus.deal-edited();
+            }
+            accepted => {
+                if PersonsBus.f-deal-valid {
+                    PersonsBus.dialog-ok();
+                }
+            }
+        }
+    }
     if PersonsBus.dialog == "social": Input {
         hint: "tiktok.com/@…, instagram.com/…, youtube.com/@…";
         text <=> PersonsBus.f-socials;
@@ -4990,7 +5199,37 @@ component Dialog inherits DialogFrame {
             }
         }
     }
-    if PersonsBus.dialog != "fwd-project": DialogActions {
+    // Partnership: Remove deal on the left while they have one; Save only while the number is valid
+    if PersonsBus.dialog == "partnership": DialogActions {
+        // the gap between Remove deal and Cancel takes the room left
+        alignment: stretch;
+        if PersonsBus.f-deal-set: Btn {
+            text: "Remove deal";
+            variant: Variant.ghost-destructive;
+            enabled: !PersonsBus.d-busy;
+            clicked => {
+                PersonsBus.menu-pick("panel:partnership-remove");
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Btn {
+            text: "Cancel";
+            clicked => {
+                PersonsBus.dialog-cancel();
+            }
+        }
+        Btn {
+            text: PersonsBus.d-busy ? "…" : "Save";
+            enabled: !PersonsBus.d-busy && PersonsBus.f-deal-valid;
+            variant: Variant.primary;
+            clicked => {
+                PersonsBus.dialog-ok();
+            }
+        }
+    }
+    if PersonsBus.dialog != "fwd-project" && PersonsBus.dialog != "partnership": DialogActions {
         Btn {
             text: PersonsBus.dialog == "qr" || PersonsBus.dialog == "signin" ? "Close" : "Cancel";
             clicked => {

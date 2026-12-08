@@ -40,12 +40,12 @@ A new shared need goes into `ds-*.slint` / `Ds.java` first and is then used by t
 | Cards | `Card` (bg100, border, radius 8) | upload cards radius 6 | `Card` | `Card`; thumbnails radius 6 |
 | Buttons | `Btn` (primary, outline, ghost, ghost-muted, destructive; normal/sm/xs/icon sizes) | `Btn` + a custom + square | `Btn` + IconBtn (round 32) | **Btn** everywhere; icon buttons are `Btn` icon-xs/icon-sm ghost-muted (radius 6) |
 | Chips | n/a | f-chips 26px blue when on; account chip 26px gray-100 | Chip 32px (gray-1000 when on), segment pills 30px | **Chip** 32px (sm 26px), gray-200 → primary fill when on, red when danger |
-| Inputs | `Input` 36px, `SearchField` | `Input`, `SearchField` in a framed box, custom notes box | `Input` | `Input`, `SearchField`, **TextBox** (multi-line, same frame), **Field** (label + input), **FieldLabel** |
+| Inputs | `Input` 36px, `SearchField` | `Input`, `SearchField` in a framed box, custom notes box | `Input` | `Input` (an optional quiet `prefix` / `suffix` unit inside: "R$", "%"), `SearchField`, **TextBox** (multi-line, same frame), **Field** (label + input, the same `prefix` / `suffix`), **FieldLabel**; **Segmented** (a few choices as one 36px box, the picked one raised: Week \| Month); **ChoiceCard** (a type to pick, side by side: glyph, label, one line; the picked one has the strong border and raised fill) |
 | Composer | Composer (radius 12) | own composer (radius 10) | Coach input row | Persons keeps its own (AI toggle, subject) on the radius-xl frame, with the shared attachments (below) |
 | Menus | PopoverFrame + MenuItem / MenuLabel / MenuSeparator | own Menu (gray-100 in dark, 30/40px rows) | n/a | **MenuPanel** + MenuItem (now with `danger`) / MenuLabel / MenuSeparator; channel marks in the icon's place |
 | Dialogs | app.slint: scrim, radius 12, 25px padding, 20px title, × in the corner, Cancel + primary | own Dialog (16px title, 20px padding) | Sheet (radius 14, 17px title, round close) | **DialogFrame** (app.slint's) + **DialogActions** |
 | Toast | PopoverFrame over the bottom edge, 14px, xs Btn | an inverted dark pill | n/a | **Toast** (Projects') |
-| Empty states | `Empty` (40px tile, 16px title, desc, primary action) | a centred line | Muted text in a card | `Empty` for empty lists; **Hint** / **Muted** for one-line notes |
+| Empty states | `Empty` (40px tile, 16px title, desc, primary action) | a centred line | Muted text in a card | `Empty` for empty lists; **Hint** / **Muted** for one-line notes; **Dashed** (a dashed 1px frame) around a section's "nothing yet" note |
 | Spinner | `Spinner` | `Spinner` | "Loading…" text | `Spinner` |
 
 ## Tokens (`Ds`, `ds-tokens.slint`)
@@ -97,7 +97,11 @@ Per tab:
 - **Persons**: sidebar = All people, then STORES / CREATORS / SPOKPAY / NEOBUX / PERSONAL sections (stores as head rows with their
   picture or colour square, people as avatar rows with channel mark, status line, time and unread; SpokPay's people
   under Clients (green "C") and Leads (blue "L"), head rows drawn as stores, open until folded), Settled folds;
-  page = All people (PageHead, search, rows) or a person's chat (PageBar); panel = the person's details.
+  page = All people (PageHead, search, rows) or a person's chat (PageBar); panel = the person's details: STORES, then
+  PARTNERSHIP (their deal, a reminder: a StoreCard-framed card with a 32px tile tinted by type, commission % on green,
+  fixed calendar on blue, per video on amber, low tint fill and strong glyph, the deal at 15px/600 and its type at 11.5px;
+  or a Dashed box "No deal yet…"; Edit / Set and the card open the Partnership DialogFrame: three ChoiceCards, the one
+  Field, Segmented Week | Month for a fixed amount, Remove deal as a ghost-destructive Btn on the left), SOCIALS, NOTES.
 - **Routine**: sidebar = Today (with its %), History, Sleep, Goals, Coach as glyph rows, then PLAN (the current plan,
   Import); page = the screen's column (PageHead, Cards, Chips); the goal form, plans, wake times and import are
   DialogFrames.

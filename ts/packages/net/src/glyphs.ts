@@ -129,6 +129,8 @@ export const GLYPHS = {
   HEART: "\u{e0f2}",
   STICKY_NOTE: "\u{e303}",
   SMILE: "\u{e164}",
+  CALENDAR: "\u{e063}",
+  PERCENT: "\u{e132}",
 } as const;
 
 export type GlyphName = keyof typeof GLYPHS;

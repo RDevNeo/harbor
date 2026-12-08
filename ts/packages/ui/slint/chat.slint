@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Glyph, Spinner, Btn, BtnSize, TipArea, ScrollThumb } from "widgets.slint";
+import { Dashed } from "ds-surface.slint";
 import { MdBlock, MdBlockView, Selectable } from "markdown.slint";
 import { FileCardData, FileCard, PicData, PicGrid, PicTile } from "filecard.slint";
 
@@ -877,45 +878,6 @@ export component CardView inherits TouchArea {
         clicked => {
             root.toggle(root.card.seq);
         }
-    }
-}
-
-// egui draws the waiting bubble dashed (4 on, 3 off); Slint borders are solid, so the gaps are painted over.
-component Dashed inherits Rectangle {
-    in property <color> line;
-    property <length> r: Theme.radius-lg;
-    property <int> nx: max(0, floor((self.width - 2 * self.r) / 7px));
-    property <int> ny: max(0, floor((self.height - 2 * self.r) / 7px));
-    border-width: 1px;
-    border-color: self.line;
-    border-radius: self.r;
-    for i in root.nx: Rectangle {
-        x: root.r + i * 7px + 4px;
-        y: 0;
-        width: 3px;
-        height: 1px;
-        background: Theme.bg100;
-    }
-    for i in root.nx: Rectangle {
-        x: root.r + i * 7px + 4px;
-        y: root.height - 1px;
-        width: 3px;
-        height: 1px;
-        background: Theme.bg100;
-    }
-    for i in root.ny: Rectangle {
-        x: 0;
-        y: root.r + i * 7px + 4px;
-        width: 1px;
-        height: 3px;
-        background: Theme.bg100;
-    }
-    for i in root.ny: Rectangle {
-        x: root.width - 1px;
-        y: root.r + i * 7px + 4px;
-        width: 1px;
-        height: 3px;
-        background: Theme.bg100;
     }
 }
 
