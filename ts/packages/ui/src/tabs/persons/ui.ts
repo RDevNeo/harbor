@@ -442,6 +442,7 @@ class PersonsTab {
     on("toggle_ai", () => this.setTo(!this.aiMode));
     on("save_notes", ((text: string) => void this.saveNotes(text)) as Cb);
     on("open_url", ((url: string) => ctx.openExternal(url)) as Cb);
+    on("copy_url", ((url: string) => void clipboard.copyText(url).then(() => this.setToast("Link copied"), () => this.setToast("The link could not be copied."))) as Cb);
     // markdown.slint also reports selections ("sel:…") and keys ("scroll:…"): only web and mail links open
     on("md_link", ((url: string) => {
       if (/^(https?:|mailto:)/i.test(url)) ctx.openExternal(url);

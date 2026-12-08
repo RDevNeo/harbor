@@ -496,6 +496,7 @@ export global PersonsBus {
     callback card-act(string, string); // a site request card's button: (row id, open | edit | discard | local | dismiss | agent)
     callback save-notes(string);
     callback open-url(string);
+    callback copy-url(string); // a STORES card's or tab's copy button: its link to the clipboard (a toast says so)
     // a link in the AI's answer (markdown.slint reports selections too: ui.ts keeps web links only)
     callback md-link(string);
     // a draft's "Use as reply": into the composer, to the person
@@ -3750,6 +3751,37 @@ component SrPane inherits Rectangle {
 
 // ---------- the person panel ----------
 
+/** The copy button beside a STORES card's or tab's open icon: the same size and colours as that icon (the request
+ *  header's copy, sr-copy), a check for a moment once copied; its own TouchArea, so the click doesn't open the link. */
+component CopyLink inherits Rectangle {
+    in property <string> url;
+    in property <length> size: 14px;
+    in property <bool> lit; // the row is hovered: as the open icon beside it
+    property <bool> copied;
+    width: root.size + 6px;
+    height: root.size + 6px;
+    Glyph {
+        icon: root.copied ? Icons.check : Icons.copy;
+        size: root.size;
+        color: ca.has-hover || root.lit ? Theme.fg : Theme.subtle;
+    }
+    ca := TipArea {
+        tip: root.copied ? "Copied" : "Copy link";
+        mouse-cursor: pointer;
+        clicked => {
+            PersonsBus.copy-url(root.url);
+            root.copied = true;
+        }
+    }
+    Timer {
+        interval: 1500ms;
+        running: root.copied;
+        triggered => {
+            root.copied = false;
+        }
+    }
+}
+
 /** One SpokPay store: its logo (its initials until read), name, address, its state when it isn't open. */
 component StoreCard inherits Rectangle {
     in property <PStoreCard> s;
@@ -3831,6 +3863,14 @@ component StoreCard inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
+            CopyLink {
+                url: root.s.url;
+                size: 14px;
+                lit: area.has-hover;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
             Glyph {
                 icon: Icons.external;
                 size: 14px;
@@ -3908,6 +3948,14 @@ component StoreTab inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            CopyLink {
+                url: root.s.url;
+                size: 12px;
+                lit: tab-area.has-hover;
+            }
         }
         VerticalLayout {
             alignment: center;

@@ -199,10 +199,26 @@ final class PersonsPanel {
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         t.addView(sub, Ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 8, 0, 8, 0));
+        if (!url.isEmpty()) t.addView(copyLink(url, name, 13), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(28), Ui.dp(28)), 0, 0, 2, 0));
         t.addView(Ui.icon(a, Ui.I_EXTERNAL, 13, Ui.G600), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
         if (!url.isEmpty()) t.setOnClickListener(v -> Ui.openUrl(a, url));
         t.setContentDescription("Open " + name);
         return t;
+    }
+
+    /** The copy button beside a store card's or tab's open icon (the desktop's CopyLink): the same glyph size and colour,
+     *  its own tap (the row's opens the link), a check for a moment once copied, and the usual "Copied". */
+    private View copyLink(String url, String name, float size) {
+        TextView b = Ui.icon(a, Ui.I_COPY, size, Ui.G600);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.dark ? 0x33ffffff : 0x1f000000), null, Ui.round(0xffffffff, 0, 6)));
+        b.setContentDescription("Copy the link to " + name);
+        b.setOnClickListener(v -> {
+            Ui.copy(a, url);
+            b.setText(Ui.I_CHECK);
+            b.postDelayed(() -> b.setText(Ui.I_COPY), 1500);
+        });
+        return b;
     }
 
     /** A Discord server's icon over Discord's logo, which shows until it's here (or when it has none); `size`, `radius` dp. */
@@ -273,6 +289,7 @@ final class PersonsPanel {
         r.setMinimumHeight(Ui.dp(56));
         r.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
         if (!state.isEmpty()) r.addView(Collector.badge(a, "frozen".equals(state) ? "Frozen" : "Closed", Ui.AMBER), Ui.margins(Ui.wrap(), 8, 0, 8, 0));
+        if (!url.isEmpty()) r.addView(copyLink(url, name, 16), Ui.margins(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)), 0, 0, 4, 0));
         r.addView(Ui.icon(a, Ui.I_EXTERNAL, 16, Ui.G600), new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
         r.setContentDescription("Open " + name);
         c.addView(r, Ui.fill());
