@@ -341,6 +341,79 @@ final class Ds {
         return l;
     }
 
+    /** A dashed outline (a place for something not set yet: Partnership's "Set a deal"), `radius` dp, no fill. */
+    static android.graphics.drawable.GradientDrawable dashed(float radius) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(0);
+        g.setCornerRadius(Ui.dp(radius));
+        g.setStroke(Math.max(1, Ui.dp(1)), Ui.G500, Ui.dp(5), Ui.dp(4));
+        return g;
+    }
+
+    /** A glyph on a square tinted by its colour (Partnership's deal type): `ink` at a low alpha behind, `ink` itself
+     *  for the glyph; `size` and `radius` dp. */
+    static FrameLayout tile(Context c, String glyph, int ink, float size, float radius) {
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(Ui.round((ink & 0x00ffffff) | 0x26000000, 0, radius));
+        f.addView(Ui.icon(c, glyph, size * 0.48f, ink), new FrameLayout.LayoutParams(-1, -1));
+        f.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(size), Ui.dp(size)));
+        return f;
+    }
+
+    /** One of a row of equal choices (the desktop's ChoiceCard: Partnership's Commission / Fixed / Per video): its
+     *  glyph over its label, 76dp tall, radius 12; picked: an FG outline on a raised fill. Laid out with weight 1. */
+    static LinearLayout choiceCard(Context c, String glyph, String label, boolean on, View.OnClickListener l) {
+        LinearLayout b = Ui.col(c);
+        b.setGravity(Gravity.CENTER);
+        b.setMinimumHeight(Ui.dp(76));
+        b.setBackground(Ui.press(on ? Ui.G200 : 0, on ? Ui.FG : Ui.LINE, 12));
+        b.addView(Ui.icon(c, glyph, 20, on ? Ui.FG : Ui.G700), new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+        TextView t = on ? Ui.bold(c, label, 13, Ui.FG) : Ui.text(c, label, 13, Ui.G900);
+        t.setGravity(Gravity.CENTER);
+        b.addView(t, Ui.margins(Ui.wrap(), 0, 6, 0, 0));
+        b.setContentDescription(label + (on ? ", selected" : ""));
+        if (l != null) b.setOnClickListener(l);
+        return b;
+    }
+
+    /** A segmented control (the desktop's Segmented: Week | Month): equal segments in a 48dp LINE frame, the picked
+     *  one raised (G300). `pick` gets the picked segment's index. */
+    static LinearLayout segmented(Context c, String[] labels, int on, java.util.function.IntConsumer pick) {
+        LinearLayout r = Ui.row(c);
+        r.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+        r.setBackground(Ui.round(0, Ui.LINE, 12));
+        r.setMinimumHeight(Ui.dp(48));
+        for (int i = 0; i < labels.length; i++) {
+            int idx = i;
+            boolean sel = i == on;
+            TextView t = sel ? Ui.bold(c, labels[i], 15, Ui.FG) : Ui.text(c, labels[i], 15, Ui.G700);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(Ui.press(sel ? Ui.G300 : 0, 0, 9));
+            t.setContentDescription(labels[i] + (sel ? ", selected" : ""));
+            t.setOnClickListener(v -> pick.accept(idx));
+            r.addView(t, new LinearLayout.LayoutParams(0, Ui.dp(40), 1));
+        }
+        return r;
+    }
+
+    /** A field with a quiet prefix and / or suffix ("R$", "%") around `in` (the desktop's Input prefix / suffix): 52dp,
+     *  radius 12, 20sp; the outline brightens while it has the focus. A tap anywhere on it focuses `in`. */
+    static LinearLayout affixField(Context c, String prefix, android.widget.EditText in, String suffix) {
+        LinearLayout r = Ui.row(c);
+        r.setMinimumHeight(Ui.dp(52));
+        r.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+        r.setBackground(Ui.round(Ui.BG, Ui.LINE, 12));
+        if (prefix != null && !prefix.isEmpty()) r.addView(Ui.text(c, prefix, 20, Ui.G600), Ui.margins(Ui.wrap(), 0, 0, 8, 0));
+        in.setBackground(null);
+        in.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+        in.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
+        r.addView(in, Ui.weight());
+        if (suffix != null && !suffix.isEmpty()) r.addView(Ui.text(c, suffix, 20, Ui.G600), Ui.margins(Ui.wrap(), 8, 0, 0, 0));
+        in.setOnFocusChangeListener((v, has) -> r.setBackground(Ui.round(Ui.BG, has ? Ui.G600 : Ui.LINE, 12)));
+        r.setOnClickListener(v -> in.requestFocus());
+        return r;
+    }
+
     /** A centred quiet message in an empty page. */
     static TextView empty(Context c, String s) {
         TextView t = Ui.text(c, s, 15, Ui.G700);

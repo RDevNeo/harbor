@@ -102,6 +102,11 @@ Per tab:
   fixed calendar on blue, per video on amber, low tint fill and strong glyph, the deal at 15px/600 and its type at 11.5px;
   or a Dashed box "No deal yet…"; Edit / Set and the card open the Partnership DialogFrame: three ChoiceCards, the one
   Field, Segmented Week | Month for a fixed amount, Remove deal as a ghost-destructive Btn on the left), SOCIALS, NOTES.
+  On the phone (PersonsPanel) the Details drawer's "Partnership" sits between Stores and Socials: a radius-12 card with a
+  40dp tile (`Ds.tile`, radius 9), the deal at 17sp semi-bold tabular over its type at 13sp G700 and a chevron, "Edit"
+  on the head; or a dashed card (`Ds.dashed`) "Set a deal" · "Commission, fixed or per video". Either opens the editor,
+  a `Sheet.form` bottom sheet: three `Ds.choiceCard`s (76dp), the number in a `Ds.affixField` ("%" or "R$"),
+  `Ds.segmented` Week | Month, a 50dp Save (radius 12, off while invalid), red "Remove deal" centred under it.
 - **Routine**: sidebar = Today (with its %), History, Sleep, Goals, Coach as glyph rows, then PLAN (the current plan,
   Import); page = the screen's column (PageHead, Cards, Chips); the goal form, plans, wake times and import are
   DialogFrames.
@@ -273,6 +278,13 @@ Components:
 - `Ds.pill` — unread / count pill (ink or blue).
 - `Ds.chip` — a pill choice or quick action (INK when on).
 - `Ds.card` — a content card (CARD fill, LINE border, 16dp radius, 14/12dp padding).
+- `Ds.tile` — a glyph on a square tinted by its colour (low-alpha fill, strong glyph): Partnership's deal type.
+- `Ds.dashed` — a dashed outline for something not set yet ("Set a deal").
+- `Ds.choiceCard` — one of a row of equal choices: glyph over label, 76dp, radius 12; picked = FG outline, G200 fill.
+- `Ds.segmented` — Week | Month: equal segments in a 48dp LINE frame, the picked one on G300.
+- `Ds.affixField` — an EditText with a quiet prefix / suffix ("R$", "%"), 52dp, radius 12, 20sp.
+- `Sheet.form` — a form's bottom sheet: grab handle, 20sp title and a line under it on the left, rounded 22dp on CARD,
+  rising with the keyboard (`Sheet`'s other sheets keep the X and centred title).
 
 - `Thumbs` — pictures in long lists (Collector's leads): only for rows on screen (a recycled row drops the request
   it no longer shows), the newest request first, decoded and centre-cropped to the size drawn, cached in memory and

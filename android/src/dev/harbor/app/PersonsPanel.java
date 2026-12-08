@@ -20,7 +20,8 @@ import java.util.Iterator;
 import java.util.List;
 
 /** A person's details, a drawer sliding over their chat from the right (Person Hub's PersonPanel on the phone): the
- *  big avatar and name (a tap renames), their SpokPay stores (a tap opens the site), socials with the latest uploads, notes, and Delete.
+ *  big avatar and name (a tap renames), their SpokPay stores (a tap opens the site), their partnership (a reminder of the deal,
+ *  set in a bottom sheet), socials with the latest uploads, notes, and Delete.
  *  Settle / Unsettle is in the person's long-press menu (PersonsHome.menu). GET/PATCH/DELETE
  *  /v1/persons/person/{id}. */
 final class PersonsPanel {
@@ -352,6 +353,9 @@ final class PersonsPanel {
         body.addView(stores, Ui.fill());
         drawStores();
 
+        // Partnership: their deal, a reminder (nothing is computed from it); always there, Set or Edit
+        drawPartnership(name);
+
         // Linked: people linked into this one (one chat over all their channels), only when there are some (the desktop's
         // LINKED); Link with… is always in the top bar (the desktop's ⋯), Unlink splits one back out
         List<JSONObject> linked = PersonsHome.objs(PersonsUi.arr(data, "linked"));
@@ -428,6 +432,166 @@ final class PersonsPanel {
         // Delete.
         TextView del = Ui.danger(Ui.button(a, "Delete person", false, v -> confirmDelete(fname)));
         body.addView(del, Ui.margins(Ui.fill(), 0, 28, 0, 0));
+    }
+
+    /** Their deal as the PC keeps it (Person.partnership), or null. */
+    private Partnership deal() {
+        JSONObject o = PersonsUi.obj(person(), "partnership");
+        if (o == null) return null;
+        return Partnership.norm(PersonsUi.s(o, "kind"), num(o, "percent"), num(o, "amount"), PersonsUi.s(o, "every"));
+    }
+
+    /** A JSON number, NaN when it isn't one (a "12" string is no percent: normPartnership's typeof check). */
+    private static double num(JSONObject o, String k) {
+        Object v = o.opt(k);
+        return v instanceof Number ? ((Number) v).doubleValue() : Double.NaN;
+    }
+
+    /** The glyph and colour of a deal's type: commission % on green, fixed calendar on blue, per video on amber. */
+    private static String glyphOf(String kind) {
+        return Partnership.COMMISSION.equals(kind) ? Ui.I_PERCENT : Partnership.FIXED.equals(kind) ? Ui.I_CALENDAR : Ui.I_VIDEO;
+    }
+
+    private static int inkOf(String kind) {
+        return Partnership.COMMISSION.equals(kind) ? Ui.GREEN : Partnership.FIXED.equals(kind) ? Ui.BLUE : Ui.AMBER;
+    }
+
+    /** The Partnership section (the desktop's PARTNERSHIP): with a deal, its card (the type's tinted tile, "R$ 500,00 /
+     *  week" over "Fixed · weekly", a chevron) and Edit on the head; without one, a dashed "Set a deal" card. A tap on
+     *  either opens the editor. */
+    private void drawPartnership(String name) {
+        Partnership d = deal();
+        LinearLayout head = Ui.row(a);
+        head.addView(label("Partnership"), Ui.weight());
+        if (d != null) {
+            LinearLayout edit = Ui.row(a);
+            edit.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(4), Ui.dp(6));
+            edit.addView(Ui.icon(a, Ui.I_PEN, 14, Ui.FG), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+            edit.addView(Ui.text(a, "Edit", 14, Ui.FG), Ui.margins(Ui.wrap(), 6, 0, 0, 0));
+            edit.setContentDescription("Edit the deal");
+            edit.setOnClickListener(v -> editPartnership(name));
+            LinearLayout.LayoutParams ep = Ui.wrap();
+            ep.gravity = Gravity.BOTTOM;
+            head.addView(edit, ep);
+        }
+        body.addView(head, Ui.fill());
+
+        LinearLayout c = Ui.row(a);
+        c.setMinimumHeight(Ui.dp(64));
+        c.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        c.setOnClickListener(v -> editPartnership(name));
+        LinearLayout t = Ui.col(a);
+        if (d != null) {
+            c.setBackground(Ui.press(Ui.CARD, Ui.LINE, 12));
+            c.addView(Ds.tile(a, glyphOf(d.kind), inkOf(d.kind), 40, 9));
+            TextView big = Ui.subtitle(Ui.bold(a, d.title(), 17, Ui.FG));
+            big.setFontFeatureSettings("tnum");
+            t.addView(big);
+            t.addView(Ui.subtitle(Ui.text(a, d.sub(), 13, Ui.G700)), Ui.margins(Ui.wrap(), 0, 2, 0, 0));
+            c.addView(t, Ui.margins(Ui.weight(), 12, 0, 0, 0));
+            c.addView(Ui.chevron(a));
+            c.setContentDescription(d.title() + ", " + d.sub() + ". Edit the deal");
+        } else {
+            c.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff), Ds.dashed(12), Ui.round(0xffffffff, 0, 12)));
+            FrameLayout plus = new FrameLayout(a);
+            plus.setBackground(Ds.dashed(9));
+            plus.addView(Ui.icon(a, Ui.I_PLUS, 18, Ui.G900), new FrameLayout.LayoutParams(-1, -1));
+            c.addView(plus, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+            t.addView(Ui.subtitle(Ui.bold(a, "Set a deal", 15, Ui.FG)));
+            t.addView(Ui.subtitle(Ui.text(a, "Commission, fixed or per video", 13, Ui.G700)), Ui.margins(Ui.wrap(), 0, 2, 0, 0));
+            c.addView(t, Ui.margins(Ui.weight(), 12, 0, 0, 0));
+            c.setContentDescription("Set a deal: commission, fixed or per video");
+        }
+        body.addView(c, Ui.fill());
+    }
+
+    /** The Partnership editor (the desktop's Partnership dialog) as a bottom sheet: the three types, the picked type's
+     *  number (Commission with "%"; Amount with "R$" and Week | Month; Price per video with "R$"), Save while it's
+     *  valid, Remove deal while there is one. Save and Remove PATCH person/{id} {partnership} and load the drawer again. */
+    private void editPartnership(String name) {
+        Partnership had = deal();
+        Partnership.Form f = new Partnership.Form(had);
+        Sheet s = Sheet.form(a, "Partnership", "What " + (name.isEmpty() ? "they get" : name + " gets") + " from working with you.");
+        LinearLayout types = Ui.row(a);
+        LinearLayout field = Ui.col(a);
+        s.body.addView(types, Ui.fill());
+        s.body.addView(field, Ui.fill());
+        EditText in = new EditText(a);
+        in.setTextColor(Ui.FG);
+        in.setHintTextColor(Ui.G500);
+        in.setTypeface(Ui.sans);
+        in.setSingleLine(true);
+        in.setFontFeatureSettings("tnum");
+        // digits, a comma and a dot on the number keyboard ("1.500,50")
+        in.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
+        in.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        TextView save = Ui.bold(a, "Save", 16, Ui.ON_INK);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(Ui.press(Ui.INK, 0, 12));
+        Runnable valid = () -> {
+            boolean ok = f.deal() != null;
+            save.setEnabled(ok);
+            save.setAlpha(ok ? 1f : 0.4f);
+        };
+        in.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence q, int st, int n, int after) { }
+            @Override public void onTextChanged(CharSequence q, int st, int before, int n) { }
+            @Override public void afterTextChanged(android.text.Editable e) {
+                f.text(e.toString());
+                valid.run();
+            }
+        });
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            types.removeAllViews();
+            String[][] kinds = { { Partnership.COMMISSION, Ui.I_PERCENT, "Commission" }, { Partnership.FIXED, Ui.I_CALENDAR, "Fixed" }, { Partnership.VIDEO, Ui.I_VIDEO, "Per video" } };
+            for (int i = 0; i < kinds.length; i++) {
+                String k = kinds[i][0];
+                types.addView(Ds.choiceCard(a, kinds[i][1], kinds[i][2], k.equals(f.kind), v -> {
+                    if (k.equals(f.kind)) return;
+                    f.kind = k;
+                    draw[0].run();
+                }), Ui.margins(new LinearLayout.LayoutParams(0, Ui.dp(76), 1), i == 0 ? 0 : 4, 0, i == kinds.length - 1 ? 0 : 4, 0));
+            }
+            field.removeAllViews();
+            boolean pct = Partnership.COMMISSION.equals(f.kind), fixed = Partnership.FIXED.equals(f.kind);
+            TextView lab = Ui.text(a, pct ? "Commission" : fixed ? "Amount" : "Price per video", 13, Ui.G700);
+            field.addView(lab, Ui.margins(Ui.fill(), 2, 18, 0, 8));
+            if (in.getParent() != null) ((android.view.ViewGroup) in.getParent()).removeView(in);
+            String text = f.text();
+            in.setText(text);
+            in.setSelection(text.length());
+            in.setHint(pct ? "12" : "500,00");
+            in.setContentDescription(lab.getText());
+            field.addView(Ds.affixField(a, pct ? null : "R$", in, pct ? "%" : null), Ui.fill());
+            if (fixed) {
+                field.addView(Ds.segmented(a, new String[] { "Week", "Month" }, Partnership.WEEK.equals(f.every) ? 0 : 1, i -> {
+                    f.every = i == 0 ? Partnership.WEEK : Partnership.MONTH;
+                    draw[0].run();
+                }), Ui.margins(Ui.fill(), 0, 12, 0, 0));
+            }
+            valid.run();
+        };
+        draw[0].run();
+        s.body.addView(save, Ui.margins(new LinearLayout.LayoutParams(-1, Ui.dp(50)), 0, 20, 0, 0));
+        save.setOnClickListener(v -> {
+            Partnership d = f.deal();
+            if (d == null) return;
+            JSONObject o = new JSONObject();
+            PersonsUi.put(o, "kind", d.kind);
+            if (Partnership.COMMISSION.equals(d.kind)) PersonsUi.put(o, "percent", d.percent);
+            else PersonsUi.put(o, "amount", d.amount);
+            if (Partnership.FIXED.equals(d.kind)) PersonsUi.put(o, "every", d.every);
+            PersonsHome.patch(p, pid, PersonsUi.put(new JSONObject(), "partnership", o), () -> { s.dismiss(); load(); });
+        });
+        if (had != null) {
+            TextView rm = Ui.text(a, "Remove deal", 15, Ui.RED);
+            rm.setGravity(Gravity.CENTER);
+            rm.setPadding(0, Ui.dp(14), 0, Ui.dp(10));
+            rm.setOnClickListener(v -> PersonsHome.patch(p, pid, PersonsUi.put(new JSONObject(), "partnership", JSONObject.NULL), () -> { s.dismiss(); load(); }));
+            s.body.addView(rm, Ui.margins(Ui.fill(), 0, 8, 0, 0));
+        }
+        s.show();
     }
 
     private TextView label(String s) {

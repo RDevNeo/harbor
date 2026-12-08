@@ -58,7 +58,8 @@ for (const d of ["home", "run", "state", "data", "cache", "config", "persons"]) 
     stores: [{ id: "s1", name: "Loja Aurora", color: "#3b82f6", ownerId: "p1" }, { id: "s2", name: "Bella Moda", color: "#10b981", ownerId: "p4" }, { id: "s3", name: "Casa Verde", color: "#f59e0b" }],
     lists: [{ id: "creators", name: "Creators", accountId: "gmail" }, { id: "spokpay", name: "SpokPay", accountId: "spokpay" }],
     people: [
-      person("p1", "Ana Souza", { discordId: "100000000000000001", storeIds: ["s1"] }),
+      // her deal is the Details drawer's Partnership card (`--screen persons:ana`); Bruno has none ("Set a deal")
+      person("p1", "Ana Souza", { discordId: "100000000000000001", storeIds: ["s1"], partnership: { kind: "fixed", amount: 500, every: "week" } }),
       person("p2", "Bruno Lima", { discordId: "100000000000000002", storeIds: ["s1"] }),
       person("p4", "Diego Rocha", { discordId: "100000000000000004", storeIds: ["s2"] }),
       person("p5", "Elisa Prado", { email: "elisa@example.com", listIds: ["creators"] }),

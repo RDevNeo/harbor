@@ -17,16 +17,22 @@ import android.widget.TextView;
 import java.util.List;
 
 /** A bottom sheet: grab handle, an X, a centred title, and scrolling content of grouped cards
- *  (the reference's "Add to session"). */
+ *  (the reference's "Add to session"); form() is a form's (a title on the left, no X). */
 final class Sheet {
     final Dialog dialog;
     final LinearLayout body;
 
-    Sheet(Activity a, String title) {
+    Sheet(Activity a, String title) { this(a, title, null, false); }
+
+    /** A form's sheet (Partnership's editor): the grab handle, a 20sp title and a line under it on the left, no X,
+     *  rounded 22dp on CARD; `body` takes the fields. It rises with the keyboard. */
+    static Sheet form(Activity a, String title, String sub) { return new Sheet(a, title, sub, true); }
+
+    private Sheet(Activity a, String title, String sub, boolean form) {
         dialog = new Dialog(a);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root = Ui.col(a);
-        root.setBackground(Ui.top(Ui.BG, 28));
+        root.setBackground(Ui.top(form ? Ui.CARD : Ui.BG, form ? 22 : 28));
         root.setPadding(0, Ui.dp(8), 0, Ui.dp(12));
         View handle = new View(a);
         handle.setBackground(Ui.round(Ui.G400, 0, 2));
@@ -34,19 +40,27 @@ final class Sheet {
         hp.gravity = Gravity.CENTER_HORIZONTAL;
         root.addView(handle, hp);
 
-        FrameLayout head = new FrameLayout(a);
-        head.setMinimumHeight(Ui.dp(56));
-        TextView x = Ui.iconButton(a, Ui.I_X, Ui.FG, v -> dialog.dismiss());
-        head.addView(x, new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.START | Gravity.CENTER_VERTICAL));
-        TextView t = Ui.bold(a, title, 18, Ui.FG);
-        t.setGravity(Gravity.CENTER);
-        head.addView(t, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        head.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
-        root.addView(head, Ui.fill());
+        if (form) {
+            LinearLayout head = Ui.col(a);
+            head.setPadding(Ui.dp(20), Ui.dp(18), Ui.dp(20), 0);
+            head.addView(Ui.bold(a, title, 20, Ui.FG), Ui.fill());
+            if (sub != null && !sub.isEmpty()) head.addView(Ui.text(a, sub, 14, Ui.G700), Ui.margins(Ui.fill(), 0, 4, 0, 0));
+            root.addView(head, Ui.fill());
+        } else {
+            FrameLayout head = new FrameLayout(a);
+            head.setMinimumHeight(Ui.dp(56));
+            TextView x = Ui.iconButton(a, Ui.I_X, Ui.FG, v -> dialog.dismiss());
+            head.addView(x, new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.START | Gravity.CENTER_VERTICAL));
+            TextView t = Ui.bold(a, title, 18, Ui.FG);
+            t.setGravity(Gravity.CENTER);
+            head.addView(t, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            head.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+            root.addView(head, Ui.fill());
+        }
 
         ScrollView sv = new ScrollView(a);
         body = Ui.col(a);
-        body.setPadding(Ui.dp(14), Ui.dp(4), Ui.dp(14), Ui.dp(8));
+        body.setPadding(Ui.dp(form ? 20 : 14), Ui.dp(form ? 16 : 4), Ui.dp(form ? 20 : 14), Ui.dp(8));
         sv.addView(body);
         root.addView(sv, Ui.fill());
         dialog.setContentView(root);
@@ -57,8 +71,10 @@ final class Sheet {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             // Slides up without fading: the system's keyboard animation fades in from see-through.
             w.setWindowAnimations(0);
-            w.setDimAmount(0.35f);
+            w.setDimAmount(form ? 0.6f : 0.35f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            // a form's fields stay above the keyboard
+            if (form) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
     }
 

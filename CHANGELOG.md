@@ -6,6 +6,18 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Persons on the phone: a person's partnership, as a reminder of the deal.** The Details drawer has a Partnership
+  section between Stores and Socials, as on the PC: a card with the deal (a tinted tile: % on green for a commission, a
+  calendar on blue for a fixed amount, a video glyph on amber for a price per video; "12%" · Commission, "R$ 500,00 /
+  week" · Fixed · weekly, "R$ 200,00 / video" · Per video) and Edit, or a dashed "Set a deal" card. Either opens a
+  bottom sheet: Commission / Fixed / Per video, then the one number (Commission with "%"; Amount with "R$" and Week |
+  Month; Price per video with "R$"), Save only while it's valid (the PC's rules: 0 < % ≤ 100, amounts over R$ 0, typed
+  "500", "500,00" or "1.500,50"), Remove deal while there is one; both through `PATCH v1/persons/person/{id}`
+  `{partnership}`. Nothing is computed from it. `Partnership.java` is `partnership.ts` rule for rule
+  (`android/test/PartnershipTest.java` runs the TS test's cases); new shared parts `Sheet.form`, `Ds.tile`, `Ds.dashed`,
+  `Ds.choiceCard`, `Ds.segmented`, `Ds.affixField`; Lucide's percent, calendar and video glyphs named in `Ui`. The
+  phone rig's Ana Souza has a weekly deal (`ts/rig/phonehub.ts`). The PC needs no change: the person JSON already
+  carries the field.
 - **Persons: a person's partnership, as a reminder of the deal.** The detail panel has a PARTNERSHIP section between
   STORES and SOCIALS: a card with the deal (a tinted tile: % on green for a commission, a calendar on blue for a fixed
   amount, a video glyph on amber for a price per video; "12%" · Commission, "R$ 500,00 / week" · Fixed · weekly,
@@ -15,8 +27,8 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   "500,00" or "1.500,50"), Remove deal while there is one. Nothing is computed from it (no sales, earnings, videos or
   dates). Kept in data.json as `Person.partnership` (`PATCH v1/persons/person/{id}` `{partnership}`, null removes it).
   Design system: `Input` / `Field` take a `prefix` / `suffix`, new `Segmented`, `ChoiceCard` and `Dashed` (moved out
-  of chat.slint); Lucide's percent glyph joins the font subset (`PERCENT`; `CALENDAR` was already in it). PC only
-  (Linux, macOS, Windows): the phone app doesn't show it yet (a later change; its person JSON already carries the field).
+  of chat.slint); Lucide's percent glyph joins the font subset (`PERCENT`; `CALENDAR` was already in it). The phone
+  app has it too (the entry above).
 - **Persons: site request cards pre-pick the pictures the agent says show the ask.** The proposal card only picked the
   clicked message's own images (what "Open site request" sends), so an earlier reference the store sent two minutes
   before was left off even when the draft described it. The drafting agent now answers `"images":[N…]`, the
