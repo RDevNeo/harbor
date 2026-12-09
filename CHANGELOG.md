@@ -144,6 +144,16 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **The phone's Collector was empty, and its Routine had no log, when its first PC isn't the one with them.** Collector
+  (its creators and runs) and Routine (what was logged) are one PC's own, as Persons is: a phone signed in with the
+  account asked its first PC (the MacBook), whose Collector has no creators and whose Routine has its goals but nothing
+  logged, so the Collector tab showed nothing and Routine showed no progress (and what the phone logged landed there).
+  The Persons relay is now the tabs' relay (`packages/net/src/tabrelay.ts`, was `personsrelay.ts`): a PC whose
+  Persons, Collector or Routine has no data passes its owner's phones' calls of that tab to the owner's PC that has it,
+  each tab found on its own by a count on its light call (`GET v1/persons/unread` `people`, `GET v1/collector/unread`
+  `creators`, `GET v1/routine/pending` `logged`), and that PC takes them only from its owner's own PCs (`tabRelayed`).
+  This PC's own count is read at most every 5 s; a tab's 404 (no such creator, no picture) keeps the PC found. Every PC
+  (no window change); the phone needs no change.
 - **The phone's Persons tab was empty when its first PC isn't the one with Persons.** A phone signed in with the
   account sends Persons calls to the workspace's first PC as it saw it at sign-in (the PC seen last then), which can be
   one whose Persons is empty (a MacBook): that one answered with no people, so the phone never asked the PC that has

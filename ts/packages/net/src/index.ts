@@ -26,7 +26,7 @@ export * from "./ram.ts";
 export * from "./failover.ts";
 export * from "./carry.ts";
 export * from "./guest.ts";
-export * from "./personsrelay.ts";
+export * from "./tabrelay.ts";
 export * from "./clone.ts";
 export * from "./devices.ts";
 export * from "./relay.ts";

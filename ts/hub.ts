@@ -60,9 +60,10 @@ import {
   movesOut,
   ownersCall,
   ownersOnly,
-  PersonsRelay,
-  personsRelayed,
   personWorkspace,
+  relayTab,
+  TabRelay,
+  tabRelayed,
   senderLevel,
   scopeHas,
   scopeHasDevice,
@@ -1658,14 +1659,11 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     notifier.post("pc", `providers:${hub.mesh.me.id}`, text, "", "", false);
     providerPopup(text);
   });
-  /** Persons calls of the owner's phones, passed to the owner's PC with the people when this one has none. */
-  const personsRelay = new PersonsRelay({
+  /** Persons, Collector and Routine calls of the owner's phones, passed to the owner's PC with that tab's data when
+   *  this one has none (tabrelay.ts). */
+  const tabRelay = new TabRelay({
     peers: () => (hub.mesh.on ? [...hub.mesh.peers.values()].filter((p) => ownPc(p.id, p.fp)) : []),
-    localPeople: async () => {
-      const r = await callHere("GET", "v1/persons/unread").catch(() => null);
-      const n = r !== null && r.status === 200 && typeof r.body === "object" && r.body !== null && !Array.isArray(r.body) ? (r.body as Record<string, unknown>).people : null;
-      return typeof n === "number" ? n : 0;
-    },
+    here: (method, path) => callHere(method, path),
     forward: (peer, method, path, body, query, acct) => {
       const p = hub.mesh.peer(peer.id);
       if (!p?.online) return Promise.resolve(err(503, `${peer.name} is off or out of reach: try again in a moment`));
@@ -1735,13 +1733,14 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
         if (c === undefined || hub.mesh.foreign.has(chat) || live.limitOf(c) !== null) return err(403, "This chat gets no account tools: it's a guest's, limited, or not this PC's own. Tell the user.");
       }
     }
-    // The owner's phone, here when this PC's Persons has no people: the owner's PC that has them answers (personsrelay.ts).
-    if (call.path[0] === "v1" && call.path[1] === "persons" && call.from === undefined && !localCall(call) && ownersOwn(call)) {
-      const r = await personsRelay.route(call, account.account()?.id ?? "");
+    // The owner's phone, here when this PC's Persons, Collector or Routine has no data: the owner's PC that has it
+    // answers (tabrelay.ts).
+    if (relayTab(call.path) !== null && call.from === undefined && !localCall(call) && ownersOwn(call)) {
+      const r = await tabRelay.route(call, account.account()?.id ?? "");
       if (r !== null) return r;
     }
     if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
-      if (!ownersOwn(call) && !personsRelayed(call, { me: account.account()?.id ?? "", ownPc })) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
+      if (!ownersOwn(call) && !tabRelayed(call, { me: account.account()?.id ?? "", ownPc })) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
     }
     for (const t of TAB_ENGINES) {
       const r = await t.route(call);

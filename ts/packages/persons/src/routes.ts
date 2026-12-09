@@ -130,7 +130,7 @@ export class PersonsRoutes {
     const rest = p.slice(2);
     try {
       if (m === "GET" && rest[0] === "state" && rest.length === 1) return await this.state(c);
-      // `people`: how many, so the owner's other PCs know this one's Persons is the one with them (net's personsrelay.ts)
+      // `people`: how many, so the owner's other PCs know this one's Persons is the one with them (net's tabrelay.ts)
       if (m === "GET" && rest[0] === "unread" && rest.length === 1) return ok({ rev: this.s.rev, unread: this.unreadTotal(), people: this.s.data?.people.length ?? 0 });
       // the PC's sidebar folds (folds.ts): read once when the tab starts, saved on each fold
       if (rest[0] === "folds" && rest.length === 1) {

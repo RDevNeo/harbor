@@ -70,7 +70,7 @@
 //                                     place: where in Persons they go (compose's `places`; SpokPay when absent or
 //                                     "creators", a list that's gone)
 //   POST v1/collector/session         {platform: "instagram", cookie}; POST session-clear {platform}
-//   GET  v1/collector/unread          {rev, unread}: finished runs not looked at yet (the tab's count, as Persons'
+//   GET  v1/collector/unread          {rev, unread, creators}: finished runs not looked at yet (the tab's count, as Persons'
 //                                     v1/persons/unread); POST v1/collector/seen clears it (the tab was opened)
 // A run that ends (done, stopped, an error, none found) counts one and notifies through Hub's notifications (kind
 // "collector": this PC's popup when the window isn't in front, the phones' note), as other Hub events do.
@@ -2022,7 +2022,8 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       return ok(view() as never);
     case "GET unread":
       // The tab's count (finished runs not looked at yet), read every few seconds by the window: no view built.
-      return ok({ rev: c.rev, unread: c.data.unseen });
+      // `creators`: how many, so the owner's other PCs know this one's Collector is the one with them (net's tabrelay.ts).
+      return ok({ rev: c.rev, unread: c.data.unseen, creators: c.data.creators.length });
     case "POST seen":
       c.markSeen();
       return ok({ rev: c.rev, unread: 0 });
