@@ -152,7 +152,10 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   (`packages/net/src/personsrelay.ts`), files sent ahead included; that PC takes them only from its owner's own PCs (key
   and GitHub name, `personsRelayed`), for a phone signed in to its account. A forwarded call keeps its query now
   (`?rev=` of Persons' long-poll; `/mesh/v1/call` `query`). On the phone, the PC whose Persons answered with people is
-  asked first, then the others should it be out of reach (`Route.personsOrder`). Every PC (no window change) and phone.
+  asked first, then the others should it be out of reach (`Route.personsOrder`); and while none is known, a PC that
+  answers with no people makes the phone ask the workspace's other PCs (at most once a minute, `Hub.otherPersons`), so
+  it finds the PC with people also through a PC on an older Hub (Follow main off). Every PC (no window change) and
+  phone.
 - **The phone's Projects and Persons matched another PC's after a Hub restart.** A Hub restart (follow-main, several a
   day) moves the phone's calls to another PC of the workspace for minutes, and there two things were wrong. Persons is
   one PC's own: another PC's is empty, so the phone's Persons tab emptied. Its calls (`/v1/persons/…`) now go to the PC

@@ -848,6 +848,34 @@ final class Hub {
         e.apply();
     }
 
+    /** When PC v answered Persons with no people and no PC is known to have them: the state of another PC of the
+     *  workspace whose Persons has people, which is the Persons PC from then on (sawPersons). A PC whose Persons is
+     *  empty passes them on itself (personsrelay.ts), an older Hub doesn't. At most once a minute; null: none. */
+    private volatile long personsLooked;
+
+    private JSONObject otherPersons(String v, JSONObject st) {
+        if (st == null || st.optBoolean("loading") || personsPc() != null) return null;
+        JSONArray people = st.optJSONArray("people");
+        if (people == null || people.length() > 0) return null;
+        long now = System.currentTimeMillis();
+        if (now - personsLooked < 60_000) return null;
+        personsLooked = now;
+        for (String e : endpoints()) {
+            if (e.equals(v) || (!e.isEmpty() && e.equals(pid))) continue;
+            try {
+                JSONObject s = callOn(e, "GET", "/v1/persons/state", null);
+                JSONArray p = s.optJSONArray("people");
+                if (!s.optBoolean("loading") && p != null && p.length() > 0) {
+                    sawPersons(e, s);
+                    return s;
+                }
+            } catch (IOException x) {
+                // off, out of reach or an older Hub: the next one
+            }
+        }
+        return null;
+    }
+
     /** Writes to a PC under way (a send, an upload, a change): a live update waits for them
      *  (Swap), so none is cut off halfway. */
     static final java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
@@ -873,7 +901,11 @@ final class Hub {
             }
             JSONObject r = "GET".equals(method) && body == null && NetCache.wanted(path) ? cached(c, path) : reply(c);
             good(v);
-            if (path.startsWith("/v1/persons/state")) sawPersons(v, r);
+            if (path.startsWith("/v1/persons/state")) {
+                sawPersons(v, r);
+                JSONObject other = otherPersons(v, r);
+                if (other != null) r = other;
+            }
             return r;
         } catch (IOException e) {
             failed(v, e); // dropped after connecting (an ApiError is an answer)
