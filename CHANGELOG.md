@@ -6,6 +6,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Collector: Mark as sent opens on the Persons place picked last.** The "Add to Persons" dropdown no longer always
+  starts on Neobux: it starts on the place (or "Don't add to Persons") picked in the last Mark as sent, kept in
+  Collector's settings (`settings.lastMarkPlace`, server side) so it survives restarts and the PC and phone agree (both
+  read the detail's `markPlace`). Neobux only before any pick, or when the saved place left Persons. The channel still
+  opens on the lead's Reach (per lead), unchanged.
 - **Persons: Partnership for Neobux people too.** The PARTNERSHIP section also shows for people in the Neobux list, on
   the PC (`p-deal-shown`) and on the phone (`PersonsPanel.inNeobux`), besides a store's members.
 - **Persons: Partnership only for a store's members.** The PARTNERSHIP section shows only for people in a store (the

@@ -499,9 +499,12 @@ export class Collector {
 
   detail(id: string): unknown | null {
     const c = this.find(id);
-    // (Mark as sent's places: Persons' as its sidebar has them, and the one picked first: Neobux)
+    // (Mark as sent's places: Persons' as its sidebar has them, and the one picked first: the one picked last time
+    // (Don't add to Persons too), else Neobux)
     const places = this.o.persons.places();
-    return c ? { ...creatorDetail(c, (url) => this.avatarPath(url)), markPlaces: places, markPlace: places.some((x) => x.value === MARK_PLACE) ? MARK_PLACE : "" } : null;
+    const last = this.data.settings.lastMarkPlace;
+    const markPlace = last !== undefined && (last === "" || places.some((x) => x.value === last)) ? last : places.some((x) => x.value === MARK_PLACE) ? MARK_PLACE : "";
+    return c ? { ...creatorDetail(c, (url) => this.avatarPath(url)), markPlaces: places, markPlace } : null;
   }
 
   /** What an older lead misses that a read of their profile gives (the detail shows it). */
@@ -1370,6 +1373,8 @@ export class Collector {
     const before = cur.contacted?.manual ? cur.contacted.before : cur.contacted || cur.restricted ? { contacted: cur.contacted ?? null, ...(cur.restricted ? { restricted: true } : {}) } : undefined;
     cur.contacted = { at: new Date().toISOString(), via, to, ...there, manual: true, ...(before ? { before } : {}) };
     delete cur.restricted;
+    // the place picked (or none) is where the dialog opens next time, on the PC and the phone
+    this.data.settings.lastMarkPlace = there.place ?? "";
     this.logLine(`MARKED AS SENT ${cur.name} (${MARK_LABEL[via]}${to ? `, ${to}` : ""}), written to outside Hub${there.placeLabel ? `; they're in Persons › ${there.placeLabel}` : ""}.`, "ok");
     this.touch();
     return there.person ? { person: there.person } : {};

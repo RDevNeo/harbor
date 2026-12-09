@@ -1328,7 +1328,7 @@ export function createCollectorUi(): TabUi {
       void openCompose("", "", kind, kind && typed && !reachTextError(d, reachKind, typed) ? typed : "");
     });
     on("to_edited", () => renderSend());
-    // Mark as sent: written to by hand outside Hub (nothing is sent); on the Reach's channel, else TikTok; Persons › Neobux
+    // Mark as sent: written to by hand outside Hub (nothing is sent); on the Reach's channel, else TikTok; Persons › the place picked last (Neobux at first)
     on("mark_show", () => {
       const d = detail;
       if (!d || !d.canMark) return;

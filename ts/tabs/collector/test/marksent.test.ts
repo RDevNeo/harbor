@@ -100,6 +100,31 @@ describe("Mark as sent", () => {
     expect((await call("POST", "sent", { id: "tiktok:7165", undo: true })).status).toBe(409);
   });
 
+  it("opens on the place picked last time (Don't add too), kept across a reload; Neobux when none or it's gone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-"));
+    const places = [{ value: "store:robux", label: "Robux Paradise", section: "stores" }, { value: "neobux", label: "Neobux", section: "neobux" }];
+    const c = new Collector(dir, deps({ persons: fakePersons({ places }) }));
+    c.data.creators.push(
+      rec({ platform: "tiktok", platform_id: "1", approved: { at: T0, to: "persons", person: "p_a" } }),
+      rec({ platform: "tiktok", platform_id: "2", approved: { at: T0, to: "persons", person: "p_b" } }),
+      rec({ platform: "tiktok", platform_id: "3", approved: { at: T0, to: "persons", person: "p_c" } }),
+    );
+    const call = caller(c);
+    const opensOn = async (id: string) => ((await call("GET", "creator", null, [["id", id]])).body as { markPlace: string }).markPlace;
+    expect(await opensOn("tiktok:2")).toBe("neobux");
+    expect((await call("POST", "sent", { id: "tiktok:1", via: "tiktok", place: "store:robux" })).status).toBe(200);
+    expect(await opensOn("tiktok:2")).toBe("store:robux");
+    // a restart reads it back from the saved file
+    await c.flush();
+    const again = new Collector(dir, deps({ persons: fakePersons({ places }) }));
+    expect(again.data.settings.lastMarkPlace).toBe("store:robux");
+    expect((await call("POST", "sent", { id: "tiktok:2", via: "tiktok" })).status).toBe(200);
+    expect(await opensOn("tiktok:3")).toBe("");
+    // the saved place left Persons: Neobux again
+    c.data.settings.lastMarkPlace = "store:gone";
+    expect(await opensOn("tiktok:3")).toBe("neobux");
+  });
+
   it("never over a message that went; over a failed try (kept for Unmark); a Restricted lead comes back Restricted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const c = new Collector(dir, deps());

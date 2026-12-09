@@ -186,6 +186,8 @@ export interface Settings {
   lastChannel?: string;
   /** …and in the Persons place picked last ("creators", "store:<id>"…): where Send puts them. */
   lastPlace?: string;
+  /** Mark as sent's Persons place picked last ("" = Don't add to Persons; unset = never picked: Neobux). */
+  lastMarkPlace?: string;
   /** The review bar's "Approve to", the last one picked. */
   approveTo: ApproveTo;
   /** The lists' Sort: followers high → low (the default) or low → high. */
@@ -303,6 +305,7 @@ export function migrate(raw: unknown): CollectorData {
     lastTemplate: typeof s.lastTemplate === "string" ? s.lastTemplate : "",
     ...(typeof s.lastChannel === "string" && s.lastChannel ? { lastChannel: s.lastChannel } : {}),
     ...(typeof s.lastPlace === "string" && s.lastPlace ? { lastPlace: s.lastPlace } : {}),
+    ...(typeof s.lastMarkPlace === "string" ? { lastMarkPlace: s.lastMarkPlace } : {}),
     approveTo: approveTo(s.approveTo) ?? "list",
     sort: SORT_MODES.includes(s.sort as SortMode) ? (s.sort as SortMode) : "followers-desc",
     platforms: normalizePlatforms(s.platforms),
