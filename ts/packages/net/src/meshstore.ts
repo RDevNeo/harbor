@@ -307,7 +307,7 @@ export class StoreReplica implements MeshApp {
   /** A project of PC `peer` the workspace cloud lists (chatcloud.ts): made here when missing, remembered as that PC's. */
   applyProject(peer: string, p: { path: string; name: string; named?: number; remote: string; workspace: string; shared: string[] }): void {
     this.reload();
-    const repo = this.repoFor({ path: p.path, name: p.name, named: p.named ?? 0, remote: p.remote, workspace: p.workspace, shared: p.shared });
+    const repo = this.repoFor({ path: p.path, name: p.name, named: p.named ?? 0, remote: p.remote, workspace: p.workspace, shared: p.shared }, peer);
     if (repo !== null) this.rememberPc(repo, peer, p.path);
   }
 
@@ -401,9 +401,10 @@ export class StoreReplica implements MeshApp {
 
   /**
    * The project a copy goes in: by the same folder (as PCs of any system write it: a Windows PC's
-   * `C:\Users\…` in either case and separator), else remote, else name, else a new entry.
+   * `C:\Users\…` in either case and separator), else remote, else name (neither one of `peer`'s other
+   * folders), else a new entry.
    */
-  private repoFor(p: Record<string, unknown>): number | null {
+  private repoFor(p: Record<string, unknown>, peer = ""): number | null {
     const path = s(p, "path");
     if (path === "") return null;
     const name = s(p, "name");
@@ -417,8 +418,8 @@ export class StoreReplica implements MeshApp {
     const found =
       this.repos.find((r) => r.path === path) ??
       this.repos.find((r) => projectpath.samePath(r.path, path)) ??
-      this.repos.find((r) => sameRemote(r.remote, remote)) ??
-      this.repos.find((r) => name !== "" && r.name === name);
+      this.repos.find((r) => sameRemote(r.remote, remote) && !this.otherFolderOf(r, peer, path)) ??
+      this.repos.find((r) => name !== "" && r.name === name && !this.otherFolderOf(r, peer, path));
     // Renamed on its PC (or on another that told it) after it was here: the latest name wins.
     const named = typeof p.named === "number" && Number.isFinite(p.named) ? p.named : 0;
     const rename = (r: Repo) => {
@@ -462,6 +463,16 @@ export class StoreReplica implements MeshApp {
   }
 
   /**
+   * Whether `r` is another of `peer`'s own folders than `path`: a copy of that PC's project, not here, at another path.
+   * Then the same remote (or name) means a second project of one repository there (subfolders of a monorepo, a second
+   * checkout), not the same project: matched by remote, all of them went into whichever came first here.
+   */
+  private otherFolderOf(r: Repo, peer: string, path: string): boolean {
+    if (peer === "" || projectpath.samePath(r.path, path) || existsSync(repoDir(r))) return false;
+    return this.o.store.projectPc(r.id) === peer;
+  }
+
+  /**
    * Which PC holds project `repo`'s folder, for when no copy of its chats is left here to say it:
    * the first PC whose chats arrive in it, then the one that names the project by the same path.
    */
@@ -501,7 +512,7 @@ export class StoreReplica implements MeshApp {
     // Another PC's chat that went to a third PC (run anywhere, failover): the PC it left still lists it until it sees
     // that, with an older time; the copy stays the newer PC's (it doesn't flip back and forth, nor go as "gone").
     if (existing && existing.home !== "" && existing.home !== peer && (int(m.updated) ?? 0) < existing.updated && mesh.online(existing.home)) return existing.id;
-    const repo = m.project === null || m.project === undefined ? null : this.repoFor(obj(m.project));
+    const repo = m.project === null || m.project === undefined ? null : this.repoFor(obj(m.project), peer);
     if (repo !== null) this.rememberPc(repo, peer, s(obj(m.project), "path"));
     const parentHid = int(m.parent);
     const c: Chat = blankChat({

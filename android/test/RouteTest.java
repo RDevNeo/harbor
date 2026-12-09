@@ -134,6 +134,13 @@ public class RouteTest {
         same(Route.retryDelay(50), 10000, "at most 10 s");
         check(Route.retryDelay(0) > 0, "never zero");
 
+        // Persons stays on the PC whose Persons has people, wherever the other calls go (a Hub restart there
+        // moved the phone to a PC whose Persons was empty); unknown yet: home first, then the usual order.
+        same(Route.personsOrder(ALL, "", Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList(""), "persons: its PC only");
+        same(Route.personsOrder(ALL, "fp:laptop", Arrays.asList("fp:desk")), Arrays.asList("fp:laptop"), "persons: its PC, not the one in use");
+        same(Route.personsOrder(ALL, null, Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList("", "fp:desk", "fp:laptop"), "persons unknown: home first");
+        same(Route.personsOrder(ALL, "fp:gone", Arrays.asList("fp:desk", "")), Arrays.asList("", "fp:desk"), "persons: a PC no longer there is unknown");
+
         if (failed > 0) {
             System.err.println(failed + " route check(s) failed");
             System.exit(1);

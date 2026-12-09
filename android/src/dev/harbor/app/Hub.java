@@ -506,6 +506,7 @@ final class Hub {
         List<String> all = endpoints();
         all.removeIf(v -> !v.isEmpty() && v.equals(pid) && !v.equals(cur));
         List<String> order = r.order(all, stick, System.currentTimeMillis());
+        if (path.startsWith("/v1/persons")) order = Route.personsOrder(all, personsPc(), order);
         IOException last = null;
         boolean noV6 = false; // an IPv6 address was unreachable from this phone's network
         for (String v : order) {
@@ -818,6 +819,35 @@ final class Hub {
         throw last != null ? last : new IOException("not sent");
     }
 
+    /** The PC whose Persons this phone uses (Route.personsOrder), kept per workspace: null until one answered. */
+    private volatile String personsPc;
+    private volatile boolean personsRead;
+
+    String personsPc() {
+        if (!personsRead && Ui.app != null) {
+            personsPc = prefs(Ui.app).getString("persons_pc:" + id, null);
+            personsRead = true;
+        }
+        return personsPc;
+    }
+
+    /** A Persons state from PC v: with people, v is the Persons PC from now on; empty from the one kept (its
+     *  Persons moved away or was cleared), none is known again. A state still loading says nothing. */
+    private void sawPersons(String v, JSONObject st) {
+        if (st == null || st.optBoolean("loading")) return;
+        JSONArray people = st.optJSONArray("people");
+        if (people == null) return;
+        String was = personsPc();
+        String next = people.length() > 0 ? v : (v.equals(was) ? null : was);
+        if (next == null ? was == null : next.equals(was)) return;
+        personsPc = next;
+        if (Ui.app == null) return;
+        SharedPreferences.Editor e = prefs(Ui.app).edit();
+        if (next == null) e.remove("persons_pc:" + id);
+        else e.putString("persons_pc:" + id, next);
+        e.apply();
+    }
+
     /** Writes to a PC under way (a send, an upload, a change): a live update waits for them
      *  (Swap), so none is cut off halfway. */
     static final java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
@@ -843,6 +873,7 @@ final class Hub {
             }
             JSONObject r = "GET".equals(method) && body == null && NetCache.wanted(path) ? cached(c, path) : reply(c);
             good(v);
+            if (path.startsWith("/v1/persons/state")) sawPersons(v, r);
             return r;
         } catch (IOException e) {
             failed(v, e); // dropped after connecting (an ApiError is an answer)

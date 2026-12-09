@@ -144,6 +144,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **The phone's Projects and Persons matched another PC's after a Hub restart.** A Hub restart (follow-main, several a
+  day) moves the phone's calls to another PC of the workspace for minutes, and there two things were wrong. Persons is
+  one PC's own: another PC's is empty, so the phone's Persons tab emptied. Its calls (`/v1/persons/…`) now go to the PC
+  whose Persons last answered with people (`Hub.personsPc`, kept per workspace; `Route.personsOrder`), else home first,
+  whichever PC the other calls use. And a PC's projects in folders of one repository (`creators-hub/tabs/Projects`,
+  `…/Persons`, `…/Collector`) went into one project on the other PCs, matched by their git remote, then by name, under
+  whichever name was renamed last (`meshstore.ts` `repoFor`): a remote or name match no longer takes another of the
+  same PC's folders (`otherFolderOf`). Desktop (every system) and phone.
 - **Persons: a chat answered from the phone isn't unread in Hub.** Jvzim's TikTok chat stayed unread (2) after it was
   answered from the phone's TikTok app: Hub's unread counts their messages newer than Hub's own read mark, and a reply
   sent outside Hub never moved it (TikTok has no read state to sync; only a send from Hub or opening the page did). Now

@@ -132,6 +132,24 @@ final class Route {
 
     synchronized long probeEvery() { return probeEvery; }
 
+    // ---- Persons (PersonsState) ----
+
+    /** The order for a Persons call (/v1/persons/...). Persons is one PC's own (its accounts, people and chats):
+     *  another PC of the workspace has an empty one, or someone else's, so these calls don't follow the PC in use
+     *  (a Hub restarting there moves it for minutes). `pc`: the PC whose Persons last answered with people
+     *  (Hub.personsPc), the only one asked while it's in the workspace. Not known yet: the usual order (`usual`,
+     *  from order()), the workspace's first PC first. */
+    static List<String> personsOrder(List<String> all, String pc, List<String> usual) {
+        List<String> out = new ArrayList<>();
+        if (pc != null && all.contains(pc)) {
+            out.add(pc);
+            return out;
+        }
+        if (all.contains("")) out.add("");
+        for (String v : usual) if (!out.contains(v)) out.add(v);
+        return out;
+    }
+
     // ---- the events long-poll (Base) ----
 
     /** Polls in a row that may fail quietly before the offline card shows: a blip on the way,

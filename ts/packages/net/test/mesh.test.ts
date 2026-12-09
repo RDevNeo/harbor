@@ -412,6 +412,23 @@ describe("mesh.rs", () => {
     store.close();
   }, SLOW);
 
+  test("one PC's projects in folders of one repository stay apart here, however they're named", async () => {
+    const store = Store.openAt(join(tmp, "monorepo.db"));
+    const replica = new StoreReplica({ store, hub: new Hub([], 0), version: "t" });
+    const remote = "https://github.com/o/tabs.git";
+    const copy = (id: number, tab: string, name: string) => ({ id, gid: `m${id}`, title: "t", project: { path: `/home/someone/tabs/${tab}`, name, remote } });
+    await replica.applyChats("pc:laptop", 1, { chats: [copy(1, "Persons", "Persons"), copy(2, "Projects", "Projects"), copy(3, "Collector", "Persons")] });
+    const repoOf = (id: number) => store.repos().find((r) => r.id === store.chats().find((c) => c.gid === `m${id}`)?.repoId);
+    expect(repoOf(1)?.path).toBe("/home/someone/tabs/Persons");
+    expect(repoOf(2)?.path).toBe("/home/someone/tabs/Projects");
+    expect(repoOf(3)?.path).toBe("/home/someone/tabs/Collector");
+    expect(repoOf(1)?.name).toBe("Persons");
+    // Another PC's folder of that repository still goes in one of them (a second checkout of the same project).
+    await replica.applyChats("pc:desk", 1, { chats: [{ id: 9, gid: "m9", title: "t", project: { path: "/srv/tabs", name: "tabs", remote } }] });
+    expect(repoOf(9)?.path).toBe("/home/someone/tabs/Persons");
+    store.close();
+  }, SLOW);
+
   test("a chat's published cwd is where its agent works, its worktree before its project", async () => {
     const store = Store.openAt(join(tmp, "cwd.db"));
     const repo = store.addRepo(tmp);
