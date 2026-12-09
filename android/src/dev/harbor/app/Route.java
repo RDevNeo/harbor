@@ -132,14 +132,46 @@ final class Route {
 
     synchronized long probeEvery() { return probeEvery; }
 
-    // ---- Persons (PersonsState) ----
+    // ---- one PC's tabs: Persons, Collector, Routine ----
 
-    /** The order for a Persons call (/v1/persons/...). Persons is one PC's own (its accounts, people and chats):
-     *  the owner's other PCs pass a phone's Persons calls on to it (personsrelay.ts on the PC), but these calls don't
-     *  follow the PC in use (a Hub restarting there moves it for minutes). `pc`: the PC whose Persons last answered
-     *  with people (Hub.personsPc), asked first while it's in the workspace; then the usual order (`usual`, from
-     *  order()), the workspace's first PC first, should it be out of reach. */
-    static List<String> personsOrder(List<String> all, String pc, List<String> usual) {
+    /** A tab whose data is one PC's own (Persons' accounts, people and chats; Collector's creators and runs; Routine's
+     *  log): another PC of the workspace has an empty one. `GET /v1/<id>/<probe>` answers how much it has in `field`
+     *  (a light call), as the PCs' relay asks it (tabrelay.ts on the PC). */
+    static final class Tab {
+        final String id, probe, field;
+
+        Tab(String id, String probe, String field) {
+            this.id = id;
+            this.probe = probe;
+            this.field = field;
+        }
+
+        /** Its light call: how much data the PC that answers it has. */
+        String probePath() { return "/v1/" + id + "/" + probe; }
+    }
+
+    static final Tab PERSONS = new Tab("persons", "unread", "people");
+    static final Tab COLLECTOR = new Tab("collector", "unread", "creators");
+    static final Tab ROUTINE = new Tab("routine", "pending", "logged");
+    static final Tab[] TABS = { PERSONS, COLLECTOR, ROUTINE };
+
+    /** The tab a call is of (/v1/persons/..., /v1/collector..., /v1/routine/...), null: none (Persons' agent tools
+     *  are a PC's own chats'). */
+    static Tab tabOf(String path) {
+        if (path == null || !path.startsWith("/v1/")) return null;
+        int q = path.indexOf('?');
+        String[] seg = (q < 0 ? path : path.substring(0, q)).substring(4).split("/");
+        if (seg.length == 0) return null;
+        if ("persons".equals(seg[0]) && seg.length > 1 && "agent".equals(seg[1])) return null;
+        for (Tab t : TABS) if (t.id.equals(seg[0])) return t;
+        return null;
+    }
+
+    /** The order for a call of such a tab: these calls don't follow the PC in use (a Hub restarting there moves it for
+     *  minutes); the owner's other PCs pass them on to the PC with the data (tabrelay.ts on the PC). `pc`: the PC whose
+     *  tab last answered with data (Hub.tabPc), asked first while it's in the workspace; then the usual order
+     *  (`usual`, from order()), the workspace's first PC first, should it be out of reach. */
+    static List<String> tabOrder(List<String> all, String pc, List<String> usual) {
         List<String> out = new ArrayList<>();
         if (pc != null && all.contains(pc)) out.add(pc);
         if (all.contains("") && !out.contains("")) out.add("");

@@ -137,10 +137,24 @@ public class RouteTest {
         // Persons goes first to the PC whose Persons has people, wherever the other calls go (a Hub restart there
         // moved the phone to a PC whose Persons was empty), then home and the usual order should it be out of
         // reach (the other PCs pass Persons calls on to it); unknown yet: home first, then the usual order.
-        same(Route.personsOrder(ALL, "", Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList("", "fp:desk", "fp:laptop"), "persons: its PC first");
-        same(Route.personsOrder(ALL, "fp:laptop", Arrays.asList("fp:desk")), Arrays.asList("fp:laptop", "", "fp:desk"), "persons: its PC first, not the one in use");
-        same(Route.personsOrder(ALL, null, Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList("", "fp:desk", "fp:laptop"), "persons unknown: home first");
-        same(Route.personsOrder(ALL, "fp:gone", Arrays.asList("fp:desk", "")), Arrays.asList("", "fp:desk"), "persons: a PC no longer there is unknown");
+        same(Route.tabOrder(ALL, "", Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList("", "fp:desk", "fp:laptop"), "persons: its PC first");
+        same(Route.tabOrder(ALL, "fp:laptop", Arrays.asList("fp:desk")), Arrays.asList("fp:laptop", "", "fp:desk"), "persons: its PC first, not the one in use");
+        same(Route.tabOrder(ALL, null, Arrays.asList("fp:desk", "", "fp:laptop")), Arrays.asList("", "fp:desk", "fp:laptop"), "persons unknown: home first");
+        same(Route.tabOrder(ALL, "fp:gone", Arrays.asList("fp:desk", "")), Arrays.asList("", "fp:desk"), "persons: a PC no longer there is unknown");
+
+        // Collector and Routine route as Persons does; a call's tab from its path.
+        check(Route.tabOf("/v1/persons/state?rev=3") == Route.PERSONS, "tab: persons state");
+        check(Route.tabOf("/v1/persons/agent/send") == null, "tab: Persons' agent tools are no tab's");
+        check(Route.tabOf("/v1/collector") == Route.COLLECTOR, "tab: collector view");
+        check(Route.tabOf("/v1/collector?sel=a") == Route.COLLECTOR, "tab: collector view with a query");
+        check(Route.tabOf("/v1/collector/avatar?id=1") == Route.COLLECTOR, "tab: collector avatar");
+        check(Route.tabOf("/v1/routine/pending") == Route.ROUTINE, "tab: routine pending");
+        check(Route.tabOf("/v1/routines") == null, "tab: not a prefix match");
+        check(Route.tabOf("/v1/projects/unread") == null, "tab: projects is every PC's");
+        check(Route.tabOf("/v1/chats/3/send") == null, "tab: chats are every PC's");
+        same(Route.COLLECTOR.probePath(), "/v1/collector/unread", "collector probe");
+        same(Route.ROUTINE.probePath(), "/v1/routine/pending", "routine probe");
+        same(Route.PERSONS.probePath(), "/v1/persons/unread", "persons probe");
 
         if (failed > 0) {
             System.err.println(failed + " route check(s) failed");

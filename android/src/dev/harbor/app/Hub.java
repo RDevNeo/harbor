@@ -506,10 +506,16 @@ final class Hub {
         List<String> all = endpoints();
         all.removeIf(v -> !v.isEmpty() && v.equals(pid) && !v.equals(cur));
         List<String> order = r.order(all, stick, System.currentTimeMillis());
-        if (path.startsWith("/v1/persons")) order = Route.personsOrder(all, personsPc(), order);
+        // Persons, Collector, Routine: the PC with the tab's data first (Route.tabOrder).
+        Route.Tab tab = Route.tabOf(path);
+        String dataPc = tab == null ? null : tabPc(tab);
+        if (tab != null) order = Route.tabOrder(all, dataPc, order);
+        boolean dataOff = false; // the tab's PC was tried and couldn't be reached
         IOException last = null;
         boolean noV6 = false; // an IPv6 address was unreachable from this phone's network
         for (String v : order) {
+            // Not another PC's empty tab, nor a change landing there: only a PC that gives the tab's data.
+            if (dataOff && !reachesData(tab, v)) continue;
             boolean several = order.size() > 1 || candidates(v, ep(v)).size() > 1;
             int connect = several ? 3_000 : 8_000;
             // The PC in use, at the address that answered last: the most likely to answer, so
@@ -530,12 +536,16 @@ final class Hub {
                 noV6 = true;
                 last = (IOException) x.getCause();
                 r.failed(v, false, System.currentTimeMillis());
+                if (v.equals(dataPc)) dataOff = true;
             } catch (IOException x) {
                 last = x;
                 r.failed(v, "harbor".equals(down(x)), System.currentTimeMillis());
                 if (v.equals(cur)) movedWhy = downNote(v, x);
+                if (v.equals(dataPc)) dataOff = true;
             }
         }
+        // The tab says where its data is (the PC that answered instead has none).
+        if (dataOff) throw new TabOff(labelOn(dataPc) + " is off or out of reach. " + tabName(tab) + " is on it.");
         if (noV6 && !(last instanceof ApiError) && !(last instanceof Net.WrongKey) && !(last instanceof Net.Refused))
             throw new Net.Refused("Can't reach the PC. This phone's network has no IPv6, so away from home your PCs can only be reached on your home Wi-Fi (or a network with IPv6).");
         throw last != null ? last : new IOException("no address");
@@ -819,54 +829,83 @@ final class Hub {
         throw last != null ? last : new IOException("not sent");
     }
 
-    /** The PC whose Persons this phone uses (Route.personsOrder), kept per workspace: null until one answered. */
-    private volatile String personsPc;
-    private volatile boolean personsRead;
+    // ---- one PC's tabs (Route.Tab: Persons, Collector, Routine) ----
 
-    String personsPc() {
-        if (!personsRead && Ui.app != null) {
-            personsPc = prefs(Ui.app).getString("persons_pc:" + id, null);
-            personsRead = true;
-        }
-        return personsPc;
+    /** Per tab, the PC whose data this phone uses (Route.tabOrder), kept per workspace; absent until one answered. */
+    private final Map<String, String> tabPcs = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> tabRead = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Per tab, when the other PCs were last asked for its data (otherTab). */
+    private final Map<String, Long> tabLooked = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Per tab and PC, whether that PC gave the tab's data while its own PC was out of reach, and until when that
+     *  holds (reachesData): {1 or 0, until}. */
+    private final Map<String, long[]> tabReach = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Its key in the prefs ("persons_pc:<workspace>", as Persons' was before Collector and Routine had one). */
+    private String tabKey(Route.Tab t) {
+        return t.id + "_pc:" + id;
     }
 
-    /** A Persons state from PC v: with people, v is the Persons PC from now on; empty from the one kept (its
-     *  Persons moved away or was cleared), none is known again. A state still loading says nothing. */
-    private void sawPersons(String v, JSONObject st) {
-        if (st == null || st.optBoolean("loading")) return;
-        JSONArray people = st.optJSONArray("people");
-        if (people == null) return;
-        String was = personsPc();
-        String next = people.length() > 0 ? v : (v.equals(was) ? null : was);
-        if (next == null ? was == null : next.equals(was)) return;
-        personsPc = next;
+    String tabPc(Route.Tab t) {
+        if (!tabRead.contains(t.id) && Ui.app != null) {
+            String v = prefs(Ui.app).getString(tabKey(t), null);
+            if (v != null) tabPcs.put(t.id, v);
+            tabRead.add(t.id);
+        }
+        return tabPcs.get(t.id);
+    }
+
+    /** Whether a tab's answer to `path` says the PC has its data: Persons' state by its people, a tab's light call by
+     *  its count (Route.Tab field); null: this answer doesn't say (another call, a state still loading, an older Hub). */
+    static Boolean hasData(Route.Tab t, String path, JSONObject r) {
+        if (r == null) return null;
+        String p = path.indexOf('?') < 0 ? path : path.substring(0, path.indexOf('?'));
+        if (t == Route.PERSONS && p.equals("/v1/persons/state")) {
+            if (r.optBoolean("loading")) return null;
+            JSONArray people = r.optJSONArray("people");
+            return people == null ? null : people.length() > 0;
+        }
+        if (p.equals(t.probePath()) && r.opt(t.field) instanceof Number) return r.optInt(t.field) > 0;
+        return null;
+    }
+
+    /** A tab's answer from PC v: with data and no other PC of the workspace known for it, v is the tab's PC from now on
+     *  (a PC known to have it stays, though another passing its calls on answers with the same); with none from the
+     *  one kept (its data moved away or was cleared), none is known again. */
+    private void sawTab(Route.Tab t, String v, Boolean has) {
+        if (has == null) return;
+        String was = tabPc(t);
+        String next;
+        if (has) {
+            if (v.equals(was) || (was != null && endpoints().contains(was))) return;
+            next = v;
+        } else {
+            if (!v.equals(was)) return;
+            next = null;
+        }
+        if (next == null) tabPcs.remove(t.id);
+        else tabPcs.put(t.id, next);
         if (Ui.app == null) return;
         SharedPreferences.Editor e = prefs(Ui.app).edit();
-        if (next == null) e.remove("persons_pc:" + id);
-        else e.putString("persons_pc:" + id, next);
+        if (next == null) e.remove(tabKey(t));
+        else e.putString(tabKey(t), next);
         e.apply();
     }
 
-    /** When PC v answered Persons with no people and no PC is known to have them: the state of another PC of the
-     *  workspace whose Persons has people, which is the Persons PC from then on (sawPersons). A PC whose Persons is
-     *  empty passes them on itself (personsrelay.ts), an older Hub doesn't. At most once a minute; null: none. */
-    private volatile long personsLooked;
-
-    private JSONObject otherPersons(String v, JSONObject st) {
-        if (st == null || st.optBoolean("loading") || personsPc() != null) return null;
-        JSONArray people = st.optJSONArray("people");
-        if (people == null || people.length() > 0) return null;
+    /** When PC v answered a tab's `path` with no data and no PC is known to have it: the answer of another PC of the
+     *  workspace with data, which is the tab's PC from then on (sawTab). A PC whose tab is empty passes its calls on
+     *  itself (tabrelay.ts), an older Hub doesn't. At most once a minute per tab; null: none. */
+    private JSONObject otherTab(Route.Tab t, String v, String path, JSONObject r) {
+        if (!Boolean.FALSE.equals(hasData(t, path, r)) || tabPc(t) != null) return null;
         long now = System.currentTimeMillis();
-        if (now - personsLooked < 60_000) return null;
-        personsLooked = now;
+        Long was = tabLooked.get(t.id);
+        if (was != null && now - was < 60_000) return null;
+        tabLooked.put(t.id, now);
         for (String e : endpoints()) {
             if (e.equals(v) || (!e.isEmpty() && e.equals(pid))) continue;
             try {
-                JSONObject s = callOn(e, "GET", "/v1/persons/state", null);
-                JSONArray p = s.optJSONArray("people");
-                if (!s.optBoolean("loading") && p != null && p.length() > 0) {
-                    sawPersons(e, s);
+                JSONObject s = callOn(e, "GET", path, null);
+                if (Boolean.TRUE.equals(hasData(t, path, s))) {
+                    sawTab(t, e, true);
                     return s;
                 }
             } catch (IOException x) {
@@ -874,6 +913,34 @@ final class Hub {
             }
         }
         return null;
+    }
+
+    /** The tab's PC is out of reach: whether PC v, which answered instead, gives the tab's data (passing its calls on
+     *  to that PC over the mesh, or having it itself): its light call says so. Kept 20 s. */
+    private boolean reachesData(Route.Tab t, String v) {
+        String k = t.id + "\n" + v;
+        long now = System.currentTimeMillis();
+        long[] was = tabReach.get(k);
+        if (was != null && was[1] > now) return was[0] == 1;
+        boolean yes;
+        try {
+            JSONObject r = callOn(v, "GET", t.probePath(), null);
+            yes = r.optInt(t.field, 0) > 0;
+        } catch (IOException e) {
+            yes = false;
+        }
+        tabReach.put(k, new long[] { yes ? 1 : 0, now + 20_000 });
+        return yes;
+    }
+
+    /** A tab's call while the PC with its data is off or out of reach, and the PC that answered instead has none: said
+     *  as such (the tab shows it), not an empty tab, and nothing sent there lands on the wrong PC. */
+    static final class TabOff extends IOException {
+        TabOff(String msg) { super(msg); }
+    }
+
+    private static String tabName(Route.Tab t) {
+        return Character.toUpperCase(t.id.charAt(0)) + t.id.substring(1);
     }
 
     /** Writes to a PC under way (a send, an upload, a change): a live update waits for them
@@ -901,9 +968,10 @@ final class Hub {
             }
             JSONObject r = "GET".equals(method) && body == null && NetCache.wanted(path) ? cached(c, path) : reply(c);
             good(v);
-            if (path.startsWith("/v1/persons/state")) {
-                sawPersons(v, r);
-                JSONObject other = otherPersons(v, r);
+            Route.Tab tab = "GET".equals(method) ? Route.tabOf(path) : null;
+            if (tab != null) {
+                sawTab(tab, v, hasData(tab, path, r));
+                JSONObject other = otherTab(tab, v, path, r);
                 if (other != null) r = other;
             }
             return r;

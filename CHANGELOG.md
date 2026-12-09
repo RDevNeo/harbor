@@ -149,6 +149,15 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **The phone's Collector and Routine come from the PC that has them, and say when it's off.** As Persons does, the
+  phone now remembers per workspace the PC whose Collector (`GET v1/collector/unread` `creators`) and Routine
+  (`GET v1/routine/pending` `logged`) answered with data, and sends those tabs' calls (`/v1/collector…`, `/v1/routine/…`)
+  there first, then to the other PCs; while none is known, a PC that answers with none makes the phone ask the others
+  (at most once a minute per tab). One mechanism for the three tabs (`Route.Tab`, `Route.tabOf`, `Route.tabOrder`;
+  `Hub.tabPc`, `sawTab`, `otherTab`); Persons keeps the PC it had. A PC known to have a tab's data stays its PC when
+  another that passes its calls on (`tabrelay.ts`) answers with the same. When that PC can't be reached and the PC that
+  answers instead doesn't give the tab's data (its light call says none), the tab shows "Igor-Omarchy is off or out of
+  reach. Collector is on it." instead of an empty tab, and a change isn't sent to the wrong PC. Phone only (OTA).
 - **The phone's Collector was empty, and its Routine had no log, when its first PC isn't the one with them.** Collector
   (its creators and runs) and Routine (what was logged) are one PC's own, as Persons is: a phone signed in with the
   account asked its first PC (the MacBook), whose Collector has no creators and whose Routine has its goals but nothing
