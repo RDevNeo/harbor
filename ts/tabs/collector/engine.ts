@@ -4,7 +4,8 @@
 // one can be found (bio, link-in-bio pages, their site; a typed one is never replaced), the 3 newest videos. YouTube:
 // lib/sweep.ts; TikTok and Instagram: lib/social.ts. Never collected twice (any platform, nor anyone already in Persons ›
 // SpokPay or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
-// collected again). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
+// collected again). A lead with more than 900k followers goes to Big Dogs instead of Available (lib/bigdogs.ts: on
+// capture, and on start for any lead not routed yet; never a Sent one). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
 // place picked (the template's: SpokPay, Neobux or a store; SpokPay by default) and adds them there.
 // Data in <data dir>/collector/: state.json, templates.json, sessions.json (0600: the Instagram session, never shown or
 // logged), avatars/<key>.img (pictures and video thumbnails). The PC window (packages/ui/src/tabs/collector) and Hub for
@@ -14,7 +15,7 @@
 //   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
 //                                     views and dates) from the platform and checking its partnership when that's
 //                                     due: only on opening it, at most once a day
-//   POST v1/collector/update          {list: available|approved|sent|nocontact|restricted, again?}: that list's leads read again
+//   POST v1/collector/update          {list: available|approved|bigdogs|sent|nocontact|restricted, again?}: that list's leads read again
 //                                     (lib/update.ts; `again`: only those the last update didn't update); the view, 409
 //                                     with why not. POST update-stop {list}; POST update-dismiss {list} (the line of a
 //                                     finished one goes). GET updates?since=<seq>: the updates going and ended, and the
@@ -30,6 +31,8 @@
 //   POST v1/collector/restrict        {id, restricted}: out of Available (or back)
 //   POST v1/collector/nocontact       {id, nocontact}: to No Contact (no way to reach them; out of Available, Approved and
 //                                     Restricted), or back to Available
+//   POST v1/collector/bigdogs         {id, bigdogs}: to Big Dogs (out of Available, Approved, No Contact and Restricted),
+//                                     or back to Available (never routed there again)
 //   POST v1/collector/approve         {id, approved, to?: "list" | "neobux"}: the review bar's Approve (out of
 //                                     Available into Approved; they reach Persons with their first message, Send's or
 //                                     Mark as sent's place; "neobux" adds them to Persons › Neobux at once, no message
@@ -93,6 +96,7 @@ import { hostOf, kindOf, mergeLinks, normalizeUrl, whatsappOf } from "./lib/link
 import { CHECK_STALE_DAYS, checkPartnership, keepCheck, PARTNERSHIP_RULES, setManual, type PartnershipCheck } from "./lib/partnerships.ts";
 import { crmCreators, crmRecord } from "./lib/crm.ts";
 import { keepRead } from "./lib/refresh.ts";
+import { routeBigDog, routeBigDogs } from "./lib/bigdogs.ts";
 import { clock, ReadGate, UPDATE_LISTS, Updater, updatesView, type ReadOutcome, type UpdateList, type UpdaterDeps } from "./lib/update.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
 import { MARK_LABEL, MARK_PLACE, markTo, markVia } from "./lib/marksent.ts";
@@ -287,6 +291,14 @@ export class Collector {
     }
     this.seen = new Set(this.data.seen);
     for (const c of this.data.creators) for (const k of allKeys(c)) this.seen.add(k);
+    // Big Dogs: the leads past 900k followers not routed yet (those kept before the list, one that grew past it) move
+    // there, once each; Sent ones stay.
+    const big = routeBigDogs(this.data.creators, listOf);
+    const bigN = Object.values(big).reduce((a, b) => a + b, 0);
+    if (bigN) {
+      this.addLog(`BIG DOGS: ${bigN} lead${bigN === 1 ? "" : "s"} past 900k followers moved there (${Object.entries(big).map(([l, n]) => `${n} from ${l}`).join(", ")}).`, "info");
+      this.save();
+    }
     // A run can't outlive the engine: one saved as running was cut by a restart (the rig keeps it, to show one).
     if (this.data.run?.running && !o.offline) {
       this.data.run = { ...this.data.run, running: false, endedAt: Date.now(), line: "", status: "Interrupted: Hub restarted." };
@@ -900,10 +912,10 @@ export class Collector {
   }
 
   /** The next lead the background check reads: YouTube's only (the user's choice: TikTok's stay Not checked until
-   *  their detail opens), Available, then Sent, then Approved; never Restricted or No Contact, nor one set by hand, nor while YouTube
+   *  their detail opens), Available, then Sent, then Approved, then Big Dogs; never Restricted or No Contact, nor one set by hand, nor while YouTube
    *  rests after a refusal (`evenResting`: those too; three refusals: not any more). */
   private nextToCheck(evenResting = false): CreatorRecord | null {
-    const order = ["available", "sent", "approved"];
+    const order = ["available", "sent", "approved", "bigdogs"];
     const todo = this.data.creators.filter((c) => {
       if (c.platform !== "youtube" || !order.includes(listOf(c)) || c.partnership?.manual) return false;
       if ((c.partnership?.tried_rules ?? 0) >= PARTNERSHIP_RULES || this.filling.has(recordId(c))) return false;
@@ -1112,6 +1124,7 @@ export class Collector {
       for (const k of ownKeys(rec)) this.seen.add(k);
       return this.personsKeys.has(hit) ? "already in Persons." : "collected before.";
     }
+    routeBigDog(rec);
     this.data.creators.push(rec);
     for (const k of allKeys(rec)) this.seen.add(k);
     this.avatarPath(rec.avatar_url);
@@ -1278,6 +1291,7 @@ export class Collector {
       c.restricted = true;
       delete c.approved;
       delete c.nocontact;
+      delete c.bigdogs;
     } else delete c.restricted;
     this.touch();
     return null;
@@ -1292,7 +1306,28 @@ export class Collector {
       c.nocontact = new Date().toISOString();
       delete c.approved;
       delete c.restricted;
+      delete c.bigdogs;
     } else delete c.nocontact;
+    this.touch();
+    return null;
+  }
+
+  /** To Big Dogs (more than 900k followers: the rule does it on capture; by hand here), or back to Available. Like No
+   *  Contact: kept and never collected again, never in Available; moving there takes it out of Approved, No Contact and
+   *  Restricted, and out of it is for good (the rule never routes it again). A Sent lead stays in Sent. */
+  setBigDogs(id: string, on: boolean): string | null {
+    const c = this.find(id);
+    if (!c) return "No such lead.";
+    if (on) {
+      c.bigdogs = new Date().toISOString();
+      c.bigdogs_routed ??= c.bigdogs;
+      delete c.approved;
+      delete c.restricted;
+      delete c.nocontact;
+    } else {
+      delete c.bigdogs;
+      c.bigdogs_routed ??= new Date().toISOString();
+    }
     this.touch();
     return null;
   }
@@ -1321,6 +1356,7 @@ export class Collector {
     if (!cur) return { error: "No such lead." };
     delete cur.restricted;
     delete cur.nocontact;
+    delete cur.bigdogs;
     cur.approved = { at: new Date().toISOString(), to: where, person };
     this.data.settings.approveTo = where;
     this.logLine(`APPROVED ${cur.name}${dest ? `; they're in Persons › ${dest.label}` : ""}.`, "ok");
@@ -1537,6 +1573,7 @@ export class Collector {
         out.skipped.push(`${rec.name} (${PLATFORM_LABEL[rec.platform as CreatorPlatform]}): same person as ${other.name} here`);
         continue;
       }
+      routeBigDog(rec);
       this.data.creators.push(rec);
       for (const k of allKeys(rec)) this.seen.add(k);
       this.avatarPath(rec.avatar_url);
@@ -2061,6 +2098,12 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       if (why) return err(404, why);
       return ok(view() as never);
     }
+    case "POST bigdogs": {
+      const b = bodyOf(call);
+      const why = c.setBigDogs(String(b.id ?? ""), b.bigdogs !== false);
+      if (why) return err(404, why);
+      return ok(view() as never);
+    }
     case "POST approve": {
       const b = bodyOf(call);
       const r = c.approve(String(b.id ?? ""), b.approved !== false, typeof b.to === "string" ? b.to : undefined);
@@ -2117,7 +2160,7 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
     case "POST update-dismiss": {
       const b = bodyOf(call);
       const list = UPDATE_LISTS.find((l) => l === b.list);
-      if (!list) return err(400, "Pick Available, Approved, Sent, No Contact or Restricted.");
+      if (!list) return err(400, "Pick Available, Approved, Big Dogs, Sent, No Contact or Restricted.");
       const why = at === "POST update" ? c.startUpdate(list, b.again === true) : c.endUpdate(list, at === "POST update-stop");
       if (why) return err(409, why);
       return ok(view() as never);

@@ -110,6 +110,11 @@ export interface CreatorRecord {
   /** No Contact, set by the user (ISO, when): they have no way to be reached. Kept (never collected again), never in
    *  Available; out of Approved and Restricted (each move takes it out of the others). A send still makes it Sent. */
   nocontact?: string;
+  /** In Big Dogs (ISO, when it moved there): more than 900k followers (lib/bigdogs.ts). Kept (never collected again),
+   *  never in Available; out of Approved, No Contact and Restricted (each move takes it out of the others). */
+  bigdogs?: string;
+  /** When the Big Dogs rule routed it (ISO): it's routed once, so moving it out by hand sticks. */
+  bigdogs_routed?: string;
   /** The one way to contact them the user picked in the lead's detail (its icon shows on the card). Only ever typed. */
   reach?: Reach | null;
   /** The WhatsApp number was typed (Reach): never replaced by one found later. */
@@ -385,7 +390,7 @@ export function migrate(raw: unknown): CollectorData {
 
 /** The CRM's fields (and the email), as the record it imports. */
 export function exportRecord(c: CreatorRecord): Record<string, unknown> {
-  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, nocontact: _nc, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, avatar_rev: _ar, ...rest } = c;
+  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, nocontact: _nc, bigdogs: _bd, bigdogs_routed: _bdr, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, avatar_rev: _ar, ...rest } = c;
   const out: Record<string, unknown> = { ...rest, links: c.links.map(({ label, url }) => ({ label, url })) };
   // The CRM's own Reach columns (creators.reach_kind / reach_value).
   if (reach) {
@@ -400,9 +405,9 @@ export function exportRecord(c: CreatorRecord): Record<string, unknown> {
 }
 
 /** The list a lead is in: Restricted (kept out), else Sent (written to: a message that went, from Collector or Persons, or a try from Collector that failed), else
- *  No Contact (no way to reach them, set by the user), else Approved, else Available. */
-export function listOf(c: CreatorRecord): "available" | "approved" | "restricted" | "sent" | "nocontact" {
-  return c.restricted ? "restricted" : c.contacted ? "sent" : c.nocontact ? "nocontact" : c.approved ? "approved" : "available";
+ *  No Contact (no way to reach them, set by the user), else Big Dogs (more than 900k followers), else Approved, else Available. */
+export function listOf(c: CreatorRecord): "available" | "approved" | "restricted" | "sent" | "nocontact" | "bigdogs" {
+  return c.restricted ? "restricted" : c.contacted ? "sent" : c.nocontact ? "nocontact" : c.bigdogs ? "bigdogs" : c.approved ? "approved" : "available";
 }
 
 /** Copy for the CRM: the Available leads (or the Approved ones) as JSONL, one complete record per line. */

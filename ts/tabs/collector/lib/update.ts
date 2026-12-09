@@ -7,7 +7,7 @@
 import { BLOCKED_LIMIT, PROFILE_DELAY_MS } from "./social.ts";
 import type { CreatorPlatform } from "./types.ts";
 
-export const UPDATE_LISTS = ["available", "approved", "sent", "nocontact", "restricted"] as const;
+export const UPDATE_LISTS = ["available", "approved", "bigdogs", "sent", "nocontact", "restricted"] as const;
 export type UpdateList = (typeof UPDATE_LISTS)[number];
 
 /** How many leads each platform updates at once, whichever pages asked (their profile reads go through `ReadGate`:

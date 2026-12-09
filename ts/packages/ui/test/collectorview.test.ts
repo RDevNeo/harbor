@@ -36,6 +36,19 @@ const hist = (): NonNullable<CollectorView["history"]> => [
   { key: "2026-11-26", label: "Yesterday", runs: [{ id: "run-0", time: "10:16", query: "old", platform: "TikTok", platformKey: "tiktok", line: "1 new lead", note: "", tone: "done", running: false, ids: ["gone"], found: 1 }] },
 ];
 
+describe("Big Dogs page", () => {
+  it("only its leads, the newest moved there first; out of Available and a run's leads; its own update", () => {
+    const v = view({ creators: [row("a", { bigdogs: true, bigdogsAt: "2026-12-01", platformKey: "youtube" }), row("b", { subs: 9 }), row("c", { bigdogs: true, bigdogsAt: "2026-12-05", platformKey: "youtube" })], run: { running: false, label: "", platform: "youtube", query: "q", found: 3, target: 0, known: 0, line: "", status: "", ids: ["a", "b", "c"], elapsed: 0 } as never });
+    expect(leadsOf(v, "bigdogs", "").rows.map((r) => r.id)).toEqual(["c", "a"]);
+    expect(leadsOf(v, "available", "").rows.map((r) => r.id)).toEqual(["b"]);
+    expect(leadsOf(v, "collector", "").rows.map((r) => r.id)).toEqual(["b"]);
+    expect(platformCounts(v, "bigdogs").youtube).toBe(2);
+    // under review: the triage card with the review bar (Reject / Skip / Approve)
+    expect([underReview({}, "bigdogs"), triageCard({}, "bigdogs")]).toEqual([true, true]);
+    expect(leadsOf(view({ creators: [] }), "bigdogs", "")).toMatchObject({ rows: [], emptyTitle: "No big creators yet" });
+  });
+});
+
 describe("collector updates in the window", () => {
   const upd = (over = {}) => ({ running: true, progress: 0.5, line: "Updating 1 of 2", detail: "YouTube 1/2", again: "", leads: { a: "updated", b: "queued" } as Record<string, string>, ...over });
 

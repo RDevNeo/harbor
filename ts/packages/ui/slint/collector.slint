@@ -1,6 +1,7 @@
-// Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Seven views, picked in the sidebar:
+// Collector tab: leads (content creators) from YouTube, TikTok and Instagram. Eight views, picked in the sidebar:
 // Collector (the search form, one line while a run goes, and the leads it found), Available (every lead not
-// Approved, Sent, No Contact or Restricted), Approved (approved in a lead's review bar), Sent (written to), No Contact
+// Approved, Big Dogs, Sent, No Contact or Restricted), Approved (approved in a lead's review bar), Big Dogs (more than
+// 900k followers: they land there instead of Available), Sent (written to), No Contact
 // (leads with no way to reach them, by the user's hand), Restricted (leads the user keeps out of Available) and History (every search run by day, as Headquarters' Timeline; a click shows the leads it found). A lead is a card: picture, name and handle, platform, profile link, their way of contact (email, WhatsApp, Discord or Instagram: found, or typed by hand)
 // and followers; a click opens its detail, with the 3 newest videos, the review bar (Reject / Skip / Approve, or To Available),
 // No Contact in its header and Send message (which adds them to the Persons place picked: SpokPay, Neobux or a store). The runs happen in the engine (ts/tabs/collector); CollectorBus is
@@ -54,7 +55,7 @@ export struct ClHist {
 export global CollectorBus {
     in property <bool> loading: true;
     in property <string> error;
-    /** "collector", "available", "approved", "sent", "nocontact", "restricted" or "history". */
+    /** "collector", "available", "approved", "bigdogs", "sent", "nocontact", "restricted" or "history". */
     in property <string> page: "collector";
     in property <[ClNav]> nav;
     // The form
@@ -90,12 +91,14 @@ export global CollectorBus {
     in-out property <length> y-approved;
     in-out property <length> y-sent;
     in-out property <length> y-nocontact;
+    in-out property <length> y-bigdogs;
     in-out property <length> y-restricted;
     in property <int> n-available;
     in property <int> n-restricted;
     in property <int> n-approved;
     in property <int> n-sent;
     in property <int> n-nocontact;
+    in property <int> n-bigdogs;
     // History: every search run by day, newest first; a run opened shows its leads (rows)
     in property <[ClHist]> history;
     in property <int> n-runs;
@@ -298,7 +301,7 @@ export global CollectorBus {
     callback history-back();
 }
 
-/** Collector, Available, Approved, Sent, No Contact, Restricted, History: the seven views. A click shows that view. */
+/** Collector, Available, Approved, Big Dogs, Sent, No Contact, Restricted, History: the eight views. A click shows that view. */
 component Sidebar inherits SideSurface {
     VerticalLayout {
         padding-top: Ds.side-pad-top;
@@ -318,7 +321,7 @@ component Sidebar inherits SideSurface {
             vertical-stretch: 1;
             for n in CollectorBus.nav: ListRow {
                 lead: "glyph";
-                glyph: n.id == "collector" ? Icons.search : n.id == "available" ? Icons.users : n.id == "approved" ? Icons.circle-check : n.id == "sent" ? Icons.send : n.id == "nocontact" ? Icons.phone-off : n.id == "history" ? "\u{e063}" : Icons.circle-slash;
+                glyph: n.id == "collector" ? Icons.search : n.id == "available" ? Icons.users : n.id == "approved" ? Icons.circle-check : n.id == "sent" ? Icons.send : n.id == "nocontact" ? Icons.phone-off : n.id == "bigdogs" ? Icons.star : n.id == "history" ? "\u{e063}" : Icons.circle-slash;
                 title: n.label;
                 active: n.on;
                 meta: n.id == "collector" ? (CollectorBus.running ? "running" : "") : n.count > 0 ? n.count : "";
@@ -943,7 +946,7 @@ component Leads inherits VerticalLayout {
         r: r;
     }
     if CollectorBus.rows.length == 0 && CollectorBus.empty-title != "": Empty {
-        icon: CollectorBus.page == "restricted" ? Icons.circle-slash : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "history" ? "\u{e063}" : Icons.users;
+        icon: CollectorBus.page == "restricted" ? Icons.circle-slash : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "bigdogs" ? Icons.star : CollectorBus.page == "history" ? "\u{e063}" : Icons.users;
         title: CollectorBus.empty-title;
         desc: CollectorBus.empty-desc;
     }
@@ -3005,9 +3008,9 @@ component MarkDialog inherits DialogFrame {
 component Column inherits Rectangle {
     in property <length> col-w;
     in property <length> col-x;
-    /** "collector", "available", "approved", "sent", "nocontact", "restricted", "history" (the timeline) or "history-run" (a run's leads). */
+    /** "collector", "available", "approved", "bigdogs", "sent", "nocontact", "restricted", "history" (the timeline) or "history-run" (a run's leads). */
     in property <string> key;
-    property <length> kept: root.key == "available" ? CollectorBus.y-available : root.key == "approved" ? CollectorBus.y-approved : root.key == "sent" ? CollectorBus.y-sent : root.key == "nocontact" ? CollectorBus.y-nocontact : root.key == "restricted" ? CollectorBus.y-restricted : root.key == "history" ? CollectorBus.y-history : root.key == "history-run" ? 0 : CollectorBus.y-collector;
+    property <length> kept: root.key == "available" ? CollectorBus.y-available : root.key == "approved" ? CollectorBus.y-approved : root.key == "sent" ? CollectorBus.y-sent : root.key == "nocontact" ? CollectorBus.y-nocontact : root.key == "bigdogs" ? CollectorBus.y-bigdogs : root.key == "restricted" ? CollectorBus.y-restricted : root.key == "history" ? CollectorBus.y-history : root.key == "history-run" ? 0 : CollectorBus.y-collector;
     // Not `content-y <=> a global` (Slint 1.18 kept such a viewport at 0, settings.slint): set once, followed after.
     init => {
         f.content-y = root.kept;
@@ -3029,6 +3032,8 @@ component Column inherits Rectangle {
                 CollectorBus.y-sent = self.content-y;
             } else if root.key == "nocontact" {
                 CollectorBus.y-nocontact = self.content-y;
+            } else if root.key == "bigdogs" {
+                CollectorBus.y-bigdogs = self.content-y;
             } else if root.key == "restricted" {
                 CollectorBus.y-restricted = self.content-y;
             } else if root.key == "history" {
@@ -3081,10 +3086,10 @@ export component CollectorPage {
         y: 0;
         width: root.main-w;
         side-hidden: CollectorBus.side-hidden;
-        icon: CollectorBus.page == "collector" ? Icons.search : CollectorBus.page == "available" ? Icons.users : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "history" ? "\u{e063}" : Icons.circle-slash;
+        icon: CollectorBus.page == "collector" ? Icons.search : CollectorBus.page == "available" ? Icons.users : CollectorBus.page == "approved" ? Icons.circle-check : CollectorBus.page == "sent" ? Icons.send : CollectorBus.page == "nocontact" ? Icons.phone-off : CollectorBus.page == "bigdogs" ? Icons.star : CollectorBus.page == "history" ? "\u{e063}" : Icons.circle-slash;
         section: "Collector";
-        title: CollectorBus.page == "collector" ? "Collect leads" : CollectorBus.page == "available" ? "Available" : CollectorBus.page == "approved" ? "Approved" : CollectorBus.page == "sent" ? "Sent" : CollectorBus.page == "nocontact" ? "No Contact" : CollectorBus.page == "history" ? "History" : "Restricted";
-        sub: CollectorBus.page == "history" ? (CollectorBus.history-run != "" ? CollectorBus.rows.length + (CollectorBus.rows.length == 1 ? " lead" : " leads") : CollectorBus.n-runs + (CollectorBus.n-runs == 1 ? " search" : " searches")) : CollectorBus.page == "available" ? CollectorBus.n-available + (CollectorBus.n-available == 1 ? " lead" : " leads") : CollectorBus.page == "approved" ? CollectorBus.n-approved + (CollectorBus.n-approved == 1 ? " lead" : " leads") : CollectorBus.page == "sent" ? CollectorBus.n-sent + (CollectorBus.n-sent == 1 ? " lead" : " leads") : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact + (CollectorBus.n-nocontact == 1 ? " lead" : " leads") : CollectorBus.page == "restricted" ? CollectorBus.n-restricted + (CollectorBus.n-restricted == 1 ? " lead" : " leads") : "";
+        title: CollectorBus.page == "collector" ? "Collect leads" : CollectorBus.page == "available" ? "Available" : CollectorBus.page == "approved" ? "Approved" : CollectorBus.page == "sent" ? "Sent" : CollectorBus.page == "nocontact" ? "No Contact" : CollectorBus.page == "bigdogs" ? "Big Dogs" : CollectorBus.page == "history" ? "History" : "Restricted";
+        sub: CollectorBus.page == "history" ? (CollectorBus.history-run != "" ? CollectorBus.rows.length + (CollectorBus.rows.length == 1 ? " lead" : " leads") : CollectorBus.n-runs + (CollectorBus.n-runs == 1 ? " search" : " searches")) : CollectorBus.page == "available" ? CollectorBus.n-available + (CollectorBus.n-available == 1 ? " lead" : " leads") : CollectorBus.page == "approved" ? CollectorBus.n-approved + (CollectorBus.n-approved == 1 ? " lead" : " leads") : CollectorBus.page == "sent" ? CollectorBus.n-sent + (CollectorBus.n-sent == 1 ? " lead" : " leads") : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact + (CollectorBus.n-nocontact == 1 ? " lead" : " leads") : CollectorBus.page == "bigdogs" ? CollectorBus.n-bigdogs + (CollectorBus.n-bigdogs == 1 ? " lead" : " leads") : CollectorBus.page == "restricted" ? CollectorBus.n-restricted + (CollectorBus.n-restricted == 1 ? " lead" : " leads") : "";
         show-side => {
             CollectorBus.side-hidden = false;
         }
@@ -3093,7 +3098,7 @@ export component CollectorPage {
             icon: Icons.refresh;
             size: sm;
             variant: outline;
-            enabled: (CollectorBus.page == "available" ? CollectorBus.n-available : CollectorBus.page == "approved" ? CollectorBus.n-approved : CollectorBus.page == "sent" ? CollectorBus.n-sent : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact : CollectorBus.n-restricted) > 0;
+            enabled: (CollectorBus.page == "available" ? CollectorBus.n-available : CollectorBus.page == "approved" ? CollectorBus.n-approved : CollectorBus.page == "sent" ? CollectorBus.n-sent : CollectorBus.page == "nocontact" ? CollectorBus.n-nocontact : CollectorBus.page == "bigdogs" ? CollectorBus.n-bigdogs : CollectorBus.n-restricted) > 0;
             tip: "Read all these leads again: new videos, bio, picture, numbers, links and contacts. What you typed stays";
             clicked => {
                 CollectorBus.update();
@@ -3122,7 +3127,7 @@ export component CollectorPage {
         }
     }
     property <length> top: bar.height;
-    /** Available, Approved, Sent, No Contact or Restricted. */
+    /** Available, Approved, Big Dogs, Sent, No Contact or Restricted. */
     property <bool> listed: !CollectorBus.loading && CollectorBus.page != "collector" && CollectorBus.page != "history";
     /** The lists scroll under their bar (filter box, Sort, platforms) and their update's line, which stay put. */
     property <length> list-top: root.top + Ds.sp8 + 34px - 6px + (root.listed && CollectorBus.u-shown ? 38px : 0px);
@@ -3156,6 +3161,16 @@ export component CollectorPage {
     }
     if !CollectorBus.loading && CollectorBus.page == "approved": Column {
         key: "approved";
+        x: root.main-x;
+        y: root.list-top;
+        width: root.main-w;
+        height: root.height - root.list-top;
+        col-w: root.col-w;
+        col-x: root.col-x;
+        ListScreen { }
+    }
+    if !CollectorBus.loading && CollectorBus.page == "bigdogs": Column {
+        key: "bigdogs";
         x: root.main-x;
         y: root.list-top;
         width: root.main-w;

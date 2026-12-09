@@ -6,6 +6,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Collector: Big Dogs.** A list of its own, after Approved in the sidebar (PC and phone), for creators with more than
+  900k followers: a new one lands there instead of Available, and on start every lead past the line not routed yet
+  moves there from Available, Approved, No Contact and Restricted (never a Sent one). Each lead is routed once, so one
+  moved out by hand (Approve, Reject, No Contact, `POST bigdogs {id, bigdogs: false}`) stays out. One list at a time
+  with the others, never collected again, newest moved first, its own Update; its leads open on the triage card with the
+  review bar (COLLECTOR.md "Big Dogs").
 - **Collector: Mark as sent opens on the Persons place picked last.** The "Add to Persons" dropdown no longer always
   starts on Neobux: it starts on the place (or "Don't add to Persons") picked in the last Mark as sent, kept in
   Collector's settings (`settings.lastMarkPlace`, server side) so it survives restarts and the PC and phone agree (both

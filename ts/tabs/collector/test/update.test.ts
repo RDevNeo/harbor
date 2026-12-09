@@ -41,6 +41,7 @@ const inList: Record<UpdateList, Partial<CreatorRecord>> = {
   approved: { approved: { at: OLD, to: "list", person: null } },
   sent: { contacted: { at: OLD, via: "gmail", to: "a@b.com", person: null } },
   nocontact: { nocontact: OLD },
+  bigdogs: { bigdogs: OLD, bigdogs_routed: OLD },
   restricted: { restricted: true },
 };
 

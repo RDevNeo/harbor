@@ -7,17 +7,29 @@ No browser and no WebView: everything runs in the engine against the platforms' 
 
 ## What the user sees
 
-Seven views, picked in the sidebar (the phone: the drawer's rows), in this order:
+Eight views, picked in the sidebar (the phone: the drawer's rows), in this order:
 
 - **Collector**: the form (platform, search term, how many leads, Last upload window, Collect / Stop; Instagram's
   session when Instagram is picked), one line while a run goes ("3 of 20 · Checking @x…", then how it ended), and the
   leads that run found.
-- **Available**: every lead not Approved, Sent, No Contact or Restricted, newest first, with one filter box (name, handle, email,
+- **Available**: every lead not Approved, Big Dogs, Sent, No Contact or Restricted, newest first, with one filter box (name, handle, email,
   platform, link).
 - **Approved**: leads approved in the review bar (below), the same filter box and its own Copy JSONL. Each card says
   the day they were approved ("Approved · 7 Dec 2026"; "Neobux · 27 Nov 2026" for one Approve put in Persons › Neobux;
   the phone: "Approved · Neobux · …"), in the followers' place. They aren't in Persons until the first message (Send
   message, or Mark as sent with a place): that puts them in the place it pitches for. Their detail has no review bar (they're reviewed).
+- **Big Dogs** (icon: Lucide's star; added 2026-12-09, the user's ask): the big creators, more than **900,000**
+  followers (subscribers on YouTube; exactly 900,000 or a hidden count isn't). `lib/bigdogs.ts`: a lead is routed there
+  **once** (`bigdogs_routed`, ISO): on capture (a run, Add by link, the CRM import) instead of Available, and on the
+  engine's start any lead not routed yet that is past the line (the leads kept before the list existed, from Available,
+  Approved, No Contact and Restricted; one whose count grew past it since: Update itself never moves a lead). A **Sent
+  lead is never moved** (nor marked: if it's ever unmarked, the next start routes it). The start's moves are one
+  activity-log line ("BIG DOGS: 12 leads … (5 from available, 4 from approved…)"). Like No Contact: kept with all their
+  data, never in Available, never collected again, one list at a time (Approve, Reject, No Contact take it out; `POST
+  bigdogs {id, bigdogs}` puts one there by hand or back to Available). Moved out by hand it stays out: the rule never
+  routes it again. Newest moved first (Sort doesn't apply), its own filter box, platforms and Update; no Copy JSONL.
+  Their detail is a triage card (the review bar Reject / Skip / Approve, no header buttons), as No Contact's. The
+  background partnership check reads them last (after Approved).
 - **Sent**: leads written to, by email, WhatsApp, Discord, Instagram or TikTok: from Collector's Send message (not
   TikTok: its DMs only answer chats that exist) (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
@@ -26,7 +38,7 @@ Seven views, picked in the sidebar (the phone: the drawer's rows), in this order
   with the channel's mark, the channel and the day ("Email · 27 Nov 2026", "TikTok · 3 Dec 2026"; the phone: "Sent ·
   TikTok · …" after the mark). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
   every lead is never collected again; the people in Persons places Collector sent to are skipped by runs too.
-  `listOf` in `lib/types.ts`: Restricted, else Sent (`contacted`), else No Contact, else Approved, else Available.
+  `listOf` in `lib/types.ts`: Restricted, else Sent (`contacted`), else No Contact, else Big Dogs, else Approved, else Available.
 - **No Contact** (icon: Lucide's phone-off): leads the user decided have no way to be contacted (the detail header's
   **No Contact**, `POST nocontact {id, nocontact}`; `nocontact` in the record is when). Like Restricted: kept with all
   their data, never in Available, never collected again. Moving a lead there takes it out of Approved and Restricted,
@@ -90,7 +102,7 @@ the same content as a full-screen sheet:
   bar does), Edit (name, handle, bio, links typed by hand; a later read never
   replaces them) and × (the phone: the same icon buttons under the picture, name and platform; its bar has back and the
   name only). **← and →** (keys only, nothing on screen) go to the previous and next lead of the list the detail was
-  opened from, in every list (Collector's run, Available, Approved, Sent, No Contact, Restricted, a History run), under review or
+  opened from, in every list (Collector's run, Available, Approved, Big Dogs, Sent, No Contact, Restricted, a History run), under review or
   not, through the list as it was when opened (a lead that left it since can be opened again); never while a text
   field has the focus or Edit / Send message is open. The phone: a hardware keyboard's ← → do the same. After an Approve
   or Reject the review bar goes on to the next lead still in the list; after a Skip, the one after. The review bar acts on the lead shown,
@@ -165,7 +177,7 @@ Older leads fill in what they miss (bio, counts, links, the newest videos' views
 their partnership is checked when that's due: one read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
 There is still no update loop: leads are read again only by Update (below) or by opening one.
 
-**Update** (Available, Approved, Sent, No Contact, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
+**Update** (Available, Approved, Big Dogs, Sent, No Contact, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
 lead of that page again, whatever the filter shows: see "Update".
 
 When a run ends (done, stopped, an error, or no new leads) Hub notifies, as for its other events: "Collector: done — 7
@@ -294,7 +306,7 @@ missing are then read one lead at a time through the usual fill (1.2 s apart; In
 ## Update
 
 `POST update {list}` (`lib/update.ts` the jobs and pools, `lib/refresh.ts` what's kept, `updateLead` in engine.ts the
-read). Each of the five pages has its own job; Stop (the same button, `update-stop`) ends only that one, and drops its
+read). Each of the six pages has its own job; Stop (the same button, `update-stop`) ends only that one, and drops its
 reads going on. The leads are the list's when it started: one that moves list meanwhile is still updated, a removed one
 is left out.
 
@@ -378,7 +390,7 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
   and both would cost a page per video.
 - **When**: a run's new leads (nothing more is read); a lead whose detail opens, when unchecked, not fully checked or
   older than 14 days (at most one try a day); and once, in the background from a minute after Hub starts, the
-  Available, Sent and Approved **YouTube** leads (never Restricted or No Contact), one lead at a time, 4 s apart, waiting for a run,
+  Available, Sent, Approved and Big Dogs **YouTube** leads (never Restricted or No Contact), one lead at a time, 4 s apart, waiting for a run,
   an import or an opening detail. Never TikTok's (the user's choice) or Instagram's: an older TikTok lead stays Not
   checked until its detail opens, and TikTok's rest neither keeps the background check open nor starts it again. A
   restart goes on where it was (`tried_rules` on each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
@@ -413,7 +425,8 @@ one). 400 for a bad body, 500 when it can't be saved (nothing is kept then). `GE
 discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
-`email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `contacted` (the last message, or
+`email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `bigdogs` (ISO: when moved to
+Big Dogs), `bigdogs_routed` (ISO: when the 900k rule routed it, once), `contacted` (the last message, or
 a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "neobux" ("persons", Persons › Creators until that list went, reads as "list"), person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
@@ -464,7 +477,7 @@ Data: `<hub data>/collector/state.json` (settings, leads, the ledger, the last r
 Checks: `bun test tabs/collector packages/ui/test/collectorview.test.ts`; `bun ts/rig/collector-fixture.ts <dir>` then
 `scripts/shot --empty --view tab:collector --env HUB_COLLECTOR_DIR=<dir> --env HUB_COLLECTOR_OFFLINE=1`
 (`collector-fixture.ts <dir> updating|updated`: with Available's update going or ended;
-`HUB_COLLECTOR_SHOT_PAGE=available|nocontact|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
+`HUB_COLLECTOR_SHOT_PAGE=available|bigdogs|nocontact|restricted|history` opens that view, `HUB_COLLECTOR_SHOT_RUN=1` History's newest
 run that found someone, `HUB_COLLECTOR_SHOT_SEND=1` the Send dialog,
 `HUB_COLLECTOR_SHOT_DETAIL=N` the Nth lead's detail of that view, with `HUB_COLLECTOR_SHOT_MARK=1` its Mark as sent
 dialog); `scripts/boat/phoneshot --screen collector` (also `collector-available`, `collector-sent`, `collector-restricted`,

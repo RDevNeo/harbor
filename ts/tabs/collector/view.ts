@@ -1,6 +1,6 @@
 // What Collector's screens draw, computed once for the PC window and the phone (GET v1/collector): the settings, the
 // sources (with why one can't run), the run (one line while it goes, its leads), and every lead as a simple card:
-// picture, name and handle, platform, profile link, email (and where it came from), the 3 newest videos, Restricted / No Contact.
+// picture, name and handle, platform, profile link, email (and where it came from), the 3 newest videos, Restricted / No Contact / Big Dogs.
 import { avatarKey } from "./avatar-key.ts";
 import { CONTACT_LABEL, contactHref, contactsOf, contactText, dedupeContacts } from "./lib/contacts.ts";
 import { discordIds, shownDiscord } from "./lib/discord-names.ts";
@@ -66,6 +66,10 @@ export interface RowView {
   nocontact: boolean;
   /** When it was moved there (ISO, "" not there): No Contact's order. */
   nocontactAt: string;
+  /** In Big Dogs (more than 900k followers): not Available. */
+  bigdogs: boolean;
+  /** When it was moved there (ISO, "" not there): Big Dogs' order. */
+  bigdogsAt: string;
   /** Approved in the review bar: in Approved, not Available. */
   approved: boolean;
   /** A message reached them (Collector's Send message, or Persons): in Sent. */
@@ -174,6 +178,8 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     restricted: !!c.restricted,
     nocontact: listOf(c) === "nocontact",
     nocontactAt: listOf(c) === "nocontact" ? (c.nocontact ?? "") : "",
+    bigdogs: listOf(c) === "bigdogs",
+    bigdogsAt: listOf(c) === "bigdogs" ? (c.bigdogs ?? "") : "",
     approved: listOf(c) === "approved",
     sent: listOf(c) === "sent",
     sentAt: c.contacted?.at ?? "",
@@ -350,6 +356,7 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
   const approved = rows.filter((r) => r.approved).length;
   const sent = rows.filter((r) => r.sent).length;
   const nocontact = rows.filter((r) => r.nocontact).length;
+  const bigdogs = rows.filter((r) => r.bigdogs).length;
   return {
     rev,
     settings: d.settings,
@@ -374,7 +381,7 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
           elapsed: Math.max(0, Math.round(((run.running ? now : run.endedAt || now) - run.startedAt) / 1000)),
         }
       : null,
-    counts: { available: rows.length - restricted - approved - sent - nocontact, approved, restricted, sent, nocontact },
+    counts: { available: rows.length - restricted - approved - sent - nocontact - bigdogs, approved, restricted, sent, nocontact, bigdogs },
     approveTo: APPROVE_CHOICES,
     sorts: SORT_CHOICES,
     unseen: d.unseen,
