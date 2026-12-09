@@ -779,8 +779,9 @@ export class Mesh {
     );
   }
 
-  /** A call forwarded to a chat's home PC: its files first (uploads there), then the call. */
-  async forward(d: Dest, name: string, method: string, path: string[], body: Record<string, unknown>, files: { name: string; data: Uint8Array }[], sender: Sender, ctx: Json): Promise<Reply> {
+  /** A call forwarded to a chat's home PC: its files first (uploads there), then the call. `query`: the call's own
+   *  (`?rev=…`), which an older Hub drops. */
+  async forward(d: Dest, name: string, method: string, path: string[], body: Record<string, unknown>, files: { name: string; data: Uint8Array }[], sender: Sender, ctx: Json, query: [string, string][] = []): Promise<Reply> {
     const off = err(503, `${name} is off or out of reach: try again in a moment`);
     const ids: Json[] = [];
     for (const f of files) {
@@ -800,6 +801,7 @@ export class Mesh {
     if (sender[4]) call.dev = sender[4];
     if (sender[5]) call.acct = sender[5];
     if (ctx !== null) call.ctx = ctx;
+    if (query.length > 0) call.query = query.map(([k, v]) => [k, v]);
     try {
       const [status, v] = await http(d, "POST", "/mesh/v1/call", jsonBody(call), CALL_WAIT);
       return { status, body: v as Json };

@@ -1,7 +1,7 @@
 import { SecretTools } from "./secrettools.ts";
 import * as teamui from "./packages/ui/src/logic/teamui.ts";
 import { provupdate } from "./packages/agents/src/index.ts";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { phoneRoutes } from "./phoneroutes.ts";
@@ -60,6 +60,8 @@ import {
   movesOut,
   ownersCall,
   ownersOnly,
+  PersonsRelay,
+  personsRelayed,
   personWorkspace,
   senderLevel,
   scopeHas,
@@ -1656,6 +1658,33 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     notifier.post("pc", `providers:${hub.mesh.me.id}`, text, "", "", false);
     providerPopup(text);
   });
+  /** Persons calls of the owner's phones, passed to the owner's PC with the people when this one has none. */
+  const personsRelay = new PersonsRelay({
+    peers: () => (hub.mesh.on ? [...hub.mesh.peers.values()].filter((p) => ownPc(p.id, p.fp)) : []),
+    localPeople: async () => {
+      const r = await callHere("GET", "v1/persons/unread").catch(() => null);
+      const n = r !== null && r.status === 200 && typeof r.body === "object" && r.body !== null && !Array.isArray(r.body) ? (r.body as Record<string, unknown>).people : null;
+      return typeof n === "number" ? n : 0;
+    },
+    forward: (peer, method, path, body, query, acct) => {
+      const p = hub.mesh.peer(peer.id);
+      if (!p?.online) return Promise.resolve(err(503, `${peer.name} is off or out of reach: try again in a moment`));
+      const b = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+      return mesh.forward(dest(p), p.name, method, path, b, [], [hub.mesh.me.name, "", "", "phone", "", acct], null, query);
+    },
+    upload: async (peer, id) => {
+      const p = hub.mesh.peer(peer.id);
+      const f = resolveUpload(uploadsDir, id);
+      if (!p?.online || f === null) return null;
+      try {
+        const [st, v] = await http(dest(p), "POST", `/mesh/v1/upload?name=${encodeURIComponent(basename(f))}`, { ctype: "application/octet-stream", data: new Uint8Array(readFileSync(f)) }, 60_000);
+        const got = typeof v === "object" && v !== null ? (v as Record<string, unknown>).id : null;
+        return st === 201 && typeof got === "string" ? got : null;
+      } catch {
+        return null;
+      }
+    },
+  });
   /** This PC's owner's calls: the tabs' routes, and their phones' notifications of people's messages. */
   const ownersOwn = (call: Pick<Call, "token" | "local" | "from">): boolean => ownersCall(call, { tokens: hub.tokens, me: account.account()?.id ?? "", paired: (fp) => pairing.byKey(fp) !== null });
   const route = async (call: Call): Promise<Reply> => {
@@ -1706,8 +1735,13 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
         if (c === undefined || hub.mesh.foreign.has(chat) || live.limitOf(c) !== null) return err(403, "This chat gets no account tools: it's a guest's, limited, or not this PC's own. Tell the user.");
       }
     }
+    // The owner's phone, here when this PC's Persons has no people: the owner's PC that has them answers (personsrelay.ts).
+    if (call.path[0] === "v1" && call.path[1] === "persons" && call.from === undefined && !localCall(call) && ownersOwn(call)) {
+      const r = await personsRelay.route(call, account.account()?.id ?? "");
+      if (r !== null) return r;
+    }
     if (call.path[0] === "v1" && TAB_ENGINES.some((t) => t.id === call.path[1])) {
-      if (!ownersOwn(call)) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
+      if (!ownersOwn(call) && !personsRelayed(call, { me: account.account()?.id ?? "", ownPc })) return err(403, `Only ${hub.mesh.me.name || hostname()}'s owner can use this here. If this phone is theirs, sign in on it with the same account as the PC, or pair it (run \`hub pair\` there)`);
     }
     for (const t of TAB_ENGINES) {
       const r = await t.route(call);

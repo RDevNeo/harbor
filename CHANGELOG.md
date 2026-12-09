@@ -144,6 +144,15 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **The phone's Persons tab was empty when its first PC isn't the one with Persons.** A phone signed in with the
+  account sends Persons calls to the workspace's first PC as it saw it at sign-in (the PC seen last then), which can be
+  one whose Persons is empty (a MacBook): that one answered with no people, so the phone never asked the PC that has
+  them. Now a PC with no people of its own passes its owner's phones' Persons calls (`/v1/persons/…`, not the agent's
+  tools) to the owner's PC that has them, found by `GET v1/persons/unread`'s new `people` count and kept a minute
+  (`packages/net/src/personsrelay.ts`), files sent ahead included; that PC takes them only from its owner's own PCs (key
+  and GitHub name, `personsRelayed`), for a phone signed in to its account. A forwarded call keeps its query now
+  (`?rev=` of Persons' long-poll; `/mesh/v1/call` `query`). On the phone, the PC whose Persons answered with people is
+  asked first, then the others should it be out of reach (`Route.personsOrder`). Every PC (no window change) and phone.
 - **The phone's Projects and Persons matched another PC's after a Hub restart.** A Hub restart (follow-main, several a
   day) moves the phone's calls to another PC of the workspace for minutes, and there two things were wrong. Persons is
   one PC's own: another PC's is empty, so the phone's Persons tab emptied. Its calls (`/v1/persons/…`) now go to the PC
