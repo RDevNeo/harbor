@@ -99,7 +99,10 @@ final class PersonsChat {
      *  (the app's process). Otherwise the newest answer is open and older ones fold (the PC's view.ts aiFolds). */
     /** The newest answer's id in this chat: it starts open. */
     private String newestAi = "";
-    private boolean more, loading, loadingOlder, first = true, closed, toAi, toBottom;
+    private boolean more, loadingOlder, first = true, closed, toAi, toBottom;
+    /** Its newest page's reads, one at a time (one asked for meanwhile runs after it), and my messages the PC sent that
+     *  the chat doesn't have yet. */
+    private final ChatReload reload = new ChatReload();
     /** Marked unread here: not marked read again while this chat stays open (its reload follows the row going unread). */
     private boolean holdUnread;
     /** The unread line this chat opened with: it stays while the chat is open (as WhatsApp's), not dropped by the
@@ -432,12 +435,12 @@ final class PersonsChat {
     }
 
     void load(boolean ignoredOlder) {
-        if (loading || p.hub == null) return;
+        if (p.hub == null || !reload.start()) return;
         if (!closed) {
             PersonsOutbox.listen(outboxKey(), this::outboxChanged);
             PersonsOutbox.kick(p.hub); // what waited to go (the app closed, the network dropped) goes on
         }
-        loading = true;
+        long seq = reload.seq();
         String path = base() + query();
         if (first && data == null && msgs.isEmpty()) {
             // Opened again (after the app was closed too): the messages it showed last time at once
@@ -455,14 +458,16 @@ final class PersonsChat {
             JSONObject fr = r;
             String fe = err;
             Ui.main.post(() -> {
-                loading = false;
+                // asked for again while this one ran (a message came, mine went): once more now, so nothing is missed
+                boolean again = reload.done();
                 if (closed || a.isDestroyed()) return;
                 if (fr == null) {
                     if (first || data == null) { loadError = fe; render(); }
-                    return;
+                } else {
+                    loadError = null;
+                    loaded(fr, seq);
                 }
-                loadError = null;
-                loaded(fr);
+                if (again) load(false);
             });
         });
     }
@@ -481,7 +486,7 @@ final class PersonsChat {
         composer();
     }
 
-    private void loaded(JSONObject r) {
+    private void loaded(JSONObject r, long seq) {
         boolean wasFirst = first;
         // Another set of chats in the timeline (another account of a service, picked here or on the PC): a chat of its
         // own, placed anew (its unread line, else its end); nothing of the one before stays.
@@ -505,6 +510,8 @@ final class PersonsChat {
         msgs.clear();
         msgs.addAll(byId.values());
         sortMsgs();
+        // my sent messages now in the chat: their bubbles give way to the chat's copies in this same draw
+        reload.landed(seq, byId.keySet());
         header();
         render();
         composer();
@@ -901,7 +908,7 @@ final class PersonsChat {
                 return older;
             }, fresh));
         }
-        if (msgs.isEmpty() && ai.length() == 0 && pending().isEmpty()) {
+        if (msgs.isEmpty() && ai.length() == 0 && pending().isEmpty() && reload.landing().isEmpty()) {
             String s = loadError != null ? loadError : data == null ? "" : acctId() == null
                     ? noChannel("No channel to talk to them here: choose an account in the section's +, and give them that identifier.")
                     : "No messages yet.";
@@ -996,9 +1003,14 @@ final class PersonsChat {
             prev = o;
             prevAt = t;
         }
+        // sent (✓) but not in the chat yet: kept until the read that has it, so a message never blinks out in between
+        for (Object x : reload.landing()) {
+            JSONObject o = (JSONObject) x;
+            want.add(keep(next, nextSig, "p:" + PersonsUi.s(o, "cid"), "sent", () -> pendingView(o, true), fresh));
+        }
         for (JSONObject o : pending()) {
             String key = "p:" + PersonsUi.s(o, "cid");
-            want.add(keep(next, nextSig, key, PersonsUi.s(o, "error") + "|" + o.optInt("retrying"), () -> pendingView(o), fresh));
+            want.add(keep(next, nextSig, key, PersonsUi.s(o, "error") + "|" + o.optInt("retrying"), () -> pendingView(o, false), fresh));
         }
         // Put the views in order touching only what changed: kept ones stay, new ones go in, gone ones go.
         int lastKept = -1;
@@ -1419,7 +1431,8 @@ final class PersonsChat {
         edit.requestFocus();
     }
 
-    private View pendingView(JSONObject o) {
+    /** A message of mine on its way (the outbox's), or one the PC sent that the chat doesn't have yet (went: ✓). */
+    private View pendingView(JSONObject o, boolean went) {
         LinearLayout wrap = Ui.col(a);
         wrap.setGravity(Gravity.END);
         wrap.setPadding(Ui.dp(48), Ui.dp(8), Ui.dp(12), 0);
@@ -1440,7 +1453,7 @@ final class PersonsChat {
         boolean why = !err.isEmpty() && !"not sent".equalsIgnoreCase(err);
         boolean upload = o.optBoolean("upload");
         TextView st = !err.isEmpty() ? Ui.text(a, "⚠ " + (why ? err : "Not sent") + (upload ? " · Tap to put it back" : " · Tap to retry"), 11.5f, Ui.RED)
-                : o.optInt("retrying") > 0 ? Ui.text(a, "🕓 No answer from the PC yet, trying again…", 11.5f, Ui.G700) : ticks("pending");
+                : o.optInt("retrying") > 0 ? Ui.text(a, "🕓 No answer from the PC yet, trying again…", 11.5f, Ui.G700) : ticks(went ? "sent" : "pending");
         if (why) { st.setMaxWidth(maxW() - Ui.dp(24)); st.setGravity(Gravity.END); }
         b.addView(st, Ui.margins(endWrap(), 0, 2, 0, 0));
         if (!err.isEmpty()) {
@@ -2004,6 +2017,8 @@ final class PersonsChat {
         if (closed || a.isDestroyed()) return;
         if (sent) {
             if (e.optBoolean("subj")) subject.setText("");
+            // it stays drawn, sent, until a read that has it (a read running now may have started before it went)
+            reload.sent(e, PersonsUi.s(e, "sentId"));
             load(false);
         } else if (e.has("error")) {
             Ui.toast(a, "Not sent: " + PersonsUi.s(e, "error"));

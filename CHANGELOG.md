@@ -155,6 +155,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons on the phone: an open chat shows new messages as they come, and a sent message doesn't blink out.** A chat
+  reads its newest page again whenever its person's row changes, but a read asked for while another was still running
+  was dropped, and the change that asked for it counted as seen, so nothing asked again until the row changed once more:
+  a Discord DM showed a message sent from elsewhere (Discord, an agent's discord_send) only after the user's own next
+  send, and a quiet chat could stay on old messages while it was open. Such a read now runs as soon as the one
+  before ends (`ChatReload`, tested in `ChatReloadTest`). A message the PC sent stays in the chat with ✓ until a read
+  that has it (by the id the PC's answer gives), instead of going when the PC answered and coming back a read later.
+  Phone only (OTA): the PC's Persons tab reads on every change and orders the answers, so it never had it.
 - **The phone's Collector and Routine come from the PC that has them, and say when it's off.** As Persons does, the
   phone now remembers per workspace the PC whose Collector (`GET v1/collector/unread` `creators`) and Routine
   (`GET v1/routine/pending` `logged`) answered with data, and sends those tabs' calls (`/v1/collector…`, `/v1/routine/…`)

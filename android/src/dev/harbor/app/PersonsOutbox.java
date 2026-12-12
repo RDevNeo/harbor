@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit;
 final class PersonsOutbox {
     private PersonsOutbox() { }
 
-    /** What an open chat does when its messages on the way change; sent: one of them went. */
+    /** What an open chat does when its messages on the way change; sent: one of them went (its `sentId`: the message
+     *  it made, when the PC said). */
     interface Listener { void changed(JSONObject entry, boolean sent); }
 
     /** Tries a send whose answer didn't come makes by itself, and the pauses between them (ms). */
@@ -180,7 +181,7 @@ final class PersonsOutbox {
         List<Attach.Up> waiting = ups.get(cid);
         JSONObject b = body;
         lane(chat).execute(() -> {
-            String err = null, upload = null;
+            String err = null, upload = null, sentId = null;
             boolean unsure = false, sent = false;
             try {
                 if (waiting != null) {
@@ -198,7 +199,12 @@ final class PersonsOutbox {
                             if (!r.optBoolean("ok", true)) {
                                 err = r.optString("error", "not sent");
                                 unsure = r.optBoolean("unsure");
-                            } else sent = true;
+                            } else {
+                                sent = true;
+                                // the message it made there, when the PC says (the chat drops its bubble once it has it)
+                                JSONObject m = r.optJSONObject("message");
+                                if (m != null && !m.optString("id").isEmpty()) sentId = m.optString("id");
+                            }
                             break;
                         } catch (Hub.ApiError x) {
                             err = x.getMessage(); // the PC answered: not tried again by itself
@@ -216,13 +222,14 @@ final class PersonsOutbox {
             } catch (InterruptedException | JSONException x) {
                 err = "Not sent";
             }
-            String fe = err, fu = upload;
+            String fe = err, fu = upload, fid = sentId;
             boolean fs = sent, fun = unsure;
             Ui.main.post(() -> {
                 flying.remove(cid);
                 e.remove("retrying");
                 Listener l = listeners.get(chat);
                 if (fs) {
+                    if (fid != null) { try { e.put("sentId", fid); } catch (JSONException ignored) { } }
                     all().remove(e);
                     ups.remove(cid);
                     save();
