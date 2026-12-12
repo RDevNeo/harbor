@@ -2,6 +2,7 @@
 // phone API, so both see and change the same state. JSON only (pictures and files as base64).
 import { Once, sendKey } from "@harbor/net";
 import type { AgentDiscord } from "./agent/index.ts";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -58,6 +59,8 @@ export interface Reply {
 
 const ok = (body: Json): Reply => ({ status: 200, body });
 const err = (status: number, msg: string): Reply => ({ status, body: { error: msg } });
+/** How long the phone's long-poll lets a change settle before it builds the state again (stateSince). */
+const SETTLE_MS = 150;
 const q = (c: Call, k: string): string | null => c.query.find(([x]) => x === k)?.[1] ?? null;
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -132,6 +135,8 @@ export class PersonsRoutes {
       if (m === "GET" && rest[0] === "state" && rest.length === 1) return await this.state(c);
       // `people`: how many, so the owner's other PCs know this one's Persons is the one with them (net's tabrelay.ts)
       if (m === "GET" && rest[0] === "unread" && rest.length === 1) return ok({ rev: this.s.rev, unread: this.unreadTotal(), people: this.s.data?.people.length ?? 0 });
+      // what moved `rev` this run, by cause (service.ts bumps), and how often the state's content really changed
+      if (m === "GET" && rest[0] === "revs" && rest.length === 1) return ok({ rev: this.s.rev, shown: this.shownChanges, by: Object.fromEntries([...this.s.bumps].sort((a, b) => b[1] - a[1])) });
       // the PC's sidebar folds (folds.ts): read once when the tab starts, saved on each fold
       if (rest[0] === "folds" && rest.length === 1) {
         if (m === "GET") return ok(json(readFolds(this.s.dir)));
@@ -709,9 +714,59 @@ export class PersonsRoutes {
   }
 
   private async state(c: Call): Promise<Reply> {
+    const ms = Math.min(25_000, Number(q(c, "wait") ?? "25000") || 25_000);
+    const tag = q(c, "tag");
+    if (tag !== null) return ok(await this.stateSince(tag, ms));
     const rev = Number(q(c, "rev") ?? "0");
-    if (rev && rev === this.s.rev) await this.s.waitChange(rev, Math.min(25_000, Number(q(c, "wait") ?? "25000") || 25_000));
+    if (!rev) {
+      // a first read: with the tag the phone's long-poll goes on from
+      const cur = this.shownNow(true);
+      return ok({ ...(cur.json as Record<string, Json>), rev: cur.rev, tag: cur.tag });
+    }
+    if (rev === this.s.rev) await this.s.waitChange(rev, ms);
     return ok(this.stateJson());
+  }
+
+  /** The state as last built, its `tag` (a hash of all of it but `rev`) and the `rev` it was built at. */
+  private shown: { rev: number; tag: string; json: Json } | null = null;
+  /** How many times the built state's content changed (GET revs). */
+  private shownChanges = 0;
+
+  /** The state now, built again only when `rev` moved (`fresh`: anyway) and kept with its tag. */
+  private shownNow(fresh = false): { rev: number; tag: string; json: Json } {
+    const was = this.shown;
+    if (was && was.rev === this.s.rev && !fresh) return was;
+    const rev = this.s.rev;
+    const json = this.stateJson() as Record<string, Json>;
+    const { rev: _, ...rest } = json;
+    const tag = createHash("sha1").update(JSON.stringify(rest)).digest("base64url").slice(0, 16);
+    if (tag !== was?.tag) this.shownChanges++;
+    this.shown = { rev, tag, json: tag === was?.tag ? was.json : json };
+    return this.shown;
+  }
+
+  /**
+   * The phone's long-poll (`?tag=T`): the whole state with its `tag` once it differs from `T`, else, after `ms`, only
+   * `{rev, tag, same: true}`. `rev` moves on things no list shows (a presence or a typing nobody here is shown with, a
+   * chat page read again, a picture checked): only a change of what the state says is sent, so a phone on mobile data
+   * doesn't download every person again every couple of seconds.
+   */
+  private async stateSince(tag: string, ms: number): Promise<Json> {
+    const end = Date.now() + ms;
+    for (let fresh = false; ; ) {
+      const cur = this.shownNow(fresh);
+      if (cur.tag !== tag) return { ...(cur.json as Record<string, Json>), rev: cur.rev, tag: cur.tag };
+      const left = end - Date.now();
+      // (at the end, built once more whatever `rev` says: a change that didn't move it still reaches the phone)
+      if (left <= 0) {
+        if (fresh) return { rev: cur.rev, tag: cur.tag, same: true };
+        fresh = true;
+        continue;
+      }
+      await this.s.waitChange(this.s.rev, left);
+      // (what moves together comes as one: the state isn't built again for each of a burst's changes)
+      await new Promise((r) => setTimeout(r, Math.max(0, Math.min(SETTLE_MS, end - Date.now()))));
+    }
   }
 
   // ---------- chat ----------

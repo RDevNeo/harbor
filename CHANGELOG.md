@@ -155,6 +155,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons on the phone: an idle People list no longer downloads everyone again every couple of seconds.** The
+  state's `rev` moves on things no list shows (presence and typing of people not in Persons, a known message seen
+  again, a picture checked): measured on this PC ~30 times a minute with nothing changed, and each move sent the phone
+  the whole list again (~200 KB, ~33 KB gzipped: ~1 MB a minute on mobile data while the tab was open). The phone's
+  long-poll now waits on the state's content (`GET v1/persons/state?rev=N&tag=T`, routes.ts `stateSince`): the whole
+  state only when what it says changed, else `{same: true}` after 25 s. A new message still comes at once (its row
+  changes); the PC's tab still hears every `rev` (its open chat reloads on each). `GET v1/persons/revs` counts what
+  moved `rev` by cause. PC and phone (OTA); macOS and Windows get the same PC code.
 - **Persons on the phone: an open chat shows new messages as they come, and a sent message doesn't blink out.** A chat
   reads its newest page again whenever its person's row changes, but a read asked for while another was still running
   was dropped, and the change that asked for it counted as seen, so nothing asked again until the row changed once more:

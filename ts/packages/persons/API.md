@@ -3,10 +3,16 @@
 All JSON. Times are ISO strings. `section` is `stores` | `creators` | `spokpay` | `neobux` | `personal` | `` (All people).
 Pictures are URLs on this same API (`/v1/persons/img/...`), fetched with the same client as JSON.
 
-## GET /v1/persons/state?rev=N
-Long-poll: with `rev` equal to the current one, waits up to 25 s for a change, then answers.
+## GET /v1/persons/state?rev=N&tag=T
+Long-poll. With `tag` (the phone): answers with the whole state once its content differs from the one tagged `T`,
+else after 25 s with only `{ rev, tag: T, same: true }`. `rev` also moves on things the state doesn't show (presence or
+typing of people not in it, a chat page read again, a picture checked), so the phone waits on the content, not on
+`rev`: an idle Persons tab downloads nothing. Without `tag` (the PC's tab, which reloads its open chat on every
+`rev`): with `rev` equal to the current one, waits up to 25 s for `rev` to move, then answers. A read without `rev`
+carries the `tag` to go on from. `GET /v1/persons/revs` → `{ rev, shown, by: { cause: count } }`: what moved `rev` this
+run (a connection's slice part like `whatsapp.presence`, `data`, `touch`, `other`) and how often the content changed.
 ```
-{ rev: 12, unread: 4,
+{ rev: 12, tag: "Qx…", unread: 4,
   connections: [{ id, kind: "discord"|"gmail"|"whatsapp"|"instagram"|"tiktok", section, also: [sections it serves too], status: "connected"|"connecting"|"signed-out"|"signing-in"|"starting",
                   label: "Discord · igor", error: null, qr: null|"<raw QR payload>", qrRows: null|["0101…", …] }],
   stores: [{ id, name, color: "#3b82f6", image: "/v1/persons/img/store/ID"|null, ownerId|null, count }],

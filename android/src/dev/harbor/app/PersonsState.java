@@ -18,8 +18,8 @@ import java.util.Set;
 /** The Persons tab of one screen (PersonsTab is its entry): Person Hub's phone layout, one screen
  *  at a time over each other in `root`: home (the sidebar, PersonsHome), the All people list
  *  (PersonsList), a person's chat (PersonsChat) and their details (PersonsPanel). Back closes the
- *  top-most. While the tab shows, one long-poll on GET /v1/persons/state?rev=N keeps it live
- *  (ts/packages/persons/API.md). */
+ *  top-most. While the tab shows, one long-poll on GET /v1/persons/state?rev=N&tag=T keeps it live: the PC answers
+ *  with the whole state only when its content changed, else `{same: true}` after 25 s (ts/packages/persons/API.md). */
 final class PersonsState {
     /** The tab on screen now (the last one built), for PersonsTab's static hooks. */
     static PersonsState cur;
@@ -31,6 +31,9 @@ final class PersonsState {
     final SharedPreferences prefs;
     JSONObject st;
     private volatile long rev = -1;
+    /** The state's content tag (routes.ts stateSince): the long-poll answers only when what it says changed. Null: a PC
+     *  without tags (then `rev`, which also moves on things no screen shows). */
+    private volatile String tag;
     private volatile boolean haveState;
     /** Why the PC doesn't answer the Persons API now; null when it does. */
     volatile String error;
@@ -122,18 +125,25 @@ final class PersonsState {
         try {
             while (g == gen && vis && !a.isDestroyed()) {
                 long r = rev;
+                String t = tag;
                 long began = System.currentTimeMillis();
                 try {
-                    JSONObject s = hub.call("GET", "/v1/persons/state" + (haveState && r >= 0 ? "?rev=" + r : ""), null, Hub.POLL_TIMEOUT);
+                    String q = haveState && r >= 0 ? "?rev=" + r + (t != null ? "&tag=" + t : "") : "";
+                    JSONObject s = hub.call("GET", "/v1/persons/state" + q, null, Hub.POLL_TIMEOUT);
                     fails = 0;
                     long nr = s.optLong("rev", -1);
-                    if (nr != r || !haveState || error != null) {
+                    String nt = s.has("tag") ? s.optString("tag") : null;
+                    if (s.optBoolean("same")) {
+                        // nothing shown changed (the PC answered: an error shown before goes)
+                        if (error != null) Ui.main.post(() -> { if (g == gen) { error = null; redrawHomes(); } });
+                    } else if (nr != r || !haveState || error != null || (nt != null && !nt.equals(t))) {
                         haveState = true;
                         rev = nr;
+                        tag = nt;
                         Ui.main.post(() -> { if (g == gen) apply(s); });
                     }
-                    // A PC that answers at once with the same rev: not a busy loop.
-                    if (nr == r && System.currentTimeMillis() - began < 1000) Thread.sleep(2000);
+                    // A PC that answers at once with nothing new: not a busy loop.
+                    if ((nr == r || s.optBoolean("same")) && System.currentTimeMillis() - began < 1000) Thread.sleep(2000);
                 } catch (Hub.ApiError e) {
                     String why = e.code == 404 ? "Hub on the PC has no Persons yet: update Hub there." : e.getMessage();
                     Ui.main.post(() -> { if (g == gen) failed(why); });
@@ -213,7 +223,8 @@ final class PersonsState {
             try {
                 JSONObject s = hub.get("/v1/persons/state");
                 long nr = s.optLong("rev", -1);
-                Ui.main.post(() -> { if (!a.isDestroyed() && nr >= rev) { rev = nr; haveState = true; apply(s); } });
+                String nt = s.has("tag") ? s.optString("tag") : null;
+                Ui.main.post(() -> { if (!a.isDestroyed() && nr >= rev) { rev = nr; tag = nt; haveState = true; apply(s); } });
             } catch (Exception ignored) { }
         });
     }

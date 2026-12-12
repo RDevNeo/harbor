@@ -241,6 +241,9 @@ export class PersonsService {
   private incoming = new Set<(m: Incoming) => void>();
   private sentTo = new Set<(s: Sent) => void>();
   rev = 1;
+  /** What moved `rev` this run, by cause (a connection's slice part: `presence`, `convos`…, `data`, `touch`, `other`):
+   *  `GET v1/persons/revs`, to tell which source keeps the state moving. */
+  readonly bumps = new Map<string, number>();
   /** The Person AI's answers not seen yet of a person (and the people linked into them) in a section (null: all):
    *  counted in their row's unread, so the row, its section, its store and the tab show them. */
   aiUnread: ((ids: readonly string[], section: SectionId | null) => number) | null = null;
@@ -613,11 +616,12 @@ export class PersonsService {
 
   /** Something derived changed (a picture arrived): views re-read, nothing is saved. */
   touch(): void {
-    this.changed(false);
+    this.changed(false, "touch");
   }
 
-  private changed(save = true): void {
+  private changed(save = true, why = save ? "data" : "other"): void {
     this.rev++;
+    this.bumps.set(why, (this.bumps.get(why) ?? 0) + 1);
     if (save && this.data) {
       if (this.saveTimer) clearTimeout(this.saveTimer);
       this.saveTimer = setTimeout(() => this.flush(), 250);
@@ -738,7 +742,9 @@ export class PersonsService {
     const next = fn(cur);
     if (next === cur) return;
     this.slices.set(id, next);
-    this.changed(false);
+    const kind = this.metas.find((m) => m.id === id)?.kind ?? "?";
+    const parts = (Object.keys(next) as (keyof Slice)[]).filter((k) => next[k] !== cur[k]);
+    this.changed(false, `${kind}.${parts.join("+") || "same"}`);
   }
 
   private open(m: ConnMeta): void {
