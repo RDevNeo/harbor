@@ -155,6 +155,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: a TikTok picture that came already expired is no longer read again every few seconds.** TikTok's profile
+  page can give an avatar URL whose `x-expires` passed days ago; a read picture whose signed URL expired counted as one
+  to read again, so those people were read at once again, forever (two people here: data.json saved and the state's
+  `rev` moved every ~2 s, TikTok asked every ~4.5 s). One that came already expired now waits the day like any other;
+  one that expires after it was read is still read again (`socialPhotoStale`, model/data.ts).
 - **Persons on the phone: an idle People list no longer downloads everyone again every couple of seconds.** The
   state's `rev` moves on things no list shows (presence and typing of people not in Persons, a known message seen
   again, a picture checked): measured on this PC ~30 times a minute with nothing changed, and each move sent the phone

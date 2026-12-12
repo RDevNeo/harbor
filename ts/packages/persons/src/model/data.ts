@@ -428,8 +428,12 @@ export function socialPhotoStale(p: Person, now = Date.now()): boolean {
   const key = socialPhotoKey(p)
   if (!key) return !!(p.socialPhoto || p.socialPhotoAt || p.socialPhotoOf)
   if (!p.socialPhotoAt || p.socialPhotoOf !== key) return true
-  if (signedUrlExpired(p.socialPhoto, now)) return true
-  return !(now - Date.parse(p.socialPhotoAt) < 24 * 3600_000)
+  // expired since it was read: read again. One the profile gave already expired (TikTok's page can keep an old one for
+  // days) waits the day like any other: read again at once it came back the same, every few seconds, forever (each
+  // read saved data.json and moved the state's rev, and the phone downloaded every person again)
+  const at = Date.parse(p.socialPhotoAt)
+  if (signedUrlExpired(p.socialPhoto, now) && !signedUrlExpired(p.socialPhoto, at - 1)) return true
+  return !(now - at < 24 * 3600_000)
 }
 
 /** A signed CDN URL (TikTok's `x-expires`, seconds) past its expiry: the CDN answers 403. */

@@ -18,3 +18,9 @@ test("a read picture whose signed URL expired is read again", () => {
   expect(socialPhotoStale({ ...p, socialPhoto: tt(now / 1000 + 3600) }, now)).toBe(false);
   expect(socialPhotoStale({ ...p, socialPhoto: tt(now / 1000 - 60) }, now)).toBe(true);
 });
+
+test("a picture the profile gave already expired isn't read again before the day is over", () => {
+  const p = { ...base, socialPhotoAt: new Date(now - 60_000).toISOString(), socialPhotoOf: socialPhotoKey(base), socialPhoto: tt(now / 1000 - 6 * 86400) };
+  expect(socialPhotoStale(p, now)).toBe(false);
+  expect(socialPhotoStale(p, now + 25 * 3600_000)).toBe(true);
+});
