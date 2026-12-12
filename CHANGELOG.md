@@ -155,6 +155,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: pictures a store sends in the SpokPay chat show and open.** They were grey squares and a click said
+  "Couldn't download that picture", on the PC and the phone: the SpokPay chat connection couldn't download attachments
+  at all, and the engine sent its plain https links (SpokPay's file storage) to Discord's downloader by their look. The
+  connection now downloads its own messages' files into `persons/files` (once, by storage id and name; a link SpokPay no
+  longer serves is looked for again in the chat's newest page), so the grid, the lightbox and the drafting AI's
+  pictures of a site request all get them. Messages already kept come back as they are: the links are stable.
 - **Persons: a TikTok picture that came already expired is no longer read again every few seconds.** TikTok's profile
   page can give an avatar URL whose `x-expires` passed days ago; a read picture whose signed URL expired counted as one
   to read again, so those people were read at once again, forever (two people here: data.json saved and the state's

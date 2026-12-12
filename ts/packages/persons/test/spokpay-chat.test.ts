@@ -2,10 +2,10 @@
 // (spokpay.ts), the connection (conn/spokpay-chat.ts), whose store a chat is (model/spokpay-chat.ts) and the whole path in
 // the service (unread, notifications, Send on SpokPay chat). All against the mock: nothing reaches SpokPay.
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSpokpayStoreChats, STORE_CHAT_ID, movedChats, toMessage } from "../src/conn/spokpay-chat.ts";
+import { attachmentFile, createSpokpayStoreChats, STORE_CHAT_ID, movedChats, toMessage } from "../src/conn/spokpay-chat.ts";
 import type { ConnContext, Connection } from "../src/conn/types.ts";
 import { peerOf, validPeer } from "../src/model/accounts.ts";
 import { normalizeData } from "../src/model/data.ts";
@@ -140,10 +140,22 @@ describe("the store chat client (spokpay.ts), on the mock", () => {
   });
 });
 
-function storeChats(api: ReturnType<typeof client>["api"], dir = tmp()) {
+/** SpokPay's file storage as the tests see it: each link's bytes (a link missing answers 404), and the links asked. */
+function storage(files: Record<string, string> = {}) {
+  const asked: string[] = [];
+  const fetch = (async (u: string | URL | Request) => {
+    const url = String(u);
+    asked.push(url);
+    const body = files[url];
+    return body === undefined ? new Response("gone", { status: 404 }) : new Response(body, { status: 200, headers: { "Content-Type": "image/jpeg" } });
+  }) as typeof globalThis.fetch;
+  return { files, asked, fetch };
+}
+
+function storeChats(api: ReturnType<typeof client>["api"], dir = tmp(), files?: ReturnType<typeof storage>) {
   const events: ConnEvent[] = [];
   const ctx: ConnContext = { id: STORE_CHAT_ID, kind: "spokpay", section: "spokpay", dir, emit: (e) => events.push(e), log: () => {}, openExternal: () => {} };
-  const c = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5 });
+  const c = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5, ...(files ? { fetch: files.fetch } : {}) });
   stops.push(() => c.stop());
   return { c, events, dir, look: async () => (c as Connection & { connect(): Promise<unknown> }).connect().then(() => tick(80)) };
 }
@@ -230,6 +242,43 @@ describe("the SpokPay chat connection (conn/spokpay-chat.ts)", () => {
     expect((await two.c.track([CLARA.slug]))[CLARA.slug]?.messages).toHaveLength(3);
   });
 
+  it("downloads the pictures a store sent (once), only its own messages', and finds a moved one again", async () => {
+    const { mock, api } = client();
+    const A = "https://modest-chipmunk-857.convex.cloud/api/storage/601ce1b1-f39d-4c75-bb8c-bc2263f6d902";
+    const B = "https://modest-chipmunk-857.convex.cloud/api/storage/c105ccef-f345-48a0-bcca-d3ae15ca3604";
+    const files = storage({ [A]: "jpeg A" });
+    const { c, look } = storeChats(api, tmp(), files);
+    await c.start();
+    await c.track([CLARA.slug]);
+    const m = mock.storeWrites(CLARA.slug, "Oiii gente, boa tarde!!", undefined, [
+      { url: A, name: "WhatsApp Image 2026-12-12 at 13.19.47.jpeg", contentType: "image/jpeg" },
+      { url: B, name: "Novo Set Royal Regalia.png", contentType: "image/png" },
+    ])!;
+    await look();
+    const [p1, p2] = await Promise.all([c.fetchAttachment!(A, "WhatsApp Image 2026-12-12 at 13.19.47.jpeg"), c.fetchAttachment!(A, "WhatsApp Image 2026-12-12 at 13.19.47.jpeg")]);
+    expect(p1).toBe(p2);
+    expect(p1.endsWith(attachmentFile(A, "WhatsApp Image 2026-12-12 at 13.19.47.jpeg"))).toBe(true);
+    expect(readFileSync(p1, "utf8")).toBe("jpeg A");
+    expect(await c.fetchAttachment!(A, "x.jpeg")).toBe(p1);
+    expect(files.asked).toEqual([A]);
+    // a link none of its messages has: refused, never fetched
+    await expect(c.fetchAttachment!("https://example.com/a.png", "a.png")).rejects.toThrow(/Not a SpokPay chat attachment/);
+    expect(files.asked).toEqual([A]);
+    // the file moved on SpokPay: the chat is read again and the new link downloaded
+    const B2 = `${B}-moved`;
+    files.files[B2] = "png B";
+    m.attachments![1]!.url = B2;
+    const pb = await c.fetchAttachment!(B, "Novo Set Royal Regalia.png");
+    expect(readFileSync(pb, "utf8")).toBe("png B");
+    expect(files.asked).toEqual([A, B, B2]);
+    // gone for good (and not kept): says so
+    const C = "https://modest-chipmunk-857.convex.cloud/api/storage/2f625ae5-8837-43be-b3ae-2f60377d40f5";
+    mock.storeWrites(CLARA.slug, "mais uma", undefined, [{ url: C, name: "c.jpeg", contentType: "image/jpeg" }]);
+    await look();
+    await expect(c.fetchAttachment!(C, "c.jpeg")).rejects.toThrow(/HTTP 404/);
+    expect(attachmentFile(A, "../../etc/passwd")).toBe("spokpay-601ce1b1-f39d-4c75-bb8c-bc2263f6d902-_.._etc_passwd");
+  });
+
   it("reads only the followed chats that moved", () => {
     const row = (slug: string, at: number) => ({ chatId: `chat${slug}xx`, storeName: slug, storeSlug: slug, storeIconUrl: null, lastMessagePreview: "", lastMessageSide: "store" as const, lastMessageAt: at, waitingOn: "spokpay" as const, unread: true });
     const moved = movedChats([row("a", 1), row("b", 5), row("c", 9)], new Set(["a", "b"]), new Map([["a", 1]]));
@@ -303,7 +352,8 @@ describe("store chats in Persons (service)", () => {
     writeFileSync(join(dir, "connections.json"), JSON.stringify({ version: 1, connections: [] }));
     const { mock, api } = client({ stores: [CLARA] });
     let conn: Connection | null = null;
-    const s = new PersonsService({ dir, factories: { spokpay: (ctx) => (conn = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5 })) } });
+    const files = storage();
+    const s = new PersonsService({ dir, factories: { spokpay: (ctx) => (conn = createSpokpayStoreChats(ctx, { api, pollMs: 60_000, firstMs: 5, fetch: files.fetch })) } });
     stops.push(() => s.stop());
     const got: Incoming[] = [];
     s.onIncoming((m) => got.push(m));
@@ -313,8 +363,28 @@ describe("store chats in Persons (service)", () => {
       await (conn as unknown as Connection).connect();
       await tick(120);
     };
-    return { s, mock, got, look };
+    return { s, mock, got, look, files, dir };
   }
+
+  it("serves the pictures a store sent through the file route (desktop and phone), with or without the account", async () => {
+    const { s, mock, look, files } = await setup();
+    const url = "https://modest-chipmunk-857.convex.cloud/api/storage/4b3563ce-85eb-4b5b-82c1-02e8ad27ac68";
+    files.files[url] = "jpeg bytes";
+    mock.storeWrites(CLARA.slug, "to mandando ai nas imagens", undefined, [{ url, name: "WhatsApp Image.jpeg", contentType: "image/jpeg" }]);
+    await look();
+    const r = new PersonsRoutes(s);
+    const ask = (q: Record<string, string>) => r.route({ method: "GET", path: ["v1", "persons", "file"], query: Object.entries(q), body: null });
+    const named = await ask({ account: STORE_CHAT_ID, url, name: "WhatsApp Image.jpeg", path: "1" });
+    const path = (named?.body as { path?: string } | undefined)?.path ?? "";
+    expect(named?.status).toBe(200);
+    expect(path).toContain("spokpay-4b3563ce");
+    expect(readFileSync(path, "utf8")).toBe("jpeg bytes");
+    // no account (an older link): the connection whose message has it
+    expect(await s.fetchAttachment(url, "WhatsApp Image.jpeg")).toBe(path);
+    // another chat's link through this account: not downloaded
+    expect(await s.fetchAttachment("https://cdn.discordapp.com/attachments/1/2/a.png", "a.png", STORE_CHAT_ID).catch(() => null)).toBeNull();
+    expect(files.asked).toEqual([url]);
+  });
 
   it("shows the store's chat under the person, counts and notifies what the store writes, and sends as SpokPay", async () => {
     const { s, mock, got, look } = await setup();

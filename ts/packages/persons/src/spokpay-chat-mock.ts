@@ -17,6 +17,8 @@ export interface MockMessage {
   name: string;
   adminName?: string;
   text: string;
+  /** Files the store sent (SpokPay's storage links). */
+  attachments?: { url: string; name: string; contentType: string }[];
   createdAt: number;
 }
 export interface MockChat {
@@ -41,7 +43,7 @@ export interface StoreChatMock {
   key: string;
   fetch: (url: URL, init: { method: string; headers: Record<string, string>; body?: string | FormData }) => Promise<Response>;
   /** The store writes to SpokPay (what a store owner does on spokpay.com/store/…/spokpay). */
-  storeWrites(slug: string, text: string, at?: number): MockMessage | null;
+  storeWrites(slug: string, text: string, at?: number, attachments?: MockMessage["attachments"]): MockMessage | null;
   chat(slug: string): MockChat | undefined;
   chats(): MockChat[];
   /** Every call, "GET /admin/store-chats" style (no query). */
@@ -115,7 +117,7 @@ export function createStoreChatMock(o: StoreChatMockOptions = {}): StoreChatMock
       unread: !!l && l.side === "store" && l.createdAt > c.readAt,
     };
   };
-  const shaped = (m: MockMessage) => ({ messageId: m.messageId, author: m.side === "spokpay" ? { kind: "spokpay", name: m.name, adminName: m.adminName ?? m.name } : { kind: "store", name: m.name }, text: m.text, attachments: [], createdAt: m.createdAt });
+  const shaped = (m: MockMessage) => ({ messageId: m.messageId, author: m.side === "spokpay" ? { kind: "spokpay", name: m.name, adminName: m.adminName ?? m.name } : { kind: "store", name: m.name }, text: m.text, attachments: m.attachments ?? [], createdAt: m.createdAt });
   const sorted = (): MockChat[] => [...bySlug.values()].filter((c) => c.messages.length).sort((a, b) => (last(b)?.createdAt ?? 0) - (last(a)?.createdAt ?? 0));
   const idems = new Map<string, string>();
 
@@ -182,10 +184,13 @@ export function createStoreChatMock(o: StoreChatMockOptions = {}): StoreChatMock
     key: MOCK_KEY,
     calls,
     fetch: (url, init) => route(url, init),
-    storeWrites(slug, text, at = now()) {
+    storeWrites(slug, text, at = now(), attachments) {
       sync();
       const c = bySlug.get(slug);
-      return c ? add(c, "store", text, at) : null;
+      if (!c) return null;
+      const m = add(c, "store", text, at);
+      if (attachments?.length) m.attachments = attachments;
+      return m;
     },
     chat: (slug) => bySlug.get(slug),
     chats: () => [...bySlug.values()],

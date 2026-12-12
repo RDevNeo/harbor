@@ -11,13 +11,15 @@
 //   (markRead), as on the admin page.
 // - A SpokPay without the full list (only the chats waiting on it) is asked each followed store's chat, a few per look,
 //   each again after STORE_RECHECK_MS.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writePrivate } from "@harbor/store";
 import { mergeMessages } from "../model/conversation.ts";
 import type { Attachment, ChannelUser, ConnState, ConnStatus, Conversation, LookupResult, Message, SendResult } from "../model/types.ts";
 import { SpokpayError, type StoreChatMessage, type StoreChatRow } from "../spokpay-core.ts";
 import type { Spokpay } from "../spokpay.ts";
+import { safeFileName } from "./discord-core.ts";
 import type { ConnContext, Connection } from "./types.ts";
 
 /** The one SpokPay chat connection: its id, in the SpokPay section (service.ts adds it while an engine gives the kind). */
@@ -35,6 +37,8 @@ export interface StoreChatOptions {
   firstMs?: number;
   /** Every list read (the engine finds whose store each chat is). */
   onChats?: (rows: StoreChatRow[]) => void;
+  /** Downloads attachments (tests). */
+  fetch?: typeof fetch;
 }
 
 const POLL_MS = 30_000;
@@ -48,6 +52,21 @@ const READS_PER_LOOK = 5;
 const STORES_PER_LOOK = 3;
 const PAGE = 50;
 const KEEP = 500;
+/** An attachment larger than this isn't downloaded. */
+const MAX_ATTACHMENT = 100 << 20;
+
+/** Where a store chat attachment is kept in <persons dir>/files: its storage id (the URL's last part: SpokPay's files
+ *  are all at …/api/storage/<id>) and its name. */
+export function attachmentFile(url: string, name: string): string {
+  let last = "";
+  try {
+    last = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
+  } catch {
+    // not a URL: the name alone
+  }
+  const id = last.replace(/[^\w-]/g, "").slice(0, 40) || "x";
+  return `spokpay-${id}-${safeFileName(name)}`;
+}
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -248,6 +267,52 @@ export function createSpokpayStoreChats(ctx: ConnContext, opts: StoreChatOptions
     saveCache();
   }
 
+  /** The message holding an attachment URL, and its store; null: not one of this connection's. */
+  function holder(url: string): { slug: string; m: Message; i: number } | null {
+    for (const [slug, c] of convos)
+      for (const m of c.messages) {
+        const i = m.attachments?.findIndex((a) => a.url === url) ?? -1;
+        if (i >= 0) return { slug, m, i };
+      }
+    return null;
+  }
+
+  const get = opts.fetch ?? fetch;
+  const downloads = new Map<string, Promise<string>>();
+  /** Downloads an attachment of one of its messages into <persons dir>/files (once); returns the path. A link SpokPay
+   *  no longer serves is looked for again in the chat's newest page (one read), in case the file moved. */
+  async function download(url: string, name: string): Promise<string> {
+    const at = holder(url);
+    if (!at || !/^https:\/\//.test(url)) throw new Error("Not a SpokPay chat attachment");
+    const dir = join(ctx.dir, "files");
+    // named as the message names it: the same file whoever asks
+    const file = join(dir, attachmentFile(url, at.m.attachments![at.i]!.name || name));
+    if (existsSync(file)) return file;
+    const load = (u: string): Promise<Response> => get(u, { signal: AbortSignal.timeout(120_000) });
+    let res = await load(url);
+    if ([403, 404, 410].includes(res.status) && keyState().ok) {
+      await res.body?.cancel();
+      await readChat(at.slug).catch((e) => failed(e, "attachment link"));
+      const now = convos.get(at.slug)?.messages.find((m) => m.id === at.m.id)?.attachments?.[at.i]?.url;
+      if (now && now !== url && /^https:\/\//.test(now)) res = await load(now);
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`Download failed (HTTP ${res.status})`);
+    }
+    if (Number(res.headers.get("content-length") ?? 0) > MAX_ATTACHMENT) {
+      await res.body?.cancel();
+      throw new Error("Too large to download");
+    }
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.byteLength > MAX_ATTACHMENT) throw new Error("Too large to download");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, data, { mode: 0o600 });
+    await rename(tmp, file);
+    return file;
+  }
+
   function stopPoll(): void {
     clearTimeout(timer);
     timer = undefined;
@@ -365,6 +430,15 @@ export function createSpokpayStoreChats(ctx: ConnContext, opts: StoreChatOptions
         saveCache();
       }
       return { ok: true, message: sent };
+    },
+
+    // SpokPay's files are plain links (no key): the same file asked twice at once downloads once
+    fetchAttachment(url, name) {
+      const had = downloads.get(url);
+      if (had) return had;
+      const p = download(url, name).finally(() => downloads.delete(url));
+      downloads.set(url, p);
+      return p;
     },
 
     // opening the store's chat in Hub reads it on SpokPay too, as opening it on the admin page does

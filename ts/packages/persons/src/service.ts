@@ -25,7 +25,7 @@ import type { Connection, ConnFactory, ConnMeta } from "./conn/types.ts";
 import { attachmentFileName, discordCacheFile } from "./conn/discord-core.ts";
 import { findSent, SENT_LOOKUP } from "./conn/discord-inbox.ts";
 import { sharedEngine, type TtEngine } from "./conn/tiktok-engine.ts";
-import { STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
+import { attachmentFile as storeChatFile, STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
 import { localRuntime, metasOf, openRegistry, regKind, renameSeen, retireCreatorUses, sessionPath, writeMirror } from "./connmigrate.ts";
 import { DataFile, loadConnections, loadOutgoing, personsDir, saveOutgoing } from "./store.ts";
 
@@ -1953,19 +1953,24 @@ export class PersonsService {
   /** An attachment's bytes on disk (downloaded through the connection of its kind). */
   async fetchAttachment(url: string, name: string, connId?: string): Promise<string | null> {
     const kind: ChannelKind = url.startsWith("chmail:") ? "gmail" : url.startsWith("chwa:") ? "whatsapp" : url.startsWith("chtt:") ? "tiktok" : /^https:\/\/[^/]*(cdninstagram\.com|fbcdn\.net)\//.test(url) ? "instagram" : "discord";
+    // SpokPay's store chats carry plain https links (its file storage): the connection only downloads its own messages'
+    const fits = (k: ChannelKind): boolean => k === kind || (k === "spokpay" && /^https:\/\//.test(url));
     // through the connection whose message has it, never another one's
     const named = connId ? this.idNow(connId.split(":")[0]!) : undefined;
-    const c = named ? this.view(named) : this.views().find((x) => x.kind === kind && Object.values(x.convos).some((v) => v.messages.some((m) => m.attachments?.some((a) => a.url === url) || m.reply?.attachment?.url === url)));
-    const conn = c?.kind === kind ? this.conns.get(c.id) : undefined;
+    const c = named ? this.view(named) : this.views().find((x) => fits(x.kind) && Object.values(x.convos).some((v) => v.messages.some((m) => m.attachments?.some((a) => a.url === url) || m.reply?.attachment?.url === url)));
+    const conn = c && fits(c.kind) ? this.conns.get(c.id) : undefined;
     if (!conn?.fetchAttachment) return this.o.offline ? this.offlineFile(url, name) : null;
     return conn.fetchAttachment(url, name);
   }
 
-  /** Offline (the screenshot rigs): an attachment already in <dir>/files, as a Discord connection would have saved it,
-   *  or under its own name there (WhatsApp's and Gmail's, whose saved names aren't derived from the URL alone). */
+  /** Offline (the screenshot rigs): an attachment already in <dir>/files, as a Discord or SpokPay chat connection would
+   *  have saved it, or under its own name there (WhatsApp's and Gmail's, whose saved names aren't derived from the URL
+   *  alone). */
   private offlineFile(url: string, name: string): string | null {
-    const f = join(this.dir, "files", attachmentFileName(url, name));
-    if (existsSync(f)) return f;
+    for (const saved of [attachmentFileName(url, name), storeChatFile(url, name)]) {
+      const f = join(this.dir, "files", saved);
+      if (existsSync(f)) return f;
+    }
     const plain = join(this.dir, "files", basename(name));
     return name && existsSync(plain) ? plain : null;
   }
