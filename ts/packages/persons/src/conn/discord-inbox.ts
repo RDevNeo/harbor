@@ -207,6 +207,13 @@ export function carryOver(prev: Message | undefined, next: Message): Message {
   return out;
 }
 
+/** The message a send made, as Discord Host says it (`message` of its `discord_send`, in `discord_history`'s shape): one
+ *  before 2026-12-12 says none, and none when Discord didn't confirm it in time. */
+export function sentByHost(result: unknown, channelId: string): unknown {
+  const m = field(result, "message");
+  return core.isSnowflake(field(m, "id")) && field(m, "channelId") === channelId && field(m, "content") !== undefined ? m : undefined;
+}
+
 /** The message a send made: the newest one by the account, made since, with the same text and as many files, that
  *  wasn't there before. */
 export function findSent(messages: readonly Message[], sent: { text: string; files: number; after: number; had: (id: string) => boolean }): Message | undefined {

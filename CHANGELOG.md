@@ -241,6 +241,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Discord sends no longer read the chat back to find the message.** Discord Host (from 2026-12-12) says which message a
+  send made, as Discord confirmed it (`message`: id, channel, time, text…), so a Persons send keeps that one instead of
+  reading the DM's newest 10 messages after it (about 0.5 s less per send), and an agent's `discord_send` gets its id. An
+  older Discord Host, or a send Discord didn't confirm within 5 s, still reads them as before. All platforms (the
+  phone's sent-message matching uses the same id the PC returns).
 - **Persons: the Creators list is gone; every person is in their real place.** Creators held leads Collector approved
   and people pitched for SpokPay, a store or Neobux alike. Data version 9 (`retireCreators`, run once at start,
   `data.before-v9.json` kept) takes it away: someone also elsewhere only leaves it, someone in it alone joins SpokPay

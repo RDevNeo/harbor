@@ -579,6 +579,7 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
       if (text.length > 2000) return { ok: false, error: "Discord messages are at most 2000 characters" };
       let cid = "";
       let after = 0;
+      let made: unknown;
       const had = new Set<string>();
       try {
         cid = await channelFor(peer);
@@ -595,11 +596,21 @@ export function createDiscord(ctx: ConnContext, opts: DiscordOptions = {}): Conn
           { pace: files.length ? "upload" : "send", to: peer, ...(files.length ? { files: files.map((f) => ({ name: f.name, data: f.data })) } : {}) },
         );
         if (inbox.field(r, "ok") !== true) return { ok: false, error: UNSURE, unsure: true };
+        made = inbox.sentByHost(r, cid);
       } catch (e) {
         const f = hostFailure(e);
         return f.unsure ? { ok: false, error: `${f.error}. ${UNSURE}`.replace(/\.\. /, ". "), unsure: true } : { ok: false, error: f.error };
       }
-      // Discord Host doesn't say which message it made
+      // Discord Host says which message it made, as Discord confirmed it: no history to read for it
+      if (made) {
+        try {
+          const [message] = await store(peer, cid, [made]);
+          if (message) return { ok: true, message };
+        } catch (e) {
+          log("the sent message wasn't kept (it's read back):", errMsg(e));
+        }
+      }
+      // one from before that (or that Discord didn't confirm in time) doesn't: the newest few are read for it
       let read: Message[];
       try {
         read = await store(peer, cid, await readHistory({ channelId: cid, limit: inbox.SENT_LOOKUP, select: inbox.SELECT }));

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DiscordHosts, relayCommand } from "@harbor/connections";
 import { ANA, BOB, FakeHost, TOKEN } from "../../connections/test/fakehost.ts";
 import { createDiscord, UNSURE } from "../src/conn/discord.ts";
+import { SENT_LOOKUP } from "../src/conn/discord-inbox.ts";
 import { PersonsRoutes, type Call } from "../src/routes.ts";
 import { PersonsService } from "../src/service.ts";
 import type { Person } from "../src/model/types.ts";
@@ -29,6 +30,8 @@ class World {
   watchers: { known: Record<string, string | null>; answer: (m: unknown) => void }[] = [];
   presences: Record<string, string | null> = {};
   onSend: ((m: Msg, cid: string) => unknown) | null = null;
+  /** Discord Host from 2026-12-12 says the message a send made. */
+  saysSent = false;
   constructor(readonly host: FakeHost, readonly me: typeof ANA) {
     host.answer = (name, a) => this.answer(name, a);
   }
@@ -69,8 +72,8 @@ class World {
       }
       case "discord_send": {
         if (this.onSend) return this.onSend({ id: nextId(), content: String(a.content ?? ""), author: this.me, timestamp: new Date().toISOString() }, String(a.channelId));
-        this.add(String(a.channelId), this.me, String(a.content ?? ""), Array.isArray(a.files) ? { attachments: a.files.map((_, i) => ({ name: "f", url: `https://cdn.discordapp.com/attachments/1/${i}/f` })) } : {});
-        return { ok: true };
+        const made = this.add(String(a.channelId), this.me, String(a.content ?? ""), Array.isArray(a.files) ? { attachments: a.files.map((_, i) => ({ name: "f", url: `https://cdn.discordapp.com/attachments/1/${i}/f` })) } : {});
+        return this.saysSent ? { ok: true, message: { ...made, channelId: a.channelId } } : { ok: true };
       }
       case "discord_delete": {
         const i = chat?.messages.findIndex((m) => m.id === a.messageId) ?? -1;
@@ -304,6 +307,26 @@ test("a send: checked, sent once, found, and said which account it's from", asyn
   expect(r.ana.count("discord_send")).toBe(1);
   expect(texts(r, ANA, P)).toEqual(["hi", "hello $(id)"]);
   expect(r.s.views().find((v) => v.kind === "discord")!.outgoing).toEqual({});
+});
+
+test("a send to a Discord Host that says the message it made reads no history for it", async () => {
+  const r = await rig({ before: ({ ana }) => ana.add(CP, P, "hi") });
+  await r.s.addUse("neobux", r.id(ANA));
+  await until(() => texts(r, ANA, P).includes("hi"), "the first read");
+  r.ana.saysSent = true;
+  const id = r.s.metas.find((m) => m.kind === "discord")!.id;
+  // the read a send makes for its message (the listener reads apart)
+  const lookups = (): number => r.ana.host.calls.filter((c) => c.name === "discord_history" && c.args.limit === SENT_LOOKUP).length;
+  const res = await r.s.send("p_pat", id, "said back");
+  const made = r.ana.chats.get(CP)!.messages.at(-1)!;
+  expect(res).toMatchObject({ ok: true, message: { id: made.id, content: "said back", fromMe: true, channelId: CP } });
+  expect(lookups()).toBe(0);
+  expect(texts(r, ANA, P)).toEqual(["hi", "said back"]);
+  // a message it says is in another chat isn't taken: the newest are read for it
+  r.ana.onSend = (m, cid) => ({ ok: true, message: { ...r.ana.add(cid, ANA, m.content), channelId: CQ } });
+  const res2 = await r.s.send("p_pat", id, "read back");
+  expect(res2).toMatchObject({ ok: true, message: { id: r.ana.chats.get(CP)!.messages.at(-1)!.id, content: "read back" } });
+  expect(lookups()).toBe(1);
 });
 
 test("Delete message: your own, on either account (the other person's too), in the DM with them; theirs has none", async () => {
