@@ -266,22 +266,14 @@ more than three at once are one note (`envios:late`). A `message.created` whose 
 `isSystem`, not `fromYou`, of a picked store and under 10 minutes old is announced (`envios:chat:<order id>`). Each
 note's `url` is the order on SpokPay (`https://www.spokpay.com/store/<store id>/orders/<number>`). The key is kept in
 `spokenvios.json` (0600, never in an answer or a log: `keyHint` "dk_live_…abcd"), the settings in
-`spokenvios-settings.json`, the cursor, what was announced and the stores known in `spokenvios-state.json`. Settings ›
-SpokEnvios on the PC and the phone (`ui/src/logic/settings-spokenvios.ts`) use the same object.
-
-The partner stores: the API has no list of them, so at start, when a key is saved and every 6 hours (not every
-minute) Hub reads the ledger, `GET /deliveries?since=&limit=200&include=orders` (every page; the last 90 days the first
-time and for a new key, then from its newest row, `ledgerSince`), whose rows give store ids and whose orders name the
-stores that partner now; matches Persons' SpokPay stores (`PersonStores.knownStores()`: the admin rows' slug, name and
-icon, no call; the admin API never gives a store id) to those ids by icon, else by a name only one store has (`own`:
-slug → id); and asks `GET /credits?store=<id>` for each store not seen in an order in the last 6 hours (200: partner,
-422 `PARTNERSHIP_NOT_ACTIVE`: not, and left out of the list unless picked). A store with no order or delivery at all
-can't be found: SpokPay gives no way from a slug to the id. A failed look is logged (never in `status.error`) and
-tried again 15 minutes later.
+`spokenvios-settings.json`, the cursor and what was announced in `spokenvios-state.json`. Only the user's own stores
+count: `MY_STORES` (spokenvios-core.ts, hardcoded delivery API store ids); every other store's orders and messages are
+ignored (not listed, counted or announced). Settings › SpokEnvios on the PC and the phone
+(`ui/src/logic/settings-spokenvios.ts`) use the same object.
 
 - `GET /v1/persons/spokenvios` → `{ status: { connected, keyHint, savedAt, checkedAt, error, waiting, late, base },
   settings: { late: { on, minutes, remindMinutes, stores }, messages: { on, stores } }, stores: [{ id, name, waiting }] }`
-  (`stores: null` = every partner store; the stores are the partners known as above, by name, with nothing awaiting too).
+  (`stores: null` = all of the user's stores; `stores` is always `MY_STORES`, with each one's awaiting count).
 - `POST /v1/persons/spokenvios/key { key }` → the view (one `GET /orders` checks it first: 400 not a key, 401 refused).
   `DELETE /v1/persons/spokenvios/key` → the view.
 - `PATCH /v1/persons/spokenvios/settings { late?: {…}, messages?: {…} }` → the view (only what's sent changes).

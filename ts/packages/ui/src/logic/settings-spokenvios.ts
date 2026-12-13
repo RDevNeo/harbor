@@ -19,7 +19,7 @@ type Part = "late" | "messages";
 
 /**
  * A store ticked on or off in a picker (`current`: null is every store). Turning one off out of "every store" keeps the
- * others seen so far (stores seen later then stay off); ticking every known store on goes back to null.
+ * others; ticking every store on goes back to null.
  */
 export function pickStore(current: readonly string[] | null, known: readonly string[], id: string, on: boolean): string[] | null {
   if (current === null && on) return null;
@@ -62,7 +62,7 @@ export function keyLine(v: EnviosView, now: number): string {
 }
 
 const ABOUT =
-  "Hub reads SpokEnvios' delivery API every minute with your company's key: a paid order of a partner store that waits longer than you pick, and a customer writing in an order's chat, notify this PC and your phones (Settings › Notifications › SpokEnvios). Tapping one opens the order on SpokPay.";
+  "Hub reads SpokEnvios' delivery API every minute with your company's key: a paid order of one of your stores that waits longer than you pick, and a customer writing in an order's chat, notify this PC and your phones (Settings › Notifications › SpokEnvios). Tapping one opens the order on SpokPay.";
 
 // ---------- the PC ----------
 
@@ -110,18 +110,18 @@ export function enviosBlocks(host: EnviosHost, ui: { busy: boolean; error: strin
 /** A store's short line: its orders awaiting delivery at the last look. */
 export const storeSub = (waiting: number): string => (waiting ? `${waiting} awaiting delivery` : "Nothing awaiting delivery");
 
-export const STORES_NOTE = "Only stores that partner with SpokEnvios appear here.";
+export const STORES_NOTE = "These are your own stores on SpokEnvios: only their orders and messages notify you.";
+export const ALL_STORES = "All my stores";
 
-/** One card for both alerts: a column each (Late, Messages), a row per store, and "Every partner store" first. */
+/** One card for both alerts: a column each (Late, Messages), a row per store, and "All my stores" first. */
 function storeBlocks(v: EnviosView): Block[] {
   const s = v.settings;
   const late = s.late.stores;
   const msg = s.messages.stores;
   const col = (key: string, label: string, on: boolean, enabled: boolean, tip: string) => btn(key, label, { on, enabled, tip });
   const head = row("Store", { control: "cols-head", cols: [col("", "Late", false, s.late.on, ""), col("", "Messages", false, s.messages.on, "")] });
-  const all = row("Every partner store", {
+  const all = row(ALL_STORES, {
     key: "envios_all",
-    desc: late === null && msg === null ? "Stores seen later are included too." : "Stores seen later are included where it's on.",
     control: "cols",
     cols: [col("late_all", "Late", late === null, s.late.on, "Late deliveries"), col("msg_all", "Messages", msg === null, s.messages.on, "Customer messages")],
   });
@@ -135,7 +135,7 @@ function storeBlocks(v: EnviosView): Block[] {
   );
   return [
     rows([head, all, ...each], { before: 6 }),
-    copy(v.stores.length === 0 ? `${STORES_NOTE} They show once one of their orders or messages has been seen.` : STORES_NOTE, 12, { before: 6 }),
+    copy(STORES_NOTE, 12, { before: 6 }),
   ];
 }
 
@@ -241,7 +241,7 @@ export function enviosPhoneSections(host: EnviosHost, now: number = Date.now()):
   return [{ id: "spokenvios", title: "SpokEnvios", rows: rowsOut }, enviosPhoneStores(v)];
 }
 
-/** Which alerts a store row (or "Every partner store") has on, in words: "Late and messages", "Messages only (late is off)". */
+/** Which alerts a store row (or "All my stores") has on, in words: "Late and messages", "Messages only (late is off)". */
 function alertsText(late: boolean, msg: boolean, lateOn: boolean, msgOn: boolean): string {
   const l = late && lateOn;
   const m = msg && msgOn;
@@ -251,7 +251,7 @@ function alertsText(late: boolean, msg: boolean, lateOn: boolean, msgOn: boolean
 }
 
 /**
- * The PC's Stores card on the phone: the phone has no row with two switches, so each store (and "Every partner store")
+ * The PC's Stores card on the phone: the phone has no row with two switches, so each store (and "All my stores")
  * is a row whose tap opens a two-item checklist, Late and Messages, holding only the alerts that are on.
  */
 function enviosPhoneStores(v: EnviosView): Section {
@@ -265,14 +265,14 @@ function enviosPhoneStores(v: EnviosView): Section {
   const all = (() => {
     const late = s.late.stores === null;
     const msg = s.messages.stores === null;
-    return prow({ id: "envios_all", title: "Every partner store", sub: `${alertsText(late, msg, s.late.on, s.messages.on)} · stores seen later are included`, lines: 2, chevron: s.late.on || s.messages.on, tap: tap("envios_all", "Every partner store", late, msg) });
+    return prow({ id: "envios_all", title: ALL_STORES, sub: alertsText(late, msg, s.late.on, s.messages.on), lines: 2, chevron: s.late.on || s.messages.on, tap: tap("envios_all", ALL_STORES, late, msg) });
   })();
   const each = v.stores.map((x) => {
     const late = storeAllowed(s.late.stores, x.id);
     const msg = storeAllowed(s.messages.stores, x.id);
     return prow({ id: `envios_store:${x.id}`, title: x.name, sub: `${storeSub(x.waiting)} · ${alertsText(late, msg, s.late.on, s.messages.on)}`, lines: 2, chevron: s.late.on || s.messages.on, tap: tap(`envios_store:${x.id}`, x.name, late, msg) });
   });
-  const note = prow({ id: "envios_stores_note", title: STORES_NOTE, tone: "muted", lines: 2, ...(v.stores.length === 0 ? { sub: "They show once one of their orders or messages has been seen.", lines: 2 } : {}) });
+  const note = prow({ id: "envios_stores_note", title: STORES_NOTE, tone: "muted", lines: 2 });
   return { id: "spokenvios_stores", title: "SpokEnvios stores", rows: [all, ...each, note] };
 }
 

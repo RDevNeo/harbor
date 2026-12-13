@@ -272,14 +272,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
-- **Settings › SpokEnvios lists every partner store, not only those with an order waiting.** The list was only the
-  stores seen in `GET /orders` or the event feed, so a partner with nothing waiting (Neobux, Clara Bou Store) was
-  missing. Hub now also reads SpokEnvios' delivery ledger (the last 90 days once, then only what's new) at start, when
-  the key is saved and every 6 hours, matches Persons' SpokPay stores to its store ids by icon or name, and asks SpokPay
-  whether each store not seen in an order lately still partners (`GET /credits`: a store that doesn't, such as Robux
-  Paradise, stays out). Those stores show with "Nothing awaiting delivery". A store with no order ever can't be found
-  (SpokPay gives no store id from a slug); one the ledger never named shows as "Store qx7…". Linux, macOS and Windows
-  from the shared TS; the phone gets the list from the PC (no app change).
+- **SpokEnvios: only your own stores.** Settings › SpokEnvios (PC and phone) lists exactly the user's five stores,
+  hardcoded by their delivery API ids (`MY_STORES` in `persons/src/spokenvios-core.ts`): Chicobux, Clara Bou Store,
+  Neobux, Shark Store and Wiz Store, each with its own Late and Messages toggles and its awaiting count ("Nothing
+  awaiting delivery" too). Every other partner store's orders and messages are ignored: never listed, never counted,
+  never notified. "Every partner store" is now "All my stores" (those five), and the card's note says these are your
+  stores. Robux Paradise is theirs too but doesn't use SpokEnvios, so it isn't listed. No extra API calls (the store
+  discovery tried before is gone). Linux, macOS and Windows from the shared TS; the phone's section is drawn by the PC
+  (no app change).
 - **Settings › SpokEnvios: one Stores card.** The two identical store lists (under Late deliveries and Customer
   messages) are now one card below both sections: a row per store (its name and how many orders await delivery) with a
   Late and a Messages toggle, labelled once in the card's header, and "Every partner store" first with both all-stores

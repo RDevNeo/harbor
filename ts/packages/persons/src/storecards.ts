@@ -212,11 +212,6 @@ export class PersonStores {
     }
   }
 
-  /** Every SpokPay store whose admin row is known here (slug, name, icon): no call. */
-  knownStores(): { slug: string; name: string; iconUrl: string | null }[] {
-    return Object.entries(this.info).flatMap(([slug, k]) => (k.v ? [{ slug, name: k.v.name, iconUrl: k.v.iconUrl }] : []));
-  }
-
   /** The cards from what is known here: no call. */
   now(p: Person, data: Pick<AppData, "stores">): StoreCard[] {
     const stores = this.spokpay(p, data);

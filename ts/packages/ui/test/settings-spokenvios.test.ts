@@ -111,11 +111,11 @@ describe("the PC's tab", () => {
     const at = blocks.indexOf(card);
     expect(blocks.findIndex((b) => b.rows.some((r) => r.key === "msg_on"))).toBeLessThan(at);
     expect(blocks[at - 1]?.title).toBe("Stores");
-    expect(blocks[at + 1]?.text).toBe("Only stores that partner with SpokEnvios appear here.");
+    expect(blocks[at + 1]?.text).toBe("These are your own stores on SpokEnvios: only their orders and messages notify you.");
     const [head, all, ...stores] = card.rows;
     expect(head?.control).toBe("cols-head");
     expect(head?.cols.map((c) => c.label)).toEqual(["Late", "Messages"]);
-    expect(all?.title).toBe("Every partner store");
+    expect(all?.title).toBe("All my stores");
     expect(all?.cols.map((c) => [c.key, c.on])).toEqual([["late_all", false], ["msg_all", true]]);
     expect(stores.map((r) => [r.title, r.desc, r.cols.map((c) => c.on)])).toEqual([
       ["Alpha", "2 awaiting delivery", [true, true]],
@@ -137,7 +137,7 @@ describe("the phone's section", () => {
     const [s, stores] = enviosPhoneSections(h, 0);
     expect(s?.rows.map((r) => r.id)).toEqual(["envios_key", "envios_late_on", "envios_late_min", "envios_late_remind", "envios_msg_on"]);
     expect(stores?.rows.map((r) => r.id)).toEqual(["envios_all", "envios_store:a", "envios_store:b", "envios_store:c", "envios_stores_note"]);
-    expect(stores?.rows.at(-1)?.title).toBe("Only stores that partner with SpokEnvios appear here.");
+    expect(stores?.rows.at(-1)?.title).toBe("These are your own stores on SpokEnvios: only their orders and messages notify you.");
     const key = s?.rows[0];
     expect(key?.tap?.kind).toBe("form");
     const old = fit({ v: 1, sections: [s!, stores!] }, known([...PRIMS_V1]));
@@ -153,7 +153,7 @@ describe("the phone's section", () => {
     const row = (id: string) => enviosPhoneSections(h, 0)[1]?.rows.find((r) => r.id === id);
     expect(row("envios_store:a")?.sub).toBe("2 awaiting delivery · Late only");
     expect(row("envios_store:b")?.sub).toBe("1 awaiting delivery · Late and messages");
-    expect(row("envios_all")?.sub).toBe("Late only · stores seen later are included");
+    expect(row("envios_all")?.sub).toBe("Late only");
     const tap = row("envios_store:a")?.tap;
     expect(tap?.kind === "multi" ? tap.items.map((i) => [i.key, i.on]) : null).toEqual([["late", true], ["messages", false]]);
     h.setSettings({ late: { on: false } });
