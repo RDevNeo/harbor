@@ -5,7 +5,9 @@
 // lib/sweep.ts; TikTok and Instagram: lib/social.ts. Never collected twice (any platform, nor anyone already in Persons ›
 // SpokPay or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
 // collected again). A lead with more than 900k followers goes to Big Dogs instead of Available (lib/bigdogs.ts: on
-// capture, and on start for any lead not routed yet; never a Sent one). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
+// capture, and on start for any lead not routed yet; never a Sent one). A lead with fewer than 250 followers (any platform;
+// an unknown count isn't) goes to Restricted instead of Available (lib/small.ts: on capture, and on start for any lead in
+// Available not routed yet; moving it back by hand sticks). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
 // place picked (the template's: SpokPay, Neobux or a store; SpokPay by default) and adds them there.
 // Data in <data dir>/collector/: state.json, templates.json, sessions.json (0600: the Instagram session, never shown or
 // logged), avatars/<key>.img (pictures and video thumbnails). The PC window (packages/ui/src/tabs/collector) and Hub for
@@ -28,7 +30,7 @@
 //   POST v1/collector/edit            {id, name?, handle?, description?, links? (text, a link a line)}: typed by hand
 //   POST v1/collector/settings        {platform?, query?, gapDays?, target?, approveTo?, sort?, platforms?}
 //   POST v1/collector/start | stop    a run with the settings (start answers 409 with the reason it can't)
-//   POST v1/collector/restrict        {id, restricted}: out of Available (or back)
+//   POST v1/collector/restrict        {id, restricted}: out of Available (or back) (back sticks: lib/small.ts)
 //   POST v1/collector/nocontact       {id, nocontact}: to No Contact (no way to reach them; out of Available, Approved and
 //                                     Restricted), or back to Available
 //   POST v1/collector/bigdogs         {id, bigdogs}: to Big Dogs (out of Available, Approved, No Contact and Restricted),
@@ -97,6 +99,7 @@ import { CHECK_STALE_DAYS, checkPartnership, keepCheck, PARTNERSHIP_RULES, setMa
 import { crmCreators, crmRecord } from "./lib/crm.ts";
 import { keepRead } from "./lib/refresh.ts";
 import { routeBigDog, routeBigDogs } from "./lib/bigdogs.ts";
+import { routeSmall, routeSmalls } from "./lib/small.ts";
 import { clock, ReadGate, UPDATE_LISTS, Updater, updatesView, type ReadOutcome, type UpdateList, type UpdaterDeps } from "./lib/update.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
 import { MARK_LABEL, MARK_PLACE, markTo, markVia } from "./lib/marksent.ts";
@@ -297,6 +300,13 @@ export class Collector {
     const bigN = Object.values(big).reduce((a, b) => a + b, 0);
     if (bigN) {
       this.addLog(`BIG DOGS: ${bigN} lead${bigN === 1 ? "" : "s"} past 900k followers moved there (${Object.entries(big).map(([l, n]) => `${n} from ${l}`).join(", ")}).`, "info");
+      this.save();
+    }
+    // Small leads: those in Available under 250 followers not routed yet (kept before the rule, one whose count dropped
+    // or was read later) move to Restricted, once each.
+    const smallN = routeSmalls(this.data.creators);
+    if (smallN) {
+      this.addLog(`SMALL: ${smallN} lead${smallN === 1 ? "" : "s"} under 250 followers moved from Available to Restricted.`, "info");
       this.save();
     }
     // A run can't outlive the engine: one saved as running was cut by a restart (the rig keeps it, to show one).
@@ -1125,6 +1135,7 @@ export class Collector {
       return this.personsKeys.has(hit) ? "already in Persons." : "collected before.";
     }
     routeBigDog(rec);
+    routeSmall(rec);
     this.data.creators.push(rec);
     for (const k of allKeys(rec)) this.seen.add(k);
     this.avatarPath(rec.avatar_url);
@@ -1292,7 +1303,10 @@ export class Collector {
       delete c.approved;
       delete c.nocontact;
       delete c.bigdogs;
-    } else delete c.restricted;
+    } else {
+      delete c.restricted;
+      c.small_routed ??= new Date().toISOString();
+    }
     this.touch();
     return null;
   }
@@ -1574,6 +1588,7 @@ export class Collector {
         continue;
       }
       routeBigDog(rec);
+      routeSmall(rec);
       this.data.creators.push(rec);
       for (const k of allKeys(rec)) this.seen.add(k);
       this.avatarPath(rec.avatar_url);

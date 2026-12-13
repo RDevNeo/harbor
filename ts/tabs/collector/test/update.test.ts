@@ -23,7 +23,7 @@ const rec = (platform: string, n: string, o: Partial<CreatorRecord> = {}): Creat
   handle: `@old${n}`,
   profile_url: platform === "youtube" ? `https://www.youtube.com/@old${n}` : `https://www.${platform}.com/@old${n}`,
   avatar_url: null,
-  subscriber_count: 10,
+  subscriber_count: 1000,
   video_count: 1,
   view_count: 5,
   description: "old bio",
@@ -361,7 +361,7 @@ describe("update: what's kept", () => {
     });
     expect([v.line.split(" · ").slice(0, 2).join(" · "), v.again]).toEqual(["Updated 1 of 7 · 6 failed", "Retry failed"]);
     const x = lead(c, "youtube:UC1");
-    expect(x).toMatchObject({ ...full, name: "Same", handle: "@old1", subscriber_count: 10, video_count: 1, view_count: 5 });
+    expect(x).toMatchObject({ ...full, name: "Same", handle: "@old1", subscriber_count: 1000, video_count: 1, view_count: 5 });
     for (const id of ["UC3", "11", "12", "13"]) expect(JSON.stringify(c.data.creators.find((y) => y.platform_id === id))).toBe(before.get(id)!);
     expect(lead(c, "youtube:UC4")).toMatchObject({ name: "New UC4", recent_videos: full.recent_videos });
   });

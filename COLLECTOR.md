@@ -30,6 +30,13 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   routes it again. Newest moved first (Sort doesn't apply), its own filter box, platforms and Update; no Copy JSONL.
   Their detail is a triage card (the review bar Reject / Skip / Approve, no header buttons), as No Contact's. The
   background partnership check reads them last (after Approved).
+- **Small leads → Restricted** (added 2026-12-13, the user's ask): a lead with fewer than **250** followers (subscribers
+  on YouTube; any platform; exactly 250 or an unknown count isn't) goes to Restricted instead of Available.
+  `lib/small.ts`, modeled on Big Dogs: routed **once** (`small_routed`, ISO; sets `restricted`, the same field `POST
+  restrict` sets) on capture (a run, Add by link, the CRM import), and on the engine's start any lead **still in
+  Available** not routed yet that is under the line (never an Approved, Sent, Big Dogs or No Contact one). The start's
+  moves are one activity-log line ("SMALL: 12 leads under 250 followers moved from Available to Restricted."). Moved
+  back by hand (Unrestrict, which marks `small_routed` too) it stays in Available.
 - **Sent**: leads written to, by email, WhatsApp, Discord, Instagram or TikTok: from Collector's Send message (not
   TikTok: its DMs only answer chats that exist) (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
@@ -426,7 +433,8 @@ discord-names` stays the last lookup run's record: imported names aren't in it.
 
 Records are the userscript's field for field (`lib/types.ts` `CreatorRecord`) plus Hub's own (`email_source`,
 `email_manual`, `found_video`, `restricted`, `nocontact` (ISO: when moved to No Contact), `bigdogs` (ISO: when moved to
-Big Dogs), `bigdogs_routed` (ISO: when the 900k rule routed it, once), `contacted` (the last message, or
+Big Dogs), `bigdogs_routed` (ISO: when the 900k rule routed it, once), `small_routed` (ISO: when the under-250 rule restricted it,
+or it was unrestricted by hand), `contacted` (the last message, or
 a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "neobux" ("persons", Persons › Creators until that list went, reads as "list"), person}, `note`, `contacted`, `reach`,
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily

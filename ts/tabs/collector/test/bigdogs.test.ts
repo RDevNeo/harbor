@@ -14,7 +14,7 @@ const rec = (o: Partial<CreatorRecord> & { platform: string; platform_id: string
   handle: null,
   profile_url: null,
   avatar_url: null,
-  subscriber_count: 10,
+  subscriber_count: 1000,
   video_count: 1,
   view_count: null,
   description: null,

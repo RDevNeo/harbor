@@ -67,7 +67,7 @@ async function setup(people: Partial<Person>[] = []) {
   cleanup.push(() => s?.stop());
   const c = new Collector(tmp(), { offline: false, changed: () => {}, log: () => {}, persons: livePersons(() => s), sleep: async () => {}, fetch: async () => new Response("", { status: 404 }) });
   const lead = (o: Partial<CreatorRecord> = {}): CreatorRecord =>
-    ({ platform: "youtube", platform_id: "UC1", name: "HeyaRoh", handle: "@roh", profile_url: null, avatar_url: null, subscriber_count: 1, video_count: null, view_count: null, description: null, links: [], country: null, discovered_via: "", captured_at: T0, ...o }) as CreatorRecord;
+    ({ platform: "youtube", platform_id: "UC1", name: "HeyaRoh", handle: "@roh", profile_url: null, avatar_url: null, subscriber_count: 1000, video_count: null, view_count: null, description: null, links: [], country: null, discovered_via: "", captured_at: T0, ...o }) as CreatorRecord;
   c.data.creators.push(lead());
   const call = async (method: string, path: string, body: unknown = null, query: [string, string][] = []) =>
     (await collectorRoute(c, { method, path: ["v1", "collector", path], query, body, token: "", device: "", global: false } as never))! as { status: number; body: unknown };

@@ -272,7 +272,7 @@ describe("recency, merging, failed reads", () => {
 
 const lead = (id: string, over: Partial<CreatorRecord> = {}): CreatorRecord => ({
   platform: "youtube", platform_id: id, name: `Lead ${id}`, handle: `@${id}`, profile_url: `https://www.youtube.com/@${id}`, avatar_url: null,
-  subscriber_count: 10, video_count: 1, view_count: 5, description: "oi", links: [], country: "Brazil", discovered_via: "q", captured_at: "2026-11-01T00:00:00Z",
+  subscriber_count: 1000, video_count: 1, view_count: 5, description: "oi", links: [], country: "Brazil", discovered_via: "q", captured_at: "2026-11-01T00:00:00Z",
   recent_videos: [{ video_id: "v", title: "t", url: "u", thumbnail_url: null, published_at: "2026-11-01T00:00:00Z", view_count: 1, is_short: false }],
   note: `note ${id}`, contacts: [], ...over,
 });
@@ -503,7 +503,7 @@ describe("the engine's checks", () => {
     const calls: string[] = [];
     const { c } = open([lead("a", { description: "Cupom: TYPED5", links: [{ label: "x", url: "https://lojax.gg/?ref=typed" }], edited: ["description", "links"] })], { youtube: fakeYt("Cupom LIVE5 na Mar Shop", calls) as never });
     expect(await c.fill("youtube:a")).toBe(true);
-    expect(of(c, "a")).toMatchObject({ description: "Cupom: TYPED5", subscriber_count: 10, name: "Lead a", note: "note a" });
+    expect(of(c, "a")).toMatchObject({ description: "Cupom: TYPED5", subscriber_count: 1000, name: "Lead a", note: "note a" });
     expect(of(c, "a").partnership!.auto!.partners.map((p) => [p.name, p.coupon])).toEqual([["Mar Shop", "LIVE5"]]);
     expect(await c.fill("youtube:a")).toBe(false);
     expect(calls).toHaveLength(2);

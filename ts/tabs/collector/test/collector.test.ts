@@ -93,7 +93,7 @@ function fakeYt(ages: Record<string, number | null>) {
       if (a === undefined) throw new Error("feed HTTP 404");
       return { newest: a === null ? null : NOW - a * DAY, videos: a === null ? [] : [{ video_id: "v", title: "t", url: "u", thumbnail_url: null, published_at: new Date(NOW - a * DAY).toISOString(), view_count: 1, is_short: false }] };
     },
-    about: async (id: string) => (calls.push(`about:${id}`), { name: `N ${id}`, handle: `@${id}`, profileUrl: `https://y/@${id}`, avatarUrl: null, subscribers: 10, videos: 2, views: 3, description: null, country: null, links: [] }),
+    about: async (id: string) => (calls.push(`about:${id}`), { name: `N ${id}`, handle: `@${id}`, profileUrl: `https://y/@${id}`, avatarUrl: null, subscribers: 1000, videos: 2, views: 3, description: null, country: null, links: [] }),
   };
 }
 
@@ -201,7 +201,7 @@ const rec = (o: Partial<CreatorRecord> & { platform: string; platform_id: string
   handle: null,
   profile_url: null,
   avatar_url: null,
-  subscriber_count: 10,
+  subscriber_count: 1000,
   video_count: 1,
   view_count: null,
   description: null,
@@ -240,7 +240,7 @@ function fakeSocial(platform: "tiktok" | "instagram", accounts: Record<string, P
       reads.push(h);
       const a = accounts[h];
       if (!a) throw new Error("not found");
-      return { platform, platform_id: `id-${h}`, name: h, handle: `@${h}`, profile_url: `https://www.${platform}.com/@${h}`, avatar_url: null, followers: 100, posts: 5, likes: 9, bio: null, links: [], email: null, country: null, last_post_at: new Date(NOW - DAY).toISOString(), recent: [], private: false, precision: "exact", ...a };
+      return { platform, platform_id: `id-${h}`, name: h, handle: `@${h}`, profile_url: `https://www.${platform}.com/@${h}`, avatar_url: null, followers: 1000, posts: 5, likes: 9, bio: null, links: [], email: null, country: null, last_post_at: new Date(NOW - DAY).toISOString(), recent: [], private: false, precision: "exact", ...a };
     },
     async *discover() {
       yield Object.keys(accounts).map((handle) => ({ handle }));
@@ -263,7 +263,7 @@ describe("tiktok's Brazil filter", () => {
     const client: SocialClient = {
       async profile(h) {
         reads.push(h);
-        return { platform: "tiktok", platform_id: `id-${h}`, name: h, handle: `@${h}`, profile_url: `https://www.tiktok.com/@${h}`, avatar_url: null, followers: 100, posts: 5, likes: 9, bio: null, links: [], email: null, country: null, last_post_at: new Date(NOW - DAY).toISOString(), recent: [], private: false, precision: "exact" };
+        return { platform: "tiktok", platform_id: `id-${h}`, name: h, handle: `@${h}`, profile_url: `https://www.tiktok.com/@${h}`, avatar_url: null, followers: 1000, posts: 5, likes: 9, bio: null, links: [], email: null, country: null, last_post_at: new Date(NOW - DAY).toISOString(), recent: [], private: false, precision: "exact" };
       },
       async *discover() {
         yield [
@@ -426,7 +426,7 @@ describe("collector", () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const yt = fakeYt({ UCa: 1, UCb: 1 });
     // UCb's About links TikTok @tb; @pp is in Persons already.
-    yt.about = async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/@${id}`, avatarUrl: null, subscribers: 10, videos: 2, views: 3, description: null, country: null, links: id === "UCb" ? [{ label: "TikTok", url: "https://www.tiktok.com/@tb" }] : [] });
+    yt.about = async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/@${id}`, avatarUrl: null, subscribers: 1000, videos: 2, views: 3, description: null, country: null, links: id === "UCb" ? [{ label: "TikTok", url: "https://www.tiktok.com/@tb" }] : [] });
     const tt = fakeSocial("tiktok", { tb: {}, pp: {}, fresh: {} });
     const c = new Collector(dir, deps({ youtube: yt as never, tiktok: tt, persons: fakePersons({ keys: ["tiktok:@pp"] }) }));
     const call = caller(c);
