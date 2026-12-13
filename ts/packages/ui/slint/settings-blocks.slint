@@ -76,6 +76,8 @@ export struct BlockRow {
     brand: string,
     // The photo is an app's logo (Connections' Apps): drawn at a brand mark's size.
     logo: bool,
+    // Columns of a table card (`control` "cols": a toggle each, `on`, dimmed when not `enabled`; "cols-head": their labels).
+    cols: [BlockBtn],
 }
 
 export struct Block {
@@ -172,11 +174,12 @@ component SettingLine inherits Rectangle {
     callback pressed(string);
     callback toggled(string, bool);
     callback edited(string, string);
+    property <bool> head: root.r.control == "cols-head";
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-top: root.head ? 8px : 12px;
+        padding-bottom: root.head ? 8px : 12px;
         spacing: 12px;
         property <length> inner: root.width - 32px;
         VerticalLayout {
@@ -193,9 +196,9 @@ component SettingLine inherits Rectangle {
                 }
                 Text {
                     text: root.r.title;
-                    font-size: 14px;
+                    font-size: root.head ? 12px : 14px;
                     font-weight: 500;
-                    color: Theme.fg;
+                    color: root.head ? Theme.subtle : Theme.fg;
                     wrap: word-wrap;
                 }
             }
@@ -226,6 +229,33 @@ component SettingLine inherits Rectangle {
                         on: root.r.on;
                         toggled(v) => {
                             root.toggled(root.r.key, v);
+                        }
+                    }
+                    if root.r.control == "cols": HorizontalLayout {
+                        spacing: 0px;
+                        for c in root.r.cols: HorizontalLayout {
+                            width: 72px;
+                            alignment: center;
+                            Toggle {
+                                on: c.on;
+                                enabled: c.enabled;
+                                toggled(v) => {
+                                    root.toggled(c.key, v);
+                                }
+                            }
+                        }
+                    }
+                    if root.r.control == "cols-head": HorizontalLayout {
+                        spacing: 0px;
+                        for c in root.r.cols: Text {
+                            width: 72px;
+                            text: c.label;
+                            font-size: 12px;
+                            font-weight: 500;
+                            color: Theme.subtle;
+                            opacity: c.enabled ? 1 : 0.5;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
                     if root.r.control == "input": Input {

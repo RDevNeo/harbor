@@ -26,7 +26,7 @@ import * as limits from "./packages/store/src/limits.ts";
 import { dictate } from "./packages/media/src/index.ts";
 import { fit, known } from "./packages/ui/src/logic/phoneui.ts";
 import { phoneSettings, phoneSettingsDo } from "./packages/ui/src/logic/settings-phone.ts";
-import { enviosPhoneDo, enviosPhoneSection, type EnviosHost } from "./packages/ui/src/logic/settings-spokenvios.ts";
+import { enviosPhoneDo, enviosPhoneSections, type EnviosHost } from "./packages/ui/src/logic/settings-spokenvios.ts";
 import { askJson, NotFound, type SecretTools } from "./secrettools.ts";
 
 export interface RouteHost {
@@ -654,8 +654,8 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       const conn = own ? ((await h.connections?.phoneScreen()) ?? null) : null;
       const base = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
       // SpokEnvios, last: the owner's phones only, and only on a PC whose Persons runs it
-      const envios = own && h.envios ? enviosPhoneSection(h.envios) : null;
-      const sections = [...base.sections, ...(conn?.sections ?? []), ...(envios ? [envios] : [])];
+      const envios = own && h.envios ? enviosPhoneSections(h.envios) : [];
+      const sections = [...base.sections, ...(conn?.sections ?? []), ...envios];
       const screen = fit({ ...base, sections, ...(conn?.poll ? { poll: conn.poll } : {}) }, known(b.prims));
       say ??= conn?.say;
       return ok(plain(say === undefined ? screen : { ...screen, say }));

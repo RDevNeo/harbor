@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { defaultSettings, normalizeSettings } from "../../persons/src/spokenvios-core.ts";
 import type { EnviosView } from "../../persons/src/spokenvios.ts";
 import { fit, known, PRIMS, PRIMS_V1 } from "../src/logic/phoneui.ts";
-import { enviosBlocks, enviosChange, enviosPhoneDo, enviosPhoneSection, enviosTab, keyLine, pickStore, storesFromChecks, storesText, type EnviosHost } from "../src/logic/settings-spokenvios.ts";
+import { enviosBlocks, enviosChange, enviosPhoneDo, enviosPhoneSections, enviosTab, keyLine, pickStore, storesFromChecks, storesText, type EnviosHost } from "../src/logic/settings-spokenvios.ts";
 
 const KEY = `dk_live_${"cd34".repeat(16)}`;
 
@@ -92,10 +92,38 @@ describe("the PC's tab", () => {
     expect(h.v.settings.late.stores).toEqual(["a", "b", "c"]);
     expect(enviosChange(h.v, "nope", true)).toBeNull();
     const rows = enviosBlocks(h, { busy: false, error: "", now: 0 }).flatMap((b) => b.rows);
-    expect(rows.find((r) => r.key === "msg_store:b")?.on).toBe(true);
+    const cols = rows.flatMap((r) => r.cols);
+    expect(cols.find((c) => c.key === "msg_store:b")?.on).toBe(true);
     expect(rows.find((r) => r.key === "late_on")?.on).toBe(false);
+    // late is off: its column is dimmed, messages' isn't
+    expect(cols.find((c) => c.key === "late_store:a")?.enabled).toBe(false);
+    expect(cols.find((c) => c.key === "msg_store:a")?.enabled).toBe(true);
     tab.pressed("envios_remove");
     expect(h.v.status.connected).toBe(false);
+  });
+  test("one Stores card: a row per store with a toggle per alert, under both sections", () => {
+    const h = fakeHost();
+    h.setSettings({ late: { stores: ["a"] } });
+    const blocks = enviosBlocks(h, { busy: false, error: "", now: 0 });
+    const cards = blocks.filter((b) => b.rows.some((r) => r.control === "cols"));
+    expect(cards.length).toBe(1);
+    const card = cards[0]!;
+    const at = blocks.indexOf(card);
+    expect(blocks.findIndex((b) => b.rows.some((r) => r.key === "msg_on"))).toBeLessThan(at);
+    expect(blocks[at - 1]?.title).toBe("Stores");
+    expect(blocks[at + 1]?.text).toBe("Only stores that partner with SpokEnvios appear here.");
+    const [head, all, ...stores] = card.rows;
+    expect(head?.control).toBe("cols-head");
+    expect(head?.cols.map((c) => c.label)).toEqual(["Late", "Messages"]);
+    expect(all?.title).toBe("Every partner store");
+    expect(all?.cols.map((c) => [c.key, c.on])).toEqual([["late_all", false], ["msg_all", true]]);
+    expect(stores.map((r) => [r.title, r.desc, r.cols.map((c) => c.on)])).toEqual([
+      ["Alpha", "2 awaiting delivery", [true, true]],
+      ["Beta", "1 awaiting delivery", [false, true]],
+      ["Gamma", "Nothing awaiting delivery", [false, true]],
+    ]);
+    // no other store toggles anywhere
+    expect(blocks.flatMap((b) => b.rows).filter((r) => r.control === "toggle").map((r) => r.key)).toEqual(["late_on", "msg_on"]);
   });
   test("without Persons it says so", () => {
     const blocks = enviosBlocks({ view: () => null, setKey: async () => {}, clearKey: () => {}, setSettings: () => {}, tick: async () => {} }, { busy: false, error: "", now: 0 });
@@ -106,14 +134,34 @@ describe("the PC's tab", () => {
 describe("the phone's section", () => {
   test("rows, and a phone without the form gets the PC's way", () => {
     const h = fakeHost(false);
-    const s = enviosPhoneSection(h, 0);
-    expect(s?.rows.map((r) => r.id)).toEqual(["envios_key", "envios_late_on", "envios_late_min", "envios_late_remind", "envios_late_stores", "envios_msg_on", "envios_msg_stores"]);
+    const [s, stores] = enviosPhoneSections(h, 0);
+    expect(s?.rows.map((r) => r.id)).toEqual(["envios_key", "envios_late_on", "envios_late_min", "envios_late_remind", "envios_msg_on"]);
+    expect(stores?.rows.map((r) => r.id)).toEqual(["envios_all", "envios_store:a", "envios_store:b", "envios_store:c", "envios_stores_note"]);
+    expect(stores?.rows.at(-1)?.title).toBe("Only stores that partner with SpokEnvios appear here.");
     const key = s?.rows[0];
     expect(key?.tap?.kind).toBe("form");
-    const old = fit({ v: 1, sections: [s!] }, known([...PRIMS_V1]));
+    const old = fit({ v: 1, sections: [s!, stores!] }, known([...PRIMS_V1]));
     expect(old.sections[0]?.rows[0]?.id).toBe("envios_key_pc");
+    expect(old.sections[1]?.rows.length).toBe(5);
     const now = fit({ v: 1, sections: [s!] }, known([...PRIMS]));
     expect(now.sections[0]?.rows[0]?.id).toBe("envios_key");
+    expect(enviosPhoneSections({ ...h, view: () => null })).toEqual([]);
+  });
+  test("a store's row: its line and a checklist of the alerts that are on", () => {
+    const h = fakeHost();
+    h.setSettings({ messages: { stores: ["b"] } });
+    const row = (id: string) => enviosPhoneSections(h, 0)[1]?.rows.find((r) => r.id === id);
+    expect(row("envios_store:a")?.sub).toBe("2 awaiting delivery · Late only");
+    expect(row("envios_store:b")?.sub).toBe("1 awaiting delivery · Late and messages");
+    expect(row("envios_all")?.sub).toBe("Late only · stores seen later are included");
+    const tap = row("envios_store:a")?.tap;
+    expect(tap?.kind === "multi" ? tap.items.map((i) => [i.key, i.on]) : null).toEqual([["late", true], ["messages", false]]);
+    h.setSettings({ late: { on: false } });
+    const off = row("envios_store:a");
+    expect(off?.sub).toBe("2 awaiting delivery · No alerts (late is off)");
+    expect(off?.tap?.kind === "multi" ? off.tap.items.map((i) => i.key) : null).toEqual(["messages"]);
+    h.setSettings({ messages: { on: false } });
+    expect(row("envios_store:a")?.tap).toBeNull();
   });
   test("acts", async () => {
     const h = fakeHost(false);
@@ -124,12 +172,26 @@ describe("the phone's section", () => {
     expect(h.v.settings.late.minutes).toBe(60);
     expect(await enviosPhoneDo(h, "envios_late_remind", { value: "240" })).toBe("");
     expect(h.v.settings.late.remindMinutes).toBe(240);
-    expect(await enviosPhoneDo(h, "envios_msg_on", { value: false })).toBe("");
-    expect(h.v.settings.messages.on).toBe(false);
+    // a store's checklist: each column on its own; an untouched one stays as it was
+    expect(await enviosPhoneDo(h, "envios_store:b", { values: { late: false, messages: true } })).toBe("");
+    expect(h.v.settings.late.stores).toEqual(["a", "c"]);
+    expect(h.v.settings.messages.stores).toBeNull();
+    expect(await enviosPhoneDo(h, "envios_store:b", { values: { late: true } })).toBe("");
+    expect(h.v.settings.late.stores).toBeNull();
+    // every partner store: only a column that changed
+    await enviosPhoneDo(h, "envios_store:a", { values: { messages: false } });
+    expect(await enviosPhoneDo(h, "envios_all", { values: { late: false, messages: false } })).toBe("");
+    expect(h.v.settings.late.stores).toEqual(["a", "b", "c"]);
+    expect(h.v.settings.messages.stores).toEqual(["b", "c"]);
+    expect(await enviosPhoneDo(h, "envios_all", { values: { late: true, messages: true } })).toBe("");
+    expect(h.v.settings.late.stores).toBeNull();
+    expect(h.v.settings.messages.stores).toBeNull();
+    expect(await enviosPhoneDo(h, "envios_store:a", {})).toBeNull();
+    // the lists an older Hub drew still work
     expect(await enviosPhoneDo(h, "envios_late_stores", { values: { all: false, "s:a": true } })).toBe("");
     expect(h.v.settings.late.stores).toEqual(["a"]);
-    expect(await enviosPhoneDo(h, "envios_msg_stores", { values: { all: true } })).toBe("");
-    expect(h.v.settings.messages.stores).toBeNull();
+    expect(await enviosPhoneDo(h, "envios_msg_on", { value: false })).toBe("");
+    expect(h.v.settings.messages.on).toBe(false);
     expect(await enviosPhoneDo(h, "envios_late_stores", {})).toBeNull();
     expect(await enviosPhoneDo(h, "envios_nope", {})).toBeNull();
     expect(await enviosPhoneDo(h, "envios_key_remove", {})).toBe("SpokEnvios key removed");

@@ -272,6 +272,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Settings › SpokEnvios: one Stores card.** The two identical store lists (under Late deliveries and Customer
+  messages) are now one card below both sections: a row per store (its name and how many orders await delivery) with a
+  Late and a Messages toggle, labelled once in the card's header, and "Every partner store" first with both all-stores
+  switches. A column is dimmed and inert while its alert is off. The stored settings are unchanged (the two store sets).
+  The phone's Settings (drawn by the PC, no app update) gets the same card as its own section, "SpokEnvios stores": the
+  phone has no row with two switches, so a store's row says which alerts it has and opens a Late/Messages checklist
+  (only the alerts that are on). Linux, macOS and Windows from the shared TS; Android from the PC.
 - **Discord sends no longer read the chat back to find the message.** Discord Host (from 2026-12-12) says which message a
   send made, as Discord confirmed it (`message`: id, channel, time, text…), so a Persons send keeps that one instead of
   reading the DM's newest 10 messages after it (about 0.5 s less per send), and an agent's `discord_send` gets its id. An

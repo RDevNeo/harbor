@@ -57,7 +57,7 @@ export interface BlockRow {
   /** Badges on the right, before the buttons (list rows). */
   side: BlockBadge[];
   buttons: BlockBtn[];
-  control: "" | "toggle" | "input";
+  control: "" | "toggle" | "input" | "cols" | "cols-head";
   on: boolean;
   text: string;
   hint: string;
@@ -77,6 +77,9 @@ export interface BlockRow {
   brand: string;
   /** The photo is an app's logo (Connections' Apps): drawn at a brand mark's size. */
   logo: boolean;
+  /** Columns of a table card: with `control` "cols" a toggle each (`on`; dimmed and inert when not `enabled`), with
+   *  "cols-head" their labels. */
+  cols: BlockBtn[];
 }
 
 export interface Block {
@@ -153,6 +156,7 @@ export const row = (title: string, p: Partial<BlockRow> = {}): BlockRow => ({
   has_photo: false,
   brand: "",
   logo: false,
+  cols: [],
   ...p,
 });
 
