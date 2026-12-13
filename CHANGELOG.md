@@ -272,6 +272,14 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Settings › SpokEnvios lists every partner store, not only those with an order waiting.** The list was only the
+  stores seen in `GET /orders` or the event feed, so a partner with nothing waiting (Neobux, Clara Bou Store) was
+  missing. Hub now also reads SpokEnvios' delivery ledger (the last 90 days once, then only what's new) at start, when
+  the key is saved and every 6 hours, matches Persons' SpokPay stores to its store ids by icon or name, and asks SpokPay
+  whether each store not seen in an order lately still partners (`GET /credits`: a store that doesn't, such as Robux
+  Paradise, stays out). Those stores show with "Nothing awaiting delivery". A store with no order ever can't be found
+  (SpokPay gives no store id from a slug); one the ledger never named shows as "Store qx7…". Linux, macOS and Windows
+  from the shared TS; the phone gets the list from the PC (no app change).
 - **Settings › SpokEnvios: one Stores card.** The two identical store lists (under Late deliveries and Customer
   messages) are now one card below both sections: a row per store (its name and how many orders await delivery) with a
   Late and a Messages toggle, labelled once in the card's header, and "Every partner store" first with both all-stores

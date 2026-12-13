@@ -87,6 +87,9 @@ export const personsEngine: TabEngine = {
       changed: () => {
         for (const f of [...enviosWatchers]) f();
       },
+      // the SpokPay stores Persons knows (their admin rows: name, icon), to find and name the user's own partner stores;
+      // first called on the first look, seconds after storeCards exists
+      ownStores: () => storeCards.knownStores(),
     });
     const storeCards = new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() });
     const mock = ctx.env.HUB_SPOKPAY_MOCK === "1" ? createStoreChatMock({ stores: () => (service?.data ? storesOfPeople(service.data, (p) => storeCards.slugsOf(p, service!.data!)) : []) }) : null;

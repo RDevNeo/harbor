@@ -8,6 +8,10 @@
 //   convex/validators.ts                              messageAuthorTypeValidator: customer, staff, partner_staff, bot, ai
 //   convex/deliveryCompanies/integration/rules.ts     the event feed is kept while it's read every 10 minutes; events
 //                                                     are kept 7 days; `after` is the last event's cursor (a number)
+//   convex/deliveryCompanies/api/routes.ts            GET /deliveries?since=&limit=&cursor=&include=orders (the ledger:
+//                                                     `{ deliveries, cursor, isDone, orders }`, rows carry `storeId`;
+//                                                     `orders` only those of stores partnered now), GET /credits?store=
+//                                                     (422 PARTNERSHIP_NOT_ACTIVE without an active partnership)
 
 export const DEFAULT_BASE = "https://modest-chipmunk-857.convex.site/delivery/v1";
 export const KEY_FORMAT = /^dk_live_[0-9a-f]{64}$/;
@@ -86,6 +90,68 @@ export function readOrders(body: unknown): { orders: EnviosOrder[]; cursor: stri
   if (!isObj(body) || !Array.isArray(body.orders)) throw bad("order list");
   const cursor = typeof body.cursor === "string" && body.cursor !== "" ? body.cursor : null;
   return { orders: body.orders.map(readOrder).filter((x): x is EnviosOrder => x !== null), cursor };
+}
+
+/** A store as the ledger's orders name it (`store { id, name, iconUrl }`). */
+export interface LedgerStore {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+}
+
+/** GET /deliveries (include=orders): the stores of its rows, when each was last paid for, and the stores its orders
+ *  name (SpokPay includes an order only while its store partners with the company). `isDone` ends the walk. */
+export function readLedger(body: unknown): { rows: { storeId: string; processedAt: number }[]; stores: LedgerStore[]; cursor: string | null; isDone: boolean } {
+  if (!isObj(body) || !Array.isArray(body.deliveries)) throw bad("delivery ledger");
+  const rows = body.deliveries.flatMap((x) => {
+    const d = obj(x);
+    const storeId = str(d.storeId);
+    return storeId ? [{ storeId, processedAt: numOrNull(d.processedAt) ?? 0 }] : [];
+  });
+  const stores = (Array.isArray(body.orders) ? body.orders : []).flatMap((x): LedgerStore[] => {
+    const s = obj(obj(x).store);
+    return str(s.id) ? [{ id: str(s.id), name: str(s.name), iconUrl: str(s.iconUrl) || null }] : [];
+  });
+  const cursor = typeof body.cursor === "string" && body.cursor !== "" ? body.cursor : null;
+  return { rows, stores, cursor, isDone: body.isDone === true || cursor === null };
+}
+
+/** GET /credits answering this: the store has no active partnership with the company (or doesn't exist). */
+export const isNotPartner = (e: unknown): boolean => e instanceof EnviosError && e.code === "PARTNERSHIP_NOT_ACTIVE";
+
+/** The ledger is read this far back the first time, then from its last row on. */
+export const LEDGER_DAYS = 90;
+/** The partner stores (ledger, partnership checks) are looked at again this often, and when a key is saved. */
+export const STORES_EVERY_MS = 6 * 3600_000;
+
+/** A SpokPay store Persons knows (its admin list: slug, name, icon), to name and find the user's own partner stores. */
+export interface OwnStore {
+  slug: string;
+  name: string;
+  iconUrl: string | null;
+}
+
+const nameKey = (s: string): string => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Persons' SpokPay stores (slugs; SpokPay's admin API never gives a store's id) matched to the delivery API's store ids
+ * (`known`: id → name and icon as orders named them). An icon is the same Convex storage URL on both sides, so it
+ * decides; else the same name, when exactly one known store has it. Returns slug → id.
+ */
+export function matchOwnStores(own: readonly OwnStore[], known: Readonly<Record<string, { name: string; icon?: string | null }>>): Record<string, string> {
+  const byIcon = new Map<string, string>();
+  const byName = new Map<string, string | null>();
+  for (const [id, k] of Object.entries(known)) {
+    if (k.icon) byIcon.set(k.icon, id);
+    const n = nameKey(k.name);
+    if (n) byName.set(n, byName.has(n) ? null : id);
+  }
+  const out: Record<string, string> = {};
+  for (const s of own) {
+    const id = (s.iconUrl && byIcon.get(s.iconUrl)) || byName.get(nameKey(s.name)) || null;
+    if (id) out[s.slug] = id;
+  }
+  return out;
 }
 
 export interface EnviosEvent {

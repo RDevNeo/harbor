@@ -60,6 +60,33 @@ describe("spokenvios-core: keys and answers", () => {
   });
 });
 
+describe("spokenvios-core: the ledger and the user's own stores", () => {
+  it("reads the ledger's rows and the stores its orders name", () => {
+    const r = core.readLedger({ deliveries: [{ storeId: "a", processedAt: 5 }, { storeId: "" }, { storeId: "b" }], orders: [order("o1", T0, { id: "a", name: "Neobux" }), { id: "x" }], cursor: "c", isDone: false });
+    expect(r.rows).toEqual([{ storeId: "a", processedAt: 5 }, { storeId: "b", processedAt: 0 }]);
+    expect(r.stores).toEqual([{ id: "a", name: "Neobux", iconUrl: null }]);
+    expect(r.isDone).toBe(false);
+    expect(core.readLedger({ deliveries: [], cursor: "", isDone: true })).toMatchObject({ rows: [], stores: [], cursor: null, isDone: true });
+    expect(() => core.readLedger({ orders: [] })).toThrow(/delivery ledger/);
+    expect(core.isNotPartner(core.errorFrom(422, { error: { code: "PARTNERSHIP_NOT_ACTIVE", message: "x" } }))).toBe(true);
+    expect(core.isNotPartner(core.errorFrom(404, null))).toBe(false);
+  });
+  it("matches Persons' stores to delivery ids by icon, else by a name only one store has", () => {
+    const known = { id1: { name: "Clara Bou Store", icon: "https://x/storage/1" }, id2: { name: "Neobux", icon: null }, id3: { name: "Twin" }, id4: { name: "twin" } };
+    expect(
+      core.matchOwnStores(
+        [
+          { slug: "claraboustore", name: "Clara Bou (renamed)", iconUrl: "https://x/storage/1" },
+          { slug: "neobux", name: "NeoBux", iconUrl: "https://x/storage/9" },
+          { slug: "twin", name: "Twin", iconUrl: null },
+          { slug: "robuxparadise", name: "Robux Paradise", iconUrl: null },
+        ],
+        known,
+      ),
+    ).toEqual({ claraboustore: "id1", neobux: "id2" });
+  });
+});
+
 describe("spokenvios-core: which messages are a customer's", () => {
   const m = (over: Partial<core.EnviosMessage>): core.EnviosMessage => ({ orderId: "o1", orderNumber: 1, storeId: "s", id: "m", authorType: "customer", authorName: "Ana", isSystem: false, fromYou: false, content: "oi", attachments: 0, createdAt: 0, ...over });
   it("a customer's own words only", () => {
@@ -169,10 +196,16 @@ interface Fake {
   status: number;
   calls: string[];
   auths: string[];
+  /** GET /deliveries' rows; null: the route answers 404 (as before the ledger was read). */
+  ledger: { storeId: string; processedAt: number; orderId: string }[] | null;
+  /** Orders `include=orders` names, by id (only partners' orders, as SpokPay does). */
+  ledgerOrders: Record<string, ReturnType<typeof order>>;
+  /** Store ids GET /credits answers 200 for; others 422 PARTNERSHIP_NOT_ACTIVE. null: 404. */
+  partners: string[] | null;
 }
 
 function fakeApi(): { api: Fake; fetch: (url: URL, init: { headers: Record<string, string> }) => Promise<Response> } {
-  const api: Fake = { orders: [], events: [], status: 200, calls: [], auths: [] };
+  const api: Fake = { orders: [], events: [], status: 200, calls: [], auths: [], ledger: null, ledgerOrders: {}, partners: null };
   const fetch = async (url: URL, init: { headers: Record<string, string> }): Promise<Response> => {
     api.calls.push(`${url.pathname.replace("/delivery/v1", "")}${url.search}`);
     api.auths.push(init.headers.Authorization ?? "");
@@ -193,6 +226,20 @@ function fakeApi(): { api: Fake; fetch: (url: URL, init: { headers: Record<strin
       const all = api.events.filter((e) => e.cursor > after);
       const page = all.slice(0, 2);
       return Response.json({ events: page.map((e) => e.body), cursor: page.at(-1)?.cursor ?? (after < 0 ? null : after), hasMore: all.length > 2 });
+    }
+    if (route === "/deliveries" && api.ledger) {
+      // three to a page, oldest first, from `since`
+      const since = Number(url.searchParams.get("since") ?? "0");
+      const all = api.ledger.filter((r) => r.processedAt >= since).sort((a, b) => a.processedAt - b.processedAt);
+      const at = Number(url.searchParams.get("cursor") ?? "0");
+      const page = all.slice(at, at + 3);
+      const isDone = at + 3 >= all.length;
+      const orders = url.searchParams.get("include") === "orders" ? [...new Set(page.map((r) => r.orderId))].flatMap((id) => (api.ledgerOrders[id] ? [api.ledgerOrders[id]] : [])) : undefined;
+      return Response.json({ deliveries: page.map((r) => ({ id: `d${r.processedAt}`, storeId: r.storeId, orderId: r.orderId, processedAt: r.processedAt, type: "payment", amount: 10 })), cursor: isDone ? "" : String(at + 3), isDone, ...(orders ? { orders } : {}) });
+    }
+    if (route === "/credits" && api.partners) {
+      const store = url.searchParams.get("store") ?? "";
+      return api.partners.includes(store) ? Response.json({ store, balance: 0 }) : new Response(JSON.stringify({ error: { code: "PARTNERSHIP_NOT_ACTIVE", message: "No active partnership" } }), { status: 422 });
     }
     return new Response("{}", { status: 404 });
   };
@@ -364,5 +411,90 @@ describe("spokenvios.ts", () => {
     now += 11 * 60_000;
     await e.tick();
     expect(e.status().error).toBe("");
+  });
+
+  it("partner stores: the ledger and the partnership check list them with nothing awaiting; non-partners stay out", async () => {
+    const f = fakeApi();
+    f.api.ledger = [
+      { storeId: "neo", processedAt: T0 - 80 * 24 * H, orderId: "c1" },
+      { storeId: "clara", processedAt: T0 - 10 * 24 * H, orderId: "c2" },
+      { storeId: "rp", processedAt: T0 - 5 * 24 * H, orderId: "c3" }, // an ex-partner: no order shown, no partnership
+      { storeId: "mystery", processedAt: T0 - 4 * 24 * H, orderId: "c4" }, // a partner whose orders aren't shown
+      { storeId: "old", processedAt: T0 - 200 * 24 * H, orderId: "c5" }, // past the 90 days
+    ];
+    f.api.ledgerOrders = { c1: order("c1", T0, { id: "neo", name: "Neobux" }), c2: order("c2", T0, { id: "clara", name: "Clara Bou Store" }) };
+    f.api.partners = ["neo", "clara", "mystery", "shark"];
+    f.api.orders = [order("o1", T0, { id: "shark", name: "Shark Store" })];
+    const own = [{ slug: "mystery-store", name: "Mystery", iconUrl: null }];
+    const e = createSpokEnvios({ dir, base: BASE, fetch: f.fetch as never, now: () => now, alert: () => {}, ownStores: () => own });
+    await e.setKey(KEY);
+    await e.tick();
+    expect(e.view().stores.map((s) => [s.id, s.name, s.waiting])).toEqual([
+      ["clara", "Clara Bou Store", 0],
+      ["neo", "Neobux", 0],
+      ["shark", "Shark Store", 1],
+      ["mystery", "Store myster…", 0],
+    ]);
+    // the first read went 90 days back and walked every page; partners shown by an order or the ledger weren't asked
+    const ledgerCalls = f.api.calls.filter((c) => c.startsWith("/deliveries"));
+    expect(ledgerCalls.length).toBe(2);
+    expect(new URL(`https://x${ledgerCalls[0]}`).searchParams.get("since")).toBe(String(T0 - 90 * 24 * H));
+    expect(ledgerCalls[0]).toContain("include=orders");
+    expect(f.api.calls.filter((c) => c.startsWith("/credits")).sort()).toEqual(["/credits?store=mystery", "/credits?store=rp"]);
+    const state = JSON.parse(fs.readFileSync(path.join(dir, "spokenvios-state.json"), "utf8"));
+    expect(state.stores.rp.partner).toBe(false);
+    expect(state.ledgerSince).toBe(T0 - 4 * 24 * H);
+
+    // every minute: orders and events only, no ledger or partnership calls
+    f.api.calls = [];
+    for (let i = 0; i < 5; i++) {
+      now += 60_000;
+      await e.tick();
+    }
+    expect(f.api.calls.filter((c) => c.startsWith("/deliveries") || c.startsWith("/credits"))).toEqual([]);
+
+    // six hours on: the ledger from its newest row; a new partner shows, a store that stopped partnering leaves
+    f.api.ledger.push({ storeId: "wiz", processedAt: now, orderId: "c6" });
+    f.api.ledgerOrders.c6 = order("c6", now, { id: "wiz", name: "Wiz Store" });
+    f.api.partners = ["neo", "shark", "wiz"];
+    f.api.calls = [];
+    now = T0 + 6 * H + 10 * 60_000;
+    await e.tick();
+    expect(new URL(`https://x${f.api.calls.find((c) => c.startsWith("/deliveries"))}`).searchParams.get("since")).toBe(String(T0 - 4 * 24 * H));
+    expect(e.view().stores.map((s) => s.name)).toEqual(["Neobux", "Shark Store", "Wiz Store"]);
+
+    // a restart keeps the list without asking anything first
+    const again = createSpokEnvios({ dir, base: BASE, fetch: f.fetch as never, now: () => now, alert: () => {} });
+    expect(again.view().stores.map((s) => s.name)).toEqual(["Neobux", "Shark Store", "Wiz Store"]);
+  });
+
+  it("partner stores: Persons' own store names a store the ledger only had an id for", async () => {
+    const f = fakeApi();
+    f.api.ledger = [{ storeId: "neo", processedAt: T0 - H, orderId: "c1" }];
+    f.api.ledgerOrders = { c1: order("c1", T0, { id: "neo", name: "neobux" }) };
+    f.api.partners = ["neo"];
+    const e = createSpokEnvios({ dir, base: BASE, fetch: f.fetch as never, now: () => now, alert: () => {}, ownStores: () => [{ slug: "neobux", name: "Neobux", iconUrl: null }] });
+    await e.setKey(KEY);
+    await e.tick();
+    expect(e.view().stores.map((s) => [s.id, s.name])).toEqual([["neo", "neobux"]]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "spokenvios-state.json"), "utf8")).own).toEqual({ neobux: "neo" });
+  });
+
+  it("partner stores: a failed look keeps the alerts working, says nothing in the status, and is tried again later", async () => {
+    const f = fakeApi();
+    const logs: string[] = [];
+    const e = make(f, [], logs);
+    await e.setKey(KEY);
+    await e.tick();
+    expect(e.status().error).toBe("");
+    expect(logs.join("\n")).toContain("stores look");
+    f.api.calls = [];
+    now += 5 * 60_000;
+    await e.tick();
+    expect(f.api.calls.some((c) => c.startsWith("/deliveries"))).toBe(false);
+    now += 11 * 60_000;
+    await e.tick();
+    expect(f.api.calls.some((c) => c.startsWith("/deliveries"))).toBe(true);
+    expect(logs.join("\n")).not.toContain(KEY);
   });
 });
