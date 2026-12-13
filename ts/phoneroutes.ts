@@ -652,11 +652,11 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       }
       // (Connections: the owner's phones only, as its acts above)
       const conn = own ? ((await h.connections?.phoneScreen()) ?? null) : null;
-      const base0 = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
-      // SpokEnvios: the owner's phones only, and only on a PC whose Persons runs it
+      const base = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
+      // SpokEnvios, last: the owner's phones only, and only on a PC whose Persons runs it
       const envios = own && h.envios ? enviosPhoneSection(h.envios) : null;
-      const base = envios ? { ...base0, sections: [...base0.sections, envios] } : base0;
-      const screen = fit(conn ? { ...base, sections: [...base.sections, ...conn.sections], ...(conn.poll ? { poll: conn.poll } : {}) } : base, known(b.prims));
+      const sections = [...base.sections, ...(conn?.sections ?? []), ...(envios ? [envios] : [])];
+      const screen = fit({ ...base, sections, ...(conn?.poll ? { poll: conn.poll } : {}) }, known(b.prims));
       say ??= conn?.say;
       return ok(plain(say === undefined ? screen : { ...screen, say }));
     }
