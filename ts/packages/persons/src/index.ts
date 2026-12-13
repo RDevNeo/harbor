@@ -10,6 +10,7 @@ export { aiParts, aiPartsJson, type AiMediaJson, type AiMediaPort, type AiPart, 
 export { FACTORIES } from "./conn/index.ts";
 export { createSocials, formatAge, formatCount, type Socials, type SocialResult } from "./socials.ts";
 export { createSpokpay } from "./spokpay.ts";
+export { createSpokEnvios, type SpokEnvios, type EnviosAlert, type EnviosView } from "./spokenvios.ts";
 export { createStoreChatMock, type StoreChatMock } from "./spokpay-chat-mock.ts";
 export { createSpokpayStoreChats, STORE_CHAT_ID } from "./conn/spokpay-chat.ts";
 export { storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat } from "./model/spokpay-chat.ts";

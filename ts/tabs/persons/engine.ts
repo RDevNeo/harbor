@@ -6,7 +6,7 @@
 // SpokPay's API; the rest of SpokPay stays the real one.
 import { dirname, join } from "node:path";
 import { desktop, spawn } from "../../packages/os/src/index.ts";
-import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokpayStoreChats, storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
+import { type AiMediaPort, AgentDiscord, AudioService, VoiceQueue, createStoreChatMock, createSocials, createSpokpay, createSpokEnvios, type SpokEnvios, createSpokpayStoreChats, storeChatGuesses, storeChatOwners, storesOfPeople, withStoreChat, SiteRequestBoard, SiteRequests, FACTORIES, LinkPreviews, formatAge, formatCount, PersonAi, PersonStores, PersonsRoutes, siteWeb, PersonsService, type Socials } from "../../packages/persons/src/index.ts";
 import { copyFileSync, mkdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dictate, media } from "../../packages/media/src/index.ts";
@@ -27,6 +27,18 @@ let audio: AudioService | null = null;
 let voice: VoiceQueue | null = null;
 let boardRef: SiteRequestBoard | null = null;
 let mockStop: (() => void) | null = null;
+let envios: SpokEnvios | null = null;
+const enviosWatchers = new Set<() => void>();
+
+/** SpokEnvios' alerts (persons/src/spokenvios.ts), for Settings › SpokEnvios on the PC and the phone; null while Persons
+ *  isn't up. `onEnviosChange`: its status, stores or settings changed. */
+export function spokEnvios(): SpokEnvios | null {
+  return envios;
+}
+export function onEnviosChange(f: () => void): () => void {
+  enviosWatchers.add(f);
+  return () => enviosWatchers.delete(f);
+}
 
 /** The Person AI's pictures and videos, found as the main chat finds a reply's (media.ts): plain links to one too, its
  *  kept copy once the file it named is gone (`located`). Its answers' paths are already absolute: the chat's PC adopted
@@ -66,6 +78,16 @@ export const personsEngine: TabEngine = {
     // SpokPay's chats with the stores
     let board: SiteRequestBoard | null = null;
     const spokpay = createSpokpay({ dir, log: (...a) => ctx.log(a.map(String).join(" ")), emit: (ev) => void (ev.type !== "spokpay-links" && board?.reload()) });
+    // SpokEnvios (the delivery key in <dir>/spokenvios.json): late orders and customers' messages as Hub notifications
+    // (kind "envios"), each opening the order on SpokPay
+    envios = createSpokEnvios({
+      dir,
+      log: (...a) => ctx.log(a.map(String).join(" ")),
+      alert: (a) => ctx.alert?.("envios", a.key, a.title, a.body, a.url),
+      changed: () => {
+        for (const f of [...enviosWatchers]) f();
+      },
+    });
     const storeCards = new PersonStores(spokpay, dir, offline ? { offline } : { web: siteWeb() });
     const mock = ctx.env.HUB_SPOKPAY_MOCK === "1" ? createStoreChatMock({ stores: () => (service?.data ? storesOfPeople(service.data, (p) => storeCards.slugsOf(p, service!.data!)) : []) }) : null;
     const storeChatApi = mock ? createSpokpay({ dir, base: mock.base, memoryKey: mock.key, fetch: mock.fetch, log: (...a) => ctx.log(["mock store chats:", ...a].map(String).join(" ")) }) : spokpay;
@@ -131,6 +153,7 @@ export const personsEngine: TabEngine = {
     // the SpokPay section's Site requests list (Headquarters'): read again when the key changes or a proposal opens one
     board = new SiteRequestBoard(spokpay, dir, () => svc.touch());
     if (!offline) {
+      envios.start();
       spokpay.start();
       board.start();
     }
@@ -173,7 +196,7 @@ export const personsEngine: TabEngine = {
         svc.touch();
       },
     });
-    routes = new PersonsRoutes(service, { agent, sites, board, storeCards, audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, aiMedia, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
+    routes = new PersonsRoutes(service, { agent, sites, board, storeCards, audio, poster: (v) => media.poster(v), uploads: media.uploadsDir(), ...(offline ? {} : { previews: new LinkPreviews(service.dir, () => svc.touch()) }), ...(voice ? { voice } : {}), ai: personAi, envios, aiMedia, socials: panelSocials as never, qr: async (t) => (await qrRows(t))?.rows ?? null });
     // People the phones were told about (a notification each): once nothing of theirs is unread any more (read here
     // or on a phone, Mark as read, a reply), the phones take it away.
     const told = new Set<string>();
@@ -203,6 +226,7 @@ export const personsEngine: TabEngine = {
   },
   async stop() {
     boardRef?.stop();
+    envios?.stop();
     mockStop?.();
     voice?.stop();
     audio?.close();

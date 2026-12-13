@@ -33,6 +33,7 @@ const DESC: Record<string, string> = {
   whatsapp: "This PC's WhatsApp link ended (unlinked from the phone, or by WhatsApp).",
   collector: "A Collector run ends (done, stopped or none found), with how many new leads it found.",
   storechat: "A store writes in its SpokPay chat (Persons › SpokPay). Phones always get it.",
+  envios: "A paid SpokEnvios order waits past its time, or a customer writes in an order's chat (Settings › SpokEnvios). Phones get it too.",
 };
 const DESC_PC = "Another PC of your mesh stops answering, or answers again.";
 

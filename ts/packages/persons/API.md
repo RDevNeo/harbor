@@ -256,6 +256,27 @@ SpokPay when read here. Sends are text only and need the chat to exist (SpokPay'
 `HUB_SPOKPAY_MOCK=1` runs a mock of SpokPay's store chats instead (`spokpay-chat-mock.ts`, in memory; a store writes
 about every `HUB_SPOKPAY_MOCK_EVERY_MS`, 60 s by default): nothing reaches SpokPay.
 
+## SpokEnvios alerts (`spokenvios.ts`, `spokenvios-core.ts`)
+
+Late deliveries and customers' messages of SpokEnvios (the delivery company's API, `…/delivery/v1`, key
+`dk_live_<64 hex>`) as Hub notifications of kind `envios` (Settings › Notifications; phones too): read every minute,
+`GET /orders` (every page) and `GET /events?after=<cursor>`. A paid order of a picked store still awaiting delivery
+past `late.minutes` is announced once (`envios:late:<order id>`), and once more past `late.remindMinutes` (0: never);
+more than three at once are one note (`envios:late`). A `message.created` whose `authorType` is `customer`, not
+`isSystem`, not `fromYou`, of a picked store and under 10 minutes old is announced (`envios:chat:<order id>`). Each
+note's `url` is the order on SpokPay (`https://www.spokpay.com/store/<store id>/orders/<number>`). The key is kept in
+`spokenvios.json` (0600, never in an answer or a log: `keyHint` "dk_live_…abcd"), the settings in
+`spokenvios-settings.json`, the cursor, what was announced and the stores seen in `spokenvios-state.json`. Settings ›
+SpokEnvios on the PC and the phone (`ui/src/logic/settings-spokenvios.ts`) use the same object.
+
+- `GET /v1/persons/spokenvios` → `{ status: { connected, keyHint, savedAt, checkedAt, error, waiting, late, base },
+  settings: { late: { on, minutes, remindMinutes, stores }, messages: { on, stores } }, stores: [{ id, name, waiting }] }`
+  (`stores: null` = every partner store; the stores are those seen in orders and events).
+- `POST /v1/persons/spokenvios/key { key }` → the view (one `GET /orders` checks it first: 400 not a key, 401 refused).
+  `DELETE /v1/persons/spokenvios/key` → the view.
+- `PATCH /v1/persons/spokenvios/settings { late?: {…}, messages?: {…} }` → the view (only what's sent changes).
+- `POST /v1/persons/spokenvios/check` → the view, after a look now.
+
 ## Instagram
 DMs of the Instagram account the user's browser is signed in to, through Instagram's app API (`conn/instagram.ts`, the
 same `i.instagram.com/api/v1` Collector reads with) on the session imported from Helium (else Chrome, Chromium or

@@ -26,6 +26,7 @@ import * as limits from "./packages/store/src/limits.ts";
 import { dictate } from "./packages/media/src/index.ts";
 import { fit, known } from "./packages/ui/src/logic/phoneui.ts";
 import { phoneSettings, phoneSettingsDo } from "./packages/ui/src/logic/settings-phone.ts";
+import { enviosPhoneDo, enviosPhoneSection, type EnviosHost } from "./packages/ui/src/logic/settings-spokenvios.ts";
 import { askJson, NotFound, type SecretTools } from "./secrettools.ts";
 
 export interface RouteHost {
@@ -49,6 +50,8 @@ export interface RouteHost {
   secrets?: SecretTools;
   /** Settings › Connections (connections.ts): only the owner's calls see or change it. */
   connections?: Connections;
+  /** Settings › SpokEnvios (Persons' alerts): the owner's calls only, as Connections. */
+  envios?: EnviosHost;
 }
 
 const now = (): number => Math.floor(Date.now() / 1000);
@@ -637,6 +640,11 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
         const r = await h.connections.phoneDo(act, b);
         if (r === null) return err(400, "Unknown setting: update Hub on this PC");
         if (r !== "") say = r;
+      } else if (p.length === 4 && act.startsWith("envios_")) {
+        if (!own || !h.envios) return err(403, "Only this PC's owner, on it or their own phone connected to it, can change SpokEnvios' alerts");
+        const r = await enviosPhoneDo(h.envios, act, b);
+        if (r === null) return err(400, "Unknown setting: update Hub on this PC");
+        if (r !== "") say = r;
       } else if (p.length === 4) {
         const r = phoneSettingsDo(h.store, typeof b.act === "string" ? b.act : "", b);
         if (r === null) return err(400, "Unknown setting: update Hub on this PC");
@@ -644,7 +652,10 @@ export function phoneRoutes(h: RouteHost): (call: Call, chat: Chat | null) => Pr
       }
       // (Connections: the owner's phones only, as its acts above)
       const conn = own ? ((await h.connections?.phoneScreen()) ?? null) : null;
-      const base = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
+      const base0 = phoneSettings(h.store, { dictionary: dictate.dictionary().map((e) => e.term), projects: projectsChoices(homedir()) });
+      // SpokEnvios: the owner's phones only, and only on a PC whose Persons runs it
+      const envios = own && h.envios ? enviosPhoneSection(h.envios) : null;
+      const base = envios ? { ...base0, sections: [...base0.sections, envios] } : base0;
       const screen = fit(conn ? { ...base, sections: [...base.sections, ...conn.sections], ...(conn.poll ? { poll: conn.poll } : {}) } : base, known(b.prims));
       say ??= conn?.say;
       return ok(plain(say === undefined ? screen : { ...screen, say }));

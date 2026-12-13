@@ -36,6 +36,8 @@ import { ownCards, type PersonStores, type StoreCard } from "./storecards.ts";
 import { bloxUrl, discordUrl, storeList } from "./storefields.ts";
 import { normPartnership } from "./partnership.ts";
 import type { SiteRequestBoard } from "./srboard.ts";
+import type { SpokEnvios } from "./spokenvios.ts";
+import { EnviosError } from "./spokenvios-core.ts";
 import { initialsOf, siteRequestPageUrl } from "./srlist.ts";
 import { normalizeRef } from "./spokpay-core.ts";
 import { siteRequestSection, spError } from "./spokpay-view.ts";
@@ -122,7 +124,7 @@ export class PersonsRoutes {
   /** WhatsApp photos by number: file or null (asked once per run per number). */
   private waPhotos = new Map<string, string | null>();
 
-  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; aiMedia?: AiMediaPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; storeCards?: PersonStores; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews } = {}) {
+  constructor(private readonly s: PersonsService, private readonly extra: { socials?: (urls: string[], fresh: boolean) => Promise<Json>; ai?: AiPort; aiMedia?: AiMediaPort; qr?: (text: string) => Promise<string[] | null>; agent?: AgentDiscord; sites?: SiteRequests; board?: SiteRequestBoard; storeCards?: PersonStores; audio?: AudioService; voice?: VoiceQueue; poster?: (video: string) => Promise<string | null>; uploads?: string; previews?: LinkPreviews; envios?: SpokEnvios } = {}) {
     this.avatars = new Avatars(s.dir, () => s.touch());
   }
 
@@ -163,6 +165,7 @@ export class PersonsRoutes {
         if (m === "POST" && rest[2] === "to-project") return await this.toProject(rest[1], obj(c.body));
       }
       if (m === "GET" && rest[0] === "projects" && rest.length === 1) return await this.projects();
+      if (rest[0] === "spokenvios") return await this.envios(m, rest.slice(1), obj(c.body));
       if (m === "POST" && rest[0] === "site-requests" && rest.length === 2) return await this.siteRequestsRoute(rest[1]!, obj(c.body));
       if (rest[0] === "site-request" && rest[1]) return await this.srPane(m, decodeURIComponent(rest[1]), rest[2] ?? "", obj(c.body));
       if (rest[0] === "proposal" && rest[1]) return await this.proposal(m, decodeURIComponent(rest[1]), rest[2] ?? "", obj(c.body));
@@ -209,6 +212,37 @@ export class PersonsRoutes {
       if (m === "GET" && rest[0] === "poster") return await this.poster(c);
     } catch (e) {
       return err(500, e instanceof Error ? e.message : String(e));
+    }
+    return err(404, "no such call");
+  }
+
+  /** SpokEnvios alerts (spokenvios.ts): GET the view; POST `key {key}` checks and keeps the key, DELETE `key` drops it;
+   *  PATCH `settings {late?, messages?}`; POST `check` looks now. The key itself never comes back, only its hint. */
+  private async envios(m: string, rest: string[], b: Record<string, unknown>): Promise<Reply> {
+    const e = this.extra.envios;
+    if (!e) return err(503, "SpokEnvios alerts aren't running on this PC");
+    const view = (): Reply => ok(json(e.view()));
+    try {
+      if (rest.length === 0 && m === "GET") return view();
+      if (rest[0] === "key" && rest.length === 1 && m === "POST") {
+        await e.setKey(str(b.key) ?? "");
+        return view();
+      }
+      if (rest[0] === "key" && rest.length === 1 && m === "DELETE") {
+        e.clearKey();
+        return view();
+      }
+      if (rest[0] === "settings" && rest.length === 1 && (m === "PATCH" || m === "POST")) {
+        e.setSettings(b);
+        return view();
+      }
+      if (rest[0] === "check" && rest.length === 1 && m === "POST") {
+        await e.tick();
+        return view();
+      }
+    } catch (x) {
+      if (x instanceof EnviosError) return { status: x.status >= 400 && x.status < 600 ? x.status : 502, body: { error: x.message, code: x.code } };
+      throw x;
     }
     return err(404, "no such call");
   }

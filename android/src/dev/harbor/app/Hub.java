@@ -617,7 +617,8 @@ final class Hub {
             try {
                 Net.Http c = connect(v, "POST", "/v1/alive", 15_000 + waitMs, 5_000);
                 authorize(c);
-                JSONObject r = send(c, new JSONObject().put("since", Ui.app == null ? 0 : Notes.since(Ui.app, this, v)).put("wait_ms", waitMs));
+                JSONObject r = send(c, new JSONObject().put("since", Ui.app == null ? 0 : Notes.since(Ui.app, this, v)).put("wait_ms", waitMs)
+                        .put("kinds", new JSONArray(java.util.Arrays.asList(Notes.KINDS))));
                 if (Ui.app != null) Notes.take(Ui.app, this, v, r);
                 return;
             } catch (IOException x) {

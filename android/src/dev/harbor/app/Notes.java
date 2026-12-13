@@ -32,21 +32,22 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** The PCs' notifications on this phone (android/PROTOCOL.md, "Notifications"), taken with the
- *  background pings (Alive, Listen) even with the app closed. Only four kinds ring here: an agent
- *  needs you (Open, Reply, Continue), a usage limit was hit, a PC went offline, and a person of the
+ *  background pings (Alive, Listen) even with the app closed. Only five kinds ring here: an agent
+ *  needs you (Open, Reply, Continue), a usage limit was hit, a PC went offline, a person of the
  *  Persons tab wrote (a WhatsApp-like conversation: their picture, their unread lines stacked,
- *  Reply and Mark as read). Every other note a PC keeps (a chat finished, CI, a limit reset, a PC
+ *  Reply and Mark as read), and SpokEnvios (a late order, a customer's message: tap opens the
+ *  order on SpokPay, the note's `url`). Every other note a PC keeps (a chat finished, CI, a limit reset, a PC
  *  back, `"phone": false`…) is skipped. One Android notification per chat, account, PC or person:
  *  a new note replaces it. What to show is this phone's own choice (Settings › Notifications). */
 final class Notes {
     private Notes() { }
 
     /** The kinds this phone posts, their labels (Settings) and their Android channels. */
-    static final String[] KINDS = { "input", "limit", "pc", "person" };
-    static final String[] LABELS = { "An agent needs you", "Usage limit hit", "My PC went offline", "Messages from people" };
-    private static final String[] CHANNELS = { "n.input", "n.limit", "n.pcoff", "n.person" };
+    static final String[] KINDS = { "input", "limit", "pc", "person", "envios" };
+    static final String[] LABELS = { "An agent needs you", "Usage limit hit", "My PC went offline", "Messages from people", "SpokEnvios orders" };
+    private static final String[] CHANNELS = { "n.input", "n.limit", "n.pcoff", "n.person", "n.envios" };
     private static final int[] IMPORTANCE = { NotificationManager.IMPORTANCE_HIGH, NotificationManager.IMPORTANCE_DEFAULT,
-            NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_HIGH };
+            NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_HIGH, NotificationManager.IMPORTANCE_HIGH };
     /** Channels of earlier versions, deleted so they leave Android's settings: kinds that no longer
      *  ring (a chat finished, a sub-agent, CI, Discord, WhatsApp, Collector, tests, Reply's status),
      *  files received, app updates, the old PC channel (low importance) and the old Listen one. */

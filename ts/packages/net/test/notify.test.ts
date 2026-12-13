@@ -15,6 +15,8 @@ import {
   noteJson,
   notesWire,
   parseNotes,
+  phoneWants,
+  forPhone,
   prefsOn,
   prRefreshDue,
   quietAt,
@@ -23,6 +25,7 @@ import {
   type PrItem,
 } from "../src/notify.ts";
 import { wire } from "../src/wire.ts";
+import { personal } from "../src/guest.ts";
 import { notify as osNotify } from "@harbor/os";
 
 function note(kind: string, key: string, title: string) {
@@ -259,6 +262,45 @@ describe("notify", () => {
     expect(notes.ownSince(0)[0].map((n) => n.key)).toContain("seen:chat:g");
     for (const r of runs) r.end();
     await d.idle();
+  });
+
+  test("SpokEnvios on a phone app without its channel: sent as an \"input\" it already posts; owner-only, never to the mesh", async () => {
+    const notes = new Notes({ clock: () => 1000 });
+    const notifier = new Notifier({ notes });
+    notifier.post("envios", "envios:chat:o1", "Meoow Store · order #7", "Ana: oi", "", false, "https://www.spokpay.com/store/s/orders/7");
+    const old = (await aliveNotes(notes, { since: 1, wait_ms: 0 })) as { notes: { kind: string; url: string; chat?: string }[] };
+    expect(old.notes.map((n) => [n.kind, n.url, n.chat])).toEqual([["input", "https://www.spokpay.com/store/s/orders/7", undefined]]);
+    const fresh = (await aliveNotes(notes, { since: 1, wait_ms: 0, kinds: ["input", "limit", "pc", "person", "envios"] })) as { notes: { kind: string }[] };
+    expect(fresh.notes.map((n) => n.kind)).toEqual(["envios"]);
+    expect(forPhone([{ kind: "person", key: "person:x" }], undefined)).toEqual([{ kind: "person", key: "person:x" }]);
+    expect(personal({ kind: "envios", key: "envios:late:o1" })).toBe(true);
+    expect(personal({ kind: "input", key: "envios:late" })).toBe(true);
+    expect(notes.ownSince(1)[0]).toEqual([]);
+  });
+
+  test("SpokEnvios: rings on phones, and a click on its popup opens the order's page", async () => {
+    expect(phoneWants("envios", "envios:late:o1")).toBe(true);
+    const { runs, send } = fakeSend();
+    const opened: string[] = [];
+    const d = new Desktop({ send, localMinute: () => 12 * 60, openUrl: (u) => opened.push(u) });
+    const notes = new Notes();
+    const notifier = new Notifier({ notes, desktop: d });
+    notifier.post("envios", "envios:late:o1", "Order #12 waiting 2 h 05 min", "Meoow Store · paid 2 h 05 min ago", "", false, "https://www.spokpay.com/store/s1/orders/12");
+    const [n] = notes.since(0)[0];
+    expect(n?.phone).toBe(true);
+    expect(n?.url).toBe("https://www.spokpay.com/store/s1/orders/12");
+    expect(runs[0]?.args).toEqual(["-a", "Hub", "-p", "-u", "normal", "-A", "default=Open", "Order #12 waiting 2 h 05 min", "Meoow Store · paid 2 h 05 min ago"]);
+    runs[0]?.say("5");
+    runs[0]?.say("default");
+    runs[0]?.end();
+    await d.idle();
+    expect(opened).toEqual(["https://www.spokpay.com/store/s1/orders/12"]);
+    expect(d.takeOpen()).toEqual([]);
+    // off in Settings › Notifications: no popup here (the phones still get the note)
+    d.prefs = { ...d.prefs, kinds: { envios: false } };
+    notifier.post("envios", "envios:chat:o2", "Meoow Store · order #13", "Ana: cadê?", "", false, "https://www.spokpay.com/store/s1/orders/13");
+    expect(runs.length).toBe(1);
+    expect(notes.since(0)[0].length).toBe(2);
   });
 
   test("the desktop popup: settings, replacing quietly, a click opens the chat", async () => {

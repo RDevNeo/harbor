@@ -7,7 +7,7 @@ import { personal } from "./guest.ts";
 import { now as unixNow, type Kv } from "./kv.ts";
 import { Ordered, wire, type Json } from "./wire.ts";
 import { PassThrough } from "node:stream";
-import { notify as osNotify } from "@harbor/os";
+import { desktop as osDesktop, notify as osNotify } from "@harbor/os";
 
 /** Notes with one key this close together are one (the newest, with a count), in seconds. */
 export const COALESCE_S = 90;
@@ -29,6 +29,7 @@ export const NOTE_KINDS: readonly (readonly [string, string])[] = [
   ["whatsapp", "WhatsApp: the link ended"],
   ["collector", "Collector: a run finished"],
   ["storechat", "SpokPay chat: a store wrote"],
+  ["envios", "SpokEnvios: a late order or a customer wrote"],
 ];
 
 export interface Note {
@@ -98,7 +99,7 @@ export function newNote(n: Partial<Note> = {}): Note {
 export function phoneWants(kind: string, key: string): boolean {
   if (kind === "limit") return key.startsWith("limit:");
   if (kind === "pc") return key.startsWith("pc:");
-  return kind === "input" || kind === "person";
+  return kind === "input" || kind === "person" || kind === "envios";
 }
 
 function personJson(p: NotePerson): Json {
@@ -382,6 +383,17 @@ export class Notes {
   }
 }
 
+/**
+ * The notes as a phone that can show `kinds` (what `POST /v1/alive` sent; Notes.KINDS in the app) takes them: an app
+ * that doesn't send them (older than the `envios` channel) gets a SpokEnvios alert as kind "input", which it already
+ * posts (its tap opens the note's `url` when there's no chat), so the alert rings there before the app updates.
+ */
+export function forPhone(notes: readonly Json[], kinds: unknown): Json[] {
+  const knows = Array.isArray(kinds) && kinds.includes("envios");
+  if (knows) return [...notes];
+  return notes.map((n) => (typeof n === "object" && n !== null && !Array.isArray(n) && (n as Record<string, Json>).kind === "envios" ? { ...(n as Record<string, Json>), kind: "input" } : n));
+}
+
 /** Wire form for phones (and other PCs of the mesh). */
 export function notesWire(notes: readonly Note[], last: number): Json {
   return { notes: notes.map(noteJson), last };
@@ -398,7 +410,7 @@ export async function aliveNotes(notes: Notes, body: unknown): Promise<Json | nu
   const [got, last] = await notes.wait(since, wait);
   // Phones get only what rings there (input, limit hit, PC offline, people's messages): an older phone app that
   // doesn't know `phone` must not show the rest either.
-  return notesWire(got.filter((n) => n.phone), last);
+  return { notes: forPhone(got.filter((n) => n.phone).map(noteJson), o.kinds), last };
 }
 
 /** `GET /mesh/v1/notes?since=`: this PC's own notes since it (0 or missing: only the newest id). */
@@ -554,6 +566,8 @@ export interface DesktopOptions {
   localMinute?: () => number;
   /** Called when a notification was clicked and its chat waits in `takeOpen`. */
   onOpen?: () => void;
+  /** Opens the web page of a clicked note that has one and no chat (a SpokEnvios order); default: the desktop's browser. */
+  openUrl?: (url: string) => void;
   /** Takes a shown notification away by the id `send` printed (default: the notification server's CloseNotification,
    *  or macOS's / Windows' own). */
   close?: (id: number) => void;
@@ -571,6 +585,7 @@ export class Desktop {
   private readonly mono: () => number;
   private readonly minute: () => number;
   private readonly onOpen: () => void;
+  private readonly openUrl: (url: string) => void;
   private readonly close: (id: number) => void;
   private readonly shown = new Map<string, Shown>();
   private opened: string[] = [];
@@ -588,6 +603,7 @@ export class Desktop {
         return d.getHours() * 60 + d.getMinutes();
       });
     this.onOpen = o.onOpen ?? (() => {});
+    this.openUrl = o.openUrl ?? ((url) => osDesktop.open(url));
     this.close = o.close ?? ((id) => (osNotify.available() ? osNotify.remove(`harbor-${id}`) : osNotify.closeFreedesktop(id)));
   }
 
@@ -647,15 +663,16 @@ export class Desktop {
     const args = ["-a", "Hub", "-p", "-u", n.kind === "input" ? "critical" : "normal"];
     if (replace !== undefined) args.push(`--replace-id=${replace}`);
     if (quiet) args.push("-h", "boolean:suppress-sound:true", "-h", "boolean:transient:true");
-    if (n.chat !== "") args.push("-A", "default=Open");
+    const url = n.chat === "" && /^https:\/\//.test(n.url) ? n.url : "";
+    if (n.chat !== "" || url !== "") args.push("-A", "default=Open");
     args.push(title, n.body);
     const proc = this.send(args);
     if (!proc) return;
-    const job = this.watch(proc, n.key, n.chat, quiet).finally(() => this.pending.delete(job));
+    const job = this.watch(proc, n.key, n.chat, quiet, url).finally(() => this.pending.delete(job));
     this.pending.add(job);
   }
 
-  private async watch(proc: NotifyProc, key: string, chat: string, quiet: boolean): Promise<void> {
+  private async watch(proc: NotifyProc, key: string, chat: string, quiet: boolean, url = ""): Promise<void> {
     const it = proc.lines[Symbol.asyncIterator]();
     const first = await it.next();
     if (!first.done) {
@@ -670,6 +687,13 @@ export class Desktop {
     if (!second.done && String(second.value).trim() === "default" && chat !== "") {
       this.opened.push(chat);
       this.onOpen();
+    } else if (!second.done && String(second.value).trim() === "default" && url !== "") {
+      // a web page (a SpokEnvios order on SpokPay)
+      try {
+        this.openUrl(url);
+      } catch {
+        // no browser: nothing opens
+      }
     }
     await proc.exited;
     // Done: nothing to end when it's replaced.
@@ -753,9 +777,10 @@ export class Notifier {
     return kept;
   }
 
-  /** A note for an event here: kept for phones, and shown on this desktop when the settings say. */
-  post(kind: string, key: string, title: string, body: string, chat: string, reply: boolean): void {
-    this.push(newNote({ kind, key, title, body, chat, reply, phone: phoneWants(kind, key) }), true);
+  /** A note for an event here: kept for phones, and shown on this desktop when the settings say. `url`: the web page
+   *  it opens when it has no chat (a SpokEnvios order). */
+  post(kind: string, key: string, title: string, body: string, chat: string, reply: boolean, url = ""): void {
+    this.push(newNote({ kind, key, title, body, chat, reply, url, phone: phoneWants(kind, key) }), true);
   }
 
   /** Chat `gid` was looked at (opened here or on a phone, or written to): its notifications go, on phones (a

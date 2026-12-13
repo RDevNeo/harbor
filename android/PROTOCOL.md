@@ -296,8 +296,8 @@ phone **Harbor open** while its app calls (within 75 s), **online** while its la
 
 From 0.40 (optional: older hubs ignore `since` and answer without `notes`). The hub keeps a
 short list of notes (a day, 200 at most; `ts/packages/net/src/notify.ts`) for what matters. The
-**Phone** column says what Hub for Android posts (since 2026-11-26 only four kinds ring there; the
-rest is the desktop's and older phones'):
+**Phone** column says what Hub for Android posts (since 2026-11-26 only four kinds ring there, five
+with `envios`; the rest is the desktop's and older phones'):
 
 | `kind` | when | key | Phone |
 |---|---|---|---|
@@ -308,6 +308,7 @@ rest is the desktop's and older phones'):
 | `pc` | another PC of the mesh stops answering | `pc:<id>` | **yes**: "My PC went offline" |
 | `pc` | that PC answers again, a file delivered, providers updated (`"phone": false`) | `pc:<id>`, `deliver:<name>`, `providers:<id>` | no |
 | `person` | someone in the Persons tab writes (Discord, Gmail, WhatsApp, Instagram: a live incoming message, not the user's own, not history, not one already read in the app; `person` below) | `person:<person id>:<first message id>` | **yes**: "Messages from people" (high), a conversation |
+| `envios` | SpokEnvios (Persons' `spokenvios.ts`): a paid order of a partner store waits past the late threshold (once, and once more at the reminder), or a customer writes in an order's chat; `url` = the order on SpokPay | `envios:late:<order id>`, `envios:late` (several at once), `envios:chat:<order id>` | **yes** (from the app with the `n.envios` channel): "SpokEnvios orders" (high); tap opens `url`. Older apps skip the kind |
 | `done` | a lead chat's turn ends (once its sub-agents are done), or stops with an error | `chat:<gid>` | no |
 | `agent` | a sub-agent's turn ends (apps show it only when asked) | `chat:<gid>` | no |
 | `ci` | checks fail on one of the user's open PRs (once per head commit; `url` = the PR) | `ci:<repo>#<n>` | no |
@@ -348,9 +349,9 @@ The app (`Notes.java`, `Alive.java`, `Listen.java`, `NoteAction.java`):
   icon, silent, folded at the bottom of the shade, hidden on the lock screen. The 15-minute ping
   job takes notes too, and when the service isn't running, for 8 minutes after the user leaves
   the app a one-off job long-polls (`wait_ms` 60000), when an answer is most likely;
-- posts only `input`, `limit`, `pc` and `person` notes without `"phone": false`; nothing while
-  Hub is in front; filters by the phone's own choices (Settings › Notifications: those four
-  kinds, quiet hours), not by `away`. Channels: `n.input`, `n.limit`, `n.pcoff`, `n.person`, plus
+- posts only `input`, `limit`, `pc`, `person` and `envios` notes without `"phone": false`; nothing while
+  Hub is in front; filters by the phone's own choices (Settings › Notifications: those five
+  kinds, quiet hours), not by `away`. Channels: `n.input`, `n.limit`, `n.pcoff`, `n.person`, `n.envios`, plus
   Routine's `ride` ("Recording a ride") and `bg`. Channels of earlier versions (`n.done`,
   `n.agent`, `n.ci`, `n.discord`, `n.whatsapp`, `n.collector`, `n.test`, `n.pc`, `received`,
   `update`, `listen`) are deleted at start, so they leave Android's settings. Files a PC sends

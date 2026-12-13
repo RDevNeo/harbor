@@ -1,3 +1,4 @@
+import type { EnviosHost } from "./logic/settings-spokenvios.ts";
 import { loadRemote, loadTokens, scopeHasDevice, usablePcs, newTailnet, readMe, remoteDevices, renamePc, saveRemote, setHelloName, type AccountService, type Hub, type Mesh } from "@harbor/net";
 import type { ConnectionsHost } from "./logic/settings-connections.ts";
 import type { AppCard } from "./logic/apps-cards.ts";
@@ -41,6 +42,8 @@ export interface SettingsRuntime {
     apps(): AppCard[];
     appAct(what: string, id: string, value: string): string;
   };
+  /** Settings › SpokEnvios (Persons' spokenvios.ts); absent: the page says Persons isn't there. */
+  spokenvios?: EnviosHost & { onChange(f: () => void): () => void };
 }
 
 export function devicesHost(store: Store, refresh: () => void, myFp: () => string, copy: (text: string) => void, runtime?: SettingsRuntime): DevicesHost {

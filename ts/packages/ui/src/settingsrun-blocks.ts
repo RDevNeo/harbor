@@ -1,3 +1,4 @@
+import { enviosTab } from "./logic/settings-spokenvios.ts";
 import { AccountService, hostPort, lanAddrs, loadOrCreate, readMe } from "@harbor/net";
 import { secrets, type Store, stateDir } from "@harbor/store";
 import { accountTab } from "./logic/settings-account.ts";
@@ -107,6 +108,10 @@ export async function blockTabs(store: Store, refresh: () => void, copy: (text: 
       copyText: (text) => copy(text),
     }),
   );
+  // SpokEnvios: the running hub's alerts (Persons); a window without one says Persons isn't there
+  const envios = runtime?.spokenvios;
+  envios?.onChange(() => refresh());
+  tabs.set("spokenvios", enviosTab(envios ?? { view: () => null, setKey: async () => {}, clearKey: () => {}, setSettings: () => {}, tick: async () => {} }, refresh));
   tabs.set("secrets", secretsTab({ store, path: secrets.secretsPath(), chatLabel, told: () => {}, now }));
   return tabs;
 }

@@ -68,7 +68,7 @@ export class Data {
       restoreDraft: (id, text, files, ms) => this.onRestoreDraft(id, text, files, ms.map(mentionOf)),
       noteLimit: (id, account, waits, note) => this.notifier.noteLimit(this.chat(id) ?? null, account, this.engine.accountLabel(account), waits, note),
       noteResumed: (id, account, text) => this.notifier.noteResumed(this.chat(id) ?? null, account, this.engine.accountLabel(account), text, this.engine.limits.limitSettings().notify),
-      notify: (kind, key, title, body, chat) => this.notifier.post(kind, key, title, body, chat ?? "", false),
+      notify: (kind, key, title, body, chat, url) => this.notifier.post(kind, key, title, body, chat ?? "", false, url ?? ""),
       keepMedia: (text, cwd) => media.keep(text, cwd),
       // A reply's images and videos, and the other files it links to (attached: a card with Download), kept in its chat.
       adoptMedia: (text, cwd, chat) => files.adoptFiles(media.adopt(text, cwd, chat), cwd, chat),

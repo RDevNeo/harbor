@@ -18,6 +18,9 @@ export interface TabEngineCtx {
   /** Hub's notification for something of this tab (kind = the tab's id, coalesced by `key`): this PC's popup when the
    *  window isn't in front, and the phones' note (Settings › Notifications turns the kind off). */
   notify?(key: string, title: string, body: string): void;
+  /** A notification of one of Hub's kinds (`kind`: net's NOTE_KINDS, e.g. "envios"), coalesced by `key`, that opens
+   *  `url` (a web page) when tapped: this PC's popup when the window isn't in front, and the phones' note. */
+  alert?(kind: string, key: string, title: string, body: string, url: string): void;
   /** A person wrote (Persons): the phones' conversation notification (kind "person"), never a desktop popup. */
   notePerson?(p: NotePerson): void;
   /** A person's messages were all read (here, on a phone, or by a reply): the phones' notification for them goes. */

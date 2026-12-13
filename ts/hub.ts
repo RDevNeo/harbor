@@ -10,7 +10,8 @@ import { Failover } from "./failover.ts";
 import { type ProjectPlace, ProjectClones } from "./projectclones.ts";
 import { ProjectsApi } from "./projectsapi.ts";
 import { Connections } from "./connections.ts";
-import { personsService } from "./tabs/persons/engine.ts";
+import { onEnviosChange, personsService, spokEnvios } from "./tabs/persons/engine.ts";
+import type { EnviosHost } from "./packages/ui/src/logic/settings-spokenvios.ts";
 import { SECTIONS, SECTION_LABEL } from "./packages/persons/src/model/accounts.ts";
 import { ProjectIcons } from "./projecticons.ts";
 import { placeOlderStarts, STARTS_PLACED, WorkspaceMoves } from "./workspacemoves.ts";
@@ -278,6 +279,8 @@ const asJson = (v: unknown): Json => JSON.parse(JSON.stringify(v)) as Json;
 export interface RunningHub {
   /** Settings › Connections (connections.ts). */
   connections: Connections;
+  /** Settings › SpokEnvios (Persons' spokenvios.ts, through whatever Persons runs now). */
+  spokenvios: EnviosHost & { onChange(f: () => void): () => void };
   store: Store;
   hub: Hub;
   api: Api;
@@ -1225,6 +1228,19 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
       if (info) void worktrees.discard(info.repo, (made as worktree.Made).dir);
     },
   };
+  // Settings › SpokEnvios, on the PC and the phone: Persons' alerts while Persons is up (persons engine's spokEnvios()).
+  const enviosHost: RunningHub["spokenvios"] = {
+    view: () => spokEnvios()?.view() ?? null,
+    setKey: async (raw) => {
+      const e = spokEnvios();
+      if (!e) throw new Error("Persons isn't running on this PC");
+      return e.setKey(raw);
+    },
+    clearKey: () => spokEnvios()?.clearKey(),
+    setSettings: (patch) => spokEnvios()?.setSettings(patch),
+    tick: async () => spokEnvios()?.tick(),
+    onChange: (f) => onEnviosChange(f),
+  };
   const phone = new PhoneRoutes({
     ctx: ctxFor,
     settleAgent: (chat, on) => {
@@ -1262,7 +1278,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     dropChat: (c) => worktrees.drop(c),
     worktrees: newWorktree,
     openedFrom: (chat, gid, title) => eng().notice(chat, "chat", openchat.openedBy(title), `${openchat.LINK}${gid}`),
-    more: phoneRoutes({ store, hub, engine: () => eng(), phone: () => phone, uploadId: (path) => phone.uploadId(path), versionsOwn, owners, profile, profileCheck: profileCheckNow, republish: () => services?.publish(), worktrees, projectClones, projects, moves, wantPr: (chat) => prs.want(chat, chatpr.SHOWN_TTL_MS), secrets: secretTools, connections }),
+    more: phoneRoutes({ store, hub, engine: () => eng(), phone: () => phone, uploadId: (path) => phone.uploadId(path), versionsOwn, owners, profile, profileCheck: profileCheckNow, republish: () => services?.publish(), worktrees, projectClones, projects, moves, wantPr: (chat) => prs.want(chat, chatpr.SHOWN_TTL_MS), secrets: secretTools, connections, envios: enviosHost }),
     app: () => ({ version_code: apkInfo()?.code ?? 0, url: "/app.apk" }),
     profileCheck: profileCheckNow,
     bars: (chat, nowMs) => statusBars({ engine: eng(), clones, homeName, online: (pc) => hub.mesh.online(pc) }, chat, nowMs),
@@ -1416,7 +1432,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     },
     noteLimit: (id, account, waits, note) => notifier.noteLimit(eng().chat(id) ?? null, account, eng().accountLabel(account), waits, note),
     noteResumed: (id, account, text) => notifier.noteResumed(eng().chat(id) ?? null, account, eng().accountLabel(account), text, eng().limits.limitSettings().notify),
-    notify: (kind, key, title, body, chat) => notifier.post(kind, key, title, body, chat ?? "", false),
+    notify: (kind, key, title, body, chat, url) => notifier.post(kind, key, title, body, chat ?? "", false, url ?? ""),
     seen: (id) => {
       const gid = eng().chat(id)?.gid ?? "";
       if (gid !== "") notifier.seenChat(gid);
@@ -1761,7 +1777,12 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
         const post = engine?.host.notify ?? own.notify;
         post?.(t.id, `${t.id}:${key}`, title, body);
       };
-      await t.start?.({ store, dir, env, changed: () => hub.touch(null, true), log: (line) => console.error(`hub: ${t.id}: ${line}`), call: callHere, chats: (w) => void tabChats.push(w), notify, notePerson: (p) => notifier.notePerson(p), seenPerson: (id) => notifier.seenPerson(id) });
+      // One of Hub's own kinds (Settings › Notifications), opening a web page: SpokEnvios' alerts.
+      const alert = (kind: string, key: string, title: string, body: string, url: string): void => {
+        const post = engine?.host.notify ?? own.notify;
+        post?.(kind, key, title, body, "", url);
+      };
+      await t.start?.({ store, dir, env, changed: () => hub.touch(null, true), log: (line) => console.error(`hub: ${t.id}: ${line}`), call: callHere, chats: (w) => void tabChats.push(w), notify, alert, notePerson: (p) => notifier.notePerson(p), seenPerson: (id) => notifier.seenPerson(id) });
     } catch (e) {
       console.error(`hub: the ${t.id} tab didn't start: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -1924,6 +1945,7 @@ export async function startHub(o: HubOptions): Promise<RunningHub> {
     phone,
     engine: live,
     connections,
+    spokenvios: enviosHost,
     move: mover,
     projectMove: pm,
     runOn,

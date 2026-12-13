@@ -1,6 +1,6 @@
 import { ICONS } from "../icons.ts";
 
-export type Tab = "account" | "general" | "notifications" | "keybindings" | "voice" | "providers" | "connections" | "secrets";
+export type Tab = "account" | "general" | "notifications" | "keybindings" | "voice" | "providers" | "connections" | "secrets" | "spokenvios";
 
 interface TabInfo {
   label: string;
@@ -19,9 +19,10 @@ export const TABS: Record<Tab, TabInfo> = {
   providers: { label: "Providers", icon: ICONS.BOT, keywords: "accounts claude codex cursor gemini sign in login models default" },
   connections: { label: "Connections", icon: ICONS.LINK, keywords: "accounts apps integrations discord gmail whatsapp instagram tiktok github vercel linear sentry supabase cloudflare context7 convex mcp servers sign in sign out tools persons collector stores coach remove" },
   secrets: { label: "Secrets", icon: ICONS.LOCK, keywords: "keys api keys tokens passwords environment variables env credentials" },
+  spokenvios: { label: "SpokEnvios", icon: ICONS.SEND, keywords: "spokenvios spokpay delivery deliveries orders late customer messages stores alerts dk_live key" },
 };
 
-export const TAB_ORDER: readonly Tab[] = ["general", "account", "notifications", "keybindings", "voice", "providers", "connections", "secrets"];
+export const TAB_ORDER: readonly Tab[] = ["general", "account", "notifications", "keybindings", "voice", "providers", "connections", "secrets", "spokenvios"];
 
 /** Pages that were folded into others: their old slugs still open where the content went. */
 // Appearance went in 0.150: light or dark is the sidebar's button beside your photo. Integrations (the phone's Apps)

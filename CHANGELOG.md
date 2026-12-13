@@ -6,6 +6,18 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **SpokEnvios alerts.** Hub reads SpokEnvios' delivery API every minute (Persons, `persons/src/spokenvios.ts`) and
+  notifies this PC (a popup) and the phones (a push) of kind `envios`: a paid order of a partner store still awaiting
+  delivery after 2 hours (once per order, and once more at 6 hours; both choosable), and a customer writing in an
+  order's chat (not SpokPay's system lines, staff, bots or your own). Each shows the store, the order number and the
+  time waited, or the message; tapping it opens the order on SpokPay (a popup with a web page now opens it on click,
+  a CI one too). New **Settings › SpokEnvios** on the PC and in the phone's Settings (drawn from the PC: no new app
+  needed): the `dk_live_` key (kept only on this PC, 0600, never shown again), the late threshold and reminder, and
+  which stores each alert covers (every store until you pick). The feed's cursor and what was announced survive a
+  restart. The phone app gets its own channel "SpokEnvios orders" (`n.envios`) and sends the kinds it posts with
+  each ping; an app without that still gets the alerts, as "An agent needs you" notifications (`forPhone`). The
+  alerts are the owner's only and stay on this PC's phones' feed, as a person's messages do. API:
+  `v1/persons/spokenvios` (persons/API.md).
 - **Collector: Big Dogs.** A list of its own, after Approved in the sidebar (PC and phone), for creators with more than
   900k followers: a new one lands there instead of Available, and on start every lead past the line not routed yet
   moves there from Available, Approved, No Contact and Restricted (never a Sent one). Each lead is routed once, so one

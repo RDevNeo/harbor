@@ -24,6 +24,7 @@ import {
 } from "./http.ts";
 import { APP_INBOX, deviceId, draftFileOf, POLL, safeName, type Hub, type Level, type PhoneClaims, type Via } from "./hub.ts";
 import { personal } from "./guest.ts";
+import { forPhone } from "./notify.ts";
 import { canon, isLoopback, parseIp } from "./ip.ts";
 import { now } from "./kv.ts";
 import { accept, legacy, privateIp, scopeKey, Throttle, type Conn, type Identity } from "./tls.ts";
@@ -658,7 +659,8 @@ export class Api {
       const wait = typeof body.wait_ms === "number" && Number.isInteger(body.wait_ms) && body.wait_ms >= 0 ? Math.min(body.wait_ms, ALIVE_WAIT_MS) : 0;
       const [list, last] = since === 0 ? [[], notes.last()] : await notes.wait(since, wait);
       // Whose phone it is as it's answered: it may have been removed while it waited.
-      out.notes = (list as Json[]).filter((n) => !personal(obj(n)) || (this.d.owners?.({ token }) ?? false));
+      // (an app that doesn't list the kinds it posts gets SpokEnvios' as "input": notify.ts forPhone)
+      out.notes = forPhone((list as Json[]).filter((n) => !personal(obj(n)) || (this.d.owners?.({ token }) ?? false)), body.kinds);
       out.last = last;
     }
     return out;

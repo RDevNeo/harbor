@@ -98,7 +98,7 @@ export interface EngineHost {
   noteResumed?(chatId: number, account: string, text: string): void;
   /** A desktop notification about a usage cap or its warning. */
   /** `chat`: the chat it's about (its gid), which the notification opens. */
-  notify?(kind: string, key: string, title: string, body: string, chat?: string): void;
+  notify?(kind: string, key: string, title: string, body: string, chat?: string, url?: string): void;
   /** After a turn's end, for limits, recaps, pull requests and git status. */
   turnEnded?(chatId: number, stopped: boolean): void;
   /** A chat another of Hub's tabs shows its own way (a Person AI's, in Persons): its ended turns aren't unread in
