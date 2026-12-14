@@ -90,12 +90,12 @@ export function startCollectorHost(d: CollectorHostDeps): CollectorHost {
 
   const runHere = (why: string): void => {
     if (here || stopping) return;
-    d.log(`collector: the engine runs on Hub's main thread (${why})`);
+    d.log(`the engine runs on Hub's main thread (${why})`);
     try {
       here = new Collector(d.dir, { offline: d.offline, changed: () => d.changed(), log: d.log, ...(d.notify ? { notify: d.notify } : {}), persons: persons() });
       startCollector(here, d.offline);
     } catch (e) {
-      d.log(`collector: couldn't start: ${errText(e)}`);
+      d.log(`couldn't start: ${errText(e)}`);
     }
     release();
   };
@@ -141,7 +141,7 @@ export function startCollectorHost(d: CollectorHostDeps): CollectorHost {
       }
       drop(503, "Collector restarted; try again");
       if (stopping) return;
-      d.log(`collector: its thread ended (${why})`);
+      d.log(`its thread ended (${why})`);
       if (++respawns > MAX_RESPAWNS) {
         runHere(`its thread ended ${MAX_RESPAWNS} times`);
         return;
@@ -157,7 +157,7 @@ export function startCollectorHost(d: CollectorHostDeps): CollectorHost {
         case "ready":
           up = true;
           clearTimeout(startTimer);
-          d.log("collector: the engine runs on its own thread");
+          d.log("the engine runs on its own thread");
           release();
           return;
         case "failed":
