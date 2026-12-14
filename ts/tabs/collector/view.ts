@@ -118,6 +118,7 @@ export interface ContactView {
   tip: string;
 }
 
+/** At most this many rows: every lead that isn't Restricted, then the newest Restricted ones up to it. */
 const ROWS_MAX = 2000;
 
 /** The phone's id for a lead's picture: another one when Update replaced it at its address (phones keep them by id). */
@@ -345,8 +346,32 @@ export interface ViewExtras {
   seq: number;
 }
 
-/** The leads the lists show, newest first (the view's `creators`, in its order). */
-export const listedCreators = (d: CollectorData): CreatorRecord[] => d.creators.slice(-ROWS_MAX).reverse();
+/** The leads the lists show, newest first (the view's `creators`, in its order): every lead that isn't Restricted (never
+ *  capped: Sent, No Contact, Big Dogs and Approved are often the oldest), and the newest Restricted ones while the rows
+ *  stay under ROWS_MAX. Only the newest of Restricted can be missing from the rows; the counts are over every lead. */
+export function listedCreators(d: CollectorData): CreatorRecord[] {
+  const all = d.creators;
+  let open = 0;
+  for (const c of all) if (!c.restricted) open++;
+  let room = Math.max(0, ROWS_MAX - open);
+  const out: CreatorRecord[] = [];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const c = all[i]!;
+    if (!c.restricted) out.push(c);
+    else if (room > 0) {
+      out.push(c);
+      room--;
+    }
+  }
+  return out;
+}
+
+/** How many leads each list has, over every lead (not only the rows shown). */
+export function listCounts(d: CollectorData): Record<ReturnType<typeof listOf>, number> {
+  const n = { available: 0, approved: 0, restricted: 0, sent: 0, nocontact: 0, bigdogs: 0 };
+  for (const c of d.creators) n[listOf(c)]++;
+  return n;
+}
 
 /** A run as the view has it: what it searches, how far it is, its line while it goes, how it ended after. */
 function runView(run: RunState, now: number) {
@@ -370,11 +395,6 @@ function runView(run: RunState, now: number) {
 export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (url: string | null) => string | null, now = Date.now(), made?: RowView[]): unknown {
   const run = d.run;
   const rows = made ?? listedCreators(d).map((c) => creatorRow(c, pic, now));
-  const restricted = rows.filter((r) => r.restricted).length;
-  const approved = rows.filter((r) => r.approved).length;
-  const sent = rows.filter((r) => r.sent).length;
-  const nocontact = rows.filter((r) => r.nocontact).length;
-  const bigdogs = rows.filter((r) => r.bigdogs).length;
   return {
     rev,
     settings: d.settings,
@@ -390,7 +410,7 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
       .filter((r) => r.running)
       .sort((a, b) => a.startedAt - b.startedAt)
       .map((r) => runView(r, now)),
-    counts: { available: rows.length - restricted - approved - sent - nocontact - bigdogs, approved, restricted, sent, nocontact, bigdogs },
+    counts: listCounts(d),
     approveTo: APPROVE_CHOICES,
     sorts: SORT_CHOICES,
     unseen: d.unseen,
