@@ -11,8 +11,9 @@
 // place picked (the template's: SpokPay, Neobux or a store; SpokPay by default) and adds them there.
 // Data in <data dir>/collector/: state.json, templates.json, sessions.json (0600: the Instagram session, never shown or
 // logged), avatars/<key>.img (pictures and video thumbnails). The PC window (packages/ui/src/tabs/collector) and Hub for
-// Android call the same routes:
-//   GET  v1/collector                 the view (view.ts)
+// Android call the same routes. The engine runs on a thread of its own (host.ts, worker.ts), never on Hub's main thread:
+//   GET  v1/collector                 the view (view.ts); lean=1&have=<tag>: the phone's (phoneview.ts), delta=1&have=
+//                                     <tag>: the window's (only what changed); every answer that is a view takes them
 //   GET  v1/collector/creator?id=     one lead's detail (view.ts creatorDetail: stats, newest videos, bio, Reach, links)
 //   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
 //                                     views and dates) from the platform and checking its partnership when that's
@@ -90,12 +91,10 @@
 // HUB_COLLECTOR_DIR points it at another folder; HARBOR_OFFLINE=1 / HUB_COLLECTOR_OFFLINE=1 (the screenshot rig) never
 // fetches anything and keeps a saved run's "running" as it was; HUB_COLLECTOR_SEND=fake sends nothing (records it).
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { err, ok, type Call, type Reply } from "../../packages/net/src/index.ts";
-import { maxPx, sniff } from "../../packages/persons/src/avatars.ts";
-import type { TabEngine, TabEngineCtx } from "../api.ts";
-import { personsService } from "../persons/engine.ts";
+import { err, ok, type Reply } from "../../packages/net/src/http.ts";
+import type { Call } from "../../packages/net/src/api.ts";
 import { avatarKey } from "./avatar-key.ts";
 import { bioSourceOf, contactsOf, refreshContacts, typedContact } from "./lib/contacts.ts";
 import { discordIds, importedUsername, isUserId, knownUsername, shownDiscord, typedDiscord, type DiscordNamesImport, type DiscordNamesRun } from "./lib/discord-names.ts";
@@ -119,7 +118,7 @@ import { APPROVE_PLACE, approveTo, normalizePlatforms, SORT_MODES, type SortMode
 import { YouTube } from "./lib/youtube.ts";
 import { keepRun, runRecord, type RunOutcome } from "./lib/history.ts";
 import { SECTION_LABEL } from "../../packages/persons/src/model/accounts.ts";
-import { DEFAULT_PLACE, fakePersons, livePersons, SEND_APP, SEND_KINDS, MAYBE_WENT, SEND_LABEL, socialsOf, whyNot, type Channel, type PersonsBridge, type PersonsPlace, type SendKind, type SendOutcome, type SentEvent } from "./persons-bridge.ts";
+import { DEFAULT_PLACE, SEND_APP, SEND_KINDS, MAYBE_WENT, SEND_LABEL, socialsOf, whyNot, type Channel, type PersonsBridge, type PersonsPlace, type SendKind, type SendOutcome, type SentEvent } from "./persons-bridge.ts";
 import { normWhatsApp } from "../../packages/persons/src/model/accounts.ts";
 
 /** Send message: why a channel has nobody to write to yet, and what Send asks for when To is empty. */
@@ -137,7 +136,7 @@ const TYPE_TO: Record<SendKind, string> = {
 };
 import { buildView, creatorDetail, creatorRow, listedCreators, type SessionInfo, type SourceInfo } from "./view.ts";
 import { PhoneViews, RowMemo, type MemoRow } from "./phoneview.ts";
-import { sizedPicture } from "./sized.ts";
+import { avatarReply, sizedPicture } from "./sized.ts";
 
 const LOG_KEEP = 400;
 const DAY = 86_400_000;
@@ -149,6 +148,12 @@ const BAD_READS_MAX = 3;
 const REST_MAX = 3;
 /** An update goes on this long after Hub's start (the window first); its leads are saved this often. */
 const RESUME_MS = 5_000;
+/** The rows say things like "checked 3 days ago": built again at least this often. */
+const ROWS_HOUR_MS = 3_600_000;
+/** A picture not on disk is looked for again (a stat) after this long; the ones Collector fetches say so at once. */
+const MISSING_RECHECK_MS = 60_000;
+/** At most one state.json write in this long, unless flushed (a run, an update or an import change it every second). */
+const SAVE_GAP_MS = 5_000;
 const UPDATE_SAVE_MS = 5_000;
 
 /** Whether a lead's partnership is to be checked when its detail opens: never (fully) checked or an old check, not set
@@ -240,6 +245,8 @@ export class Collector {
   private picBusy = false;
   /** Pictures known to be on disk (the view is built every second during a run: no stat per row). */
   private readonly have = new Set<string>();
+  /** Pictures not on disk when last looked for, and when (looked for again after MISSING_RECHECK_MS). */
+  private readonly missing = new Map<string, number>();
   /** Every key ever collected (data.seen, plus the current records' own). */
   private seen = new Set<string>();
   /** People in Persons › SpokPay and Neobux (and the other places Collector sent to), as keys (read when a run starts). */
@@ -379,7 +386,10 @@ export class Collector {
   }
 
   private save(ms = 400): void {
-    const at = Date.now() + ms;
+    // state.json is several MB: during a run (a change every second or so) it's written at most every SAVE_GAP_MS, not
+    // after each change (that kept the disk busy, and Hub's other reads waited on it). flush() writes at once.
+    const at = Math.max(Date.now() + ms, this.wroteAt + SAVE_GAP_MS);
+    ms = at - Date.now();
     if (this.saveTimer) {
       if (at >= this.saveAt) return;
       clearTimeout(this.saveTimer);
@@ -391,6 +401,8 @@ export class Collector {
     }, ms);
   }
   private saveAt = 0;
+  /** When state.json was last written (save() waits SAVE_GAP_MS after it). */
+  private wroteAt = 0;
   private writing: Promise<unknown> = Promise.resolve();
 
   /** Whether it's on disk. */
@@ -406,6 +418,7 @@ export class Collector {
   }
 
   private async writeState(): Promise<boolean> {
+    this.wroteAt = Date.now();
     this.data.seen = [...this.seen];
     const old = [...this.oldPics];
     const tmp = `${this.file}.${process.pid}.tmp`;
@@ -512,14 +525,24 @@ export class Collector {
   private readonly rowMemo = new RowMemo();
   private readonly phoneViews = new PhoneViews();
 
-  /** The lists' rows, each built again only when its lead, its pictures on disk or the minute changed. */
+  /** The lists' rows, each built again only when its lead, its pictures on disk or the hour changed. The whole list is
+   *  kept while nothing changed at all (same rev, no new picture, same hour): the window, the phones and `hub api` ask
+   *  for the view every few seconds during a run, and checking each of 2,000 leads costs ~100 ms. */
   private memoRows(now: number): MemoRow[] {
+    const key = `${this.rev}|${this.picsRev}|${Math.floor(now / ROWS_HOUR_MS)}`;
+    if (this.rowsKept?.key === key) return this.rowsKept.rows;
     const pic = (url: string | null): string | null => this.avatarPath(url);
-    return listedCreators(this.data).map((c) => {
+    const rows = listedCreators(this.data).map((c) => {
       const pics = `${pic(c.avatar_url) ?? ""}|${(c.recent_videos ?? []).slice(0, 3).map((v) => (pic(v.thumbnail_url) ? 1 : 0)).join("")}`;
       return this.rowMemo.get(c, pics, now, () => creatorRow(c, pic, now));
     });
+    // (a picture found on disk while building them is a new picRev: kept under that one)
+    this.rowsKept = { key: `${this.rev}|${this.picsRev}|${Math.floor(now / ROWS_HOUR_MS)}`, rows };
+    return rows;
   }
+  private rowsKept: { key: string; rows: MemoRow[] } | null = null;
+  /** Bumped when a picture lands in the cache (a row's picture path changes without its lead changing). */
+  private picsRev = 0;
 
   /** The view as the phone reads it (`lean=1`): only what changed since the view it has (`have`, its tag; phoneview.ts). */
   phoneView(have: string): unknown {
@@ -528,6 +551,15 @@ export class Collector {
     const { creators: _c, ...rest } = this.viewWith(rows, now) as Record<string, unknown>;
     return this.phoneViews.answer(rest, rows, have);
   }
+
+  /** The view as the PC's window reads it (`delta=1`): the phone's way (only what changed since `have`), rows whole. */
+  windowView(have: string): unknown {
+    const now = Date.now();
+    const rows = this.memoRows(now);
+    const { creators: _c, ...rest } = this.viewWith(rows, now) as Record<string, unknown>;
+    return this.windowViews.answer(rest, rows, have, true);
+  }
+  private readonly windowViews = new PhoneViews(8);
 
   /** A picture (sized.ts) at most `max` px, for the phone; null: none. */
   sizedPic(id: string, key: string, max: number): Promise<{ type: string; data: string } | null> {
@@ -1053,10 +1085,17 @@ export class Collector {
     if (!url) return null;
     const f = join(this.avatars, `${avatarKey(url)}.img`);
     if (this.have.has(f)) return f;
+    // (one not there was looked for lately: it's queued, or it couldn't be fetched)
+    const missed = this.missing.get(f);
+    if (missed !== undefined && Date.now() - missed < MISSING_RECHECK_MS) return null;
     if (existsSync(f)) {
+      this.missing.delete(f);
       this.have.add(f);
+      this.picsRev++;
       return f;
     }
+    if (this.missing.size >= 50_000) this.missing.clear();
+    this.missing.set(f, Date.now());
     if (!this.o.offline && !this.picQueue.includes(url)) {
       this.picQueue.push(url);
       void this.pump();
@@ -1078,6 +1117,8 @@ export class Collector {
       writeFileSync(tmp, b);
       renameSync(tmp, f);
       this.have.add(f);
+      this.missing.delete(f);
+      this.picsRev++;
       return true;
     } catch {
       return false; // shown with initials / an empty tile
@@ -2100,8 +2141,6 @@ export class Collector {
   }
 }
 
-let collector: Collector | null = null;
-
 /** What a finished run's notification says: "Collector: done — 7 new leads for “term”", then how it ended. */
 export function runNote(r: { n: number; query: string; label: string; stopped: boolean; failed: string; target: number; known: number }): { title: string; body: string } {
   const leads = r.n === 0 ? "no new leads" : `${r.n} new lead${r.n === 1 ? "" : "s"}`;
@@ -2126,7 +2165,7 @@ const queryOf = (call: Call, k: string): string => call.query.find(([key]) => ke
 export async function collectorRoute(c: Collector, call: Call): Promise<Reply | null> {
   const at = `${call.method} ${call.path.slice(2).join("/")}`;
   // the view, as the phone asks for it (lean=1: only what changed since the one it has; phoneview.ts) or whole
-  const view = (): unknown => (queryOf(call, "lean") === "1" ? c.phoneView(queryOf(call, "have")) : c.view());
+  const view = (): unknown => (queryOf(call, "lean") === "1" ? c.phoneView(queryOf(call, "have")) : queryOf(call, "delta") === "1" ? c.windowView(queryOf(call, "have")) : c.view());
   switch (at) {
     case "GET ":
       return ok(view() as never);
@@ -2282,24 +2321,8 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       const which = queryOf(call, "which") === "approved" ? "approved" : "available";
       return ok({ text: exportText(c.data, which), count: c.data.creators.filter((x) => listOf(x) === which).length });
     }
-    case "GET avatar": {
-      const id = queryOf(call, "id");
-      // (a picture replaced at its address has when after its key: the phone keeps pictures by id)
-      const key = id.match(/^([0-9a-f]{20})(?:-[0-9a-z]+)?$/)?.[1];
-      if (!key) return err(400, "bad id");
-      // max=: at most that many px on its longer side (the phone's lists and detail), resized once and kept
-      const max = maxPx(queryOf(call, "max"));
-      if (max !== null) {
-        const r = await c.sizedPic(id, key, max);
-        return r ? ok(r) : err(404, "no picture");
-      }
-      try {
-        const bytes = await readFile(join(c.avatars, `${key}.img`));
-        return ok({ type: sniff(bytes), data: bytes.toString("base64") });
-      } catch {
-        return err(404, "no picture");
-      }
-    }
+    case "GET avatar":
+      return avatarReply(c.avatars, join(c.dir, "avatars-sized"), queryOf(call, "id"), queryOf(call, "max"));
     case "GET templates":
       return ok({ templates: c.templates, last: c.data.settings.lastTemplate } as never);
     case "POST template":
@@ -2343,28 +2366,16 @@ export function composeChannel<C extends { id: string; kind: SendKind; connected
   return lastOf(valid) ?? best ?? (none ? lastOf((x) => x.connected) : o.theirs[0] ? byKind(o.theirs[0]) : undefined) ?? chans.find((x) => x.connected && x.to) ?? chans.find((x) => x.connected) ?? chans[0] ?? null;
 }
 
-export const collectorEngine: TabEngine = {
-  id: "collector",
-  start(ctx: TabEngineCtx) {
-    const offline = ctx.env.HARBOR_OFFLINE === "1" || ctx.env.HUB_COLLECTOR_OFFLINE === "1";
-    const dir = ctx.env.HUB_COLLECTOR_DIR || ctx.dir;
-    const persons = ctx.env.HUB_COLLECTOR_SEND === "fake" ? fakePersons() : livePersons(personsService);
-    collector = new Collector(dir, { offline, changed: () => ctx.changed(), log: (l) => ctx.log(l), notify: (key, title, body) => ctx.notify?.(key, title, body), persons });
-    const c = collector;
-    if (!offline) {
-      setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
-      // an update cut by the restart goes on
-      setTimeout(() => c.resumeUpdates(), RESUME_MS);
-    }
-  },
-  async route(call: Call): Promise<Reply | null> {
-    if (call.path[0] !== "v1" || call.path[1] !== "collector") return null;
-    if (!collector) return err(503, "Collector is starting");
-    return collectorRoute(collector, call);
-  },
-  async stop() {
-    collector?.dispose();
-    await collector?.stop();
-    await collector?.flush();
-  },
-};
+/** A started engine's own work (not offline): the older leads' checks a minute in, an update a restart cut goes on. */
+export function startCollector(c: Collector, offline: boolean): void {
+  if (offline) return;
+  setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
+  setTimeout(() => c.resumeUpdates(), RESUME_MS);
+}
+
+/** Hub is closing: the run stops (no news of it), and what's not on disk yet goes there. */
+export async function stopCollector(c: Collector): Promise<void> {
+  c.dispose();
+  await c.stop();
+  await c.flush();
+}

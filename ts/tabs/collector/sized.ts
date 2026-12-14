@@ -5,7 +5,8 @@
 // again when the picture is newer; the folder is kept under MAX_BYTES, the least recently written going first.
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { shrink, sniff } from "../../packages/persons/src/avatars.ts";
+import { maxPx, shrink, sniff } from "../../packages/persons/src/avatars.ts";
+import { err, ok, type Reply } from "../../packages/net/src/http.ts";
 
 export const MAX_BYTES = 200 << 20;
 let writes = 0;
@@ -62,5 +63,25 @@ export async function trim(dir: string, max: number): Promise<void> {
     }
   } catch {
     // no folder yet
+  }
+}
+
+/** GET v1/collector/avatar?id=<key>[-<rev>][&max=N]: a lead's picture from the cache (`avatars`), whole or at most N px
+ *  (kept in `sized`). Answered on Hub's main thread when the engine runs on its own (host.ts): resizing uses sharp. */
+export async function avatarReply(avatars: string, sized: string, id: string, maxQ: string): Promise<Reply> {
+  // (a picture replaced at its address has when after its key: the phone keeps pictures by id)
+  const key = id.match(/^([0-9a-f]{20})(?:-[0-9a-z]+)?$/)?.[1];
+  if (!key) return err(400, "bad id");
+  // max=: at most that many px on its longer side (the phone's lists and detail), resized once and kept
+  const max = maxPx(maxQ);
+  if (max !== null) {
+    const r = await sizedPicture(avatars, sized, id, key, max);
+    return r ? ok(r) : err(404, "no picture");
+  }
+  try {
+    const bytes = await readFile(join(avatars, `${key}.img`));
+    return ok({ type: sniff(bytes), data: bytes.toString("base64") });
+  } catch {
+    return err(404, "no picture");
   }
 }

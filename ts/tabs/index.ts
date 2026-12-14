@@ -2,6 +2,6 @@
 import type { TabEngine } from "./api.ts";
 import { personsEngine } from "./persons/engine.ts";
 import { routineEngine } from "./routine/engine.ts";
-import { collectorEngine } from "./collector/engine.ts";
+import { collectorEngine } from "./collector/host.ts";
 
 export const TAB_ENGINES: TabEngine[] = [personsEngine, routineEngine, collectorEngine];

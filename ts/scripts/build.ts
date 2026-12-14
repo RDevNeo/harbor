@@ -232,11 +232,32 @@ const tgt = target(opt("--target"));
 // release.yml passes its secrets by name, so the values never show on a command line.
 const google: Array<[string, string | undefined]> = ["HARBOR_GOOGLE_CLIENT_ID", "HARBOR_GOOGLE_CLIENT_SECRET", "HARBOR_GOOGLE_WEB_CLIENT_ID", "HARBOR_GOOGLE_WEB_CLIENT_SECRET"].map((k) => [k, process.env[k] || undefined]);
 
+/** Collector's engine thread (tabs/collector/worker.ts) bundled on its own, in the bundle as text (workersrc.ts): a
+ *  bundle or the single executable has no worker.ts beside it to start. Nothing of the window, Slint or an addon is in
+ *  it (sharp, never called there, stays out). */
+async function collectorWorker(minify: boolean): Promise<BunPlugin> {
+  const w = await Bun.build({ entrypoints: [fileURLToPath(new URL("../tabs/collector/worker.ts", import.meta.url))], target: "bun", minify, external: ["sharp"] });
+  for (const log of w.logs) console.log(log.message);
+  const out = w.outputs[0];
+  if (!w.success || !out) {
+    console.error("build.ts: Collector's worker didn't build");
+    process.exit(1);
+  }
+  const text = await out.text();
+  return {
+    name: "collector-worker",
+    setup(build) {
+      build.onLoad({ filter: /tabs[\\/]collector[\\/]workersrc\.ts$/ }, () => ({ contents: `export const WORKER_SOURCE = ${JSON.stringify(text)};`, loader: "js" }));
+    },
+  };
+}
+const worker = kind === "runtime" ? null : await collectorWorker(kind === "app" || !rest.includes("--debug"));
+
 const r =
   kind === "app"
     ? await Bun.build({
         entrypoints: [fileURLToPath(new URL("../app.ts", import.meta.url))],
-        plugins: [embedAssets, runtimeSlint, addonsFromRuntime],
+        plugins: [embedAssets, runtimeSlint, addonsFromRuntime, worker!],
         target: "bun",
         minify: true,
         outdir: dirname(outfile),
@@ -246,7 +267,7 @@ const r =
     : kind === "single"
       ? await Bun.build({
           entrypoints: [fileURLToPath(new URL("../single.ts", import.meta.url))],
-          plugins: [noExtraBinaries, slintAddon, nativeAddons(tgt), embedAssets, addonsFromRuntime],
+          plugins: [noExtraBinaries, slintAddon, nativeAddons(tgt), embedAssets, addonsFromRuntime, worker!],
           compile: compileOptions(outfile, tgt),
           minify: !rest.includes("--debug"),
           sourcemap: "none",
