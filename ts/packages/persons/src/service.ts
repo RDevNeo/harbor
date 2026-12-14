@@ -730,7 +730,18 @@ export class PersonsService {
   /** Settled people with a newer message in that section come back (Harbor's rule). */
   private wake(): void {
     if (!this.data) return;
-    const lastAt = (p: Person, section: string): string | undefined => this.rowInfo(p, section as SectionId).lastAt;
+    // Only the newest message's time (rowInfo's lastAt), the connections' views made once: this runs on every message
+    // that comes in, for everyone marked done, and the whole row (unread, presence…) each time held Hub's main thread.
+    const views = this.views();
+    const lastAt = (p: Person, section: string): string | undefined => {
+      let last = "";
+      for (const ch of this.chatsOf(p, views, section as SectionId)) {
+        if (!ch.peer) continue;
+        const at = lastMessage(ch.conn.convos[ch.peer])?.timestamp ?? "";
+        if (at > last) last = at;
+      }
+      return last || undefined;
+    };
     if (!this.data.people.some((p) => Object.keys(p.settled ?? {}).some((sec) => !isSettled(p, sec, lastAt(p, sec))))) return;
     this.update((d) => wakeSettled(d, lastAt));
   }

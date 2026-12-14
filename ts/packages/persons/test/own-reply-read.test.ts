@@ -126,3 +126,19 @@ describe("a TikTok chat answered from the phone", () => {
     expect(again.unread()).toBe(0);
   });
 });
+
+describe("a chat marked done", () => {
+  it("comes back when they write after the mark (and only then), as rowInfo's newest message says", async () => {
+    const dir = setupDir();
+    const d = JSON.parse(readFileSync(join(dir, "data.json"), "utf8"));
+    d.people[0].settled = { neobux: "2026-12-06T03:00:00.000Z" };
+    writeFileSync(join(dir, "data.json"), JSON.stringify(d));
+    const { s, emit } = await start(dir, conv(ASK, OPA, WHAT));
+    // the chat's newest (02:23) is before the mark: still done
+    expect(s.person("jv")!.settled?.neobux).toBe("2026-12-06T03:00:00.000Z");
+    emit([m("later", "2026-12-06T04:00:00.000Z")]);
+    await tick();
+    expect(s.person("jv")!.settled?.neobux).toBeUndefined();
+    expect(s.rowInfo(s.person("jv")!, "neobux").lastAt).toBe("2026-12-06T04:00:00.000Z");
+  });
+});
