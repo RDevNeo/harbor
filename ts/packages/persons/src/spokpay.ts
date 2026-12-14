@@ -5,7 +5,7 @@
 // refs opened from here; <dir>/spokpay-proposals.json keeps proposals and reply drafts. The contract
 // is in spokpay-core.ts.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivate } from "@harbor/store";
 import * as core from "./spokpay-core.ts";
@@ -18,6 +18,8 @@ const RECHECK_MS = 10 * 60_000;
 const REFUSED_RECHECK_MS = 15_000;
 /** With every permission held, asked again hourly (one may be taken away). */
 const HELD_RECHECK_MS = 60 * 60_000;
+/** spokpay-links.json is looked at again (a stat) at most this often. */
+const LINKS_LOOK_MS = 2_000;
 
 export interface SpokpayStatus {
   connected: boolean;
@@ -327,9 +329,29 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
   // ---------- links: person / Persons store → SpokPay store slug, and refs opened here ----------
   const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
   const ID = /^[\w-]{1,80}$/;
+  // Read once and kept while the file is the same (its mtime and size, looked at no more than every LINKS_LOOK_MS):
+  // every person's store cards ask for them (PersonStores.slugsOf, for each of hundreds of people on each pass), and a
+  // read and parse each time held Hub's main thread. Each caller gets its own copy (setLink changes the one it gets).
+  let linksKept: { looked: number; mtime: number; size: number; json: string } | null = null;
   const loadLinks = (): SpLinks => {
-    const j = obj(readJson(LINKS));
-    return { version: 1, people: obj(j.people) as Record<string, string>, stores: obj(j.stores) as Record<string, string>, refs: obj(j.refs) as Record<string, string[]> };
+    const now = Date.now();
+    if (!linksKept || now - linksKept.looked >= LINKS_LOOK_MS) {
+      let mtime = -1;
+      let size = -1;
+      try {
+        const st = statSync(LINKS);
+        mtime = st.mtimeMs;
+        size = st.size;
+      } catch {
+        // none yet
+      }
+      if (!linksKept || linksKept.mtime !== mtime || linksKept.size !== size) {
+        const j = obj(readJson(LINKS));
+        const l: SpLinks = { version: 1, people: obj(j.people) as Record<string, string>, stores: obj(j.stores) as Record<string, string>, refs: obj(j.refs) as Record<string, string[]> };
+        linksKept = { looked: now, mtime, size, json: JSON.stringify(l) };
+      } else linksKept.looked = now;
+    }
+    return JSON.parse(linksKept.json) as SpLinks;
   };
   function setLink(kind: "people" | "stores", id: string, slug: string | null): SpLinks {
     if (!["people", "stores"].includes(kind) || !ID.test(String(id))) throw new Error("Invalid link");
@@ -338,6 +360,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     if (slug === null || slug === undefined) delete l[kind][id];
     else l[kind][id] = String(slug);
     writeJson(LINKS, l);
+    linksKept = null;
     emit({ type: "spokpay-links" });
     return l;
   }
@@ -348,6 +371,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
     const refs = Array.isArray(prev) ? prev.filter((r) => r !== ref) : [];
     l.refs[slug] = [ref, ...refs].slice(0, 50);
     writeJson(LINKS, l);
+    linksKept = null;
     emit({ type: "spokpay-links" });
   }
 

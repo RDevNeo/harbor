@@ -259,7 +259,7 @@ const r =
         entrypoints: [fileURLToPath(new URL("../app.ts", import.meta.url))],
         plugins: [embedAssets, runtimeSlint, addonsFromRuntime, worker!],
         target: "bun",
-        minify: true,
+        minify: !rest.includes("--debug"),
         outdir: dirname(outfile),
         naming: basename(outfile),
         define: defines([["HARBOR_VERSION", opt("--version")], ["HARBOR_MIN_RUNTIME", opt("--min-runtime")], ["HARBOR_GIT_SHA", opt("--sha")], ...google]),
