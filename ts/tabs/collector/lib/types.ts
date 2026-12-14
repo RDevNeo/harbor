@@ -110,11 +110,13 @@ export interface CreatorRecord {
   /** No Contact, set by the user (ISO, when): they have no way to be reached. Kept (never collected again), never in
    *  Available; out of Approved and Restricted (each move takes it out of the others). A send still makes it Sent. */
   nocontact?: string;
-  /** In Big Dogs (ISO, when it moved there): more than 900k followers (lib/bigdogs.ts). Kept (never collected again),
+  /** In Big Dogs (ISO, when it moved there): more than 900k followers and Brazilian (lib/bigdogs.ts). Kept (never collected again),
    *  never in Available; out of Approved, No Contact and Restricted (each move takes it out of the others). */
   bigdogs?: string;
   /** When the Big Dogs rule routed it (ISO): it's routed once, so moving it out by hand sticks. */
   bigdogs_routed?: string;
+  /** Put in Big Dogs by the user (`POST bigdogs`), not the rule: the rule never moves it out (lib/bigdogs.ts). */
+  bigdogs_hand?: boolean;
   /** When the small-leads rule (fewer than 250 followers, lib/small.ts) restricted it, or it left Restricted by hand
    *  (ISO): it's routed once, so moving it back by hand sticks. */
   small_routed?: string;
@@ -411,7 +413,7 @@ export function migrate(raw: unknown): CollectorData {
 
 /** The CRM's fields (and the email), as the record it imports. */
 export function exportRecord(c: CreatorRecord): Record<string, unknown> {
-  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, nocontact: _nc, bigdogs: _bd, bigdogs_routed: _bdr, small_routed: _sr, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, avatar_rev: _ar, ...rest } = c;
+  const { email_manual: _m, whatsapp: _w, contacts: _ct, updated_at: _u, contacted: _c, last_upload_at: _l, restricted: _r, nocontact: _nc, bigdogs: _bd, bigdogs_routed: _bdr, bigdogs_hand: _bdh, small_routed: _sr, found_video: _f, reach, whatsapp_manual: _wm, edited: _e, filled_at: _fa, imported_from: _if, approved: _a, note: _n, partnership: _p, discord_names: _dn, avatar_rev: _ar, ...rest } = c;
   const out: Record<string, unknown> = { ...rest, links: c.links.map(({ label, url }) => ({ label, url })) };
   // The CRM's own Reach columns (creators.reach_kind / reach_value).
   if (reach) {

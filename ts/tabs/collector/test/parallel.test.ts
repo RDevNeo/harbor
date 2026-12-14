@@ -19,7 +19,7 @@ function gate(): { wait: Promise<void>; open: () => void } {
 }
 
 /** YouTube's search: one page of these channels (their About as given), after `hold`. */
-function fakeYt(channels: Record<string, { subscribers?: number; links?: { label: string; url: string }[] }>, hold: Promise<void>) {
+function fakeYt(channels: Record<string, { subscribers?: number; country?: string; links?: { label: string; url: string }[] }>, hold: Promise<void>) {
   const ids = Object.keys(channels);
   return {
     search: async (_q: string, sp: { type?: number }) => {
@@ -28,7 +28,7 @@ function fakeYt(channels: Record<string, { subscribers?: number; links?: { label
     },
     continuation: async () => ({}),
     feed: async () => ({ newest: Date.now() - DAY, videos: [{ video_id: "v", title: "t", url: "u", thumbnail_url: null, published_at: new Date(Date.now() - DAY).toISOString(), view_count: 1, is_short: false }] }),
-    about: async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/channel/${id}`, avatarUrl: null, subscribers: channels[id]?.subscribers ?? 1000, videos: 2, views: 3, description: null, country: null, links: channels[id]?.links ?? [] }),
+    about: async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/channel/${id}`, avatarUrl: null, subscribers: channels[id]?.subscribers ?? 1000, videos: 2, views: 3, description: null, country: channels[id]?.country ?? null, links: channels[id]?.links ?? [] }),
   };
 }
 
@@ -72,7 +72,7 @@ describe("runs at once, one per platform", () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-par-"));
     const yg = gate();
     const tg = gate();
-    const yt = fakeYt({ UCa: {}, UCbig: { subscribers: 1_500_000 } }, yg.wait);
+    const yt = fakeYt({ UCa: {}, UCbig: { subscribers: 1_500_000, country: "Brazil" } }, yg.wait);
     const tt = fakeTt({ ana: {}, tiny: { followers: 40 }, bia: {} }, tg.wait);
     const notes: string[] = [];
     const c = new Collector(dir, deps({ youtube: yt as never, tiktok: tt, notify: (_k, t) => void notes.push(t) }));

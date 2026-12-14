@@ -19,7 +19,7 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   the day they were approved ("Approved · 7 Dec 2026"; "Neobux · 27 Nov 2026" for one Approve put in Persons › Neobux;
   the phone: "Approved · Neobux · …"), in the followers' place. They aren't in Persons until the first message (Send
   message, or Mark as sent with a place): that puts them in the place it pitches for. Their detail has no review bar (they're reviewed).
-- **Big Dogs** (icon: Lucide's star; added 2026-12-09, the user's ask): the big creators, more than **900,000**
+- **Big Dogs** (icon: Lucide's star; added 2026-12-09, the user's ask): the big Brazilian creators, more than **900,000**
   followers (subscribers on YouTube; exactly 900,000 or a hidden count isn't). `lib/bigdogs.ts`: a lead is routed there
   **once** (`bigdogs_routed`, ISO): on capture (a run, Add by link, the CRM import) instead of Available, and on the
   engine's start any lead not routed yet that is past the line (the leads kept before the list existed, from Available,
@@ -31,6 +31,22 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   routes it again. Newest moved first (Sort doesn't apply), its own filter box, platforms and Update; no Copy JSONL.
   Their detail is a triage card (the review bar Reject / Skip / Approve, no header buttons), as No Contact's. The
   background partnership check reads them last (after Approved).
+  **Brazilians only** (since 2026-12-14, the user's ask: no foreign creators there): the rule routes a big lead to Big
+  Dogs only when it's a pt-BR creator (`lib/brazil.ts`, `nationality`: no request, from what the lead keeps). "br": the
+  channel's country is Brazil / BR; else a `.br` address in its links, email, contacts or bio; else its bio and 3 newest
+  titles read Portuguese (Portuguese words and spellings, ã/õ, ç, nh/lh, -ei/-ou, kkk, scored against English and
+  Spanish words, over bio + titles and over the titles alone: a Brazilian's bio is often English), unless the country is
+  Portugal. "foreign": another country with nothing Portuguese (Portugal included), or no country and the text reads
+  English, Spanish, Vietnamese or another script. Anything else is "unknown". A big **foreign** lead goes to
+  **Restricted** instead (the user's earlier "reject everyone who isn't pt-BR"; routed once the same way, so
+  Unrestrict sticks); an **unknown** one isn't routed (it stays where it is, unmarked: a later start looks again, e.g.
+  once Update has read its country). The start logs each ("BIG DOGS: 3 Brazilian leads … moved there", "BIG DOGS: 2
+  foreign leads … moved to Restricted"). The leads the rule had already put in Big Dogs that are foreign leave for
+  Restricted on start, one line naming them ("BIG DOGS: 19 foreign leads moved from Big Dogs to Restricted (not
+  pt-BR): …"); one the user put there by hand is never moved (`bigdogs_hand`, set by `POST bigdogs {bigdogs: true}`;
+  before that flag, a lead whose `bigdogs` is later than its `bigdogs_routed`, or under the line, counts as by hand).
+  Checked against the live data's leads with a known country (text alone, country hidden): ~93% of Brazil's read "br",
+  3 of ~945 others did (Brazilians with a US channel country, e.g. Nanndo).
 - **Small leads → Restricted** (added 2026-12-13, the user's ask): a lead with fewer than **250** followers (subscribers
   on YouTube; any platform; exactly 250 or an unknown count isn't) goes to Restricted instead of Available.
   `lib/small.ts`, modeled on Big Dogs: routed **once** (`small_routed`, ISO; sets `restricted`, the same field `POST

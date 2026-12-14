@@ -97,7 +97,7 @@ describe("small leads (fewer than 250 followers) go to Restricted", () => {
     expect(c.add(rec({ platform: "tiktok", platform_id: "tiny", handle: "@tiny", subscriber_count: 30 }))).toBeNull();
     expect(c.add(rec({ platform: "instagram", platform_id: "ok", subscriber_count: 250 }))).toBeNull();
     expect(c.add(rec({ platform: "youtube", platform_id: "unk", subscriber_count: null }))).toBeNull();
-    expect(c.add(rec({ platform: "youtube", platform_id: "huge", subscriber_count: 2_000_000 }))).toBeNull();
+    expect(c.add(rec({ platform: "youtube", platform_id: "huge", subscriber_count: 2_000_000, country: "Brazil" }))).toBeNull();
     expect(["tiny", "ok", "unk", "huge"].map((id) => listOf(byId(c, id)))).toEqual(["restricted", "available", "available", "bigdogs"]);
     expect(c.isKnown(["tiktok:tiny"])).toBe(true);
   });

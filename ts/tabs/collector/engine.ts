@@ -4,7 +4,8 @@
 // one can be found (bio, link-in-bio pages, their site; a typed one is never replaced), the 3 newest videos. YouTube:
 // lib/sweep.ts; TikTok and Instagram: lib/social.ts. Never collected twice (any platform, nor anyone already in Persons ›
 // SpokPay or Neobux). The user can Restrict a lead, or move it to No Contact (kept out of Available, still never
-// collected again). A lead with more than 900k followers goes to Big Dogs instead of Available (lib/bigdogs.ts: on
+// collected again). A Brazilian lead with more than 900k followers goes to Big Dogs instead of Available, a foreign one to
+// Restricted (lib/bigdogs.ts, lib/brazil.ts: on
 // capture, and on start for any lead not routed yet; never a Sent one). A lead with fewer than 250 followers (any platform;
 // an unknown count isn't) goes to Restricted instead of Available (lib/small.ts: on capture, and on start for any lead in
 // Available not routed yet; moving it back by hand sticks). Approve keeps a lead in Approved; Send message (persons-bridge.ts) writes to one through the Persons
@@ -105,7 +106,7 @@ import { hostOf, kindOf, mergeLinks, normalizeUrl, whatsappOf } from "./lib/link
 import { CHECK_STALE_DAYS, checkPartnership, keepCheck, PARTNERSHIP_RULES, setManual, type PartnershipCheck } from "./lib/partnerships.ts";
 import { crmCreators, crmRecord } from "./lib/crm.ts";
 import { keepRead } from "./lib/refresh.ts";
-import { routeBigDog, routeBigDogs } from "./lib/bigdogs.ts";
+import { routeBigDog, routeBigDogs, unrouteForeignBigDogs } from "./lib/bigdogs.ts";
 import { routeSmall, routeSmalls } from "./lib/small.ts";
 import { clock, ReadGate, UPDATE_LISTS, Updater, updatesView, type ReadOutcome, type UpdateList, type UpdaterDeps } from "./lib/update.ts";
 import { isReachKind, normalizeReach, parseLinks, reachError, sendToError, sendToOf, whatsappDigits } from "./lib/reach.ts";
@@ -311,13 +312,18 @@ export class Collector {
     this.seen = new Set(this.data.seen);
     for (const c of this.data.creators) for (const k of allKeys(c)) this.seen.add(k);
     // Big Dogs: the leads past 900k followers not routed yet (those kept before the list, one that grew past it) move
-    // there, once each; Sent ones stay.
+    // there when Brazilian, to Restricted when foreign, once each; Sent ones and those whose language can't be told stay.
     const big = routeBigDogs(this.data.creators, listOf);
-    const bigN = Object.values(big).reduce((a, b) => a + b, 0);
-    if (bigN) {
-      this.addLog(`BIG DOGS: ${bigN} lead${bigN === 1 ? "" : "s"} past 900k followers moved there (${Object.entries(big).map(([l, n]) => `${n} from ${l}`).join(", ")}).`, "info");
-      this.save();
-    }
+    const sum = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);
+    const from = (m: Record<string, number>) => Object.entries(m).map(([l, n]) => `${n} from ${l}`).join(", ");
+    const bigN = sum(big.bigdogs);
+    const farN = sum(big.restricted);
+    if (bigN) this.addLog(`BIG DOGS: ${bigN} Brazilian lead${bigN === 1 ? "" : "s"} past 900k followers moved there (${from(big.bigdogs)}).`, "info");
+    if (farN) this.addLog(`BIG DOGS: ${farN} foreign lead${farN === 1 ? "" : "s"} past 900k followers moved to Restricted (${from(big.restricted)}).`, "info");
+    // The rule's Big Dogs from before it asked for Brazilians: the foreign ones leave for Restricted (hand-placed stay).
+    const gone = unrouteForeignBigDogs(this.data.creators, listOf);
+    if (gone.length) this.addLog(`BIG DOGS: ${gone.length} foreign lead${gone.length === 1 ? "" : "s"} moved from Big Dogs to Restricted (not pt-BR): ${gone.join(", ")}.`, "info");
+    if (bigN || farN || gone.length) this.save();
     // Small leads: those in Available under 250 followers not routed yet (kept before the rule, one whose count dropped
     // or was read later) move to Restricted, once each.
     const smallN = routeSmalls(this.data.creators);
@@ -1429,11 +1435,13 @@ export class Collector {
     if (on) {
       c.bigdogs = new Date().toISOString();
       c.bigdogs_routed ??= c.bigdogs;
+      c.bigdogs_hand = true;
       delete c.approved;
       delete c.restricted;
       delete c.nocontact;
     } else {
       delete c.bigdogs;
+      delete c.bigdogs_hand;
       c.bigdogs_routed ??= new Date().toISOString();
     }
     this.touch();
