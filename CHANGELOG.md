@@ -272,6 +272,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Collector no longer slows down Projects and Persons (and the other way round).** Collector's engine runs on a
+  thread of its own instead of Hub's main thread, which the window, the agents' chats and Persons' connections share:
+  its searches, CRM imports, picture fetching, fills and its 6 MB state no longer freeze the other tabs. Its list is
+  also much cheaper to build (2-10 ms instead of 100-250 ms when nothing changed, rebuilt hourly instead of every
+  minute), state.json is written at most every 5 s during a run instead of every ~0.4 s, and the window reads only
+  what changed (a few KB) instead of the whole 2.7 MB list every second of a run. Same routes and data files; the phone
+  is unchanged. `HUB_COLLECTOR_THREAD=0` keeps the engine on the main thread (COLLECTOR.md "Its own thread").
 - **SpokEnvios: only your own stores.** Settings › SpokEnvios (PC and phone) lists exactly the user's five stores,
   hardcoded by their delivery API ids (`MY_STORES` in `persons/src/spokenvios-core.ts`): Chicobux, Clara Bou Store,
   Neobux, Shark Store and Wiz Store, each with its own Late and Messages toggles and its awaiting count ("Nothing

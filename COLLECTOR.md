@@ -473,6 +473,21 @@ found}]}`, the run going now on top. A state.json from before History gets its r
 platform and search term (`discovered_via`), a new run wherever two were captured more than an hour apart
 (`backfilled: true`: no settings, counts of passed-over creators or stop reason).
 
+## Its own thread (2026-12-14)
+
+Hub is one process: the window, Projects' engine, Persons' connections and every tab share one event loop. Collector's
+engine runs in a Worker of its own (`host.ts` starts `worker.ts`; `thread.ts` is what goes between them): its searches,
+its state.json (6 MB with 2,241 leads: parsed at start, written at most every 5 s unless flushed), the views it builds
+and the pictures it fetches never hold up the window, Projects or Persons, and their work doesn't hold it up. Every
+`v1/collector` call goes to it unchanged; Persons stays on the main thread and answers Collector's synchronous calls
+over a MessagePort (the worker waits on a SharedArrayBuffer flag, ~0.1 ms); `GET avatar` (files and sharp) is answered
+on the main thread. A worker that can't start or keeps ending runs the engine on the main thread as before (logged);
+`HUB_COLLECTOR_THREAD=0` forces that. Bundles carry `worker.ts` bundled on its own as text (`scripts/build.ts`,
+`workersrc.ts`). Measured before (2026-12-14): Hub's journal had 978 main-thread stalls in 6 h, up to 11 s; a view of
+the 2,241 leads took 105-220 ms of the main thread when nothing had changed, 0.5-2.9 s every minute; with 2,000 leads,
+the same calls delay the main thread's timers by ≤55 ms on the thread against ~2 s on the main thread
+(`test/thread.test.ts`).
+
 ## The phone on 3G/4G
 
 Measured on 2026-12-05 (1006 leads): the phone's list (`GET v1/collector`) was 2.3 MB (355 KB gzipped), read whole
@@ -481,13 +496,15 @@ building it took ~240 ms of Hub's main thread each time. Pictures came whole in 
 190 KB, some 4 MB), and the detail asked for them again at its own sizes. Now:
 
 - **Rows built once** (`phoneview.ts` RowMemo): a lead's row is built again only when the lead, its pictures on disk or
-  the minute changed: the view takes ~25 ms (the PC's window too, same answer).
+  the hour changed (what a row says of time is in days), and the whole list is kept while nothing changed: a view
+  takes 2-10 ms.
 - **Only what changed** (`phoneview.ts` PhoneViews, the phone's `CollectorSync.java`): the phone asks
   `GET v1/collector?lean=1&have=<tag>` and sends its changes as `POST v1/collector/<route>?lean=1&have=<tag>`. `lean`
   drops the PC's file paths; with the tag of the view it has, the answer is `{same, tag}` when nothing changed, else
   `{…the view without creators, tag, base, rows: the changed rows, order?: every id when the order moved, history?: when
   it changed}` (one Approve ~3 KB gzipped). A tag the PC doesn't remember (the last 24 it gave, lost at a restart) gets
-  `{…, tag, creators}`, the whole list. Without `lean=1` (the PC's window, an older phone) the answers are as before.
+  `{…, tag, creators}`, the whole list. Without `lean=1` (an older phone, `hub api`) the answers are as before. The
+  PC's window asks the same way with `delta=1` (its rows whole, with the picture paths on the PC).
 - **Shown at once**: the phone keeps its last view in memory (the tab opens on it) and on disk (NetCache
   `/v1/collector`, after the app was closed too), and refreshes it in the background. A lead's detail
   (`GET v1/collector/creator`) is kept on disk too (the newest 400), shown at once, then read again; the details of the
