@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
-import { BIG_DOG_FOLLOWERS, isBigDog, routeBigDog, routeBigDogs } from "../lib/bigdogs.ts";
+import { BIG_DOG_FOLLOWERS, isBigDog, routeBigDog, routeBigDogs, routeBigDogTo, unrouteForeignBigDogs } from "../lib/bigdogs.ts";
 import { exportRecord, exportText, listOf, type CreatorRecord } from "../lib/types.ts";
 import { fakePersons } from "../persons-bridge.ts";
 import type { RowView } from "../view.ts";
@@ -19,7 +19,8 @@ const rec = (o: Partial<CreatorRecord> & { platform: string; platform_id: string
   view_count: null,
   description: null,
   links: [],
-  country: null,
+  // Brazilian unless a test says otherwise (Big Dogs takes only pt-BR creators: lib/brazil.ts)
+  country: "Brazil",
   discovered_via: "q",
   captured_at: T0,
   ...o,
@@ -83,7 +84,7 @@ describe("Big Dogs", () => {
     expect([byId(c, "appr").approved, byId(c, "noc").nocontact, byId(c, "restr").restricted]).toEqual([undefined, undefined, undefined]);
     // Sent leads aren't marked as routed (one that's unmarked later is routed on the next start)
     expect([byId(c, "sent").bigdogs, byId(c, "sent").bigdogs_routed, byId(c, "sentrestr").bigdogs_routed]).toEqual([undefined, undefined, undefined]);
-    expect(c.data.log.at(-1)?.text).toContain("4 leads");
+    expect(c.data.log.at(-1)?.text).toContain("4 Brazilian leads");
     // the view: its own count and rows, newest moved first comes from bigdogsAt
     const v = (await caller(c)("GET", ""))!.body as V;
     expect(v.counts).toEqual({ available: 3, approved: 0, restricted: 1, sent: 1, nocontact: 0, bigdogs: 4 });
@@ -145,6 +146,69 @@ describe("Big Dogs", () => {
 
   it("routeBigDogs counts by the list each left", () => {
     const list = [rec({ platform: "youtube", platform_id: "a", subscriber_count: 1e6 }), rec({ platform: "youtube", platform_id: "b", subscriber_count: 1e6, nocontact: T0 }), rec({ platform: "youtube", platform_id: "c", subscriber_count: 1e6, contacted: sentTo })];
-    expect(routeBigDogs(list, listOf, T0)).toEqual({ available: 1, nocontact: 1 });
+    expect(routeBigDogs(list, listOf, T0)).toEqual({ bigdogs: { available: 1, nocontact: 1 }, restricted: {} });
+  });
+
+  it("only Brazilian (pt-BR) creators: a big foreign lead goes to Restricted, one whose language can't be told stays", () => {
+    const en = { country: "United States", description: "Subscribe for Roblox videos every single day!" };
+    const foreign = rec({ platform: "youtube", platform_id: "us", subscriber_count: 2e6, approved: { at: T0, to: "list", person: null }, ...en });
+    expect(routeBigDogTo(foreign, T0)).toBe("restricted");
+    expect([listOf(foreign), foreign.bigdogs, foreign.bigdogs_routed, foreign.approved]).toEqual(["restricted", undefined, T0, undefined]);
+    // once: Unrestrict by hand sticks
+    delete foreign.restricted;
+    expect(routeBigDogTo(foreign, T0)).toBeNull();
+    const unk = rec({ platform: "tiktok", platform_id: "unk", subscriber_count: 2e6, country: null, description: "x@y.gg" });
+    expect([routeBigDogTo(unk, T0), listOf(unk), unk.bigdogs_routed]).toEqual([null, "available", undefined]);
+    // its language known later (Update read its country): the next pass routes it
+    unk.country = "BR";
+    expect([routeBigDog(unk, T0), listOf(unk)]).toEqual([true, "bigdogs"]);
+    const list = [rec({ platform: "youtube", platform_id: "a", subscriber_count: 1e6 }), rec({ platform: "youtube", platform_id: "b", subscriber_count: 1e6, ...en }), rec({ platform: "youtube", platform_id: "c", subscriber_count: 1e6, nocontact: T0, ...en })];
+    expect(routeBigDogs(list, listOf, T0)).toEqual({ bigdogs: { available: 1 }, restricted: { available: 1, nocontact: 1 } });
+  });
+
+  it("new foreign leads past the line land in Restricted; unknown ones in Available", () => {
+    const c = new Collector(mkdtempSync(join(tmpdir(), "collector-bigdogs-")), deps());
+    expect(c.add(rec({ platform: "youtube", platform_id: "us", subscriber_count: 1_200_000, country: "United Kingdom" }))).toBeNull();
+    expect(c.add(rec({ platform: "instagram", platform_id: "unk", subscriber_count: 1_200_000, country: null }))).toBeNull();
+    expect([listOf(byId(c, "us")), listOf(byId(c, "unk"))]).toEqual(["restricted", "available"]);
+  });
+
+  it("on start, the rule's foreign Big Dogs leave for Restricted, logged once by name; hand-placed and unknown ones stay", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-bigdogs-"));
+    const was = (o: Partial<CreatorRecord> & { platform_id: string }) => rec({ platform: "youtube", subscriber_count: 2e6, bigdogs: T0, bigdogs_routed: T0, ...o });
+    const creators = [
+      was({ platform_id: "br" }),
+      was({ platform_id: "us", name: "Jayingee", country: "United States", description: "Hey I'm Jake! Just a guy who's a YouTuber for fun." }),
+      was({ platform_id: "floriz", name: "Floriz", country: null, description: "Join my discord for inquiries! Roblox: YepImFloriz My content are scenarios" }),
+      was({ platform_id: "unk", country: null }),
+      // put there by hand: later than the rule's routing, or marked
+      was({ platform_id: "hand", country: "United States", bigdogs: "2026-12-05T00:00:00.000Z", bigdogs_routed: "2026-12-01T00:00:00.000Z" }),
+      was({ platform_id: "hand2", country: "United States", bigdogs_hand: true }),
+      was({ platform_id: "under", country: "United States", subscriber_count: 500_000 }),
+    ];
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ creators }));
+    const c = new Collector(dir, deps());
+    expect(Object.fromEntries(c.data.creators.map((x) => [x.platform_id, listOf(x)]))).toEqual({ br: "bigdogs", us: "restricted", floriz: "restricted", unk: "bigdogs", hand: "bigdogs", hand2: "bigdogs", under: "bigdogs" });
+    expect(c.data.log.at(-1)?.text).toBe("BIG DOGS: 2 foreign leads moved from Big Dogs to Restricted (not pt-BR): Jayingee, Floriz.");
+    expect(exportRecord(byId(c, "hand2"))).not.toHaveProperty("bigdogs_hand");
+    // To Available by hand sticks across a restart; nothing more moves
+    await caller(c)("POST", "restrict", { id: "youtube:us", restricted: false });
+    await c.flush();
+    const n = c.data.log.length;
+    const again = new Collector(dir, deps());
+    expect([listOf(byId(again, "us")), again.data.log.length]).toEqual(["available", n]);
+    expect(unrouteForeignBigDogs(again.data.creators, listOf)).toEqual([]);
+  });
+
+  it("put in Big Dogs by hand: marked, so the rule never moves it out", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collector-bigdogs-"));
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ creators: [rec({ platform: "youtube", platform_id: "x", subscriber_count: 2e6, country: "Germany", bigdogs_routed: T0, restricted: true })] }));
+    const c = new Collector(dir, deps());
+    await caller(c)("POST", "bigdogs", { id: "youtube:x", bigdogs: true });
+    expect(byId(c, "x").bigdogs_hand).toBe(true);
+    await c.flush();
+    expect(listOf(byId(new Collector(dir, deps()), "x"))).toBe("bigdogs");
+    await caller(c)("POST", "bigdogs", { id: "youtube:x", bigdogs: false });
+    expect(byId(c, "x").bigdogs_hand).toBeUndefined();
   });
 });

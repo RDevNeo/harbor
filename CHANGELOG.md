@@ -6,6 +6,11 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
 ## [Unreleased]
 
 ### Added
+- **Collector: Big Dogs takes only Brazilian (pt-BR) creators.** A lead past 900k followers goes to Big Dogs only when
+  it's Brazilian (`lib/brazil.ts`: the channel's country, a `.br` address, or a bio and titles that read Portuguese); a
+  big foreign one goes to Restricted, and one whose language can't be told stays in Available until a later start can.
+  On start, the foreign leads the rule had put in Big Dogs move to Restricted, named in one activity-log line; leads
+  put in Big Dogs by hand (now marked `bigdogs_hand`) are never moved (COLLECTOR.md "Big Dogs").
 - **SpokEnvios alerts.** Hub reads SpokEnvios' delivery API every minute (Persons, `persons/src/spokenvios.ts`) and
   notifies this PC (a popup) and the phones (a push) of kind `envios`: a paid order of a partner store still awaiting
   delivery after 2 hours (once per order, and once more at 6 hours; both choosable), and a customer writing in an
