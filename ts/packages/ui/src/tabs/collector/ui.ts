@@ -76,6 +76,22 @@ export interface Row {
   partnerTone?: string;
   partners?: string[];
 }
+/** A run as the view has it (engine view.ts runView). */
+export interface RunView {
+  id?: string;
+  running: boolean;
+  label: string;
+  platform: string;
+  query: string;
+  found: number;
+  target: number;
+  known: number;
+  line: string;
+  status: string;
+  ids: string[];
+  elapsed: number;
+}
+
 export interface CollectorView {
   rev: number;
   settings: { platform: string; query: string; gapDays: number; target: number; lastTemplate: string; approveTo?: string; sort?: string; platforms?: string[] };
@@ -83,7 +99,9 @@ export interface CollectorView {
   sessions: { platform: string; label: string; connected: boolean; account: string | null; savedAt: number; hub?: boolean; help: string }[];
   canSend: boolean;
   gaps: { value: number; label: string }[];
-  run: { running: boolean; label: string; platform: string; query: string; found: number; target: number; known: number; line: string; status: string; ids: string[]; elapsed: number } | null;
+  run: RunView | null;
+  /** The runs going now, one per platform at most, oldest first (an older engine: absent). */
+  active?: RunView[];
   counts: { available: number; approved?: number; restricted: number; sent?: number; nocontact?: number; bigdogs?: number };
   /** The review bar's "Approve to" choices. */
   approveTo?: { value: string; label: string; tip: string }[];
@@ -348,6 +366,23 @@ export function runLine(v: CollectorView): string {
   return `${n} · ${r.line || "Searching…"}`;
 }
 
+/** The runs going now (one per platform; an older engine's one). */
+export const activeRuns = (v: CollectorView): RunView[] => v.active ?? (v.run?.running ? [v.run] : []);
+
+/** The lines under the form: one per run going ("YouTube · “term” · 3 of 20 · Checking @ana…"), else how the last one
+ *  ended (pure: tested). */
+export function runLines(v: CollectorView): string[] {
+  const going = activeRuns(v);
+  if (!going.length) {
+    const one = runLine(v);
+    return one ? [one] : [];
+  }
+  return going.map((r) => `${r.label} · “${r.query}” · ${r.target > 0 ? `${r.found} of ${r.target}` : `${r.found} found`} · ${r.line || "Searching…"}`);
+}
+
+/** The platform picked in the form has a run going (its Collect is a Stop). */
+export const pickedRunning = (v: CollectorView): boolean => activeRuns(v).some((r) => r.platform === v.settings.platform);
+
 /** History as the timeline's lines: each day's head, then its runs (the day's last has no line under its dot) (pure:
  *  tested). */
 export function historyItems(days: HistoryDay[]): Record<string, unknown>[] {
@@ -388,9 +423,13 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
       : { rows, head: "", emptyTitle: f.run.running ? "" : "Nothing new this time", emptyDesc: f.run.running ? "" : "Everyone it found was collected before, or hadn't posted inside Last upload." };
   }
   if (page === "collector") {
-    const r = v.run;
+    // the runs going now (each one's leads), else the last one's
+    const going = activeRuns(v);
+    const runs = going.length ? going : v.run ? [v.run] : [];
+    const r = runs.length ? { query: runs.map((x) => x.query).join("” · “"), running: going.length > 0 } : null;
     const byId = new Map(v.creators.map((c) => [c.id, c]));
-    const rows = (r?.ids ?? [])
+    const ids = runs.flatMap((x) => x.ids);
+    const rows = ids
       .map((id) => byId.get(id))
       .filter((c): c is Row => !!c && !c.restricted && !c.approved && !c.sent && !c.nocontact && !c.bigdogs)
       .reverse();
@@ -584,7 +623,7 @@ export function createCollectorUi(): TabUi {
         }, () => {})
         .finally(() => (redetail = false));
     }
-    const going = !!v.run?.running;
+    const going = activeRuns(v).length > 0;
     if (going && !fast) fast = setInterval(() => void load(), 1000);
     if (!going && fast) {
       clearInterval(fast);
@@ -723,8 +762,13 @@ export function createCollectorUi(): TabUi {
       const ts = s.target > 0 ? String(s.target) : "";
       if (b.target !== ts) b.target = ts;
     }
-    set("running", !!v.run?.running);
-    set("run_line", runLine(v));
+    set("running", pickedRunning(v));
+    set("any_running", activeRuns(v).length > 0);
+    const lines = runLines(v);
+    if (sigs.run_lines !== lines.join("\n")) {
+      b.run_lines = new slint.ArrayModel(lines);
+      sigs.run_lines = lines.join("\n");
+    }
     set("copy_label", Date.now() - copied < 2500 ? "Copied" : "Copy JSONL");
     set("contact_for", contactFor);
     set("contact_hint", CONTACT_HINT[contactKind]);
@@ -1068,8 +1112,9 @@ export function createCollectorUi(): TabUi {
       render();
       ctx?.saveSoon?.();
     });
-    on("pick_source", (v: string) => (view?.run?.running ? undefined : void post("settings", { platform: v })));
-    on("pick_gap", (v: string) => (view?.run?.running ? undefined : void post("settings", { gapDays: Number(v) })));
+    // (another platform can be picked while a run goes: it gets its own run)
+    on("pick_source", (v: string) => void post("settings", { platform: v }));
+    on("pick_gap", (v: string) => (view && pickedRunning(view) ? undefined : void post("settings", { gapDays: Number(v) })));
     on("query_edited", (t: string) => {
       editing = Date.now();
       void call("POST", "v1/collector/settings", { query: t }).catch(() => {});
@@ -1090,7 +1135,8 @@ export function createCollectorUi(): TabUi {
       page = "collector";
       void post("start", { query: b.query.trim(), target: b.target });
     });
-    on("stop", () => void post("stop"));
+    // the picked platform's run (the others go on)
+    on("stop", () => void post("stop", view ? { platform: view.settings.platform } : undefined));
     on("copy", () => {
       void call("GET", `v1/collector/export?which=${page === "approved" ? "approved" : "available"}`)
         .then(async (r) => {

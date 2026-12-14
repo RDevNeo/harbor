@@ -29,7 +29,15 @@
 //                                     into Available, once each (idempotent), then their missing data read one at a time
 //   POST v1/collector/edit            {id, name?, handle?, description?, links? (text, a link a line)}: typed by hand
 //   POST v1/collector/settings        {platform?, query?, gapDays?, target?, approveTo?, sort?, platforms?}
-//   POST v1/collector/start | stop    a run with the settings (start answers 409 with the reason it can't)
+//   POST v1/collector/start           {platform, query, target?, gapDays?}: a run with these (the settings untouched); no
+//                                     platform (the window's Collect: {query?, target?} or {}): those are saved to the
+//                                     settings and the run is the settings'. One run per platform at a time, runs on
+//                                     different platforms at once: 409 with why when that platform has one going (or it
+//                                     can't run: no term, no Instagram session); 400 for an unknown platform / gapDays
+//   POST v1/collector/stop            {platform}: that platform's run; no body: every run (answers once they've ended)
+//   GET v1/collector's `active`       the runs going, oldest first: [{id, running, label, platform, query, found, target,
+//                                     known, line, status, ids, elapsed}]; `run` (same shape) the last one started, or
+//                                     the newest still going once it ended (older clients follow it)
 //   POST v1/collector/restrict        {id, restricted}: out of Available (or back) (back sticks: lib/small.ts)
 //   POST v1/collector/nocontact       {id, nocontact}: to No Contact (no way to reach them; out of Available, Approved and
 //                                     Restricted), or back to Available
@@ -77,7 +85,7 @@
 //   POST v1/collector/session         {platform: "instagram", cookie}; POST session-clear {platform}
 //   GET  v1/collector/unread          {rev, unread, creators}: finished runs not looked at yet (the tab's count, as Persons'
 //                                     v1/persons/unread); POST v1/collector/seen clears it (the tab was opened)
-// A run that ends (done, stopped, an error, none found) counts one and notifies through Hub's notifications (kind
+// Each run that ends (done, stopped, an error, none found) counts one and notifies through Hub's notifications (kind
 // "collector": this PC's popup when the window isn't in front, the phones' note), as other Hub events do.
 // HUB_COLLECTOR_DIR points it at another folder; HARBOR_OFFLINE=1 / HUB_COLLECTOR_OFFLINE=1 (the screenshot rig) never
 // fetches anything and keeps a saved run's "running" as it was; HUB_COLLECTOR_SEND=fake sends nothing (records it).
@@ -107,7 +115,7 @@ import { isBlocked, seenOf, sweepSocial, type SocialClient } from "./lib/social.
 import { sweepYouTube, type SeenText, type Stats } from "./lib/sweep.ts";
 import { BLANK_TEMPLATE, fillTemplate, loadTemplates, templatePlace, templatesToSave, type Template } from "./lib/templates.ts";
 import { TikTok, TT_NOTE } from "./lib/tiktok.ts";
-import { APPROVE_PLACE, approveTo, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo, type Unsent } from "./lib/types.ts";
+import { APPROVE_PLACE, approveTo, normalizePlatforms, SORT_MODES, type SortMode, defaultData, exportText, GAP_CHOICES, listOf, type ApproveTo, migrate, normalizeTarget, PLATFORM_LABEL, PLATFORMS, type CollectorData, type CreatorPlatform, type CreatorRecord, type LogLine, type RecentVideo, type RunState, type Unsent } from "./lib/types.ts";
 import { YouTube } from "./lib/youtube.ts";
 import { keepRun, runRecord, type RunOutcome } from "./lib/history.ts";
 import { SECTION_LABEL } from "../../packages/persons/src/model/accounts.ts";
@@ -218,10 +226,13 @@ export class Collector {
   rev = 1;
   templates: Template[] = loadTemplates([]);
   private sessions: Sessions = {};
-  private stopFlag = false;
   /** Hub is closing: the run it cuts is no news (no notification, no count). */
   private disposing = false;
-  private running: Promise<void> | null = null;
+  /** The runs going now, one per platform at most (each site read at the pace one run reads it): their state (also
+   *  data.active[platform]), their stop flag, and their end. */
+  private readonly live = new Map<CreatorPlatform, { r: RunState; stop: boolean; done: Promise<void> }>();
+  /** The last run's start (two runs never share one: it's their History id). */
+  private lastStart = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly file: string;
   readonly avatars: string;
@@ -246,8 +257,6 @@ export class Collector {
   private igWaited = false;
   /** Pictures a lead no longer has: deleted once that's saved. */
   private readonly oldPics = new Set<string>();
-  /** How many creators the list had when the run started (the target counts new ones). */
-  private runBefore = 0;
 
   constructor(
     readonly dir: string,
@@ -309,11 +318,21 @@ export class Collector {
       this.addLog(`SMALL: ${smallN} lead${smallN === 1 ? "" : "s"} under 250 followers moved from Available to Restricted.`, "info");
       this.save();
     }
-    // A run can't outlive the engine: one saved as running was cut by a restart (the rig keeps it, to show one).
-    if (this.data.run?.running && !o.offline) {
-      this.data.run = { ...this.data.run, running: false, endedAt: Date.now(), line: "", status: "Interrupted: Hub restarted." };
-      this.data.runs = keepRun(this.data.runs, runRecord(this.data.run, "interrupted"));
-      this.save();
+    // A run can't outlive the engine: each one saved as running was cut by a restart (the rig keeps them, to show them).
+    if (!o.offline) {
+      const cut = (r: RunState): RunState => {
+        const out = { ...r, running: false, endedAt: Date.now(), line: "", status: "Interrupted: Hub restarted." };
+        this.data.runs = keepRun(this.data.runs, runRecord(out, "interrupted"));
+        return out;
+      };
+      const active = Object.values(this.data.active ?? {}).filter((r) => r.running);
+      const run = this.data.run;
+      if (run?.running) this.data.run = cut(run);
+      for (const r of active) if (!run || r.startedAt !== run.startedAt) cut(r);
+      if (active.length || run?.running) {
+        delete this.data.active;
+        this.save();
+      }
     }
     // A message that went out from Persons (or from Send message) to someone who is a lead moves that lead into Sent.
     o.persons.onSent?.((e) => this.sentFromPersons(e));
@@ -420,7 +439,13 @@ export class Collector {
 
   private logLine(text: string, tone = "info"): void {
     this.addLog(text, tone);
-    if (this.data.run?.running) this.data.run.line = text;
+    this.touch();
+  }
+
+  /** A run's line: in the log, and what that run is doing now. */
+  private runLog(r: RunState, text: string, tone = "info"): void {
+    this.addLog(text, tone);
+    if (r.running) r.line = text;
     this.touch();
   }
 
@@ -547,7 +572,7 @@ export class Collector {
   async fill(id: string): Promise<boolean> {
     const c = this.find(id);
     if (!c || this.o.offline || this.filling.has(id)) return false;
-    if (this.running && this.data.run?.platform === c.platform) return false;
+    if (this.live.has(c.platform as CreatorPlatform)) return false;
     if (c.platform === "instagram" && (!this.igSession() || Date.now() < this.igWaitUntil)) return false;
     const fill = Collector.missing(c) && !(c.filled_at && Date.now() - Date.parse(c.filled_at) < DAY);
     // No check (its link pages neither) while the platform is left alone; a fill of what's missing stays as it was.
@@ -713,7 +738,15 @@ export class Collector {
   // ---------- Update ----------
 
   /** The search on this platform, which goes before an update's reads there. */
-  private readonly runFirst: UpdaterDeps["hold"] = (p) => (this.running && this.data.run?.platform === p ? { why: "waiting for the search", over: this.running } : null);
+  private readonly runFirst: UpdaterDeps["hold"] = (p) => {
+    const l = this.live.get(p);
+    return l ? { why: "waiting for the search", over: l.done } : null;
+  };
+
+  /** Until one of the runs going ends (null: none goes). */
+  private anyRunEnds(): Promise<void> | null {
+    return this.live.size ? Promise.race([...this.live.values()].map((l) => l.done)) : null;
+  }
 
   /** Why an update can't read a platform now ("" it can): the rest after a refusal is kept, as a check keeps it. TikTok
    *  is read as a run reads it, which keeps no rest: only 5 refusals in a row stop it. */
@@ -951,7 +984,7 @@ export class Collector {
 
   /** One lead at a time, a pause between each; out of a run's way (its end calls this again). */
   private async sweepLeads(): Promise<void> {
-    const away = (): boolean => this.disposing || this.running !== null || this.updates.active();
+    const away = (): boolean => this.disposing || this.live.size > 0 || this.updates.active();
     const pause = async (ms: number): Promise<void> => {
       for (let left = ms; left > 0 && !this.disposing; left -= 500) await (this.o.sleep ?? Bun.sleep)(Math.min(500, left));
     };
@@ -961,8 +994,8 @@ export class Collector {
     for (;;) {
       if (this.disposing) return;
       // a run, an update, an import's reads or an opening detail goes first
-      if (this.running || this.updates.active() || this.importing || this.filling.size) {
-        await (this.running ?? (this.updates.active() ? this.updates.settled() : (this.importing ?? pause(1000))));
+      if (this.live.size || this.updates.active() || this.importing || this.filling.size) {
+        await (this.anyRunEnds() ?? (this.updates.active() ? this.updates.settled() : (this.importing ?? pause(1000))));
         continue;
       }
       const c = this.nextToCheck();
@@ -1106,8 +1139,9 @@ export class Collector {
     this.touch();
   }
 
-  isRunning(): boolean {
-    return this.running !== null;
+  /** A run goes (on that platform, or on any). */
+  isRunning(platform?: CreatorPlatform): boolean {
+    return platform ? this.live.has(platform) : this.live.size > 0;
   }
 
   // ---------- never twice ----------
@@ -1117,8 +1151,9 @@ export class Collector {
     return keys.some((k) => this.seen.has(k) || this.personsKeys.has(k));
   }
 
-  /** Keeps a creator; or why not (the same person is there already: then it's linked to them instead). */
-  add(rec: CreatorRecord): string | null {
+  /** Keeps a creator (`run`: the run that found it); or why not (the same person is there already: then it's linked to
+   *  them instead). Synchronous from the check to the push: two runs going at once never both keep one person. */
+  add(rec: CreatorRecord, run?: RunState): string | null {
     const keys = [...ownKeys(rec), ...linkedKeys(rec), ...(rec.email ? [`email:${rec.email.toLowerCase()}`] : [])];
     const hit = keys.find((k) => this.seen.has(k) || this.personsKeys.has(k));
     if (hit) {
@@ -1140,8 +1175,10 @@ export class Collector {
     for (const k of allKeys(rec)) this.seen.add(k);
     this.avatarPath(rec.avatar_url);
     for (const v of rec.recent_videos ?? []) this.avatarPath(v.thumbnail_url);
-    if (this.data.run?.running) this.data.run.ids.push(recordId(rec));
-    this.progress({ found: this.data.creators.length });
+    if (run?.running) {
+      run.ids.push(recordId(rec));
+      this.progress(run, { found: run.ids.length });
+    } else this.touch();
     return null;
   }
 
@@ -1182,82 +1219,97 @@ export class Collector {
     return this.o.instagram ? this.o.instagram(s) : (new Instagram(this.o.fetch, s) as unknown as InstagramClient);
   }
 
-  /** Starts a run; a reason (and nothing runs) when it can't. */
-  start(): string | null {
-    if (this.running) return "A run is already going.";
+  /**
+   * Starts a run; a reason (and nothing runs) when it can't. `o` (POST start's body with a platform): that run's own
+   * platform, term, target and Last upload instead of the settings' (left as they are). One run per platform at a time;
+   * runs on different platforms go at once.
+   */
+  start(o: { platform?: unknown; query?: unknown; target?: unknown; gapDays?: unknown } = {}): string | null {
     if (this.o.offline) return "Collector is offline here.";
+    if (this.disposing) return "Hub is closing.";
     const s = this.data.settings;
-    const src = this.sources().find((x) => x.value === s.platform);
+    if (o.platform !== undefined && !PLATFORMS.includes(o.platform as CreatorPlatform)) return `No such platform: pick ${PLATFORMS.join(", ")}.`;
+    if (o.gapDays !== undefined && !(typeof o.gapDays === "number" && GAP_CHOICES.some((c) => c.value === o.gapDays))) return `Last upload: one of ${GAP_CHOICES.map((c) => c.value).join(", ")} (days, 0 any time).`;
+    const platform = (o.platform as CreatorPlatform | undefined) ?? s.platform;
+    const src = this.sources().find((x) => x.value === platform);
+    if (this.live.has(platform)) return `A ${src?.label ?? platform} run is already going.`;
     if (!src?.available) return src?.why ?? "That source isn't available.";
-    const query = s.query.trim();
+    const query = (typeof o.query === "string" ? o.query.slice(0, 200) : s.query).trim();
     if (!query) return "Type a search term first.";
-    const target = s.target;
-    const stopped = (): boolean => this.stopFlag;
+    const target = o.target !== undefined ? normalizeTarget(o.target) : s.target;
+    const gapDays = (o.gapDays as number | undefined) ?? s.gapDays;
+    const now = Math.max(Date.now(), this.lastStart + 1);
+    this.lastStart = now;
+    const r: RunState = { running: true, label: src.label, platform, query, startedAt: now, endedAt: 0, status: "Running…", found: 0, target, considered: 0, dropped: 0, known: 0, ids: [], gapDays, line: `Searching ${src.label} for videos of “${query}”…` };
+    const l = { r, stop: false, done: Promise.resolve() };
+    const stopped = (): boolean => l.stop;
     const sleep = async (ms: number): Promise<void> => {
-      for (let left = ms; left > 0 && !this.stopFlag; left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
+      for (let left = ms; left > 0 && !l.stop; left -= 200) await (this.o.sleep ?? Bun.sleep)(Math.min(200, left));
     };
     // everyone in Persons › SpokPay and Neobux, and in every other place Collector has sent leads to
     const sentPlaces = [...new Set(this.data.creators.map((c) => c.contacted?.place ?? "").filter((x) => x && x !== DEFAULT_PLACE))];
     this.personsKeys = new Set(this.o.persons.creatorKeys(sentPlaces));
-    const before = this.data.creators.length;
-    this.runBefore = before;
     const common = {
       query,
       target,
-      gapDays: s.gapDays,
+      gapDays,
       isKnown: (keys: string[]) => this.isKnown(keys),
       enrich: (rec: CreatorRecord, bio: string, seen: SeenText) => this.enrichRec(rec, bio, seen, stopped),
-      add: (rec: CreatorRecord) => this.add(rec),
-      count: () => this.data.creators.length - before,
+      add: (rec: CreatorRecord) => this.add(rec, r),
+      // the target counts this run's own new leads (another platform's run adds its own meanwhile)
+      count: () => r.ids.length,
       stopped,
-      log: (t: string, k?: string) => this.logLine(t, k ?? "info"),
-      progress: (st: Stats) => this.progress({ considered: st.considered, dropped: st.dropped, known: st.known }),
+      log: (t: string, k?: string) => this.runLog(r, t, k ?? "info"),
+      progress: (st: Stats) => this.progress(r, { considered: st.considered, dropped: st.dropped, known: st.known }),
       sleep,
     };
-    const platform = s.platform;
     const job =
       platform === "youtube"
         ? () => sweepYouTube({ ...common, yt: this.youtube() })
         : () => sweepSocial({ ...common, platform, client: platform === "tiktok" ? this.tiktok() : this.instagram() });
-    this.stopFlag = false;
-    const now = Date.now();
-    this.data.run = { running: true, label: src.label, platform, query, startedAt: now, endedAt: 0, status: "Running…", found: 0, target, considered: 0, dropped: 0, known: 0, ids: [], gapDays: s.gapDays, line: `Searching ${src.label} for videos of “${query}”…` };
+    this.live.set(platform, l);
+    this.data.active = { ...(this.data.active ?? {}), [platform]: r };
+    this.data.run = r;
     this.touch();
     let failed = "";
-    this.running = (async () => {
+    l.done = (async () => {
       try {
         // what's being read there now (an update's last reads) ends first; a wait Instagram asked for, too
-        while (!this.stopFlag && (this.gate.busy(platform) || (platform === "instagram" && Date.now() < this.igWaitUntil))) await Bun.sleep(50);
+        while (!l.stop && (this.gate.busy(platform) || (platform === "instagram" && Date.now() < this.igWaitUntil))) await Bun.sleep(50);
         await job();
       } catch (e) {
         failed = errText(e);
-        this.logLine(`Stopped on an error: ${failed}`, "error");
+        this.runLog(r, `Stopped on an error: ${failed}`, "error");
       } finally {
-        const r = this.data.run;
-        if (r) {
-          const n = this.data.creators.length - before;
-          r.found = n;
-          r.running = false;
-          r.endedAt = Date.now();
-          r.line = "";
-          const leads = `${n} new lead${n === 1 ? "" : "s"}`;
-          const known = r.known ? ` · ${r.known} already collected, passed over` : "";
-          // History: how it ended. A run cut by Hub closing is "interrupted" (the next start says so too).
-          const outcome: RunOutcome = this.disposing ? "interrupted" : failed ? "failed" : this.stopFlag ? "stopped" : n === 0 ? "none" : target > 0 && n >= target ? "done" : "exhausted";
-          this.data.runs = keepRun(this.data.runs, runRecord(r, outcome, failed));
-          r.status = (this.stopFlag ? `Stopped: ${leads}` : target > 0 && n >= target ? `Done: ${leads}` : n === 0 ? `No new leads for “${query}”. Try another term or a wider Last upload.` : `Done: ${leads} (no more for this term)`) + (n === 0 && !this.stopFlag ? "" : known);
-          if (!this.disposing) {
-            // The Collector tab's count (until the user opens it) and Hub's notification, as a Persons message gets.
-            this.data.unseen++;
-            const note = runNote({ n, query, label: src.label, stopped: this.stopFlag, failed, target, known: r.known });
-            try {
-              this.o.notify?.("run", note.title, note.body);
-            } catch (e) {
-              this.o.log(`collector: couldn't notify: ${errText(e)}`);
-            }
+        const n = r.ids.length;
+        r.found = n;
+        r.running = false;
+        r.endedAt = Date.now();
+        r.line = "";
+        const leads = `${n} new lead${n === 1 ? "" : "s"}`;
+        const known = r.known ? ` · ${r.known} already collected, passed over` : "";
+        // History: how it ended. A run cut by Hub closing is "interrupted" (the next start says so too).
+        const outcome: RunOutcome = this.disposing ? "interrupted" : failed ? "failed" : l.stop ? "stopped" : n === 0 ? "none" : target > 0 && n >= target ? "done" : "exhausted";
+        this.data.runs = keepRun(this.data.runs, runRecord(r, outcome, failed));
+        r.status = (l.stop ? `Stopped: ${leads}` : target > 0 && n >= target ? `Done: ${leads}` : n === 0 ? `No new leads for “${query}”. Try another term or a wider Last upload.` : `Done: ${leads} (no more for this term)`) + (n === 0 && !l.stop ? "" : known);
+        if (!this.disposing) {
+          // The Collector tab's count (until the user opens it) and Hub's notification, as a Persons message gets.
+          this.data.unseen++;
+          const note = runNote({ n, query, label: src.label, stopped: l.stop, failed, target, known: r.known });
+          try {
+            this.o.notify?.("run", note.title, note.body);
+          } catch (e) {
+            this.o.log(`collector: couldn't notify: ${errText(e)}`);
           }
         }
-        this.running = null;
+        this.live.delete(platform);
+        if (this.data.active?.[platform] === r) {
+          const { [platform]: _ended, ...rest } = this.data.active;
+          if (Object.keys(rest).length) this.data.active = rest;
+          else delete this.data.active;
+        }
+        // `run` (the one an older client follows): this one as it ended, unless another goes on (the newest of them)
+        if (this.data.run === r && this.live.size) this.data.run = [...this.live.values()].sort((a, b) => b.r.startedAt - a.r.startedAt)[0]!.r;
         this.touch();
         void this.flush();
       }
@@ -1265,24 +1317,25 @@ export class Collector {
     return null;
   }
 
-  private progress(p: { found?: number; considered?: number; dropped?: number; known?: number }): void {
-    const r = this.data.run;
-    if (!r || !r.running) return;
-    if (p.found !== undefined) r.found = p.found - this.runBefore;
+  private progress(r: RunState, p: { found?: number; considered?: number; dropped?: number; known?: number }): void {
+    if (!r.running) return;
+    if (p.found !== undefined) r.found = p.found;
     if (p.considered !== undefined) r.considered = p.considered;
     if (p.dropped !== undefined) r.dropped = p.dropped;
     if (p.known !== undefined) r.known = p.known;
     this.touch();
   }
 
-  /** Until the run (if any) ends by itself. */
+  /** Until every run going (and any started meanwhile) ends by itself. */
   async settled(): Promise<void> {
-    await this.running;
+    while (this.live.size) await Promise.all([...this.live.values()].map((l) => l.done));
   }
 
-  async stop(): Promise<void> {
-    this.stopFlag = true;
-    await this.running;
+  /** Stops the run on that platform (none: every run); until they've ended. */
+  async stop(platform?: CreatorPlatform): Promise<void> {
+    const ls = [...this.live.entries()].filter(([p]) => !platform || p === platform).map(([, l]) => l);
+    for (const l of ls) l.stop = true;
+    await Promise.all(ls.map((l) => l.done));
   }
 
   /** The user looked at the Collector tab (PC or phone): the finished runs' count goes. True when there was one. */
@@ -2043,7 +2096,7 @@ export class Collector {
   dispose(): void {
     this.updates.dispose();
     this.disposing = true;
-    this.stopFlag = true;
+    for (const l of this.live.values()) l.stop = true;
   }
 }
 
@@ -2092,15 +2145,22 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       c.setSettings(bodyOf(call));
       return ok(view() as never);
     case "POST start": {
+      // With a platform: that run's own platform, term, target and Last upload (the settings stay as they are: a script
+      // starts a run on each platform without racing on them). Without one (the window's Collect): the fields given are
+      // saved to the settings first, and the run is the settings'.
       const b = bodyOf(call);
-      if (Object.keys(b).length) c.setSettings(b);
-      const why = c.start();
-      if (why) return err(409, why);
+      const own = b.platform !== undefined;
+      if (!own && Object.keys(b).length) c.setSettings(b);
+      const why = own ? c.start(b) : c.start();
+      if (why) return err(why.startsWith("No such platform") || why.startsWith("Last upload") ? 400 : 409, why);
       return ok(view() as never);
     }
-    case "POST stop":
-      await c.stop();
+    case "POST stop": {
+      const p = bodyOf(call).platform;
+      if (p !== undefined && !PLATFORMS.includes(p as CreatorPlatform)) return err(400, `No such platform: pick ${PLATFORMS.join(", ")}.`);
+      await c.stop(p as CreatorPlatform | undefined);
       return ok(view() as never);
+    }
     case "POST restrict": {
       const b = bodyOf(call);
       const why = c.restrict(String(b.id ?? ""), b.restricted !== false);

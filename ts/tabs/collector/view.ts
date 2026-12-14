@@ -5,12 +5,12 @@ import { avatarKey } from "./avatar-key.ts";
 import { CONTACT_LABEL, contactHref, contactsOf, contactText, dedupeContacts } from "./lib/contacts.ts";
 import { discordIds, shownDiscord } from "./lib/discord-names.ts";
 import { compactCount, dayAgo } from "./lib/format.ts";
-import { historyView } from "./lib/history.ts";
+import { historyView, runId } from "./lib/history.ts";
 import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
 import { MARK_LABEL, MARK_VIA, markStart, markTo, type MarkVia } from "./lib/marksent.ts";
 import { brandOf, linkTitle, linksText, REACH_META, reachDrafts, reachHref, reachStart } from "./lib/reach.ts";
 import type { UpdateList, UpdateView } from "./lib/update.ts";
-import { GAP_CHOICES, listOf, PLATFORM_LABEL, APPROVE_PLACE, type ApproveTo, type SortMode, type CollectorData, type CreatorPlatform, type CreatorRecord, type ReachKind } from "./lib/types.ts";
+import { GAP_CHOICES, listOf, PLATFORM_LABEL, APPROVE_PLACE, type ApproveTo, type SortMode, type CollectorData, type CreatorPlatform, type CreatorRecord, type ReachKind, type RunState } from "./lib/types.ts";
 
 export { compactCount as compact } from "./lib/format.ts";
 
@@ -348,6 +348,24 @@ export interface ViewExtras {
 /** The leads the lists show, newest first (the view's `creators`, in its order). */
 export const listedCreators = (d: CollectorData): CreatorRecord[] => d.creators.slice(-ROWS_MAX).reverse();
 
+/** A run as the view has it: what it searches, how far it is, its line while it goes, how it ended after. */
+function runView(run: RunState, now: number) {
+  return {
+    id: runId(run.startedAt),
+    running: run.running,
+    label: run.label,
+    platform: run.platform,
+    query: run.query,
+    found: run.found,
+    target: run.target,
+    known: run.known,
+    line: run.running ? run.line : "",
+    status: run.status,
+    ids: run.ids,
+    elapsed: Math.max(0, Math.round(((run.running ? now : run.endedAt || now) - run.startedAt) / 1000)),
+  };
+}
+
 /** `made`: the rows of listedCreators(d) already built (engine.ts keeps them while their lead doesn't change). */
 export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (url: string | null) => string | null, now = Date.now(), made?: RowView[]): unknown {
   const run = d.run;
@@ -366,21 +384,12 @@ export function buildView(d: CollectorData, rev: number, x: ViewExtras, pic: (ur
     updates: x.updates,
     seq: x.seq,
     gaps: GAP_CHOICES,
-    run: run
-      ? {
-          running: run.running,
-          label: run.label,
-          platform: run.platform,
-          query: run.query,
-          found: run.found,
-          target: run.target,
-          known: run.known,
-          line: run.running ? run.line : "",
-          status: run.status,
-          ids: run.ids,
-          elapsed: Math.max(0, Math.round(((run.running ? now : run.endedAt || now) - run.startedAt) / 1000)),
-        }
-      : null,
+    run: run ? runView(run, now) : null,
+    /** The runs going now, one per platform at most, oldest first (`run` is one of them while any goes). */
+    active: Object.values(d.active ?? {})
+      .filter((r) => r.running)
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .map((r) => runView(r, now)),
     counts: { available: rows.length - restricted - approved - sent - nocontact - bigdogs, approved, restricted, sent, nocontact, bigdogs },
     approveTo: APPROVE_CHOICES,
     sorts: SORT_CHOICES,

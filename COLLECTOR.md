@@ -2,7 +2,7 @@
 
 Source: the Tampermonkey userscript `lead-collector.user.js` (github RDevNeo/spok-lead-collector). Target: Hub's
 **Collector** tab: Slint on the PC, Java on the phone, one engine for both (`ts/tabs/collector`, routes `v1/collector/…`).
-No browser and no WebView: everything runs in the engine against the platforms' own data, gently: one request at a time, a few leads at once only for Update
+No browser and no WebView: everything runs in the engine against the platforms' own data, gently: one request at a time on each platform (a run per platform can go at once), a few leads at once only for Update
 (0.25–2.5 s apart; a platform that refuses 5 reads in a row is left alone until later).
 
 ## What the user sees
@@ -10,8 +10,9 @@ No browser and no WebView: everything runs in the engine against the platforms' 
 Eight views, picked in the sidebar (the phone: the drawer's rows), in this order:
 
 - **Collector**: the form (platform, search term, how many leads, Last upload window, Collect / Stop; Instagram's
-  session when Instagram is picked), one line while a run goes ("3 of 20 · Checking @x…", then how it ended), and the
-  leads that run found.
+  session when Instagram is picked), one line per run going ("YouTube · “term” · 3 of 20 · Checking @x…"; none going:
+  how the last one ended), and the leads those runs found. Runs on different platforms go at once (see **Runs at once**
+  below): Collect starts one on the platform picked when that platform has none going; Stop stops the picked platform's.
 - **Available**: every lead not Approved, Big Dogs, Sent, No Contact or Restricted, newest first, with one filter box (name, handle, email,
   platform, link).
 - **Approved**: leads approved in the review bar (below), the same filter box and its own Copy JSONL. Each card says
@@ -439,6 +440,28 @@ a mark by hand: `manual`, `before`), `approved` {at, to: "list" | "neobux" ("per
 `whatsapp_manual`, `edited`, `filled_at`, `imported_from`, `partnership`, `discord_names`, `avatar_rev`); `settings.approveTo` and `note` are kept from the
 removed Approve to and Quick note (harmless; the routes still take them). Older state.json files load as they are; the old daily
 update's state and each record's history are dropped.
+
+**Runs at once** (engine.ts `start`): at most **one run per platform** at a time, so a YouTube, a TikTok and an
+Instagram run can go together but never two on one platform: each site is read at the pace one run reads it, as
+before. Each run keeps its own term, target, Last upload, counts (`found` = its own new leads, the target counts only
+those), `ids`, `line` and stop flag; each one that ends counts one on the tab and notifies. No lead is kept twice:
+`add` checks the never-twice ledger and pushes the lead in one synchronous step, so a person both runs find at once is
+kept by the first and linked by the second. Big Dogs and the under-250 rule apply on every capture, whichever run.
+state.json: `active` `{youtube?, tiktok?, instagram?}` the runs going (absent: none); `run` the last one started (once it
+ends while others go on: the newest of those), kept for older clients. A restart cuts each one (`Interrupted: Hub
+restarted.`, recorded in `runs`); a file from before has only `run` and loads as it did. API:
+
+- `POST v1/collector/start {platform, query, target?, gapDays?}`: a run with these, the settings untouched (a script
+  starts one per platform without racing on the shared settings); target 0 = all, gapDays one of 7, 14, 30, 90, 0. No
+  `platform` (the window's Collect, `{query?, target?}` or `{}`): the fields given are saved to the settings and the run
+  is the settings'. 409 with why when that platform has a run going ("A YouTube run is already going."), or as before
+  (no term, Instagram without a session, offline); 400 for an unknown platform or gapDays. Answers the view.
+- `POST v1/collector/stop {platform}` stops that platform's run (the others go on); no body (or `{}`): every run. It
+  answers once they've ended, with the view.
+- `GET v1/collector` (and `?lean=1`): `active: [{id: "run-<startedAt>", running, label, platform, query, found, target,
+  known, line, status, ids, elapsed}]`, the runs going, oldest first (`[]` none); `run` the same shape (the last one);
+  `history` shows each one going on top. A run that ended: in `runs`/`history` (`outcome`), and in `run` until another
+  starts.
 
 **Runs** (`lib/history.ts`): each run is recorded in state.json's `runs` (oldest first, the newest 1000) when it ends:
 `{id: "run-<startedAt>", platform, query, gapDays, target, startedAt, endedAt, found, known, ids, outcome, error?}`,

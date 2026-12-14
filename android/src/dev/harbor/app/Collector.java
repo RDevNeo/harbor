@@ -321,9 +321,33 @@ public class Collector extends Base {
         try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
     }
 
+    /** A run goes (on any platform: they go at once, one per platform). */
     private boolean running() {
-        JSONObject r = view == null ? null : view.optJSONObject("run");
-        return r != null && r.optBoolean("running");
+        return !activeRuns().isEmpty();
+    }
+
+    /** The runs going now, oldest first: the view's `active` (an older PC: its one `run`, when it goes). */
+    private List<JSONObject> activeRuns() {
+        List<JSONObject> out = new ArrayList<>();
+        if (view == null) return out;
+        JSONArray a = view.optJSONArray("active");
+        if (a == null) {
+            JSONObject r = view.optJSONObject("run");
+            if (r != null && r.optBoolean("running")) out.add(r);
+            return out;
+        }
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject r = a.optJSONObject(i);
+            if (r != null) out.add(r);
+        }
+        return out;
+    }
+
+    /** The platform picked in the form has a run going (its Collect is a Stop; the others can start theirs). */
+    private boolean pickedRunning() {
+        String p = platform();
+        for (JSONObject r : activeRuns()) if (p.equals(r.optString("platform"))) return true;
+        return false;
     }
 
     void load() {
@@ -637,7 +661,7 @@ public class Collector extends Base {
     /** The form: rebuilt only when what it shows changes (so typing keeps its field). */
     private void drawForm() {
         JSONObject s = settings();
-        boolean going = running();
+        boolean going = pickedRunning();
         JSONObject ig = session("instagram");
         StringBuilder sig = new StringBuilder(platform() + "|" + s.optInt("gapDays") + "|" + going);
         JSONArray src = view.optJSONArray("sources");
@@ -677,7 +701,8 @@ public class Collector extends Base {
             if (value.equals(picked)) pickedNote = o.optString("note");
             if (!avail && !o.optString("why").isEmpty()) whys.add(o.optString("why"));
             // An unavailable platform can still be picked (Instagram: its session card shows then); Start says why not.
-            TextView chip = Ds.chip(this, o.optString("label"), value.equals(picked), going ? null : v -> post("settings", "platform", value));
+            // (another platform can be picked while a run goes: it gets its own run)
+            TextView chip = Ds.chip(this, o.optString("label"), value.equals(picked), v -> post("settings", "platform", value));
             if (!avail) chip.setAlpha(0.5f);
             LinearLayout.LayoutParams lp = Ui.wrap();
             lp.rightMargin = Ui.dp(6);
@@ -731,7 +756,8 @@ public class Collector extends Base {
         }
         gs.addView(gaps);
         card.addView(gs, Ui.fill());
-        TextView go = going ? stopButton(this, "Stop", v -> post("stop")) : Ui.button(this, "Collect", true, v -> start());
+        // Stop: the picked platform's run (the others go on)
+        TextView go = going ? stopButton(this, "Stop", v -> post("stop", "platform", platform())) : Ui.button(this, "Collect", true, v -> start());
         LinearLayout.LayoutParams gl = Ui.fill();
         gl.topMargin = Ui.dp(14);
         card.addView(go, gl);
@@ -805,7 +831,7 @@ public class Collector extends Base {
     }
 
     private void start() {
-        if (running() || query == null) return;
+        if (pickedRunning() || query == null) return;
         typed = 0;
         hideKeyboard();
         post("start", "query", query.getText().toString().trim(), "target", target.getText().toString());
@@ -820,23 +846,33 @@ public class Collector extends Base {
         post("settings", "target", next);
     }
 
-    /** The run's one line: found so far and what it does while it goes; how it ended after. */
+    /** A line per run going (its platform and term, found so far, what it does); none going: how the last one ended. */
     private void drawRun() {
-        JSONObject r = view.optJSONObject("run");
-        if (r == null) return;
-        boolean going = r.optBoolean("running");
+        List<JSONObject> going = activeRuns();
+        JSONObject last = view.optJSONObject("run");
+        if (going.isEmpty() && last == null) return;
         runRow.setGravity(Gravity.CENTER_VERTICAL);
         runRow.setPadding(Ui.dp(4), Ui.dp(12), Ui.dp(4), Ui.dp(4));
-        if (going) {
+        LinearLayout lines = Ui.col(this);
+        if (going.isEmpty()) lines.addView(Ui.subtitle(Ui.text(this, last.optString("status"), 13, Ui.G600)), Ui.fill());
+        boolean several = going.size() > 1;
+        for (int i = 0; i < going.size(); i++) {
+            JSONObject r = going.get(i);
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            if (i > 0) row.setPadding(0, Ui.dp(4), 0, 0);
             ProgressBar pb = new ProgressBar(this);
             pb.setIndeterminate(true);
-            runRow.addView(pb, new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+            row.addView(pb, new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+            int found = r.optInt("found"), tgt = r.optInt("target");
+            String head = several ? r.optString("label") + " · “" + r.optString("query") + "” · " : "";
+            String line = head + (tgt > 0 ? found + " of " + tgt : found + " found") + " · " + (r.optString("line").isEmpty() ? "Searching…" : r.optString("line"));
+            TextView t = Ui.subtitle(Ui.text(this, line, 13, Ui.FG));
+            t.setPadding(Ui.dp(8), 0, 0, 0);
+            row.addView(t, Ui.weight());
+            lines.addView(row, Ui.fill());
         }
-        int found = r.optInt("found"), tgt = r.optInt("target");
-        String line = going ? (tgt > 0 ? found + " of " + tgt : found + " found") + " · " + (r.optString("line").isEmpty() ? "Searching…" : r.optString("line")) : r.optString("status");
-        TextView t = Ui.subtitle(Ui.text(this, line, 13, going ? Ui.FG : Ui.G600));
-        t.setPadding(going ? Ui.dp(8) : 0, 0, 0, 0);
-        runRow.addView(t, Ui.weight());
+        runRow.addView(lines, Ui.weight());
     }
 
     /** Which list a lead is in: Restricted, Sent (a message reached them), No Contact, Big Dogs, Approved, else Available. */
@@ -866,16 +902,20 @@ public class Collector extends Base {
             return rows;
         }
         if ("collector".equals(which)) {
-            JSONObject r = view.optJSONObject("run");
+            // the runs going now (each one's leads), else the last one's
+            List<JSONObject> runs = activeRuns();
+            if (runs.isEmpty() && view.optJSONObject("run") != null) runs.add(view.optJSONObject("run"));
             Map<String, JSONObject> byId = new HashMap<>();
             for (int i = 0; all != null && i < all.length(); i++) {
                 JSONObject o = all.optJSONObject(i);
                 if (o != null) byId.put(o.optString("id"), o);
             }
-            JSONArray ids = r == null ? null : r.optJSONArray("ids");
-            for (int i = ids == null ? -1 : ids.length() - 1; ids != null && i >= 0; i--) {
-                JSONObject o = byId.get(ids.optString(i));
-                if (o != null && "available".equals(listOf(o))) rows.add(o);
+            for (int k = runs.size() - 1; k >= 0; k--) {
+                JSONArray ids = runs.get(k).optJSONArray("ids");
+                for (int i = ids == null ? -1 : ids.length() - 1; ids != null && i >= 0; i--) {
+                    JSONObject o = byId.get(ids.optString(i));
+                    if (o != null && "available".equals(listOf(o))) rows.add(o);
+                }
             }
             return rows;
         }
@@ -1425,9 +1465,13 @@ public class Collector extends Base {
             JSONObject r = view.optJSONObject("run");
             leads = rowsFor("collector", "");
             if (r == null) empty = "Type a term and press Collect. Collector searches it for videos, as the platform shows them, and keeps each active creator once: picture, link, email when there is one, and their 3 newest videos.";
-            else if (r.optBoolean("running")) empty = "";
+            else if (running()) empty = "";
             else empty = "Nothing new this time: everyone it found was collected before, or hasn't posted inside Last upload.";
-            if (!leads.isEmpty() && r != null) rows.add(new Item(CAPS, "FOUND FOR “" + r.optString("query").toUpperCase(Locale.ROOT) + "”", null));
+            // the terms of the runs going (else the last one's)
+            StringBuilder terms = new StringBuilder();
+            for (JSONObject x : activeRuns()) terms.append(terms.length() > 0 ? "” · “" : "").append(x.optString("query"));
+            if (terms.length() == 0 && r != null) terms.append(r.optString("query"));
+            if (!leads.isEmpty() && r != null) rows.add(new Item(CAPS, "FOUND FOR “" + terms.toString().toUpperCase(Locale.ROOT) + "”", null));
         } else {
             leads = rowsFor(sel, f);
             int total = 0;

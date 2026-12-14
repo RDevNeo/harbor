@@ -75,9 +75,11 @@ export global CollectorBus {
     in property <string> session-help;
     in-out property <string> session-cookie;
     in property <bool> session-busy;
-    // The run: one line while it goes, its outcome after
+    // The runs (one per platform at most, at once): `running` the picked platform's (its Collect is a Stop), one line
+    // per run going, else the last one's outcome
     in property <bool> running;
-    in property <string> run-line;
+    in property <bool> any-running;
+    in property <[string]> run-lines;
     // The leads on the page (the run's on Collector; Available's or Restricted's, filtered)
     in property <[ClRow]> rows;
     in property <string> rows-head;
@@ -324,7 +326,7 @@ component Sidebar inherits SideSurface {
                 glyph: n.id == "collector" ? Icons.search : n.id == "available" ? Icons.users : n.id == "approved" ? Icons.circle-check : n.id == "sent" ? Icons.send : n.id == "nocontact" ? Icons.phone-off : n.id == "bigdogs" ? Icons.star : n.id == "history" ? "\u{e063}" : Icons.circle-slash;
                 title: n.label;
                 active: n.on;
-                meta: n.id == "collector" ? (CollectorBus.running ? "running" : "") : n.count > 0 ? n.count : "";
+                meta: n.id == "collector" ? (CollectorBus.any-running ? "running" : "") : n.count > 0 ? n.count : "";
                 clicked => {
                     CollectorBus.go(n.id);
                 }
@@ -350,7 +352,6 @@ component Controls inherits Card {
                     sm: true;
                     text: s.available ? s.label : s.label + " · needs sign-in";
                     on: s.on;
-                    enabled: !CollectorBus.running || s.on;
                     tip: s.tip;
                     clicked => {
                         CollectorBus.pick-source(s.value);
@@ -1145,24 +1146,27 @@ component ListBar inherits Rectangle {
     }
 }
 
-/** Collector: the form, the run's one line, the leads it found. */
+/** Collector: the form, a line per run going (else the last one's outcome), the leads they found. */
 component CollectScreen inherits VerticalLayout {
     spacing: 14px;
     Controls { }
-    if CollectorBus.run-line != "": HorizontalLayout {
-        spacing: 8px;
-        padding-left: 4px;
-        if CollectorBus.running: VerticalLayout {
-            alignment: center;
-            Spinner { }
-        }
-        Text {
-            text: CollectorBus.run-line;
-            font-size: 13px;
-            color: CollectorBus.running ? Theme.fg : Theme.subtle;
-            overflow: elide;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
+    if CollectorBus.run-lines.length > 0: VerticalLayout {
+        spacing: 4px;
+        for line in CollectorBus.run-lines: HorizontalLayout {
+            spacing: 8px;
+            padding-left: 4px;
+            if CollectorBus.any-running: VerticalLayout {
+                alignment: center;
+                Spinner { }
+            }
+            Text {
+                text: line;
+                font-size: 13px;
+                color: CollectorBus.any-running ? Theme.fg : Theme.subtle;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
         }
     }
     Leads { }

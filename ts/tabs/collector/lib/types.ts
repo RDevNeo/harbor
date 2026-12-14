@@ -252,7 +252,11 @@ export interface CollectorData {
   creators: CreatorRecord[];
   /** Every identity key ever collected (ids, handles, linked profiles, emails): Clear and Remove keep them. */
   seen: string[];
+  /** The last run started (or, once it ended while others go on, the newest of those): what an older client follows. */
   run: RunState | null;
+  /** The runs going now, one per platform at most (runs on different platforms go at once); absent: none. `run` is
+   *  one of them while any goes. */
+  active?: Partial<Record<CreatorPlatform, RunState>>;
   log: LogLine[];
   /** Runs that finished since the user last looked at the Collector tab (PC or phone): the tab's count. */
   unseen: number;
@@ -369,8 +373,22 @@ export function migrate(raw: unknown): CollectorData {
         })
     : [];
   d.seen = Array.isArray(r.seen) ? r.seen.filter((k): k is string => typeof k === "string") : [];
-  const run = r.run && typeof r.run === "object" ? (r.run as Record<string, unknown>) : null;
-  d.run = run && run.tab !== "servers" ? ({ known: 0, platform: "youtube", line: "", ...run, ids: Array.isArray(run.ids) ? run.ids.filter((x) => typeof x === "string") : [] } as unknown as RunState) : null;
+  const runOf = (v: unknown): RunState | null => {
+    const run = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    return run && run.tab !== "servers" ? ({ known: 0, platform: "youtube", line: "", ...run, ids: Array.isArray(run.ids) ? run.ids.filter((x) => typeof x === "string") : [] } as unknown as RunState) : null;
+  };
+  d.run = runOf(r.run);
+  // (files from before runs went at once have none)
+  if (r.active && typeof r.active === "object") {
+    const active: NonNullable<CollectorData["active"]> = {};
+    for (const p of PLATFORMS) {
+      const x = runOf((r.active as Record<string, unknown>)[p]);
+      if (x?.running && x.platform === p) active[p] = d.run?.running && d.run.startedAt === x.startedAt ? d.run : x;
+    }
+    if (Object.keys(active).length) d.active = active;
+  }
+  // a file from before runs went at once: its one run going is its platform's
+  if (d.run?.running && PLATFORMS.includes(d.run.platform) && !d.active?.[d.run.platform]) d.active = { ...(d.active ?? {}), [d.run.platform]: d.run };
   d.log = Array.isArray(r.log) ? (r.log.filter((l) => l && typeof l === "object" && typeof (l as LogLine).text === "string") as LogLine[]) : [];
   d.unseen = typeof r.unseen === "number" && Number.isInteger(r.unseen) && r.unseen > 0 ? r.unseen : 0;
   // History came later: a file without it gets its runs rebuilt once from the leads (and the last run as saved).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, triageCard, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, runLines, pickedRunning, activeRuns, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, triageCard, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -121,6 +121,23 @@ describe("collector window", () => {
     expect(runLine(view({ run: run({ running: true, found: 1, line: "Checking @ana…" }) }))).toBe("1 of 5 · Checking @ana…");
     expect(runLine(view({ run: run({ running: true, target: 0, found: 3 }) }))).toBe("3 found · Searching…");
     expect(runLine(view({ run: run() }))).toBe("Done: 2 new leads");
+  });
+  it("runs on several platforms at once: a line each, Stop for the picked one's, their leads together", () => {
+    const yt = run({ running: true, platform: "youtube", label: "YouTube", query: "blox", found: 1, target: 20, line: "Checking @a…", ids: ["a"] });
+    const tt = run({ running: true, platform: "tiktok", label: "TikTok", query: "dti", found: 2, target: 0, line: "", ids: ["b", "c"] });
+    const creators = [row("c", { platform: "TikTok" }), row("b", { platform: "TikTok" }), row("a")];
+    const v = view({ creators, run: tt, active: [yt, tt] });
+    expect(runLines(v)).toEqual(["YouTube · “blox” · 1 of 20 · Checking @a…", "TikTok · “dti” · 2 found · Searching…"]);
+    expect(leadsOf(v, "collector", "")).toMatchObject({ head: "FOUND FOR “BLOX” · “DTI”" });
+    expect(leadsOf(v, "collector", "").rows.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
+    v.settings.platform = "youtube";
+    expect(pickedRunning(v)).toBe(true);
+    v.settings.platform = "instagram";
+    expect(pickedRunning(v)).toBe(false);
+    // none going: the last one's outcome, as before; an older engine (no `active`): its one run
+    expect(runLines(view({ run: run(), active: [] }))).toEqual(["Done: 2 new leads"]);
+    expect(activeRuns(view({ run: yt }))).toEqual([yt]);
+    expect(runLines(view())).toEqual([]);
   });
   it("Collector shows the run's leads, newest first; Available and Restricted split the rest, one filter for both", () => {
     const creators = [row("c", { restricted: true, email: "c@x.com" }), row("b", { platform: "TikTok" }), row("a", { email: "hello@ana.com" })];

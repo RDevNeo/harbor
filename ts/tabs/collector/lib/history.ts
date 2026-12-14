@@ -232,7 +232,7 @@ function entryOf(r: RunRecord | RunState, running: boolean, now: number, clock: 
  * History as days, newest first: the run going now (if any) on top, then every finished one. `timeZone` is the PC's
  * when absent (tests pass one).
  */
-export function historyView(d: Pick<CollectorData, "runs" | "run">, now = Date.now(), timeZone?: string): HistoryDay[] {
+export function historyView(d: Pick<CollectorData, "runs" | "run"> & Pick<Partial<CollectorData>, "active">, now = Date.now(), timeZone?: string): HistoryDay[] {
   const tz = timeZone ? { timeZone } : {};
   const keyFmt = new Intl.DateTimeFormat("en-CA", { ...tz, year: "numeric", month: "2-digit", day: "2-digit" });
   const labelFmt = new Intl.DateTimeFormat("en-US", { ...tz, weekday: "short", month: "short", day: "numeric" });
@@ -243,10 +243,11 @@ export function historyView(d: Pick<CollectorData, "runs" | "run">, now = Date.n
   const label = (key: string, t: number): string => (key === today ? "Today" : key === yesterday ? "Yesterday" : labelFmt.format(t));
   const clock = (t: number): string => clockFmt.format(t);
   const entries: { at: number; e: HistoryEntry }[] = [];
-  const live = d.run?.running ? d.run : null;
-  if (live) entries.push({ at: live.startedAt, e: entryOf(live, true, now, clock) });
-  const liveId = live ? runId(live.startedAt) : "";
-  for (const r of d.runs.slice(-HISTORY_MAX)) if (r.id !== liveId) entries.push({ at: r.startedAt, e: entryOf(r, false, now, clock) });
+  // the runs going now (one per platform; `run` is one of them)
+  const live = new Map<string, RunState>();
+  for (const r of [...Object.values(d.active ?? {}), ...(d.run ? [d.run] : [])]) if (r.running) live.set(runId(r.startedAt), r);
+  for (const r of live.values()) entries.push({ at: r.startedAt, e: entryOf(r, true, now, clock) });
+  for (const r of d.runs.slice(-HISTORY_MAX)) if (!live.has(r.id)) entries.push({ at: r.startedAt, e: entryOf(r, false, now, clock) });
   entries.sort((a, b) => b.at - a.at);
   const days: HistoryDay[] = [];
   for (const { at, e } of entries) {

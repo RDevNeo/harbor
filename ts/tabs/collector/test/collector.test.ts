@@ -427,7 +427,7 @@ describe("collector", () => {
     const yt = fakeYt({ UCa: 1, UCb: 1 });
     // UCb's About links TikTok @tb; @pp is in Persons already.
     yt.about = async (id: string) => ({ name: `N ${id}`, handle: `@${id}`, profileUrl: `https://www.youtube.com/@${id}`, avatarUrl: null, subscribers: 1000, videos: 2, views: 3, description: null, country: null, links: id === "UCb" ? [{ label: "TikTok", url: "https://www.tiktok.com/@tb" }] : [] });
-    const tt = fakeSocial("tiktok", { tb: {}, pp: {}, fresh: {} });
+    const tt = fakeSocial("tiktok", { tb: {}, pp: {}, fresh: { last_post_at: new Date(Date.now() - DAY).toISOString() } });
     const c = new Collector(dir, deps({ youtube: yt as never, tiktok: tt, persons: fakePersons({ keys: ["tiktok:@pp"] }) }));
     const call = caller(c);
     await call("POST", "start", { platform: "youtube", query: "q", target: 0, gapDays: 0 });
