@@ -1,12 +1,15 @@
 // The Collector list as the phone reads it, cheap on the PC and on 3G/4G.
 //
-// - Rows are built once per lead and kept until that lead (or its pictures on disk, or the minute) changes: building
+// - Rows are built once per lead and kept until that lead (or its pictures on disk, or the hour) changes: building
 //   1000 rows each time took ~150 ms of Hub's main thread, on every GET and every change's answer.
 // - The phone asks with `lean=1` (no PC file paths: it loads pictures by id) and `have=<tag>`, the tag of the view it
 //   already has (on its disk). The answer is then {same} when nothing changed, else only the rows that changed (and the
 //   order when it moved, History when it changed): one review is a few KB instead of the whole list (2 MB, 350 KB
-//   gzipped). A tag the PC no longer remembers (a restart) gets the whole list. Without lean=1 (the PC's window, an old
-//   phone) everything is as it was.
+//   gzipped). A tag the PC no longer remembers (a restart) gets the whole list. Without lean=1 (an old phone, `hub api`)
+//   everything is as it was.
+// - The PC's window asks the same way with `delta=1` (and `have`): its rows whole (with the picture paths on this PC).
+//   The engine runs on a thread of its own, and everything it answers is copied to the window's thread: the whole
+//   list each second of a run was ~30 ms of that thread each time.
 import type { CreatorRecord } from "./lib/types.ts";
 import type { RowView } from "./view.ts";
 
@@ -16,6 +19,8 @@ export interface MemoRow {
   lean: Omit<RowView, "avatarPath" | "videos"> & { videos: { url: string; title: string; thumbId: string | null }[] };
   /** Hash of the lean row. */
   hash: string;
+  /** Hash of the whole row (the PC window's, picture paths and all). */
+  fullHash: string;
 }
 
 const h36 = (s: string): string => Bun.hash(s).toString(36);
@@ -24,15 +29,15 @@ const h36 = (s: string): string => Bun.hash(s).toString(36);
 export class RowMemo {
   private readonly memo = new WeakMap<CreatorRecord, { key: string; m: MemoRow }>();
 
-  /** The row of c; `make` builds it when c, its pictures (`pics`) or the minute changed. */
+  /** The row of c; `make` builds it when c, its pictures (`pics`) or the hour changed (what a row says of time is in days). */
   get(c: CreatorRecord, pics: string, now: number, make: () => RowView): MemoRow {
-    const key = `${Math.floor(now / 60_000)}\n${pics}\n${JSON.stringify(c)}`;
+    const key = `${Math.floor(now / 3_600_000)}\n${pics}\n${JSON.stringify(c)}`;
     const was = this.memo.get(c);
     if (was && was.key === key) return was.m;
     const row = make();
     const { avatarPath: _a, videos, ...rest } = row;
     const lean = { ...rest, videos: videos.map((v) => ({ url: v.url, title: v.title, thumbId: v.thumbId })) };
-    const m = { row, lean, hash: h36(JSON.stringify(lean)) };
+    const m = { row, lean, hash: h36(JSON.stringify(lean)), fullHash: h36(JSON.stringify(row)) };
     this.memo.set(c, { key, m });
     return m;
   }
@@ -54,18 +59,20 @@ export class PhoneViews {
    * rows in order. {same, tag} when it has this one; {…view, tag, base, rows: changed, order?, history?} when its tag is
    * remembered; else {…view, tag, creators}.
    */
-  answer(view: Record<string, unknown>, rows: MemoRow[], have: string): Record<string, unknown> {
+  answer(view: Record<string, unknown>, rows: MemoRow[], have: string, full = false): Record<string, unknown> {
     const { history, ...rest } = view;
     const historyJson = JSON.stringify(history ?? null);
     const ids = rows.map((r) => r.lean.id);
     const restJson = JSON.stringify(rest);
-    const tag = h36(`${restJson}\n${h36(historyJson)}\n${rows.map((r) => `${r.lean.id} ${r.hash}`).join("\n")}`);
-    const fresh: Sent = { ids, hashes: new Map(rows.map((r) => [r.lean.id, r.hash])), history: h36(historyJson) };
+    const hashOf = (r: MemoRow): string => (full ? r.fullHash : r.hash);
+    const rowOf = (r: MemoRow): unknown => (full ? r.row : r.lean);
+    const tag = h36(`${full ? "full\n" : ""}${restJson}\n${h36(historyJson)}\n${rows.map((r) => `${r.lean.id} ${hashOf(r)}`).join("\n")}`);
+    const fresh: Sent = { ids, hashes: new Map(rows.map((r) => [r.lean.id, hashOf(r)])), history: h36(historyJson) };
     this.remember(tag, fresh);
     if (have && have === tag) return { same: true, tag, rev: view.rev };
     const base = have ? this.sent.get(have) : undefined;
-    if (!base) return { ...rest, history, tag, creators: rows.map((r) => r.lean) };
-    const changed = rows.filter((r) => base.hashes.get(r.lean.id) !== r.hash).map((r) => r.lean);
+    if (!base) return { ...rest, history, tag, creators: rows.map(rowOf) };
+    const changed = rows.filter((r) => base.hashes.get(r.lean.id) !== hashOf(r)).map(rowOf);
     const sameOrder = base.ids.length === ids.length && base.ids.every((x, i) => x === ids[i]);
     return {
       ...rest,

@@ -300,7 +300,8 @@ const count = (job: UpdateJob): { all: number; done: number; ok: number; failed:
 };
 
 /** "14:32" on this PC's clock. */
-export const clock = (t: number): string => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const CLOCK_FMT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+export const clock = (t: number): string => (Number.isFinite(t) ? CLOCK_FMT.format(new Date(t)) : "Invalid Date");
 
 /** What a job says about itself, without when. */
 export function jobLine(job: UpdateJob): string {

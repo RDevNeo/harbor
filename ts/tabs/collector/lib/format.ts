@@ -35,3 +35,13 @@ export function dayAgo(iso: string | null | undefined, now = Date.now()): string
   if (d < 60) return `${Math.round(d)} days ago`;
   return `${Math.round(d / 30)} months ago`;
 }
+
+// A formatter made once: Date#toLocaleDateString builds a new Intl.DateTimeFormat on every call (~0.3 ms in Bun), and
+// the lists format a date or two per lead on every view (2,000 leads: over a second of Hub's thread).
+const DAY_FMT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+/** "27 Nov 2026" (as toLocaleDateString("en-GB", day numeric, month short, year numeric) writes it). */
+export function dayLabel(iso: string | number): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "Invalid Date" : DAY_FMT.format(d);
+}

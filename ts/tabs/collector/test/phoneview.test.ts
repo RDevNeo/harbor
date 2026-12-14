@@ -12,7 +12,7 @@ const row = (id: string, name: string): RowView =>
   ({ id, name, avatarPath: `/pc/${id}.img`, avatarId: id, videos: [{ url: "u", title: "t", thumbPath: "/pc/t.img", thumbId: "t1" }] }) as unknown as RowView;
 
 describe("RowMemo", () => {
-  test("a row is built again only when its lead, its pictures or the minute changed; lean drops the PC's paths", () => {
+  test("a row is built again only when its lead, its pictures or the hour changed; lean drops the PC's paths", () => {
     const m = new RowMemo();
     const c = { platform: "youtube", platform_id: "a", name: "A" } as unknown as CreatorRecord;
     let built = 0;
@@ -25,7 +25,10 @@ describe("RowMemo", () => {
     expect(built).toBe(2);
     expect(r2.hash).not.toBe(r1.hash);
     m.get(c, "q", 30_000, make);
+    // (what a row says of time is in days: a new minute builds nothing)
     m.get(c, "q", 61_000, make);
+    expect(built).toBe(3);
+    m.get(c, "q", 3_600_000, make);
     expect(built).toBe(4);
     expect(JSON.stringify(r2.lean)).not.toContain("/pc/");
     expect(r2.lean.videos[0]).toEqual({ url: "u", title: "t", thumbId: "t1" });
@@ -62,6 +65,19 @@ describe("PhoneViews", () => {
     expect(d2.order).toBeUndefined();
     expect(d2.history).toEqual([]);
     expect(pv.answer(base, rows, "nope").creators).toBeDefined();
+  });
+
+  test("the window's (full): rows whole, picture paths and all; a picture that came is a changed row", () => {
+    const pv = new PhoneViews();
+    const full = pv.answer(base, memo([row("a", "A"), row("b", "B")]), "", true);
+    expect(JSON.stringify(full.creators)).toContain("/pc/a.img");
+    // only b's picture path changed: nothing the phone sees, but the window's row is new
+    const b2 = { ...row("b", "B"), avatarPath: "/pc/b2.img" } as RowView;
+    const d = pv.answer(base, memo([row("a", "A"), b2]), full.tag as string, true);
+    expect((d.rows as RowView[]).map((r) => r.avatarPath)).toEqual(["/pc/b2.img"]);
+    expect(pv.answer(base, memo([row("a", "A"), b2]), d.tag as string, true)).toMatchObject({ same: true });
+    // a phone's tag isn't the window's
+    expect(pv.answer(base, memo([row("a", "A"), b2]), pv.answer(base, memo([row("a", "A"), b2]), "").tag as string, true).same).toBeUndefined();
   });
 
   test("it remembers only the newest few", () => {

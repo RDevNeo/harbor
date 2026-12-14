@@ -4,7 +4,7 @@
 import { avatarKey } from "./avatar-key.ts";
 import { CONTACT_LABEL, contactHref, contactsOf, contactText, dedupeContacts } from "./lib/contacts.ts";
 import { discordIds, shownDiscord } from "./lib/discord-names.ts";
-import { compactCount, dayAgo } from "./lib/format.ts";
+import { compactCount, dayAgo, dayLabel } from "./lib/format.ts";
 import { historyView, runId } from "./lib/history.ts";
 import { partnershipView, type PartnershipView } from "./lib/partnerships.ts";
 import { MARK_LABEL, MARK_VIA, markStart, markTo, type MarkVia } from "./lib/marksent.ts";
@@ -139,7 +139,7 @@ export const APPROVE_CHOICES: { value: ApproveTo; label: string; tip: string }[]
   { value: "neobux", label: "Persons › Neobux", tip: "Also adds them there; sends nothing" },
 ];
 
-const day = (iso: string): string => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const day = (iso: string): string => dayLabel(iso);
 
 const notSent = (c: CreatorRecord): string => (!c.contacted?.error ? "" : c.contacted.unsure ? "may not have been sent" : "not sent");
 

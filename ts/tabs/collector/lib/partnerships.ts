@@ -10,6 +10,7 @@
 //                  marketplaces' and course sites' affiliate links, donations, agencies' emails
 import { hostOf, isLinkInBio, kindLabel, kindOf, normalizeUrl, type LinkKind } from "./links.ts";
 import type { CreatorLink } from "./types.ts";
+import { dayLabel } from "./format.ts";
 
 /** A video counts as current for this many days after it was posted. */
 export const PARTNERSHIP_DAYS = 60;
@@ -709,7 +710,7 @@ export function partnerLink(p: Partner): { text: string; url: string } {
   return { text: p.name, url: "" };
 }
 
-const day = (iso: string): string => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const day = (iso: string): string => dayLabel(iso);
 const listed = (xs: string[]): string => xs.map((x) => (x === "bio" || x === "links" || x === "videos" ? `their ${x}` : x)).join(", ");
 const whereOf = (e: PartnerEvidence): string => (e.where === "bio" ? "in their bio" : e.where === "link" ? "in their links" : e.where === "page" ? `on ${e.source}` : `in a video${e.date ? `, ${day(e.date)}` : ""}`);
 const codeOf = (p: Partner): string => (p.coupon ? `coupon ${p.coupon}` : p.ref ? `ref ${p.ref}` : "");
