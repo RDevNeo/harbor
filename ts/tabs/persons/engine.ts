@@ -20,6 +20,9 @@ import type { Call, Reply } from "../../packages/net/src/index.ts";
 import type { TabEngine } from "../api.ts";
 import { qrRows } from "../../packages/ui/src/qr.ts";
 
+/** Store reads ending within this long are settled in one pass. */
+const SETTLE_MS = 500;
+
 let service: PersonsService | null = null;
 let socials: Socials | null = null;
 let routes: PersonsRoutes | null = null;
@@ -114,8 +117,19 @@ export const personsEngine: TabEngine = {
       for (const p of d.people) {
         if (!p.listIds.includes("spokpay") || looked.has(p.id) || peerOf(p, "spokpay", "spokpay") || (storeCards.slugsOf(p, d).length && !storeCards.unknownSites(p, d))) continue;
         looked.add(p.id);
-        void storeCards.read(p, d).then(() => settle([]), () => {});
+        void storeCards.read(p, d).then(() => settleSoon(), () => {});
       }
+    };
+    // Each store read that ends settles again: one pass for the reads that end together, not one each (at start every
+    // person in SpokPay is read, and a pass per read walked everyone again: seconds of Hub's main thread).
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const settleSoon = (): void => {
+      if (settleTimer) return;
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        settle([]);
+      }, SETTLE_MS);
+      (settleTimer as { unref?: () => void }).unref?.();
     };
     service = new PersonsService({
       dir,
