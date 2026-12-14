@@ -186,7 +186,6 @@ export global CollectorBus {
     in property <bool> d-reach-busy;
     in property <string> d-url;
     in property <string> d-open-label;
-    in property <bool> d-filling;
     // The review bar (Reject / Skip / Approve)
     in property <string> d-approved-note;
     in property <bool> d-restricted;
@@ -2293,11 +2292,6 @@ component DetailDialog inherits Rectangle {
                         height: 48px;
                     }
                 }
-                if CollectorBus.d-filling && CollectorBus.d-stats.length == 0: Text {
-                    text: "Reading their profile…";
-                    font-size: 12px;
-                    color: Theme.fg.with-alpha(0.3);
-                }
                 // MOST RECENT
                 if CollectorBus.d-videos.length > 0: VerticalLayout {
                     spacing: 8px;
@@ -2338,7 +2332,7 @@ component DetailDialog inherits Rectangle {
                             width: parent.width;
                             height: root.bio-h;
                             vertical-alignment: top;
-                            text: CollectorBus.d-bio != "" ? CollectorBus.d-bio-line : CollectorBus.d-filling ? "Reading their profile…" : "No bio on the profile.";
+                            text: CollectorBus.d-bio != "" ? CollectorBus.d-bio-line : "No bio on the profile.";
                             font-size: 12.5px;
                             color: CollectorBus.d-bio != "" ? (bio-ta.has-hover ? Theme.fg.with-alpha(0.8) : Theme.fg.with-alpha(0.65)) : Theme.fg.with-alpha(0.3);
                             wrap: word-wrap;

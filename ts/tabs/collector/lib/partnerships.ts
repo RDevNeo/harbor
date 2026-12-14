@@ -16,7 +16,7 @@ import { dayLabel } from "./format.ts";
 export const PARTNERSHIP_DAYS = 60;
 /** A check is due again after this many days; until then "none found" is still said, with its date. */
 export const CHECK_STALE_DAYS = 14;
-/** Raised when the rules change: leads checked with older rules are checked again (the background check). */
+/** Raised when the rules change: leads checked with older rules are checked again (by the next Update: the daily one, or a page's). */
 export const PARTNERSHIP_RULES = 3;
 export const UNKNOWN_STORE = "Unknown store";
 const EVIDENCE_MAX = 5;

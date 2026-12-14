@@ -174,7 +174,7 @@ describe("update: at once", () => {
     expect(w.reads.log.length).toBe(48);
   });
 
-  it("an opening detail takes its turn in the same pool, before the update's next read", async () => {
+  it("a CRM import's fill takes its turn in the same pool, as the update's reads do", async () => {
     const w = world();
     w.reads.open = false;
     const { c, call } = make([...many("youtube", 6), rec("youtube", "77", { ...inList.restricted, description: null })], w.deps);
@@ -192,22 +192,16 @@ describe("update: at once", () => {
     expect(w.reads.most.get("youtube")).toBe(READ_POOL.youtube);
   });
 
-  it("TikTok: one read at a time, as a run reads (not strict), a run's pause after each; an opening detail goes next", async () => {
+  it("TikTok: one read at a time, as a run reads (not strict), a run's pause after each", async () => {
     const w = world();
     w.reads.open = false;
     const slept: number[] = [];
-    const { c, call } = make([...many("tiktok", 3), rec("tiktok", "77", { ...inList.restricted, description: null })], { ...w.deps, sleep: async (ms) => void slept.push(ms) });
+    const { c, call } = make(many("tiktok", 4), { ...w.deps, sleep: async (ms) => void slept.push(ms) });
     await call("POST", "update", { list: "available" });
     await until(() => w.reads.on.get("tiktok") === 1);
     // two leads in the update's pool, one reading
     expect(Object.values((await look(call, "available")).leads).filter((x) => x === "updating").length).toBe(READ_POOL.tiktok);
-    const filled = c.fill("tiktok:77");
-    await tick(20);
-    w.reads.letGo();
-    await until(() => w.reads.log.length === 2);
-    expect(w.reads.log[1]).toBe("tiktok:old77");
     w.reads.release();
-    expect(await filled).toBe(true);
     await c.updates.settled();
     expect(w.reads.most.get("tiktok")).toBe(1);
     expect(w.reads.log.length).toBe(4);
@@ -263,19 +257,58 @@ describe("update: at once", () => {
     expect(w.reads.log.length).toBe(9);
   });
 
-  it("the background partnership check waits for an update", async () => {
+});
+
+describe("the daily update", () => {
+  const DAY = 86_400_000;
+  const everyPage = (): CreatorRecord[] => UPDATE_LISTS.map((l, i) => rec("youtube", String(i + 1), inList[l]));
+
+  it("every page's Update at once, once a day: a restart doesn't begin it again, a day later it does", async () => {
+    const w = world();
+    const { c, dir } = make(everyPage(), w.deps);
+    c.dailyUpdate();
+    await c.updates.settled();
+    expect(w.reads.log.toSorted()).toEqual(UPDATE_LISTS.map((_, i) => `youtube:UC${i + 1}`).toSorted());
+    for (const l of UPDATE_LISTS) expect(c.data.updates?.[l]).toMatchObject({ end: "done", done: { [`youtube:UC${UPDATE_LISTS.indexOf(l) + 1}`]: "" } });
+    const at = Date.parse(c.data.dailyUpdateAt!);
+    expect(Math.abs(at - Date.now())).toBeLessThan(5_000);
+    expect(c.data.log.find((l) => l.text.startsWith("Daily update"))?.text).toStartWith("Daily update: updating Available, Approved,");
+    // again the same day: nothing
+    c.dailyUpdate();
+    await c.updates.settled();
+    expect(w.reads.log.length).toBe(UPDATE_LISTS.length);
+    await c.flush();
+    c.dispose();
+    // after a restart, within the day: nothing; past it: all again
+    const reopen = (): Collector => new Collector(dir, { offline: false, changed: () => {}, log: () => {}, persons: fakePersons(), sleep: async () => {}, fetch: async () => new Response("", { status: 404 }), ...w.deps });
+    const again = reopen();
+    expect(again.data.dailyUpdateAt).toBe(c.data.dailyUpdateAt!);
+    again.dailyUpdate(at + DAY - 60_000);
+    await again.updates.settled();
+    expect(w.reads.log.length).toBe(UPDATE_LISTS.length);
+    again.dailyUpdate(at + DAY + 1);
+    await again.updates.settled();
+    expect(w.reads.log.length).toBe(2 * UPDATE_LISTS.length);
+    again.dispose();
+  });
+
+  it("a page updating already is left as it is; offline, nothing", async () => {
     const w = world();
     w.reads.open = false;
-    const { c, call } = make([...many("youtube", 1), rec("youtube", "9", inList.approved)], w.deps);
+    const { c, call } = make(everyPage(), w.deps);
     await call("POST", "update", { list: "available" });
     await until(() => w.reads.log.length === 1);
-    const check = c.checkOlderLeads();
-    await tick(30);
-    expect(w.reads.log).toEqual(["youtube:UC1"]);
+    const started = c.data.updates!.available!.startedAt;
+    c.dailyUpdate();
+    expect(c.data.updates!.available!.startedAt).toBe(started);
+    expect(c.data.log.find((l) => l.text.startsWith("Daily update"))?.text).not.toContain("Available");
     w.reads.release();
     await c.updates.settled();
-    await check;
-    expect(w.reads.log).toContain("youtube:UC9");
+    expect(w.reads.log.length).toBe(UPDATE_LISTS.length);
+    c.dispose();
+    const off = make(everyPage(), { ...w.deps, offline: true }).c;
+    off.dailyUpdate();
+    expect([off.data.dailyUpdateAt, off.data.updates]).toEqual([undefined, undefined]);
   });
 });
 

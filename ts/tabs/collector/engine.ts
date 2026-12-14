@@ -15,9 +15,9 @@
 //   GET  v1/collector                 the view (view.ts); lean=1&have=<tag>: the phone's (phoneview.ts), delta=1&have=
 //                                     <tag>: the window's (only what changed); every answer that is a view takes them
 //   GET  v1/collector/creator?id=     one lead's detail (view.ts creatorDetail: stats, newest videos, bio, Reach, links)
-//   POST v1/collector/fill {id}       the detail after filling what an older lead misses (bio, counts, the videos'
-//                                     views and dates) from the platform and checking its partnership when that's
-//                                     due: only on opening it, at most once a day
+//   POST v1/collector/fill {id}       the detail once its missing pictures are fetched (older PCs and phones call it
+//                                     when a detail opens): nothing is read from the platform; leads are read again
+//                                     only by Update, the daily update (every page's, once a day) and a CRM import
 //   POST v1/collector/update          {list: available|approved|bigdogs|sent|nocontact|restricted, again?}: that list's leads read again
 //                                     (lib/update.ts; `again`: only those the last update didn't update); the view, 409
 //                                     with why not. POST update-stop {list}; POST update-dismiss {list} (the line of a
@@ -140,12 +140,10 @@ import { avatarReply, sizedPicture } from "./sized.ts";
 
 const LOG_KEEP = 400;
 const DAY = 86_400_000;
-/** The background check of older leads: its start after Hub's, the pause between two leads, the failed reads in a row
- *  (and the refusals, a day apart) after which a platform is left alone. */
-const CHECK_START_MS = 60_000;
-const CHECK_PAUSE_MS = 4_000;
-const BAD_READS_MAX = 3;
-const REST_MAX = 3;
+/** The daily update (every page's Update, once a day): how long after Hub's start it may begin (an update a restart cut
+ *  goes on first), and how often. */
+const DAILY_START_MS = 120_000;
+const DAILY_MS = DAY;
 /** An update goes on this long after Hub's start (the window first); its leads are saved this often. */
 const RESUME_MS = 5_000;
 /** The rows say things like "checked 3 days ago": built again at least this often. */
@@ -592,12 +590,13 @@ export class Collector {
     return !c.description || (c.subscriber_count === null && c.video_count === null) || !v?.length || v.some((x) => !x.published_at || x.view_count === null || x.view_count === undefined || !x.title);
   }
 
-  /** Leads being read now (a fill, a partnership check): never two reads of one at once. */
+  /** Leads being read now (an import's fill, an update): never two reads of one at once. */
   private filling = new Set<string>();
 
   /**
-   * When the detail opens: fills what a lead misses (bio, counts, links, the newest videos with their views and dates)
-   * and checks its partnership when that's due, with one read of its profile. At most once a day per lead, never during
+   * After a CRM import: fills what a lead misses (bio, counts, links, the newest videos with their views and dates)
+   * and checks its partnership when that's due, with one read of its profile (opening a detail reads nothing: leads are
+   * read again by Update and the daily update). At most once a day per lead, never during
    * a run on that platform (Instagram's pace). Typed things stay: the email, the Reach, a typed WhatsApp, every field
    * changed in Edit, the partnership set by hand. True when it read.
    */
@@ -705,7 +704,7 @@ export class Collector {
       let error = "";
       let away = false;
       try {
-        got = await this.gate.through(c.platform as CreatorPlatform, o.fill, async () => {
+        got = await this.gate.through(c.platform as CreatorPlatform, async () => {
           // (a search may have begun while it waited for its turn)
           away = stopped() || this.runFirst(c.platform as CreatorPlatform) !== null;
           return away ? null : await this.readProfile(c);
@@ -810,6 +809,33 @@ export class Collector {
     if (this.updates.active()) this.touch();
   }
 
+  private dailyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * The daily update: every page's Update at once (Available, Approved, Big Dogs, Sent, No Contact, Restricted), once a
+   * day; the only time leads are read again without the user asking (opening one only shows what's kept). When it last
+   * began is kept in state.json, so a restart doesn't begin it again before a day has gone by; a page updating already
+   * is left as it is. Then the next one, a day later.
+   */
+  dailyUpdate(now = Date.now()): void {
+    if (this.dailyTimer) clearTimeout(this.dailyTimer);
+    this.dailyTimer = null;
+    if (this.o.offline || this.disposing) return;
+    const last = Date.parse(this.data.dailyUpdateAt ?? "") || 0;
+    // (a time ahead of now, a clock set back: due now)
+    if (last <= now && now - last < DAILY_MS) return this.dailyLater(last + DAILY_MS - now);
+    this.data.dailyUpdateAt = new Date(now).toISOString();
+    const started = UPDATE_LISTS.filter((l) => this.startUpdate(l) === null);
+    const names = started.map((l) => `${l[0]!.toUpperCase()}${l.slice(1)}`);
+    this.logLine(names.length ? `Daily update: updating ${names.join(", ")}.` : "Daily update: nothing to update.", "info");
+    this.dailyLater(DAILY_MS);
+  }
+
+  private dailyLater(ms: number): void {
+    this.dailyTimer = setTimeout(() => this.dailyUpdate(), ms + 1000);
+    this.dailyTimer.unref?.();
+  }
+
   /** Stops a list's update, or (`stop` false) takes a finished one's line away. */
   endUpdate(list: UpdateList, stop: boolean): null {
     if (stop) this.updates.stop(list);
@@ -834,18 +860,18 @@ export class Collector {
   /**
    * One lead read again: its profile and newest videos, its link pages (its own site too while no email is known), its
    * pictures; then kept in the lead as it is by then (lib/refresh.ts), which may have been approved, sent to, edited or
-   * removed meanwhile. A dead, private or different account changes nothing. The partnership stays as it is: its own
-   * checks see the new videos when they're due.
+   * removed meanwhile. A dead, private or different account changes nothing. Its partnership is checked from that same
+   * read (one set by hand stays).
    */
   private async updateLead(id: string, wanted: () => boolean, open: () => boolean = wanted): Promise<ReadOutcome> {
-    // an opening detail or a check is reading it: after that
+    // a CRM import's fill is reading it: after that
     while (this.filling.has(id) && wanted()) await Bun.sleep(100);
     const start = this.find(id);
     if (!start || !wanted()) return { r: "dropped" };
     const platform = start.platform as CreatorPlatform;
     this.filling.add(id);
     try {
-      const got = await this.gate.through(platform, false, async (): Promise<ProfileRead | ReadOutcome> => {
+      const got = await this.gate.through(platform, async (): Promise<ProfileRead | ReadOutcome> => {
         for (;;) {
           if (platform === "instagram" && Date.now() < this.igWaitUntil) {
             this.updates.notes.instagram = "asked to slow down: waiting up to 60 s";
@@ -921,6 +947,8 @@ export class Collector {
       return v.thumbnail_url && !pics.get(v.thumbnail_url) && cached(old) ? { ...v, thumbnail_url: old } : v;
     });
     keepRead(cur, { ...fresh, recent_videos: videos }, found);
+    // Its partnership, from this same read (bio, link pages, newest videos); one set by hand stays.
+    if (found?.partnership && !cur.partnership?.manual) cur.partnership = keepCheck(cur.partnership, found.partnership.auto ?? null, found.partnership.tried_error ?? "");
     const url = fresh.avatar_url;
     if (url) {
       const got = pics.get(url);
@@ -959,8 +987,6 @@ export class Collector {
 
   /** Link-in-bio hosts that refused a page (429, 403) since Hub started: not asked again by the checks. */
   private readonly refusedHosts = new Set<string>();
-  private sweepOn = false;
-  private sweeping: Promise<void> | null = null;
 
   /** The platform refused a check lately: it's left alone for a day. */
   private resting(platform: string): boolean {
@@ -984,84 +1010,6 @@ export class Collector {
     const times = (sw.rest?.[platform]?.times ?? 0) + 1;
     sw.rest = { ...(sw.rest ?? {}), [platform]: { until: new Date(until).toISOString(), times, why } };
     this.logLine(`Partnership check: ${PLATFORM_LABEL[platform]} left alone for up to a day (${why}).`);
-  }
-
-  /** The next lead the background check reads: YouTube's only (the user's choice: TikTok's stay Not checked until
-   *  their detail opens), Available, then Sent, then Approved, then Big Dogs; never Restricted or No Contact, nor one set by hand, nor while YouTube
-   *  rests after a refusal (`evenResting`: those too; three refusals: not any more). */
-  private nextToCheck(evenResting = false): CreatorRecord | null {
-    const order = ["available", "sent", "approved", "bigdogs"];
-    const todo = this.data.creators.filter((c) => {
-      if (c.platform !== "youtube" || !order.includes(listOf(c)) || c.partnership?.manual) return false;
-      if ((c.partnership?.tried_rules ?? 0) >= PARTNERSHIP_RULES || this.filling.has(recordId(c))) return false;
-      if ((this.data.partnershipSweep?.rest?.[c.platform]?.times ?? 0) >= REST_MAX) return false;
-      return evenResting || !this.resting(c.platform);
-    });
-    return todo.sort((a, b) => order.indexOf(listOf(a)) - order.indexOf(listOf(b)))[0] ?? null;
-  }
-
-  /** Turns the background check on (the engine does, a minute after it starts): the leads kept before there was one,
-   *  once. A restart or a run only pauses it (a lead cut short is read again); which leads are done is on each lead. */
-  checkOlderLeads(): Promise<void> {
-    this.sweepOn = true;
-    return this.sweepPartnerships();
-  }
-
-  private sweepPartnerships(): Promise<void> {
-    if (!this.sweepOn || this.o.offline || this.disposing || (this.data.partnershipSweep?.doneRules ?? 0) >= PARTNERSHIP_RULES) return Promise.resolve();
-    return (this.sweeping ??= this.sweepLeads().finally(() => {
-      this.sweeping = null;
-    }));
-  }
-
-  /** One lead at a time, a pause between each; out of a run's way (its end calls this again). */
-  private async sweepLeads(): Promise<void> {
-    const away = (): boolean => this.disposing || this.live.size > 0 || this.updates.active();
-    const pause = async (ms: number): Promise<void> => {
-      for (let left = ms; left > 0 && !this.disposing; left -= 500) await (this.o.sleep ?? Bun.sleep)(Math.min(500, left));
-    };
-    /** Reads in a row that failed, by platform: too many and it's left alone, those leads still to be checked. */
-    const bad = new Map<string, string[]>();
-    let read = 0;
-    for (;;) {
-      if (this.disposing) return;
-      // a run, an update, an import's reads or an opening detail goes first
-      if (this.live.size || this.updates.active() || this.importing || this.filling.size) {
-        await (this.anyRunEnds() ?? (this.updates.active() ? this.updates.settled() : (this.importing ?? pause(1000))));
-        continue;
-      }
-      const c = this.nextToCheck();
-      if (!c) break;
-      const id = recordId(c);
-      const platform = c.platform as CreatorPlatform;
-      const r = await this.readLead(id, { fill: false, check: true, stopped: away });
-      if (this.disposing) return;
-      if (r === "stopped") {
-        await pause(1000);
-        continue;
-      }
-      read++;
-      if (r === "ok") bad.delete(platform);
-      else if (r !== "gone") {
-        const ids = [...(bad.get(platform) ?? []), id];
-        bad.set(platform, ids);
-        if (r === "blocked" || ids.length >= BAD_READS_MAX) {
-          for (const x of ids) delete this.find(x)?.partnership?.tried_rules;
-          this.restPlatform(platform, r === "blocked" ? "it refused a read" : `${ids.length} reads in a row didn't work`);
-          bad.delete(platform);
-        }
-      }
-      await pause(CHECK_PAUSE_MS);
-    }
-    if (!this.nextToCheck(true)) {
-      this.data.partnershipSweep = { ...(this.data.partnershipSweep ?? {}), doneRules: PARTNERSHIP_RULES, doneAt: new Date().toISOString() };
-      this.logLine(`Partnership check of older leads: done (${read} read now).`, "ok");
-    } else {
-      // YouTube is left alone: again once it isn't (or at Hub's next start). Another platform's rest starts nothing
-      const until = Date.parse(this.data.partnershipSweep?.rest?.youtube?.until ?? "");
-      if (until > Date.now()) setTimeout(() => void this.sweepPartnerships(), until - Date.now() + 60_000).unref?.();
-    }
-    this.touch();
   }
 
   /** The partnership set by hand ("yes" with a name or not, "none"), or back to the checks ("auto"). No check touches it. */
@@ -2135,6 +2083,8 @@ export class Collector {
   }
 
   dispose(): void {
+    if (this.dailyTimer) clearTimeout(this.dailyTimer);
+    this.dailyTimer = null;
     this.updates.dispose();
     this.disposing = true;
     for (const l of this.live.values()) l.stop = true;
@@ -2257,8 +2207,9 @@ export async function collectorRoute(c: Collector, call: Call): Promise<Reply | 
       return ok((c.detail(String(b.id)) ?? {}) as never);
     }
     case "POST fill": {
+      // (an older PC or phone, when a detail opens: nothing is read from the platform any more, only its missing
+      // pictures are fetched)
       const id = String(bodyOf(call).id ?? "");
-      await c.fill(id);
       await c.picsNow(id);
       const d = c.detail(id);
       return d ? ok(d as never) : err(404, "No such creator");
@@ -2366,11 +2317,12 @@ export function composeChannel<C extends { id: string; kind: SendKind; connected
   return lastOf(valid) ?? best ?? (none ? lastOf((x) => x.connected) : o.theirs[0] ? byKind(o.theirs[0]) : undefined) ?? chans.find((x) => x.connected && x.to) ?? chans.find((x) => x.connected) ?? chans[0] ?? null;
 }
 
-/** A started engine's own work (not offline): the older leads' checks a minute in, an update a restart cut goes on. */
+/** A started engine's own work (not offline): an update a restart cut goes on, then the daily update (now if a day has
+ *  gone by since the last one began, else when it has). */
 export function startCollector(c: Collector, offline: boolean): void {
   if (offline) return;
-  setTimeout(() => void c.checkOlderLeads(), CHECK_START_MS);
   setTimeout(() => c.resumeUpdates(), RESUME_MS);
+  setTimeout(() => c.dailyUpdate(), DAILY_START_MS).unref?.();
 }
 
 /** Hub is closing: the run stops (no news of it), and what's not on disk yet goes there. */

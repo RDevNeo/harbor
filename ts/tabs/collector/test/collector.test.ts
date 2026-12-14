@@ -1178,20 +1178,20 @@ describe("lead detail", () => {
     const line = JSON.parse(exportText(c.data));
     expect(["edited" in line, "reach" in line, line.name]).toEqual([false, false, "Ana B"]);
   });
-  it("fills what an older lead misses once on opening, keeping what was typed; once a day at most", async () => {
+  it("opening a lead reads nothing from its platform: the detail is what's kept", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));
     const yt = fakeYt({ UC1: 2 });
     yt.about = async (id: string) => ({ name: "Fresh", handle: `@${id}`, profileUrl: "", avatarUrl: "https://img/a.jpg", subscribers: 999, videos: 7, views: 50, description: "fresh bio", country: null, links: [{ label: "Site", url: "https://site.com" }] });
     const c = new Collector(dir, deps({ youtube: yt as never }));
-    c.data.creators.push(rec({ platform: "youtube", platform_id: "UC1", name: "Typed name", edited: ["name"], email: "me@x.com", email_manual: true, subscriber_count: null, video_count: null }));
+    c.data.creators.push(rec({ platform: "youtube", platform_id: "UC1", name: "Kept", description: null, subscriber_count: null, video_count: null }));
+    expect(Collector.missing(c.data.creators[0]!)).toBe(true);
     const call = caller(c);
+    const g = (await call("GET", "creator", null, [["id", "youtube:UC1"]]))!.body as DetailView;
     const d = (await call("POST", "fill", { id: "youtube:UC1" }))!.body as DetailView;
-    expect([d.name, d.bio, d.stats.map((s) => s.value), d.recent.length, d.links.map((l) => l.url), d.email]).toEqual(["Typed name", "fresh bio", ["999", "7", "50"], 1, ["https://site.com"], "me@x.com"]);
-    expect(Collector.missing(c.data.creators[0]!)).toBe(false);
-    c.data.creators[0]!.description = null;
-    yt.calls.length = 0;
-    await call("POST", "fill", { id: "youtube:UC1" });
+    for (const x of [g, d]) expect([x.name, x.bio]).toEqual(["Kept", ""]);
     expect(yt.calls).toEqual([]);
+    expect(c.data.creators[0]!.filled_at).toBeUndefined();
+    expect(c.data.creators[0]!.partnership).toBeUndefined();
   });
   it("the opening detail's thumbnails come ahead of the picture queue, so the fill's answer shows them", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));

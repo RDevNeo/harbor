@@ -272,6 +272,13 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   Every platform (the engine's change; the phone gets the list from it, no app change).
 
 ### Changed
+- **Collector: one daily update, and opening a lead reads nothing.** Every page's Update (Available, Approved, Big Dogs,
+  Sent, No Contact, Restricted) now runs by itself once a day, the same as its button (pools, rests, refusals, resume);
+  when it last began is kept in state.json (`dailyUpdateAt`), so a restart doesn't begin it again before a day has
+  passed. Opening a lead's detail (PC and phone) no longer reads its profile from the platform: it shows what's kept and
+  only fetches pictures missing on disk ("Reading their profile…" is gone). Update now also checks each lead's
+  partnership from the same read, which replaces the one-time background check of older YouTube leads and the check on
+  opening a detail. The manual Update buttons stay (COLLECTOR.md "Update").
 - **Collector no longer slows down Projects and Persons (and the other way round).** Collector's engine runs on a
   thread of its own instead of Hub's main thread, which the window, the agents' chats and Persons' connections share:
   its searches, CRM imports, picture fetching, fills and its 6 MB state no longer freeze the other tabs. Its list is

@@ -181,9 +181,9 @@ tags, Open channel, Edit, Reject (Approved only) and No Contact as a row of icon
 Unapprove, Approve to Persons / Restrict chips, contact email row, Links or Note (Reach is where contact goes; the
 review bar approves and rejects).
 
-Older leads fill in what they miss (bio, counts, links, the newest videos' views and dates) when their detail opens, and
-their partnership is checked when that's due: one read of the profile, at most once a day per lead, never during a run on that platform (Instagram only with its session).
-There is still no update loop: leads are read again only by Update (below) or by opening one.
+Opening a lead reads nothing from its platform (the user's choice, 2026-12-14): the detail shows what's kept, and only
+its picture and thumbnails not on disk yet are fetched. Leads are read again only by Update (below): a page's, when the
+user asks, and **the daily update**, every page's once a day.
 
 **Update** (Available, Approved, Big Dogs, Sent, No Contact, Restricted: the page bar, left of Copy JSONL; the phone: the top bar) reads every
 lead of that page again, whatever the filter shows: see "Update".
@@ -232,8 +232,8 @@ Example, "dress to impress", Last upload 30 days (Nov 2026): YouTube @callmehhal
   sign-in and a captcha: not read.
 - **The 3 newest videos**: URL, title, thumbnail; pictures and thumbnails are cached in `avatars/` when the lead is
   kept (TikTok's and Instagram's image links expire), one at a time behind the others (a CRM import queues hundreds).
-  An opening detail's picture and thumbnails go first: `POST fill` fetches the missing ones itself (8 s at most)
-  before it answers, and the PC's open detail is read again when more pictures come in.
+  An opening detail's picture and thumbnails go first: `POST fill` (named from when it also read the profile: it reads
+  nothing now) fetches the missing ones itself (8 s at most) before it answers, and the PC's open detail is read again when more pictures come in.
 - **Send message** (the detail's Reach, the card's Reach icon): Persons' composer as a dialog (the phone: a screen).
   The templates on the left: SpokPay's (the SpokPay CRM's outreach emails, named "SpokPay · Sem loja", "SpokPay ·
   Loja parceira", "SpokPay · Site para a loja"), the user's own from `templates.json` in its order, then Blank
@@ -325,13 +325,13 @@ is left out.
   the profile page, its embed page for the videos, or for everything when the page comes without the account; a
   refused embed leaves the profile without its videos).
 - **At once**: the platforms side by side; YouTube 5 leads, TikTok 2, Instagram 1 (`READ_POOL`), shared by the five
-  pages (they take turns), opening details and the background check (`ReadGate`). Profile reads: YouTube 5 at once,
+  pages (they take turns) and a CRM import's fills (`ReadGate`, first come first served). Profile reads: YouTube 5 at once,
   starting at least 350 ms apart; TikTok one at a time with a run's 1.2 s pause after each (`READ_AT_ONCE`,
   `READ_REST_MS`; its two leads take turns, one's link pages and pictures while the other reads: two TikTok reads at
   once had its WAF answer the second 403 while the first solved its challenge); Instagram keeps 2.5 s between any two
   calls. Link pages and sites: one at a time
   per host, 0.7 s apart. A lead in two updates is read once. A search goes first: that platform's leads wait for it, and
-  it waits for the reads going on there. The background partnership check waits for updates to end.
+  it waits for the reads going on there.
 - **Kept**: into the lead as it is by then, so an approval, a send, an edit or a removal made during the read holds; an
   update never changes a lead's list. Edit's fields (`edited`: recorded since Edit exists, so older leads need nothing),
   typed contacts, emails and numbers, the Reach, the note and the partnership stay. A field that comes empty stays as it
@@ -342,7 +342,8 @@ is left out.
 - **Pictures**: one that can't be had (or isn't a picture) never replaces the old one. Another picture at the same
   address gets a new id for the phone (`avatar_rev`, after the key in `avatarId`; never exported). Files no lead uses
   any more are deleted once state.json is saved.
-- **Partnerships** are left as they are (no reads for them): their own checks see the new videos when they're due.
+- **Partnerships** are checked from the same read (bio, link pages, newest videos; nothing more is asked), as in
+  "Partnerships"; one set by hand stays.
 - **Failed** (the lead stays as it was, the reason on its card): Not found (gone, or a TikTok or Instagram account
   renamed: those are only read by handle), Private, "Their handle is another account now" (another id), a read error. When
   only the videos, or all but them, could be read, that part is kept and the card says so.
@@ -361,6 +362,13 @@ is left out.
 - **Restarts**: the jobs are in state.json (`updates`) with the leads, saved together every 5 s at most. 5 s after Hub
   starts they go on with the leads left; after 3 restarts in a row with no lead done one ends as "Stopped at 42 of 166:
   Hub restarted" (Continue goes on).
+- **The daily update** (`dailyUpdate` in engine.ts): every page's Update at once (Available, Approved, Big Dogs, Sent,
+  No Contact, Restricted), exactly what each page's Update button does, once a day; a log line "Daily update: updating
+  …". When it last began is kept in state.json (`dailyUpdateAt`): 2 minutes after Hub starts (after the cut updates
+  went on) it begins if a day has gone by since, else a timer waits for the rest of the day. A page updating already
+  then is left as it is. Not when Collector is offline (the rig, a PC that isn't the one with the leads). The page
+  buttons stay. It replaced the one-time background partnership check of older YouTube leads and the read on opening a
+  detail (2026-12-14).
 
 ## Partnerships
 
@@ -396,15 +404,11 @@ set: `POST v1/collector/partnership {id, value: yes|none|auto, name?}`; it wins,
 - **Paid-promotion flags aren't used**: YouTube's `paidContentOverlay` was on none of the 7 watch pages read (3 whose
   description has a partner, 3 from a channel known for disclosing ads), TikTok's `isAd` was only ever false (2 videos),
   and both would cost a page per video.
-- **When**: a run's new leads (nothing more is read); a lead whose detail opens, when unchecked, not fully checked or
-  older than 14 days (at most one try a day); and once, in the background from a minute after Hub starts, the
-  Available, Sent, Approved and Big Dogs **YouTube** leads (never Restricted or No Contact), one lead at a time, 4 s apart, waiting for a run,
-  an import or an opening detail. Never TikTok's (the user's choice) or Instagram's: an older TikTok lead stays Not
-  checked until its detail opens, and TikTok's rest neither keeps the background check open nor starts it again. A
-  restart goes on where it was (`tried_rules` on each lead, `partnershipSweep` in state.json). A 429, 403 or captcha, or 3 failed reads in a row, rests that platform
-  for 24 h, kept through restarts: neither the background check nor an opening detail reads anything there for a check
-  (what a detail always filled and the user's runs go on). After 3 rests the background check gives it up; details
-  still check once its rest is over. A refusal met outside Hub is told with
+- **When**: a run's new leads (nothing more is read); every lead an Update reads (a page's, or the daily update: from
+  that same read, so every page's leads are checked at least once a day); and a CRM import's fill, when unchecked, not
+  fully checked or older than 14 days. Opening a detail checks nothing. A 429, 403 or captcha rests YouTube for 24 h,
+  kept through restarts (`partnershipSweep.rest` in state.json; Update stops there meanwhile, "resting until …"; the
+  user's runs go on). A refusal met outside Hub is told with
   `POST v1/collector/partnership-rest {platform, until, why}` (24 h ahead at most). A link-page
   host that refuses isn't asked again by the checks until Hub restarts. `PARTNERSHIP_RULES` goes up when the rules
   change: those leads are then checked again.

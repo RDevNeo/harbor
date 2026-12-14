@@ -238,8 +238,8 @@ export interface LogLine {
   tone: string;
 }
 
-/** The one-time background check of older leads' partnerships: which rules it's done with, and the platforms left alone
- *  after they refused a read (until when, how many times). Which leads are done is on the leads (tried_rules). */
+/** The platforms left alone after they refused a read (until when, how many times). `doneRules`/`doneAt`: what the old
+ *  one-time background check of older leads did (it's gone: the daily update checks partnerships), kept as read. */
 export interface PartnershipSweep {
   doneRules: number;
   doneAt?: string;
@@ -267,6 +267,8 @@ export interface CollectorData {
   discordNames?: DiscordNamesRun;
   /** Each list's last update, going or ended (lib/update.ts); kept with the leads, so what's done and what's saved agree. */
   updates?: UpdateJobs;
+  /** When the last daily update began (ISO): the next one a day after it. */
+  dailyUpdateAt?: string;
 }
 
 export const GAP_CHOICES: { value: number; label: string }[] = [
@@ -406,6 +408,7 @@ export function migrate(raw: unknown): CollectorData {
   if (names) d.discordNames = names;
   const updates = parseJobs(r.updates);
   if (Object.keys(updates).length) d.updates = updates;
+  if (typeof r.dailyUpdateAt === "string" && Number.isFinite(Date.parse(r.dailyUpdateAt))) d.dailyUpdateAt = r.dailyUpdateAt;
   return d;
 }
 

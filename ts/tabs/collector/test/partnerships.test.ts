@@ -298,74 +298,21 @@ function open(creators: CreatorRecord[], over: Partial<CollectorDeps>, dir = mkd
 const of = (c: Collector, id: string): CreatorRecord => c.data.creators.find((x) => x.platform_id === id)!;
 
 describe("the engine's checks", () => {
-  it("the background check reads Available, Sent and Approved once each, only their partnership; a restart continues it", async () => {
+  it("Update checks the partnership from the same read, on every page; one set by hand stays", async () => {
     const calls: string[] = [];
-    const leads = [lead("app", { approved: { at: "2026-11-02T00:00:00Z", to: "list", person: null } }), lead("ava"), lead("res", { restricted: true }), lead("sent", { contacted: { at: "2026-11-03T00:00:00Z", via: "gmail", to: "x", person: null } }), lead("ig", { platform: "instagram" }), lead("man", { partnership: { manual: { value: "none", at: ago(1) } } })];
-    const { c, dir } = open(leads, { youtube: fakeYt("Cupom ZECA5 na Mar Shop", calls) as never });
-    const before = JSON.parse(JSON.stringify(c.data.creators)) as CreatorRecord[];
-    await c.checkOlderLeads();
-    expect(calls).toEqual(["feed ava", "about ava", "feed sent", "about sent", "feed app", "about app"]);
-    for (const b of before) {
-      const { partnership, ...rest } = of(c, b.platform_id);
-      const { partnership: was, ...old } = b;
-      expect(rest).toEqual(old);
-      expect(partnership?.auto?.partners[0]?.name ?? "").toBe(["ava", "sent", "app"].includes(b.platform_id) ? "Mar Shop" : "");
-      if (was) expect(partnership).toEqual(was);
-    }
-    expect(c.data.partnershipSweep?.doneRules).toBe(PARTNERSHIP_RULES);
-    await c.flush();
-    const again = open([], { youtube: fakeYt("", calls) as never }, dir).c;
-    expect(of(again, "ava").partnership).toEqual(of(c, "ava").partnership!);
-    await again.checkOlderLeads();
-    expect(calls).toHaveLength(6);
+    const leads = [lead("app", { approved: { at: "2026-11-02T00:00:00Z", to: "list", person: null } }), lead("ava"), lead("res", { restricted: true }), lead("sent", { contacted: { at: "2026-11-03T00:00:00Z", via: "gmail", to: "x", person: null } }), lead("man", { partnership: { manual: { value: "none", at: ago(1) } } })];
+    const { c } = open(leads, { youtube: fakeYt("Cupom ZECA5 na Mar Shop", calls) as never });
+    const was = JSON.stringify(of(c, "man").partnership);
+    for (const l of ["available", "approved", "sent", "restricted"] as const) expect(c.startUpdate(l)).toBeNull();
+    await c.updates.settled();
+    // one read of each (its feed and about), nothing more for the check
+    expect(calls.toSorted()).toEqual(["app", "ava", "man", "res", "sent"].flatMap((x) => [`about ${x}`, `feed ${x}`]).toSorted());
+    for (const x of ["app", "ava", "res", "sent"]) expect(of(c, x).partnership?.auto?.partners[0]?.name).toBe("Mar Shop");
+    expect(JSON.stringify(of(c, "man").partnership)).toBe(was);
+    c.dispose();
   });
 
-  it("the background check is YouTube's only: unchecked TikTok leads are never read, nor after a reload past TikTok's rest", async () => {
-    const calls: string[] = [];
-    const tiktok = { profile: async (h: string) => (calls.push(`tiktok ${h}`), Promise.reject(new Error("no"))), async *discover() {} };
-    const over = { youtube: fakeYt("", calls) as never, tiktok: tiktok as never, fetch: async (u: string) => (calls.push(`page ${u}`), new Response("", { status: 404 })) };
-    const links = [{ label: null, url: "https://linktr.ee/t" }];
-    const tt = [
-      lead("t1", { platform: "tiktok", links }),
-      lead("t2", { platform: "tiktok", links, contacted: { at: "2026-11-03T00:00:00Z", via: "gmail", to: "x", person: null } }),
-      lead("t3", { platform: "tiktok", links, approved: { at: "2026-11-02T00:00:00Z", to: "list", person: null } }),
-    ];
-    const { c, dir } = open([...tt, lead("y")], over);
-    expect(c.restFrom({ platform: "tiktok", until: new Date(Date.now() + DAY / 2).toISOString(), why: "403" })).toBeNull();
-    const timers = spyOn(globalThis, "setTimeout");
-    const longTimers = (): number => timers.mock.calls.filter((x) => Number(x[1]) >= 60_000).length;
-    const untouched = (x: Collector): void => {
-      expect(x.data.partnershipSweep!.doneRules).toBe(PARTNERSHIP_RULES);
-      for (const t of tt) {
-        expect(of(x, t.platform_id).partnership).toBeUndefined();
-        expect(partnershipView(of(x, t.platform_id).partnership)).toMatchObject({ state: "unchecked", line: "Not checked" });
-      }
-      expect(calls).toEqual(["feed y", "about y"]);
-      expect(longTimers()).toBe(0);
-    };
-    try {
-      await c.checkOlderLeads();
-      untouched(c);
-      await c.flush();
-      // the rest is over, both with the check done and with it not (as saved before it was YouTube's only)
-      const file = join(dir, "state.json");
-      for (const doneRules of [PARTNERSHIP_RULES, 0]) {
-        const saved = JSON.parse(readFileSync(file, "utf8"));
-        saved.partnershipSweep.doneRules = doneRules;
-        saved.partnershipSweep.rest.tiktok.until = new Date(Date.now() - DAY).toISOString();
-        writeFileSync(file, JSON.stringify(saved));
-        const again = open([], over, dir).c;
-        expect(again.data.partnershipSweep!.doneRules).toBe(doneRules);
-        await again.checkOlderLeads();
-        untouched(again);
-        await again.flush();
-      }
-    } finally {
-      timers.mockRestore();
-    }
-  });
-
-  it("a rest told by hand, before anything was read: nothing is asked there, the rest is read, and it's kept", async () => {
+  it("a rest told by hand: nothing is asked for it, the rest is read, and it's kept", async () => {
     const calls: string[] = [];
     const tiktok = { profile: async (h: string) => (calls.push(`tiktok ${h}`), Promise.reject(new Error("no"))), async *discover() {} };
     const { c, dir } = open([lead("t1", { platform: "tiktok" }), lead("y")], { youtube: fakeYt("", calls) as never, tiktok: tiktok as never });
@@ -375,15 +322,12 @@ describe("the engine's checks", () => {
     expect((await post({ platform: "tiktok", until, why: "403" }))!.status).toBe(200);
     expect((await post({ platform: "tiktok", until: new Date(Date.now() + 5000).toISOString() }))!.status).toBe(200);
     expect(c.data.partnershipSweep!.rest!.tiktok).toEqual({ until, times: 1, why: "403" });
-    await c.checkOlderLeads();
-    expect(calls).toEqual(["feed y", "about y"]);
-    expect(c.data.partnershipSweep!.doneRules).toBe(PARTNERSHIP_RULES);
-    expect(partnershipView(of(c, "t1").partnership)).toMatchObject({ state: "unchecked", line: "Not checked" });
+    expect(calls).toEqual([]);
     await c.flush();
     expect(open([], {}, dir).c.data.partnershipSweep!.rest!.tiktok).toEqual({ until, times: 1, why: "403" });
   });
 
-  it("while a platform rests: an opening detail isn't checked (its link pages neither), an old 'none' isn't said", async () => {
+  it("while a platform rests: a CRM import's fill isn't checked (its link pages neither), an old 'none' isn't said", async () => {
     const calls: string[] = [];
     const pages: string[] = [];
     const profile = { platform: "tiktok", platform_id: "1", name: "n", handle: "@n", profile_url: "", avatar_url: null, followers: 5, posts: 1, likes: 1, bio: "Cupom: LIVE5", links: [{ label: null, url: "https://linktr.ee/n" }], email: null, country: null, last_post_at: null, recent: [], texts: [], private: false, precision: "exact" };
@@ -398,7 +342,7 @@ describe("the engine's checks", () => {
     expect(calls).toEqual([]);
     expect(partnershipView(of(c, "full").partnership).state).toBe("unchecked");
     expect(partnershipView(oldNone, NOW)).toMatchObject({ state: "unchecked", line: "Not checked", sub: "not since 14 Nov 2026" });
-    // what the detail always filled is still filled, with no check and no page opened for one
+    // what the fill always filled is still filled, with no check and no page opened for one
     expect(await c.fill("tiktok:gaps")).toBe(true);
     expect([calls, pages.filter((u) => u.includes("linktr.ee")), of(c, "gaps").description, of(c, "gaps").partnership]).toEqual([["gaps"], [], "Cupom: LIVE5", undefined]);
     // a fresh 'none' is still one
@@ -432,74 +376,7 @@ describe("the engine's checks", () => {
     expect(leads.map((x) => x.partnership?.auto?.result)).toEqual(["none", "partial"]);
   });
 
-  it("cut short by Hub closing: that lead isn't marked, the next start goes on from it", async () => {
-    const calls: string[] = [];
-    const ref: { c?: Collector } = {};
-    const { c, dir } = open([lead("a"), lead("b")], { youtube: fakeYt("", calls, (id, what) => (id === "b" && what === "about" ? ref.c!.dispose() : undefined)) as never });
-    ref.c = c;
-    await c.checkOlderLeads();
-    expect([of(c, "a").partnership?.auto?.result, of(c, "b").partnership]).toEqual(["none", undefined]);
-    await c.flush();
-    calls.length = 0;
-    const again = open([], { youtube: fakeYt("", calls) as never }, dir).c;
-    await again.checkOlderLeads();
-    expect(calls).toEqual(["feed b", "about b"]);
-  });
-
-  it("a refusal stops that platform at once and isn't 'none'; a restart doesn't ask again that day", async () => {
-    const calls: string[] = [];
-    const no = () => {
-      throw new Error("feed HTTP 429");
-    };
-    const { c, dir } = open([lead("a"), lead("b"), lead("d")], { youtube: fakeYt("", calls, no) as never });
-    await c.checkOlderLeads();
-    expect(calls).toEqual(["feed a"]);
-    expect(of(c, "a").partnership).toMatchObject({ tried_error: "feed HTTP 429" });
-    expect(of(c, "a").partnership?.auto).toBeUndefined();
-    expect(c.data.partnershipSweep).toMatchObject({ doneRules: 0, rest: { youtube: { times: 1 } } });
-    await c.flush();
-    const again = open([], { youtube: fakeYt("", calls) as never }, dir).c;
-    await again.checkOlderLeads();
-    await again.fill("youtube:b");
-    expect(calls).toEqual(["feed a"]);
-    // the day after, the ones left are read
-    again.data.partnershipSweep!.rest!.youtube!.until = new Date(Date.now() - 1).toISOString();
-    await again.checkOlderLeads();
-    expect(again.data.creators.map((x) => x.partnership?.auto?.result)).toEqual(["none", "none", "none"]);
-    // refused three times: not any more
-    again.data.partnershipSweep = { doneRules: 0, rest: { youtube: { until: new Date(0).toISOString(), times: 3, why: "" } } };
-    for (const x of again.data.creators) delete x.partnership;
-    calls.length = 0;
-    await again.checkOlderLeads();
-    expect(calls).toEqual([]);
-  });
-
-  it("three reads in a row that fail rest the platform too, those leads still to be read; a partial read is kept as one", async () => {
-    const calls: string[] = [];
-    const { c } = open(["a", "b", "d", "e"].map((x) => lead(x)), { youtube: fakeYt("", calls, (_id, what) => { if (what === "about") throw new Error("could not read channel data"); }) as never });
-    await c.checkOlderLeads();
-    expect(calls.filter((x) => x.startsWith("feed"))).toEqual(["feed a", "feed b", "feed d"]);
-    expect(of(c, "a").partnership).toMatchObject({ auto: { result: "partial", missed: ["bio", "links"] } });
-    expect(of(c, "a").partnership?.tried_rules).toBeUndefined();
-  });
-
-  it("waits for a run, then goes on", async () => {
-    const calls: string[] = [];
-    let release = (): void => {};
-    const gate = new Promise<void>((r) => (release = r));
-    const yt = { ...fakeYt("", calls), search: async () => (await gate, {}) };
-    const { c } = open([lead("a")], { youtube: yt as never });
-    c.setSettings({ platform: "youtube", query: "x" });
-    expect(c.start()).toBeNull();
-    const sweep = c.checkOlderLeads();
-    await Bun.sleep(5);
-    expect(calls).toEqual([]);
-    release();
-    await sweep;
-    expect(calls).toEqual(["feed a", "about a"]);
-  });
-
-  it("opening the detail checks when due (not again that day), from the live words and not the typed ones", async () => {
+  it("a CRM import's fill checks when due (not again that day), from the live words and not the typed ones", async () => {
     const calls: string[] = [];
     const { c } = open([lead("a", { description: "Cupom: TYPED5", links: [{ label: "x", url: "https://lojax.gg/?ref=typed" }], edited: ["description", "links"] })], { youtube: fakeYt("Cupom LIVE5 na Mar Shop", calls) as never });
     expect(await c.fill("youtube:a")).toBe(true);
@@ -527,7 +404,7 @@ describe("the engine's checks", () => {
     await c.fill("youtube:a");
     expect((await post({ id: "youtube:a", value: "yes", name: "  Sol   Store " }))!.body).toMatchObject({ partner: "Partner: Sol Store", partnerTone: "found", partners: ["Sol Store"], note: "note a", partnership: { line: "Partner: Sol Store", manual: "yes" } });
     expect(partnershipView(of(c, "a").partnership).sub).toStartWith("set by you");
-    of(c, "a").partnership = keepCheck(of(c, "a").partnership, check({}), "");
+    of(c, "a").partnership = keepCheck(of(c, "a").partnership, checkPartnership(live({})), "");
     expect(partnershipView(of(c, "a").partnership).line).toBe("Partner: Sol Store");
     await c.flush();
     expect(of(open([], {}, dir).c, "a").partnership).toEqual(of(c, "a").partnership!);

@@ -660,8 +660,8 @@ final class CollectorCreator {
      *  lead, not a Sent one) and No Contact (To Available on a No Contact lead; none on a Sent one), the stat tiles (followers, videos, views), then cards: Most
      *  recent (3, a tap opens one), Bio, Reach (Email, Discord, WhatsApp, Instagram, one value, Save / Clear, Send
      *  message). At the bottom, while the lead is under review (not Approved), the review bar: Reject / Skip /
-     *  Approve, each going on to the next lead. GET /v1/collector/creator, then POST fill (an older lead's missing data,
-     *  read once). */
+     *  Approve, each going on to the next lead. GET /v1/collector/creator, then POST fill (its pictures not on disk yet;
+     *  nothing is read from the platform: leads are read again by Update and the daily update). */
     static final class Detail implements Collector.Screen {
         private final Collector a;
         private final Hub h;
@@ -676,7 +676,6 @@ final class CollectorCreator {
         private boolean reachPicked;
         private final java.util.Map<String, String> drafts = new java.util.HashMap<>();
         private EditText field, noteField;
-        private boolean filling;
         /** When its lead first showed (the review bar waits LeadNav.SETTLE_MS: a double tap doesn't review the next). */
         private long shownAt;
         /** The note as typed (null: as saved), kept through redraws and a live restart (Collector.liveScreen). */
@@ -790,7 +789,6 @@ final class CollectorCreator {
             Ui.bg(a, () -> h.get(path), r -> {
                 take(r, d == null);
                 if (!fill) return;
-                filling = true;
                 JSONObject b = new JSONObject();
                 try { b.put("id", id); } catch (Exception ignored) { }
                 Ui.pool.execute(() -> {
@@ -800,9 +798,7 @@ final class CollectorCreator {
                     if (f != null && f.has("name")) NetCache.put(h.id, path, "", f.toString());
                     final JSONObject got = f;
                     Ui.main.post(() -> {
-                        filling = false;
-                        if (a.isDestroyed()) return;
-                        if (got != null) take(got, false); else draw();
+                        if (!a.isDestroyed() && got != null) take(got, false);
                     });
                 });
             });
@@ -947,10 +943,6 @@ final class CollectorCreator {
                     tiles.addView(t, lp);
                 }
                 body.addView(tiles, Ui.margins(Ui.fill(), 0, 16, 0, 0));
-            } else if (filling) {
-                TextView t = Ui.text(a, "Reading their profile…", 12.5f, Ui.G600);
-                t.setGravity(Gravity.CENTER);
-                body.addView(t, Ui.margins(Ui.fill(), 0, 14, 0, 0));
             }
             // Recent videos: three across (16:9 for YouTube, upright for Shorts, TikTok and Reels).
             JSONArray rv = d.optJSONArray("recent");
@@ -973,7 +965,7 @@ final class CollectorCreator {
             // Bio: a few lines (a tap shows it all).
             LinearLayout bc = card(I_NOTE, "Bio", null, null);
             String bio = d.optString("bio");
-            if (bio.isEmpty()) bc.addView(Ui.text(a, filling ? "Reading their profile…" : "No bio on the profile.", 13.5f, Ui.G600), Ui.fill());
+            if (bio.isEmpty()) bc.addView(Ui.text(a, "No bio on the profile.", 13.5f, Ui.G600), Ui.fill());
             else {
                 TextView t = Ui.text(a, bio, 14, Ui.G900);
                 t.setLineSpacing(0, 1.15f);

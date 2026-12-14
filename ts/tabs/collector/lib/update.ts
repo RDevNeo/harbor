@@ -381,7 +381,7 @@ export function parseJobs(raw: unknown): UpdateJobs {
 
 /**
  * Who may read profiles on a platform now: READ_AT_ONCE reads at once, READ_GAP_MS between two starts and READ_REST_MS
- * after one ends, whoever asks (an update, an opening detail, the background check). An opening detail goes first.
+ * after one ends, whoever asks (an update, a CRM import's fill), in the order they asked.
  */
 export class ReadGate {
   private readonly on: Record<CreatorPlatform, number> = { youtube: 0, tiktok: 0, instagram: 0 };
@@ -394,9 +394,9 @@ export class ReadGate {
     return this.on[p] > 0;
   }
 
-  async through<T>(p: CreatorPlatform, first: boolean, f: () => Promise<T>): Promise<T> {
+  async through<T>(p: CreatorPlatform, f: () => Promise<T>): Promise<T> {
     if (this.on[p] < READ_AT_ONCE[p]) this.on[p]++;
-    else await new Promise<void>((r) => (first ? this.queue[p].unshift(r) : this.queue[p].push(r)));
+    else await new Promise<void>((r) => this.queue[p].push(r));
     try {
       const now = Date.now();
       const at = Math.max(now, this.nextAt[p]);

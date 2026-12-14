@@ -516,7 +516,6 @@ export function createCollectorUi(): TabUi {
   // A lead's detail
   let detail: DetailView | null = null;
   let detailOpen = false;
-  let filling = false;
   let reachKind: ReachKind = "email";
   /** A Reach icon was clicked in this detail: Send message opens on its channel (else on the one picked last). */
   let reachPicked = false;
@@ -946,7 +945,6 @@ export function createCollectorUi(): TabUi {
     set("d_reach_busy", reachBusy);
     set("d_url", d.url);
     set("d_open_label", d.openLabel);
-    set("d_filling", filling);
     set("e_error", editErr);
     set("d_approved_note", d.approvedNote ?? "");
     set("d_restricted", d.restricted);
@@ -1069,15 +1067,11 @@ export function createCollectorUi(): TabUi {
       editOpen = false;
       takeDetail(d, true);
       ctx?.saveSoon?.();
-      // An older lead misses some of this: one read of its profile fills it (the engine decides if it's due).
-      filling = true;
-      render();
+      // What's kept is what's shown: nothing is read from the platform (leads are read again by Update and the daily
+      // update). Only its pictures not on disk yet are fetched, then the detail again with them.
       const f = (await call("POST", "v1/collector/fill", { id }).catch(() => null)) as DetailView | null;
-      filling = false;
       if (f && detail?.id === id) takeDetail(f, false);
-      else render();
     } catch (e) {
-      filling = false;
       if (my === detailSeq) stepping = "";
       ctx?.toast(errText(e));
     }
