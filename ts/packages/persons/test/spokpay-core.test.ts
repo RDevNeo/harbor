@@ -227,6 +227,24 @@ describe('spokpay.ts', () => {
     expect(sp2.links().people['p_other']).toBeUndefined()
   })
 
+  it('links are read once and kept: a change here shows at once, one on disk once its size or time changed', () => {
+    const sp = make(fakeSpokpay([]))
+    sp.setLink('people', 'p_1', 'shark-store')
+    const a = sp.links()
+    // kept: the same object, no read (Persons asks for every person on every pass)
+    expect(sp.links()).toBe(a)
+    sp.setLink('people', 'p_2', 'wiz-store')
+    expect(sp.links().people).toEqual({ p_1: 'shark-store', p_2: 'wiz-store' })
+    // written by someone else: looked at again after a while (2 s)
+    fs.writeFileSync(path.join(dir, 'spokpay-links.json'), JSON.stringify({ version: 1, people: { p_9: 'other-store' }, stores: {}, refs: {} }))
+    setSystemTime(new Date(Date.now() + 3000))
+    try {
+      expect(sp.links().people).toEqual({ p_9: 'other-store' })
+    } finally {
+      setSystemTime()
+    }
+  })
+
   it('a failed Open keeps the proposal for Retry; Discard hides it', async () => {
     const sp = make(fakeSpokpay(['site-requests:read']))
     await sp.setKey(KEY)

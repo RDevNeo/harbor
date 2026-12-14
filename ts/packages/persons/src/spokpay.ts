@@ -331,8 +331,9 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
   const ID = /^[\w-]{1,80}$/;
   // Read once and kept while the file is the same (its mtime and size, looked at no more than every LINKS_LOOK_MS):
   // every person's store cards ask for them (PersonStores.slugsOf, for each of hundreds of people on each pass), and a
-  // read and parse each time held Hub's main thread. Each caller gets its own copy (setLink changes the one it gets).
-  let linksKept: { looked: number; mtime: number; size: number; json: string } | null = null;
+  // read and parse each time held Hub's main thread. Readers share the kept one (never change it); setLink and
+  // rememberRef change a copy (ownLinks) and drop the kept one once written.
+  let linksKept: { looked: number; mtime: number; size: number; l: SpLinks } | null = null;
   const loadLinks = (): SpLinks => {
     const now = Date.now();
     if (!linksKept || now - linksKept.looked >= LINKS_LOOK_MS) {
@@ -348,15 +349,16 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
       if (!linksKept || linksKept.mtime !== mtime || linksKept.size !== size) {
         const j = obj(readJson(LINKS));
         const l: SpLinks = { version: 1, people: obj(j.people) as Record<string, string>, stores: obj(j.stores) as Record<string, string>, refs: obj(j.refs) as Record<string, string[]> };
-        linksKept = { looked: now, mtime, size, json: JSON.stringify(l) };
+        linksKept = { looked: now, mtime, size, l };
       } else linksKept.looked = now;
     }
-    return JSON.parse(linksKept.json) as SpLinks;
+    return linksKept.l;
   };
+  const ownLinks = (): SpLinks => structuredClone(loadLinks());
   function setLink(kind: "people" | "stores", id: string, slug: string | null): SpLinks {
     if (!["people", "stores"].includes(kind) || !ID.test(String(id))) throw new Error("Invalid link");
     if (slug !== null && slug !== undefined && !SLUG.test(String(slug))) throw new Error("Invalid store slug");
-    const l = loadLinks();
+    const l = ownLinks();
     if (slug === null || slug === undefined) delete l[kind][id];
     else l[kind][id] = String(slug);
     writeJson(LINKS, l);
@@ -366,7 +368,7 @@ export function createSpokpay(o: SpokpayOptions): Spokpay {
   }
   function rememberRef(slug: string | null | undefined, ref: string): void {
     if (!slug || !SLUG.test(slug) || !core.normalizeRef(ref)) return;
-    const l = loadLinks();
+    const l = ownLinks();
     const prev = l.refs[slug];
     const refs = Array.isArray(prev) ? prev.filter((r) => r !== ref) : [];
     l.refs[slug] = [ref, ...refs].slice(0, 50);
