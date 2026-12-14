@@ -20,6 +20,7 @@ import { REACH_KINDS, type ReachKind } from "../../../../../tabs/collector/lib/t
 import type { DetailView } from "../../../../../tabs/collector/view.ts";
 import type { HistoryDay } from "../../../../../tabs/collector/lib/history.ts";
 import type { UpdateView } from "../../../../../tabs/collector/lib/update.ts";
+import { applyDelta } from "../../../../../tabs/collector/phoneview.ts";
 
 type Pixels = { width: number; height: number; data: Uint8ClampedArray };
 const NO_PX: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
@@ -114,7 +115,20 @@ export interface CollectorView {
   /** Each list's update, going or ended, and how far the leads here are (GET updates?since=). */
   updates?: Partial<Record<string, UpdateView>>;
   seq?: number;
+  /** The view's tag (delta=1): the next call asks for what changed since it. */
+  tag?: string;
   creators: Row[];
+}
+
+/** An answer of a `v1/collector` route as a whole view again: a view answers what changed since `had` (delta=1&have=
+ *  its tag; phoneview.ts), nothing changed being `had` itself; any other answer (a lead's detail…) is as it came. Null:
+ *  a change since another view than `had` (the whole view is read instead) (pure: tested). */
+export function viewAnswer(had: CollectorView | null, body: unknown): unknown {
+  const d = body as Record<string, unknown> | null;
+  if (!d || typeof d !== "object" || typeof d.tag !== "string") return body;
+  if (d.same === true) return had && had.tag === d.tag ? had : null;
+  if (typeof d.base === "string") return had && had.tag === d.base ? applyDelta(had as never, d) : null;
+  return body;
 }
 /** GET v1/collector/updates?since=: the updates, and the leads updated since. */
 export interface UpdatesNow {
@@ -553,10 +567,19 @@ export function createCollectorUi(): TabUi {
     if (!ctx) throw new Error("not mounted");
     // "path?a=b": the query goes apart (TabCtx.call takes it as a record).
     const [p, q] = path.split("?", 2) as [string, string | undefined];
-    const query = q ? Object.fromEntries(new URLSearchParams(q)) : undefined;
+    const query: Record<string, string> = q ? Object.fromEntries(new URLSearchParams(q)) : {};
+    // A view comes as what changed since the one on screen (a run changes it every second; the whole list is MBs).
+    const had = view;
+    query.delta = "1";
+    if (had?.tag) query.have = had.tag;
     const r = await ctx.call(method, p, query, body);
     if (r.status >= 300) throw new Error((r.body as { error?: string } | null)?.error ?? `Hub answered ${r.status}`);
-    return r.body;
+    const v = viewAnswer(had, r.body);
+    if (v !== null) return v;
+    // (a change since a view no longer on screen: the whole one)
+    const whole = await ctx.call("GET", "v1/collector", { delta: "1" }, null);
+    if (whole.status >= 300) throw new Error((whole.body as { error?: string } | null)?.error ?? `Hub answered ${whole.status}`);
+    return whole.body;
   };
 
   const avatarOf = (id: string, path: string | null): Pixels | null => {
@@ -638,7 +661,9 @@ export function createCollectorUi(): TabUi {
   let shotRun = process.env.HUB_COLLECTOR_SHOT_RUN === "1";
   const load = async (): Promise<void> => {
     try {
-      take((await call("GET", "v1/collector")) as CollectorView);
+      const v = (await call("GET", "v1/collector")) as CollectorView;
+      // nothing changed: nothing to draw
+      if (v !== view) take(v);
       if (shot) {
         shot = false;
         // "1": the first lead; else the lead with that id or name

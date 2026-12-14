@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, runLines, pickedRunning, activeRuns, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, triageCard, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
+import { viewAnswer, bioLine, changedFields, contactLine, holdOrder, updateMark, updatingAny, withUpdates, destRows, formOf, historyItems, leadsOf, runHead, runLines, pickedRunning, activeRuns, nextLead, stepLead, leadAfterSend, reviewSettled, REVIEW_SETTLE_MS, markToLine, MARK_COLOR, platformCounts, sortRows, sortShort, podium, reachState, runLine, underReview, triageCard, REVIEW_MOVES, type CollectorView, type Compose, type Row } from "../src/tabs/collector/ui.ts";
 import type { DetailView } from "../../../tabs/collector/view.ts";
 import { GAP_CHOICES, defaultSettings } from "../../../tabs/collector/lib/types.ts";
 
@@ -360,5 +360,21 @@ describe("Mark as sent", () => {
     expect(markToLine("TikTok", "tiktok", "")).toBe("No TikTok handle known: it's marked all the same.");
     expect(markToLine("Discord", "discord", "")).toBe("No Discord known for them: it's marked all the same.");
     expect(Object.keys(MARK_COLOR).sort()).toEqual(["discord", "gmail", "instagram", "tiktok", "whatsapp"]);
+  });
+});
+
+describe("viewAnswer (delta=1)", () => {
+  it("a whole view, nothing changed, only what changed; anything else as it came; a change since another view: null", () => {
+    const had = view({ tag: "t1", creators: [row("a"), row("b")] });
+    const whole = { ...view({ creators: [row("x")] }), tag: "t0" };
+    expect(viewAnswer(had, whole)).toBe(whole);
+    expect(viewAnswer(had, { same: true, tag: "t1", rev: 1 })).toBe(had);
+    const d = viewAnswer(had, { ...view(), creators: undefined, tag: "t2", base: "t1", rows: [row("b", { name: "B2" })], order: ["b", "a"] }) as CollectorView;
+    expect([d.tag, d.creators.map((r) => `${r.id}${r.name}`)]).toEqual(["t2", ["bB2", "aa"]]);
+    const detail = { id: "a", name: "A" };
+    expect(viewAnswer(had, detail)).toBe(detail);
+    expect(viewAnswer(had, { same: true, tag: "t9" })).toBeNull();
+    expect(viewAnswer(had, { tag: "t3", base: "t0", rows: [] })).toBeNull();
+    expect(viewAnswer(null, { tag: "t3", base: "t1", rows: [] })).toBeNull();
   });
 });
