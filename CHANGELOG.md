@@ -172,6 +172,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: a long message in the composer no longer hides its last line.** Past its tallest (192px) the composer's
+  field kept its text centered in a box shorter than the text, so the first and last lines were cut in half by the
+  frame and the footer row (paperclip, To, Send). The shared field (ds `ComposeField`, also Routine's Coach) now scrolls
+  its text inside: the caret's line stays in view with its padding under it while typing, the text's end shows when a
+  draft comes back or the width changes (a narrow window, the side panel), and the mouse wheel scrolls it. PC only: the
+  phone's composer is Android's own field (6 lines, scrolls by itself).
 - **Persons: pictures a store sends in the SpokPay chat show and open.** They were grey squares and a click said
   "Couldn't download that picture", on the PC and the phone: the SpokPay chat connection couldn't download attachments
   at all, and the engine sent its plain https links (SpokPay's file storage) to Discord's downloader by their look. The

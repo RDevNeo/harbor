@@ -351,13 +351,50 @@ export component ComposeField {
     public function focus-field() {
         field.focus();
     }
-    height: min(root.max-h, max(root.min-h, field.preferred-height + 10px));
+    // Space over and under the text. Past `max-h` the text scrolls inside the field (it used to stay centered in a box
+    // shorter than it, its first and last lines cut off by the frame), and the caret's line is kept in view with this
+    // space under it.
+    property <length> pad: 5px;
+    height: min(root.max-h, max(root.min-h, field.preferred-height + 2 * root.pad));
+    // One line of the text, for keeping the caret's whole line in view.
+    property <length> line: one-line.preferred-height;
+    // The caret's last place in the text, kept so a layout that moves the text after it (more text, another width)
+    // still shows it; on the last line (typing at the end), the text's end is shown instead, wherever a new width
+    // wraps it to.
+    property <Point> caret;
+    property <bool> caret-at-end: true;
+    function show-caret(p: Point) {
+        root.caret = p;
+        root.caret-at-end = p.y + 1.5 * root.line > scroller.content-height - root.pad;
+        if p.y - root.pad < -scroller.content-y {
+            scroller.content-y = -(p.y - root.pad);
+        } else if p.y + root.line + root.pad > -scroller.content-y + scroller.height {
+            scroller.content-y = -(p.y + root.line + root.pad - scroller.height);
+        }
+        scroller.content-y = max(min(0px, scroller.height - scroller.content-height), min(0px, scroller.content-y));
+    }
+    // Without the keyboard (a draft brought back, another chat's), the field shows the text's end.
+    function show-end() {
+        scroller.content-y = min(0px, scroller.height - scroller.content-height);
+    }
+    function keep-in-view() {
+        if field.has-focus && !root.caret-at-end {
+            root.show-caret(root.caret);
+        } else {
+            root.show-end();
+        }
+    }
     changed focus-rev => {
         field.focus();
     }
     changed cursor-rev => {
         field.focus();
         field.set-selection-offsets(root.cursor-to, root.cursor-to);
+    }
+    one-line := Text {
+        visible: false;
+        text: "Ag";
+        font-size: root.font-size;
     }
     FocusScope {
         capture-key-pressed(e) => {
@@ -394,18 +431,46 @@ export component ComposeField {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            field := TextInput {
+            // The text in a viewport as tall as it is (and its space over and under it), scrolled by the caret and the
+            // wheel; up to max-h the viewport is the field and nothing scrolls.
+            scroller := Flickable {
                 x: 4px;
+                y: 0;
                 width: parent.width - 8px;
-                font-size: root.font-size;
-                color: Theme.fg;
-                wrap: word-wrap;
-                single-line: false;
-                vertical-alignment: center;
-                selection-background-color: Theme.dark ? Theme.blue-500 : Theme.blue-400;
-                selection-foreground-color: Theme.fg;
-                edited => {
-                    root.edited(self.text);
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(field.preferred-height + 2 * root.pad, self.height);
+                interactive: false;
+                changed content-height => {
+                    root.keep-in-view();
+                }
+                changed height => {
+                    root.keep-in-view();
+                }
+                changed width => {
+                    root.keep-in-view();
+                }
+                init => {
+                    root.show-end();
+                }
+                field := TextInput {
+                    x: 0;
+                    y: 0;
+                    width: scroller.content-width;
+                    height: scroller.content-height;
+                    font-size: root.font-size;
+                    color: Theme.fg;
+                    wrap: word-wrap;
+                    single-line: false;
+                    vertical-alignment: center;
+                    selection-background-color: Theme.dark ? Theme.blue-500 : Theme.blue-400;
+                    selection-foreground-color: Theme.fg;
+                    edited => {
+                        root.edited(self.text);
+                    }
+                    cursor-position-changed(p) => {
+                        root.show-caret(p);
+                    }
                 }
             }
         }
