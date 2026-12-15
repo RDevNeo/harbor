@@ -28,7 +28,7 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   activity-log line ("BIG DOGS: 12 leads … (5 from available, 4 from approved…)"). Like No Contact: kept with all their
   data, never in Available, never collected again, one list at a time (Approve, Reject, No Contact take it out; `POST
   bigdogs {id, bigdogs}` puts one there by hand or back to Available). Moved out by hand it stays out: the rule never
-  routes it again. Newest moved first (Sort doesn't apply), its own filter box, platforms and Update; no Copy JSONL.
+  routes it again. In the lists' Sort, platforms and filter, as every list; its own Update; no Copy JSONL.
   Their detail is a triage card (the review bar Reject / Skip / Approve, no header buttons), as No Contact's. The
   background partnership check reads them last (after Approved).
   **Brazilians only** (since 2026-12-14, the user's ask: no foreign creators there): the rule routes a big lead to Big
@@ -58,7 +58,7 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   TikTok: its DMs only answer chats that exist) (also when it
   failed, below), or typed in Persons to the person a lead is (matched by the address it went to, else their
   profiles, a TikTok lead by its handle; Persons tells Collector only of sends that went, `PersonsService.onSent`); or marked by hand (**Mark as
-  sent**, below: written to outside Hub, TikTok's own DMs too). Newest sent first (Sort doesn't apply there), each card
+  sent**, below: written to outside Hub, TikTok's own DMs too). In the lists' Sort, platforms and filter (Newest first: the newest sent first), each card
   with the channel's mark, the channel and the day ("Email · 27 Nov 2026", "TikTok · 3 Dec 2026"; the phone: "Sent ·
   TikTok · …" after the mark). A sent lead leaves Available and Approved (Restricted stays Restricted), has no review bar, and like
   every lead is never collected again; the people in Persons places Collector sent to are skipped by runs too.
@@ -67,7 +67,7 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
   **No Contact**, `POST nocontact {id, nocontact}`; `nocontact` in the record is when). Like Restricted: kept with all
   their data, never in Available, never collected again. Moving a lead there takes it out of Approved and Restricted,
   and Approve or Restrict takes it out of No Contact (one list at a time); a Sent lead stays Sent (it has no No Contact
-  button). Newest moved first (Sort doesn't apply), its own filter box and platforms, Update; no Copy JSONL. Their
+  button). In the lists' Sort, platforms and filter, as every list; Update; no Copy JSONL. Their
   detail is a triage card (the review bar, no header buttons: no To Available there since 2026-12-05, the user's
   choice); Approve or Reject in the bar moves them out.
 - **Restricted**: leads the user keeps out of Available (Reject in the review bar). They stay remembered, so no run
@@ -85,10 +85,12 @@ Eight views, picked in the sidebar (the phone: the drawer's rows), in this order
 Each view keeps its scroll while Hub runs (the detail, a review, a refresh or another tab doesn't move it); a new
 filter, sort or platform choice starts the list at the top.
 
-The three lists share one bar over them (it stays put while they scroll): the filter box, then **Sort** and **Show
+Every list (Available, Approved, Big Dogs, Sent, No Contact, Restricted) shares one bar over them (it stays put while they scroll): the filter box, then **Sort** and **Show
 only — platforms**, the SpokPay CRM's creator column menus (`creator-status-column.tsx`, `sortCreatorsForStatus`).
-Sort: Followers (high → low), the default, or Followers (low → high) (YouTube subscribers count as followers);
-unknown counts go last either way, the newest collected first among equals. Platforms: All platforms, or any of YouTube / TikTok / Instagram (brand mark in its colour, the
+Sort, the same on every list: Followers (high → low), the default, or Followers (low → high) (YouTube subscribers
+count as followers; the numeric count), unknown counts last either way; or Newest / Oldest first, by when each came
+into its list (the row's `listAt`: sent, moved to No Contact or Big Dogs, approved; collected for Available and
+Restricted), unknown dates last. The newest collected first among equals. Platforms: All platforms, or any of YouTube / TikTok / Instagram (brand mark in its colour, the
 list's count on the right; several at once, the menu stays open). Both are remembered (`settings.sort`,
 `settings.platforms`, the phone's too) and give the review bar's next-lead order. Phone: two compact buttons beside
 the filter, each a simple menu.

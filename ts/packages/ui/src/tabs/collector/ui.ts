@@ -63,6 +63,8 @@ export interface Row {
   approvedLine?: string;
   /** "youtube", "tiktok", "instagram". */
   platformKey?: string;
+  /** When it came into its list (ISO, "" unknown): Sort's Newest / Oldest first (an older engine: absent). */
+  listAt?: string;
   /** Followers (YouTube subscribers count as followers; null unknown). */
   subs?: number | null;
   /** What Sort goes by while the list is updating: the followers it had, so no card moves meanwhile. */
@@ -237,10 +239,26 @@ export const LIST_PLATFORMS: { key: string; label: string; color: string }[] = [
   { key: "instagram", label: "Instagram", color: "#e1306c" },
 ];
 
-/** The lists' order: followers high → low (the default) or low → high, as the CRM's subscriber sort; unknown counts
- *  go last either way, the view's order (newest collected first) breaks ties (pure: tested). */
+/** When a row came into its list, for Newest / Oldest first: listAt, else the dates an older engine sends per list. */
+const cameAt = (r: Row): string => r.listAt || (r.sent ? r.sentAt : r.nocontact ? r.nocontactAt : r.bigdogs ? r.bigdogsAt : "") || "";
+
+/** The lists' order, the same on every list (Available, Approved, Big Dogs, Sent, No Contact, Restricted): followers
+ *  high → low (the default) or low → high, as the CRM's subscriber sort, by the numeric count; unknown counts go last
+ *  either way. Or "newest" / "oldest": when each came into its list; unknown dates last. The view's order (newest
+ *  collected first) breaks ties (pure: tested). */
 export function sortRows(rows: Row[], mode: string): Row[] {
   const at = new Map(rows.map((r, i) => [r.id, i]));
+  if (mode === "newest" || mode === "oldest") {
+    const dir = mode === "oldest" ? -1 : 1;
+    return [...rows].sort((a, b) => {
+      const x = cameAt(a);
+      const y = cameAt(b);
+      if (!x && !y) return (at.get(a.id)! - at.get(b.id)!) * dir;
+      if (!x) return 1;
+      if (!y) return -1;
+      return dir * y.localeCompare(x) || (at.get(a.id)! - at.get(b.id)!) * dir;
+    });
+  }
   const dir = mode === "followers-asc" ? -1 : 1;
   return [...rows].sort((a, b) => {
     const x = (a.order === undefined ? a.subs : a.order) ?? null;
@@ -455,15 +473,8 @@ export function leadsOf(v: CollectorView, page: Page, filter: string, run = ""):
   const only = v.settings.platforms ?? [];
   const shown = only.length ? all.filter((c) => only.includes(c.platformKey ?? "")) : all;
   const matched = q ? shown.filter((c) => [c.name, c.handle, c.email, c.platform, c.short, ...(c.contacts ?? []).map((x) => x.value), ...(c.partners ?? [])].some((x) => x.toLowerCase().includes(q))) : shown;
-  // Sent: the newest sent first; No Contact and Big Dogs: the newest moved there first (Sort doesn't apply there)
-  const rows =
-    page === "sent"
-      ? [...matched].sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? ""))
-      : page === "nocontact"
-        ? [...matched].sort((a, b) => (b.nocontactAt ?? "").localeCompare(a.nocontactAt ?? ""))
-        : page === "bigdogs"
-          ? [...matched].sort((a, b) => (b.bigdogsAt ?? "").localeCompare(a.bigdogsAt ?? ""))
-          : sortRows(matched, v.settings.sort ?? "followers-desc");
+  // Sort, the platforms and the filter go the same on every list
+  const rows = sortRows(matched, v.settings.sort ?? "followers-desc");
   const none: [string, string] = ({ bigdogs: ["No big creators yet", "Leads with more than 900k followers land here instead of Available. They stay remembered, so no run collects them again."], nocontact: ["Nobody here", "Open a lead and press No Contact (C) when there's no way to reach them. They leave Available and stay remembered, so no run collects them again."], restricted: ["Nobody restricted", "Restrict a lead (or Reject it in its detail) to keep it out of Available. It stays remembered, so no run collects it again."], approved: ["Nobody approved", "Open a lead and press Approve (A or →). Approved leads leave Available and stay remembered, so no run collects them again."], sent: ["Nobody written to yet", "Send a lead a message (Send message in its detail, or from Persons): by email, WhatsApp, Discord or Instagram, and the lead moves here. One that fails moves it too, marked not sent."], available: ["No leads yet", "Collect some from the Collector page."] } as Record<"available" | "approved" | "bigdogs" | "sent" | "nocontact" | "restricted", [string, string]>)[page];
   const emptyTitle = all.length === 0 ? none[0] : "No match";
   const which = LIST_PLATFORMS.filter((p) => only.includes(p.key)).map((p) => p.label).join(" or ");
@@ -877,8 +888,8 @@ export function createCollectorUi(): TabUi {
     const sort = v.settings.sort ?? "followers-desc";
     const only = v.settings.platforms ?? [];
     const sorts = v.sorts ?? [];
-    set("sort_label", page === "sent" ? "Newest sent" : sortShort(sorts.find((x) => x.value === sort)?.label ?? "Sort"));
-    set("sort_tip", page === "sent" ? "Sent: the newest sent first" : `Sort: ${sorts.find((x) => x.value === sort)?.label ?? ""}`);
+    set("sort_label", sortShort(sorts.find((x) => x.value === sort)?.label ?? "Sort"));
+    set("sort_tip", `Sort: ${sorts.find((x) => x.value === sort)?.label ?? ""}`);
     const counts = platformCounts(v, page);
     set("plat_label", only.length === 0 ? "All platforms" : only.length === 1 ? (LIST_PLATFORMS.find((p) => p.key === only[0])?.label ?? "") : `${only.length} platforms`);
     set("plat_on", only.length > 0);
@@ -1301,8 +1312,6 @@ export function createCollectorUi(): TabUi {
       if ((REVIEW_MOVES as readonly string[]).includes(what)) void review(what as ReviewMove);
     });
     on("list_menu_show", (which: string) => {
-      // Sent has one order (the newest sent first)
-      if (which === "sort" && page === "sent") return;
       listMenu = listMenu === which ? "" : which;
       render();
     });

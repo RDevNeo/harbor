@@ -37,9 +37,12 @@ const hist = (): NonNullable<CollectorView["history"]> => [
 ];
 
 describe("Big Dogs page", () => {
-  it("only its leads, the newest moved there first; out of Available and a run's leads; its own update", () => {
-    const v = view({ creators: [row("a", { bigdogs: true, bigdogsAt: "2026-12-01", platformKey: "youtube" }), row("b", { subs: 9 }), row("c", { bigdogs: true, bigdogsAt: "2026-12-05", platformKey: "youtube" })], run: { running: false, label: "", platform: "youtube", query: "q", found: 3, target: 0, known: 0, line: "", status: "", ids: ["a", "b", "c"], elapsed: 0 } as never });
+  it("only its leads, in the Sort's order; out of Available and a run's leads; its own update", () => {
+    const v = view({ creators: [row("a", { bigdogs: true, bigdogsAt: "2026-12-01", platformKey: "youtube", subs: 2_000_000 }), row("b", { subs: 9 }), row("c", { bigdogs: true, bigdogsAt: "2026-12-05", platformKey: "youtube", subs: 1_000_000 })], run: { running: false, label: "", platform: "youtube", query: "q", found: 3, target: 0, known: 0, line: "", status: "", ids: ["a", "b", "c"], elapsed: 0 } as never });
+    expect(leadsOf(v, "bigdogs", "").rows.map((r) => r.id)).toEqual(["a", "c"]);
+    v.settings.sort = "newest";
     expect(leadsOf(v, "bigdogs", "").rows.map((r) => r.id)).toEqual(["c", "a"]);
+    v.settings.sort = "followers-desc";
     expect(leadsOf(v, "available", "").rows.map((r) => r.id)).toEqual(["b"]);
     expect(leadsOf(v, "collector", "").rows.map((r) => r.id)).toEqual(["b"]);
     expect(platformCounts(v, "bigdogs").youtube).toBe(2);
@@ -196,6 +199,54 @@ describe("collector lists' Sort and platforms", () => {
     expect(leadsOf(view({ creators: [row("a", { platformKey: "youtube" })], settings: { ...defaultSettings(), platforms: ["tiktok"] } }), "available", "").emptyDesc).toBe("Nobody here on TikTok.");
     expect(platformCounts(v, "available")).toEqual({ youtube: 2, tiktok: 1, instagram: 1 });
     expect(platformCounts(v, "restricted")).toEqual({ youtube: 1, tiktok: 0, instagram: 0 });
+  });
+  // Every list goes by the same Sort, platforms and filter (Big Dogs, Sent, No Contact, Approved, Restricted too: they
+  // used to keep their own date order whatever Sort said, "Followers ↑" over 1M, 1.7M, 4M, 2.6M…).
+  const lists: { page: "bigdogs" | "sent" | "restricted" | "nocontact" | "approved"; on: (at: string) => Partial<Row> }[] = [
+    { page: "bigdogs", on: (at) => ({ bigdogs: true, bigdogsAt: at }) },
+    { page: "sent", on: (at) => ({ sent: true, sentAt: at }) },
+    { page: "restricted", on: () => ({ restricted: true }) },
+    { page: "nocontact", on: (at) => ({ nocontact: true, nocontactAt: at }) },
+    { page: "approved", on: () => ({ approved: true }) },
+  ];
+  for (const { page, on } of lists) {
+    it(`${page}: Sort (both ways, followers and dates), platforms and the filter`, () => {
+      // the view's order: newest collected first; listAt is when each came into the list
+      const v = view({
+        creators: [
+          row("m1", { ...on("2026-12-03"), listAt: "2026-12-03", name: "Mia", platformKey: "youtube", subs: 1_000_000, email: "mia@x.com" }),
+          row("m17", { ...on("2026-12-01"), listAt: "2026-12-01", name: "Leo", platformKey: "tiktok", subs: 1_700_000 }),
+          row("m4", { ...on("2026-12-05"), listAt: "2026-12-05", name: "Ana", platformKey: "youtube", subs: 4_000_000 }),
+          row("m26", { ...on("2026-12-02"), listAt: "2026-12-02", name: "Bia", platformKey: "instagram", subs: 2_600_000 }),
+          row("k982", { ...on("2026-12-04"), listAt: "2026-12-04", name: "Caio", platformKey: "youtube", subs: 982_000 }),
+          row("unk", { ...on(""), listAt: "", name: "Nil", platformKey: "youtube", subs: null }),
+          row("other", { name: "Mia elsewhere", platformKey: "youtube", subs: 50, ...(page === "restricted" ? {} : { restricted: true }) }),
+        ],
+      });
+      const ids = (f = ""): string[] => leadsOf(v, page, f).rows.map((r) => r.id);
+      expect(ids()).toEqual(["m4", "m26", "m17", "m1", "k982", "unk"]);
+      v.settings.sort = "followers-asc";
+      expect(ids()).toEqual(["k982", "m1", "m17", "m26", "m4", "unk"]);
+      v.settings.sort = "newest";
+      expect(ids()).toEqual(["m4", "k982", "m1", "m26", "m17", "unk"]);
+      v.settings.sort = "oldest";
+      expect(ids()).toEqual(["m17", "m26", "m1", "k982", "m4", "unk"]);
+      v.settings.sort = "followers-asc";
+      v.settings.platforms = ["youtube"];
+      expect(ids()).toEqual(["k982", "m1", "m4", "unk"]);
+      expect(platformCounts(v, page)).toEqual({ youtube: 4, tiktok: 1, instagram: 1 });
+      expect(ids("mia")).toEqual(["m1"]);
+      expect(ids("MIA@X")).toEqual(["m1"]);
+      v.settings.platforms = ["tiktok", "instagram"];
+      expect(ids("")).toEqual(["m17", "m26"]);
+      expect(ids("mia")).toEqual([]);
+      expect(leadsOf(v, page, "mia").emptyTitle).toBe("No match");
+    });
+  }
+  it("Newest / Oldest first with an older engine (no listAt): the list's own dates", () => {
+    const rs = [row("a", { sent: true, sentAt: "2026-12-01" }), row("b", { sent: true, sentAt: "2026-12-09" }), row("c", { sent: true, sentAt: "2026-12-05" })];
+    expect(sortRows(rs, "newest").map((r) => r.id)).toEqual(["b", "c", "a"]);
+    expect(sortRows(rs, "oldest").map((r) => r.id)).toEqual(["a", "c", "b"]);
   });
 });
 

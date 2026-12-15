@@ -6,7 +6,7 @@ import { YouTube, handleOf, ytChannelPath, ytChannelIdOf, ytParseCount, ytSearch
 import { discoveryAppetite, sweepYouTube, type SweepCtx } from "../lib/sweep.ts";
 import { exportRecord, exportText, listOf, migrate, defaultData, type CreatorRecord } from "../lib/types.ts";
 import { Collector, collectorRoute, type CollectorDeps } from "../engine.ts";
-import { compact } from "../view.ts";
+import { compact, creatorRow, listAt } from "../view.ts";
 import { extractUrls, normalizeUrl, profileKeyOf, kindOf, whatsappOf } from "../lib/links.ts";
 import { bestEmail, extractEmails } from "../lib/email.ts";
 import { enrich, linktreeLinks } from "../lib/enrich.ts";
@@ -1103,7 +1103,22 @@ describe("collector", () => {
     expect(new Collector(dir, deps({})).data.settings).toMatchObject({ sort: "followers-asc", platforms: ["tiktok"] });
     expect(migrate({ settings: { sort: 3, platforms: "x" } }).settings).toMatchObject({ sort: "followers-desc", platforms: [] });
     const v = (await call("GET", ""))!.body as { sorts: { value: string }[]; creators: unknown[] };
-    expect((v.sorts as { value: string; label: string }[]).map((x) => x.label)).toEqual(["Followers (high → low)", "Followers (low → high)"]);
+    expect((v.sorts as { value: string; label: string }[]).map((x) => x.label)).toEqual(["Followers (high → low)", "Followers (low → high)", "Newest first", "Oldest first"]);
+    await call("POST", "settings", { sort: "newest" });
+    expect(c.data.settings.sort).toBe("newest");
+    await call("POST", "settings", { sort: "oldest" });
+    expect(c.data.settings.sort).toBe("oldest");
+  });
+  it("each row says when it came into its list (Sort's Newest / Oldest first on every list)", () => {
+    const base = { platform: "youtube", name: "x", handle: null, profile_url: null, avatar_url: null, subscriber_count: 5, video_count: null, view_count: null, description: null, links: [], country: null, discovered_via: "q", captured_at: "2026-12-01T00:00:00.000Z" };
+    const c = (id: string, over: Partial<CreatorRecord>): CreatorRecord => ({ ...base, platform_id: id, ...over }) as CreatorRecord;
+    expect(listAt(c("a", {}))).toBe("2026-12-01T00:00:00.000Z");
+    expect(listAt(c("r", { restricted: true }))).toBe("2026-12-01T00:00:00.000Z");
+    expect(listAt(c("b", { bigdogs: "2026-12-07T00:00:00.000Z" }))).toBe("2026-12-07T00:00:00.000Z");
+    expect(listAt(c("n", { nocontact: "2026-12-08T00:00:00.000Z" }))).toBe("2026-12-08T00:00:00.000Z");
+    expect(listAt(c("s", { contacted: { via: "gmail", to: "a@b.c", at: "2026-12-09T00:00:00.000Z" } as never, bigdogs: "2026-12-07T00:00:00.000Z" }))).toBe("2026-12-09T00:00:00.000Z");
+    expect(listAt(c("p", { approved: { at: "2026-12-10T00:00:00.000Z", to: "list" } as never }))).toBe("2026-12-10T00:00:00.000Z");
+    expect(creatorRow(c("b", { bigdogs: "2026-12-07T00:00:00.000Z" }), () => null).listAt).toBe("2026-12-07T00:00:00.000Z");
   });
   it("Approved and Rejected leads are never collected again", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collector-"));

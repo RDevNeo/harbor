@@ -206,9 +206,10 @@ export interface Settings {
   platforms: CreatorPlatform[];
 }
 
-/** Followers (YouTube subscribers count as followers), high → low or low → high. */
-export type SortMode = "followers-desc" | "followers-asc";
-export const SORT_MODES: readonly SortMode[] = ["followers-desc", "followers-asc"];
+/** Followers (YouTube subscribers count as followers), high → low or low → high; or when each lead came into the list
+ *  it's in (sent, moved, approved; collected for Available and Restricted), newest or oldest first. Every list. */
+export type SortMode = "followers-desc" | "followers-asc" | "newest" | "oldest";
+export const SORT_MODES: readonly SortMode[] = ["followers-desc", "followers-asc", "newest", "oldest"];
 
 export interface RunState {
   running: boolean;

@@ -88,6 +88,8 @@ export interface RowView {
   approvedLine: string;
   /** "youtube", "tiktok", "instagram": the lists' platform filter. */
   platformKey: string;
+  /** When it came into its list (ISO, "" unknown: listAt): Sort's Newest / Oldest first. */
+  listAt: string;
   /** Followers (YouTube subscribers count as followers): the lists' Sort (null: hidden or unknown). */
   subs: number | null;
   /** The Reach kind picked in the detail ("email", "discord", "whatsapp", "instagram"), "" when none: its icon on the card. */
@@ -128,11 +130,31 @@ const avatarId = (c: CreatorRecord): string | null => (c.avatar_url ? `${avatarK
 /** Sent's line: the channel a message went on. */
 const SENT_VIA: Record<string, string> = { gmail: "Email", whatsapp: "WhatsApp", discord: "Discord", instagram: "Instagram", tiktok: "TikTok" };
 
-/** The lists' Sort menu: followers (YouTube subscribers count as followers), the default first. */
+/** The lists' Sort menu (every list: Available, Approved, Big Dogs, Sent, No Contact, Restricted): followers (YouTube
+ *  subscribers count as followers), the default first; then when they came into the list (RowView.listAt). */
 export const SORT_CHOICES: { value: SortMode; label: string; group: number }[] = [
   { value: "followers-desc", label: "Followers (high → low)", group: 0 },
   { value: "followers-asc", label: "Followers (low → high)", group: 0 },
+  { value: "newest", label: "Newest first", group: 1 },
+  { value: "oldest", label: "Oldest first", group: 1 },
 ];
+
+/** When a lead came into the list it's in (ISO; "" unknown): sent, moved to No Contact or Big Dogs, approved; collected
+ *  for Available and Restricted. Sort's Newest / Oldest first goes by it. */
+export function listAt(c: CreatorRecord): string {
+  switch (listOf(c)) {
+    case "sent":
+      return c.contacted?.at ?? "";
+    case "nocontact":
+      return c.nocontact ?? "";
+    case "bigdogs":
+      return c.bigdogs ?? "";
+    case "approved":
+      return c.approved?.at ?? "";
+    default:
+      return c.captured_at ?? "";
+  }
+}
 
 /** The review bar's "Approve to" choices (the CRM's "Approve to [column]"). */
 export const APPROVE_CHOICES: { value: ApproveTo; label: string; tip: string }[] = [
@@ -190,6 +212,7 @@ export function creatorRow(c: CreatorRecord, pic: (url: string | null) => string
     approvedTo: c.approved ? (APPROVE_PLACE[c.approved.to]?.label ?? "") : "",
     approvedLine: c.approved ? `${APPROVE_PLACE[c.approved.to]?.label ?? "Approved"} · ${day(c.approved.at)}` : "",
     platformKey: c.platform,
+    listAt: listAt(c),
     subs: c.subscriber_count ?? null,
     reach: c.reach?.kind ?? "",
     reachValue: c.reach?.kind === "discord" ? shownDiscord(c, c.reach.value) : (c.reach?.value ?? ""),

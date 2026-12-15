@@ -117,7 +117,7 @@ public class Collector extends Base {
         listBar = Ui.row(this);
         listBar.setGravity(Gravity.CENTER_VERTICAL);
         listBar.addView(filter, Ui.weight());
-        sortBtn = listButton(v -> { if (!"sent".equals(sel) && !"nocontact".equals(sel) && !"bigdogs".equals(sel)) pickSort(); });
+        sortBtn = listButton(v -> pickSort());
         platBtn = listButton(v -> pickPlatforms());
         listBar.addView(sortBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
         listBar.addView(platBtn, Ui.margins(Ui.wrap(), 6, 0, 0, 0));
@@ -437,7 +437,7 @@ public class Collector extends Base {
         listBar.setVisibility(lists && !history && view != null ? View.VISIBLE : View.GONE);
         drawUpdate();
         if (view != null) {
-            sortBtn.setText("sent".equals(sel) ? "Newest sent" : "nocontact".equals(sel) || "bigdogs".equals(sel) ? "Newest first" : sortShort(sortLabel(settings().optString("sort", "followers-desc"))) + "  ▾");
+            sortBtn.setText(sortShort(sortLabel(settings().optString("sort", "followers-desc"))) + "  ▾");
             List<String> only = platforms();
             platBtn.setText((only.isEmpty() ? "All" : only.size() == 1 ? platformLabel(only.get(0)) : only.size() + " platforms") + "  ▾");
             platBtn.setTextColor(only.isEmpty() ? Ui.G700 : Ui.FG);
@@ -932,17 +932,7 @@ public class Collector extends Base {
             String hay = (o.optString("name") + " " + o.optString("handle") + " " + o.optString("email") + " " + o.optString("platform") + " " + o.optString("short") + cs).toLowerCase(Locale.ROOT);
             if (f.isEmpty() || hay.contains(f)) rows.add(o);
         }
-        // Sent: the newest sent first (Sort doesn't apply there)
-        if ("sent".equals(which)) {
-            rows.sort((x, y) -> y.optString("sentAt").compareTo(x.optString("sentAt")));
-            return rows;
-        }
-        // No Contact and Big Dogs: the newest moved there first
-        if ("nocontact".equals(which) || "bigdogs".equals(which)) {
-            String at = which + "At";
-            rows.sort((x, y) -> y.optString(at).compareTo(x.optString(at)));
-            return rows;
-        }
+        // Sort, the platforms and the filter go the same on every list
         return sortRows(rows, settings().optString("sort", "followers-desc"), heldOrder);
     }
 
@@ -1176,8 +1166,9 @@ public class Collector extends Base {
         return k;
     }
 
-    /** The order the PC's window uses (ui.ts sortRows): followers high → low ("followers-desc") or low → high;
-     *  unknown counts last either way, the view's order (newest collected first) breaks ties. */
+    /** The order the PC's window uses (ui.ts sortRows), on every list: followers high → low ("followers-desc") or low →
+     *  high, unknown counts last either way; or "newest" / "oldest": when each came into its list (listAt), unknown
+     *  dates last. The view's order (newest collected first) breaks ties. */
     static List<JSONObject> sortRows(List<JSONObject> rows, String mode) { return sortRows(rows, mode, null); }
 
     /** held: the followers a lead had when its list's update started (its place while it goes), by id. */
@@ -1185,6 +1176,18 @@ public class Collector extends Base {
         List<JSONObject> out = new ArrayList<>(rows);
         final Map<JSONObject, Integer> at = new java.util.IdentityHashMap<>();
         for (int i = 0; i < rows.size(); i++) at.put(rows.get(i), i);
+        if ("newest".equals(mode) || "oldest".equals(mode)) {
+            final int d = "oldest".equals(mode) ? -1 : 1;
+            out.sort((a, b) -> {
+                String x = cameAt(a), y = cameAt(b);
+                if (x.isEmpty() && y.isEmpty()) return d * (at.get(a) - at.get(b));
+                if (x.isEmpty()) return 1;
+                if (y.isEmpty()) return -1;
+                int c = d * y.compareTo(x);
+                return c != 0 ? c : d * (at.get(a) - at.get(b));
+            });
+            return out;
+        }
         final int dir = "followers-asc".equals(mode) ? -1 : 1;
         out.sort((a, b) -> {
             Double x = count(a, held), y = count(b, held);
@@ -1195,6 +1198,16 @@ public class Collector extends Base {
             return c != 0 ? c : at.get(a) - at.get(b);
         });
         return out;
+    }
+
+    /** When a row came into its list: listAt, else the date an older PC sends for its list ("" unknown). */
+    static String cameAt(JSONObject o) {
+        String s = o.optString("listAt");
+        if (!s.isEmpty()) return s;
+        if (o.optBoolean("sent")) return o.optString("sentAt");
+        if (o.optBoolean("nocontact")) return o.optString("nocontactAt");
+        if (o.optBoolean("bigdogs")) return o.optString("bigdogsAt");
+        return "";
     }
 
     /** (the followers it had while a list is updating, `held`) */
@@ -1237,7 +1250,7 @@ public class Collector extends Base {
         return t;
     }
 
-    /** Sort by: Followers (high → low) or (low → high); remembered on the PC. */
+    /** Sort by (every list): Followers (high → low) or (low → high), Newest or Oldest first; remembered on the PC. */
     private void pickSort() {
         JSONArray a = view == null ? null : view.optJSONArray("sorts");
         if (a == null || a.length() == 0) return;
