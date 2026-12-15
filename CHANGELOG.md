@@ -172,6 +172,12 @@ still change); the version in `ts/package.json` is the source of truth, and a `v
   session file is the same), but its Add asks for a pasted session again.
 
 ### Fixed
+- **Persons: the composer's Send button stays inside the composer at any width.** In a narrow chat column (a ~1000px
+  window with the person's panel open) the footer row (paperclip, emoji, "To", the AI | person switch, Send) kept its
+  parts at their full widths and Send ran past the composer's right edge. Now the row shows what fits, giving up the
+  least useful first: the "To" label, then the person's name in the switch (down to its icon), the emoji button, the
+  word "Send" (its arrow stays, as a square button), and at the narrowest the switch itself. Send is always whole and at
+  the right edge. PC only: the phone's composer is laid out by Android and has no such row.
 - **Persons: a long message in the composer no longer hides its last line.** Past its tallest (192px) the composer's
   field kept its text centered in a box shorter than the text, so the first and last lines were cut in half by the
   frame and the footer row (paperclip, To, Send). The shared field (ds `ComposeField`, also Routine's Coach) now scrolls

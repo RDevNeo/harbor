@@ -2359,7 +2359,43 @@ component Composer inherits Rectangle {
     property <bool> writes: root.ai || PersonsBus.c-can-send;
     property <bool> has-text: PersonsBus.draft != "";
     property <bool> focused;
+    // What the footer row (attach, emoji, To: AI | <person>, Send) fits in its width, the last to go first: the "To"
+    // label, then the switch's name elides down to its glyph, then the emoji button, then Send's word (its arrow
+    // stays), then the switch. Send is always whole and at the right edge; it used to run past the card's edge in a
+    // narrow chat column (~336px: a 1000px window with the side panel open), as the row's parts kept their widths.
+    property <length> room: foot.width;
+    property <length> gap: 6px;
+    property <length> icon-w: 32px;
+    property <length> send-full-w: root.ai ? root.icon-w : send-probe.preferred-width;
+    pure function need(label: bool, pill-w: length, emoji: bool, send-w: length) -> length {
+        return root.icon-w + (emoji ? root.icon-w + root.gap : 0px) + (root.ai ? root.icon-w + root.gap : 0px)
+            + (PersonsBus.c-ai-on ? root.gap + 4px + (label ? to-probe.preferred-width + root.gap : 0px) + pill-w : 0px)
+            + 2 * root.gap + send-w;
+    }
+    property <bool> show-label: root.room >= root.need(true, pill-probe.preferred-width, true, root.send-full-w);
+    property <bool> show-emoji: root.room >= root.need(false, pill-probe.min-width, true, root.send-full-w);
+    property <bool> send-word: !root.ai && root.room >= root.need(false, pill-probe.min-width, false, root.send-full-w);
+    property <bool> show-pill: root.room >= root.need(false, pill-probe.min-width, false, root.icon-w);
     height: wrap.preferred-height;
+    // measures only (never shown): the widths the footer's parts want
+    send-probe := Btn {
+        visible: false;
+        text: "Send";
+        trailing: Icons.arrow-up;
+        size: BtnSize.sm;
+    }
+    to-probe := Text {
+        visible: false;
+        text: "To";
+        font-size: 12.5px;
+    }
+    pill-probe := PillSwitch {
+        visible: false;
+        a-glyph: Icons.sparkles;
+        a-text: "AI";
+        b-glyph: Icons.message;
+        b-text: PersonsBus.c-name;
+    }
     wrap := VerticalLayout {
         padding-left: 24px;
         padding-right: 24px;
@@ -2534,10 +2570,12 @@ component Composer inherits Rectangle {
                             root.focused = self.focused;
                         }
                     }
-                    // attach (+ Open in Projects for the AI), the recipient switch, send
-                    HorizontalLayout {
+                    // attach (+ Open in Projects for the AI), the recipient switch, send; what shows is what fits
+                    // (`room` above), so its own minimum never widens the composer
+                    foot := HorizontalLayout {
                         height: 32px;
-                        spacing: 6px;
+                        min-width: 0px;
+                        spacing: root.gap;
                         AttachButton {
                             enabled: root.writes;
                             tip: root.ai ? "Attach files for the AI" : "Attach files or images";
@@ -2545,7 +2583,7 @@ component Composer inherits Rectangle {
                                 PersonsBus.attach();
                             }
                         }
-                        emoji-btn := Btn {
+                        if root.show-emoji: Btn {
                             icon: Icons.smile;
                             size: BtnSize.icon-sm;
                             variant: PersonsBus.emoji-open ? Variant.ghost : Variant.ghost-muted;
@@ -2565,11 +2603,11 @@ component Composer inherits Rectangle {
                                 PersonsBus.open-ai-chat();
                             }
                         }
-                        if PersonsBus.c-ai-on: HorizontalLayout {
+                        if PersonsBus.c-ai-on && root.show-pill: HorizontalLayout {
                             horizontal-stretch: 0;
                             padding-left: 4px;
-                            spacing: 6px;
-                            Text {
+                            spacing: root.gap;
+                            if root.show-label: Text {
                                 text: "To";
                                 font-size: 12.5px;
                                 color: Theme.subtle;
@@ -2605,9 +2643,10 @@ component Composer inherits Rectangle {
                             }
                         }
                         if !root.ai: Btn {
-                            text: "Send";
-                            trailing: Icons.arrow-up;
-                            size: BtnSize.sm;
+                            text: root.send-word ? "Send" : "";
+                            icon: root.send-word ? "" : Icons.arrow-up;
+                            trailing: root.send-word ? Icons.arrow-up : "";
+                            size: root.send-word ? BtnSize.sm : BtnSize.icon-sm;
                             variant: root.writes && (root.has-text || PersonsBus.attached != "") ? Variant.primary : Variant.secondary;
                             enabled: root.writes && (root.has-text || PersonsBus.attached != "");
                             tip: "Send (Enter)";
